@@ -46,6 +46,11 @@ export interface Analytics {
 	 * once the Visit has sent its limit.
 	 */
 	trackError(error: unknown, code: ErrorCode): boolean;
+	/** Sends one feedback message now, with the honeypot field. Never throws. */
+	sendFeedback(
+		props: Record<string, string>,
+		trap: string,
+	): Promise<"sent" | "rate_limited" | "failed">;
 	/** Sends what is queued now. Never throws. */
 	flush(): Promise<void>;
 }
@@ -141,6 +146,7 @@ export function createAnalytics(options: AnalyticsOptions = {}): Analytics {
 			return enqueue(view.event, view.properties);
 		},
 		trackError: enqueueError,
+		sendFeedback: async () => "failed",
 		flush,
 	};
 }
