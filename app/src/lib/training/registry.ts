@@ -4,7 +4,7 @@ import type { Component } from "svelte";
 /** A Training drill's view is loaded on demand, like a Reading Mode's. */
 export type DrillView = () => Promise<{ default: Component }>;
 
-/** The Training drills: the Benchmark now, sprints and chunk-width drills later. */
+/** The Training drills: the Benchmark, speed sprints and chunk-width practice. */
 export const trainingDrills = createRegistry<DrillView>();
 
 trainingDrills.register({
@@ -16,4 +16,24 @@ trainingDrills.register({
 	pacingRules: [],
 	clock: "timer",
 	settingsUsed: [],
+});
+
+trainingDrills.register({
+	kind: "drill",
+	id: "sprints",
+	analyticsValue: "sprints",
+	view: () => import("./drills/SprintsDrill.svelte"),
+	pacingRules: ["base-wpm", "punctuation-pauses", "ramp", "sprints"],
+	clock: "timer",
+	settingsUsed: ["wpm", "ramp"],
+});
+
+trainingDrills.register({
+	kind: "drill",
+	id: "chunk-width",
+	analyticsValue: "chunk_width",
+	view: () => import("./drills/ChunkWidthDrill.svelte"),
+	pacingRules: ["base-wpm", "punctuation-pauses", "ramp"],
+	clock: "timer",
+	settingsUsed: ["wpm", "chunkWidth", "ramp"],
 });
