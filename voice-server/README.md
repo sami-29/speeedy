@@ -27,7 +27,7 @@ Speeedy's server voice: [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) 
 
 ## English text to sound
 
-misaki with no eSpeak. A word it does not know goes through gruut-en, and if gruut has nothing to say (or reads an acronym as bare consonants) it is spelled letter by letter. Accents are dropped before gruut, which would otherwise skip the letter. A British voice uses misaki's British lexicon; gruut has only American English, so an unknown word sounds American.
+misaki with no eSpeak. misaki does not drop a word it does not know, but with no fallback it gives it no phonemes, so Kokoro would skip it (`test/test_g2p.py` checks this). Such a word goes through gruut-en, and if gruut has nothing to say (or reads an acronym as bare consonants) it is spelled letter by letter. Accents are dropped before gruut, which would otherwise skip the letter. A British voice uses misaki's British lexicon; gruut has only American English, so an unknown word sounds American.
 
 ## Tests
 

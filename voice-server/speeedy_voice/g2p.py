@@ -55,7 +55,7 @@ def _normalize(text: str) -> tuple[str, list[int]]:
     chars: list[str] = []
     origin: list[int] = []
     for i, c in enumerate(text):
-        if c.isspace() or c == "﻿":
+        if c.isspace() or c == "\ufeff":
             if chars and chars[-1] != " ":
                 chars.append(" ")
                 origin.append(i)

@@ -12,7 +12,7 @@ from typing import NamedTuple
 import regex
 
 # JavaScript's `\s`. Python's differs (it counts U+001C and not U+FEFF).
-_SPACE = r"\t\n\x0b\x0c\r \xa0  -     　﻿"
+_SPACE = r"\t\n\x0b\x0c\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 _RUN = regex.compile(f"[^{_SPACE}]+")
 _STARTS_WITH_SPACE = regex.compile(f"^[{_SPACE}]")
 _ENDS_WITH_SPACE = regex.compile(rf"[{_SPACE}]\Z")
