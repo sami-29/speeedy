@@ -77,6 +77,19 @@ def test_the_image_is_built_from_the_lock_without_the_gpl_wheel(recorded):
     assert "pip_install" not in names
 
 
+def test_the_build_runs_our_modules_from_where_they_were_copied(recorded):
+    # Modal copies them to /root, and a build step starts in / with no PYTHONPATH.
+    steps = recorded["image"]
+    module_runs = [
+        i
+        for i, (name, args, _) in enumerate(steps)
+        if name == "run_commands" and any("python -m speeedy_voice." in a for a in args)
+    ]
+    assert module_runs
+    workdirs = [(i, args) for i, (name, args, _) in enumerate(steps) if name == "workdir"]
+    assert [args for i, args in workdirs if i < module_runs[0]] == [("/root",)]
+
+
 def test_the_real_sdk_accepts_the_definition():
     done = subprocess.run(
         [sys.executable, "-c", "import app; assert app.app.name == 'speeedy-voice'"],

@@ -27,6 +27,8 @@ image = (
         uv_version="0.13.1",
     )
     .add_local_python_source("speeedy_voice", copy=True)
+    # The copy is under /root, which a build step does not otherwise search.
+    .workdir("/root")
     .run_commands(
         f"python -m speeedy_voice.licences {FFMPEG}",
         f"python -m speeedy_voice.assets {MODELS}",

@@ -26,6 +26,8 @@ from speeedy_voice.words import Word
 
 # gruut logs the words it is given.
 logging.getLogger("gruut").setLevel(logging.CRITICAL + 1)
+# misaki prints a number it cannot read, and what the server prints is kept as its logs.
+en.print = lambda *args, **kwargs: None
 
 # num2words cannot say a number with hundreds of digits, and nobody wants to hear one: a
 # longer run of digits than this is read digit by digit.

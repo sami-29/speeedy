@@ -36,7 +36,7 @@ def golden_cases():
                 yield pytest.param(accent, text, expected, id=f"{accent}-{CORPUS.index(text)}")
 
 
-@pytest.mark.parametrize(("accent", "text", "expected"), golden_cases())
+@pytest.mark.parametrize(("accent", "text", "expected"), list(golden_cases()))
 def test_golden_phonemes(accent, text, expected):
     expected = "".join(c for c in expected if c in VOCAB).strip()
     assert joined(run(text, accent == "gb")) == expected
@@ -126,3 +126,10 @@ def test_very_long_numbers_are_read_digit_by_digit(text):
 def test_only_vocabulary_symbols_come_out():
     result = run("Ω is the 日本 word for ❓ — isn't it? https://a.example/b_c")
     assert all(c in VOCAB for c in joined(result))
+
+
+def test_misaki_prints_nothing_about_a_number_it_cannot_read(capfd):
+    # misaki prints the word itself there, and the server's output is kept as its logs.
+    # Dots with no digits take that branch.
+    assert g2p()._misaki.lexicon.get_number("..", None, True, "") == (None, None)
+    assert capfd.readouterr() == ("", "")
