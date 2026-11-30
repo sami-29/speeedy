@@ -267,7 +267,7 @@ $effect(() => {
 		inset-block: -100dvh;
 	}
 
-	:global(:root[data-focus="on"] main:has([data-offset])::before) {
+	:global(:root[data-focus="on"] main:has([data-offset]:not([hidden]))::before) {
 		display: none;
 	}
 
@@ -391,7 +391,8 @@ $effect(() => {
 	}
 
 	/* The words around: those read end at the line from the left, above; those to come
-	   start from it, below. Neither crosses it, and neither moves the word. */
+	   start from it, below. Neither crosses it, and neither moves the word. With the line
+	   near an edge they keep a few words' width and stay on screen instead. */
 	.around {
 		position: absolute;
 		margin: 0;
@@ -406,13 +407,16 @@ $effect(() => {
 	.around-before {
 		bottom: calc(100% + 0.3em);
 		left: var(--spacing-gutter);
-		right: calc(100% - var(--at) + var(--spacing-s-1));
+		width: max(calc(var(--at) - var(--spacing-gutter) - var(--spacing-s-1)), 7em);
 		text-align: right;
 	}
 
 	.around-after {
 		top: calc(100% + 0.3em);
-		left: calc(var(--at) + 3px + var(--spacing-s-1));
+		left: min(
+			calc(var(--at) + 3px + var(--spacing-s-1)),
+			calc(100cqi - var(--spacing-gutter) - 7em)
+		);
 		right: var(--spacing-gutter);
 	}
 
