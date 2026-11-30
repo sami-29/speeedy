@@ -112,6 +112,21 @@ test.describe("the feedback form", () => {
 		expect(await context.cookies()).toEqual([]);
 	});
 
+	test("fits a phone: no choice is pushed off the sheet", async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto("/library");
+		const dialog = await openFeedback(page);
+		const overflow = await dialog.evaluate(
+			(sheet) => sheet.scrollWidth - sheet.clientWidth,
+		);
+		expect(overflow).toBe(0);
+		for (const radio of await dialog.getByRole("radio").all()) {
+			const box = await radio.boundingBox();
+			expect(box?.x).toBeGreaterThanOrEqual(0);
+			expect((box?.x ?? 390) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+		}
+	});
+
 	test("keeps the message and says why when it cannot be sent", async ({
 		page,
 	}) => {
@@ -131,9 +146,10 @@ test.describe("the feedback form", () => {
 		await page.goto("/reader");
 		await page
 			.getByRole("textbox", { name: "Text to read" })
-			.fill("one two three four five six seven eight nine ten");
+			.fill("word ".repeat(300));
 		await page.getByRole("button", { name: "Start" }).click();
-		await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
+		await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+		// Opening the form stops the reading.
 		const dialog = await openFeedback(page);
 		// "k" on a button would start the reading if the page behind heard it.
 		await dialog.getByRole("button", { name: "Close" }).focus();
@@ -206,7 +222,6 @@ test.describe("micro-surveys", () => {
 			.getByRole("textbox", { name: "Text to read" })
 			.fill("word ".repeat(300));
 		await page.getByRole("button", { name: "Start" }).click();
-		await page.getByRole("button", { name: "Play" }).click();
 		await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
 		await page.waitForTimeout(600);
 		await page.getByRole("button", { name: "Pause" }).click();
@@ -232,10 +247,29 @@ test.describe("micro-surveys", () => {
 			await page.screenshot({ path: `${dir}/survey-library-${width}.png` });
 			await openFeedback(page);
 			await page.screenshot({ path: `${dir}/feedback-${width}.png` });
+			await page
+				.getByRole("button", { name: "Close" })
+				.scrollIntoViewIfNeeded();
+			await page.screenshot({ path: `${dir}/feedback-end-${width}.png` });
 			await page.keyboard.press("Escape");
+			// Clear the record before leaving, so the next page's own check starts clean.
+			await page.evaluate(() => localStorage.removeItem("speeedy.surveys"));
+			await page.goto("/stats");
+			await expect(survey(page)).toBeVisible();
+			await page.screenshot({ path: `${dir}/survey-stats-${width}.png` });
+			await page.evaluate(() => localStorage.removeItem("speeedy.surveys"));
 			await page.goto("/reader");
-			await expect(page.getByTestId("start-panel")).toBeVisible();
-			await page.screenshot({ path: `${dir}/reader-start-${width}.png` });
+			await expect(survey(page)).toBeVisible();
+			await page.screenshot({
+				path: `${dir}/survey-reader-start-${width}.png`,
+			});
+			await page
+				.getByRole("textbox", { name: "Text to read" })
+				.fill("one two three four five six ".repeat(60));
+			await page.getByRole("button", { name: "Start" }).click();
+			await page.getByRole("button", { name: "Pause" }).click();
+			await page.screenshot({ path: `${dir}/reader-paused-${width}.png` });
+			await page.getByRole("button", { name: "New text" }).click();
 		}
 	});
 });

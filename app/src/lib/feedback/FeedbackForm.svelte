@@ -71,8 +71,9 @@ async function submit(event: SubmitEvent) {
 			{#if result !== "sent"}
 				<p class="lead max-w-[52ch]">{m.feedback_lead()}</p>
 
-				<fieldset class="rule-heavy pt-s-2">
-					<legend class="label float-left w-full">{m.feedback_topic_question()}</legend>
+				<div class="rule-heavy pt-s-2">
+					<fieldset>
+					<legend class="label">{m.feedback_topic_question()}</legend>
 					<div class="flex flex-wrap gap-x-s-3">
 						{#each choiceValues(FEEDBACK_TOPIC_CHOICES) as value (value)}
 							<label class="choice label">
@@ -82,9 +83,11 @@ async function submit(event: SubmitEvent) {
 						{/each}
 					</div>
 				</fieldset>
+				</div>
 
-				<fieldset class="rule-2 pt-s-2">
-					<legend class="label float-left w-full">{m.feedback_area_question()}</legend>
+				<div class="rule-2 pt-s-2">
+					<fieldset>
+					<legend class="label">{m.feedback_area_question()}</legend>
 					<div class="flex flex-wrap gap-x-s-3">
 						{#each choiceValues(FEEDBACK_AREA_CHOICES) as value (value)}
 							<label class="choice label">
@@ -94,6 +97,7 @@ async function submit(event: SubmitEvent) {
 						{/each}
 					</div>
 				</fieldset>
+				</div>
 
 				<div class="rule-2 grid gap-s-1 pt-s-2">
 					<label class="label" for="{uid}-message">{m.feedback_message_question()}</label>
@@ -112,21 +116,26 @@ async function submit(event: SubmitEvent) {
 					<input type="text" name="website" tabindex="-1" autocomplete="off" bind:value={website} />
 				</div>
 
-				<p class="caption text-ink-2">
-					{m.feedback_attached({ version: APP_VERSION, route, surface })}
-				</p>
 			{/if}
 
-			<div aria-live="polite">
-				{#if result === "sent"}
-					<p class="lead" role="status">{m.feedback_thanks()}</p>
+			<!-- One row: what goes with the message, then what became of it. -->
+			<div class="grid gap-s-1">
+				{#if result !== "sent"}
+					<p class="caption text-ink-2">
+						{m.feedback_attached({ version: APP_VERSION, route, surface })}
+					</p>
+				{/if}
+				<div aria-live="polite">
+					{#if result === "sent"}
+						<p class="lead" role="status">{m.feedback_thanks()}</p>
+					{/if}
+				</div>
+				{#if result === "rate_limited" || result === "failed"}
+					<p class="label text-red-ink" role="alert">
+						{result === "rate_limited" ? m.feedback_rate_limited() : m.feedback_failed()}
+					</p>
 				{/if}
 			</div>
-			{#if result === "rate_limited" || result === "failed"}
-				<p class="label text-red-ink" role="alert">
-					{result === "rate_limited" ? m.feedback_rate_limited() : m.feedback_failed()}
-				</p>
-			{/if}
 
 			<p class="label max-w-[52ch]">
 				{m.feedback_reply_before()}
