@@ -9,9 +9,11 @@ import { decodeBytes } from "./decode";
 import { docToBlocks, isCompoundFile } from "./doc";
 import { docxToBlocks } from "./docx";
 import { epubToBlocks } from "./epub";
+import { fb2ToBlocks } from "./fb2";
 import { htmlToBlocks } from "./html";
 import { detectLanguage, normalizeLanguageTag } from "./language";
 import { type MarkdownMeta, markdownToBlocks } from "./markdown";
+import { drmFailure, isKfxDrm, isMobi, mobiToBlocks } from "./mobi";
 import { odtToBlocks } from "./odt";
 import { plainTextToBlocks } from "./plain";
 import { isRtf, rtfToBlocks } from "./rtf";
@@ -37,6 +39,7 @@ const LANGUAGE_SAMPLE = 20_000;
 const MARKDOWN_EXTENSIONS = new Set(["md", "markdown", "mdown", "mkd"]);
 const CSV_EXTENSIONS = new Set(["csv"]);
 const HTML_EXTENSIONS = new Set(["html", "htm"]);
+const KINDLE_EXTENSIONS = new Set(["mobi", "azw", "azw3", "prc"]);
 
 /** Extensions that are never text, whatever the bytes look like. */
 const BINARY_EXTENSIONS = new Set([
@@ -66,15 +69,7 @@ const BINARY_EXTENSIONS = new Set([
  * Formats the product promises but whose parsers are separate tickets. They are refused by
  * name, so a saved web page is never read as if its tags were the text.
  */
-const NOT_YET_EXTENSIONS = new Set([
-	"xhtml",
-	"mhtml",
-	"mobi",
-	"azw",
-	"azw3",
-	"fb2",
-	"pages",
-]);
+const NOT_YET_EXTENSIONS = new Set(["xhtml", "mhtml", "pages"]);
 
 const MAGIC: [string, number[]][] = [
 	["a ZIP archive", [0x50, 0x4b, 0x03, 0x04]],
@@ -375,6 +370,48 @@ async function parseLegacy(
 	});
 }
 
+function parseKindle(
+	bytes: Uint8Array,
+	hints: Hints,
+	fileTitle: string | null,
+): ParseOutcome {
+	const sink = new BlockSink(hints.maxBlocks);
+	const meta = mobiToBlocks(bytes, sink, { timeBudgetMs: hints.maxMillis });
+	return finish(sink, {
+		title: meta.title ?? fileTitle,
+		format: meta.format,
+		encoding: null,
+		hinted: hints.language,
+		metadataLanguage: meta.language,
+	});
+}
+
+function parseFictionBook(
+	bytes: Uint8Array,
+	hints: Hints,
+	fileTitle: string | null,
+): ParseOutcome {
+	if (isZip(bytes)) {
+		return failure(
+			"unsupported",
+			"This book is zipped. Unzip it and open the .fb2 file inside.",
+		);
+	}
+	const decoded = decodeBytes(bytes, {
+		encoding: hints.encoding,
+		sniffMeta: true,
+	});
+	const sink = new BlockSink(hints.maxBlocks);
+	const meta = fb2ToBlocks(decoded.text, sink);
+	return finish(sink, {
+		title: meta.title ?? fileTitle,
+		format: "fb2",
+		encoding: decoded.encoding,
+		hinted: hints.language,
+		metadataLanguage: meta.language,
+	});
+}
+
 function toOutcome(error: unknown): ParseOutcome {
 	if (error instanceof ParseFailure)
 		return failure(error.reason, error.message);
@@ -421,6 +458,17 @@ export async function parse(
 				options,
 				titleFromFileName(segment),
 			);
+		}
+		// Kindle books are told by their bytes too, whatever they are called.
+		if (isKfxDrm(view)) throw drmFailure();
+		if (isMobi(view)) {
+			return parseKindle(view, options, titleFromFileName(segment));
+		}
+		if (KINDLE_EXTENSIONS.has(extension)) {
+			return failure("unsupported", "This file is not a MOBI or AZW3 book.");
+		}
+		if (extension === "fb2") {
+			return parseFictionBook(view, options, titleFromFileName(segment));
 		}
 		// Past the package names above, RTF and Word 97 files are told apart by their bytes:
 		// Word saves RTF under a .doc name, and a renamed file keeps its header. A .docx, .odt,

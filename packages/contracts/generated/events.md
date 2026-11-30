@@ -85,7 +85,7 @@ Sent by: the app. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
-| `format` | one of `txt`, `markdown`, `csv`, `html`, `docx`, `epub`, `odt`, `rtf`, `doc`, `pdf`, `other` | yes |
+| `format` | one of `txt`, `markdown`, `csv`, `html`, `docx`, `epub`, `odt`, `rtf`, `doc`, `pdf`, `mobi`, `azw3`, `fb2`, `other` | yes |
 | `exp_pipeline_check` | one of `off`, `on` | no |
 
 ## `parse_failed`

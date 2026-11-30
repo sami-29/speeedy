@@ -47,6 +47,9 @@ export type SourceFormat =
 	| "odt"
 	| "rtf"
 	| "doc"
+	| "mobi"
+	| "azw3"
+	| "fb2"
 	| "pasted"
 	| "pdf";
 

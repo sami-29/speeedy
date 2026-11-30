@@ -52,7 +52,7 @@ const DC_NAMESPACE = "http://purl.org/dc/elements/1.1/";
 const IDPF_OBFUSCATION = "http://www.idpf.org/2008/embedding";
 const ADOBE_OBFUSCATION = "http://ns.adobe.com/pdf/enc#RC";
 
-const DRM_MESSAGE =
+export const DRM_MESSAGE =
 	"This book is protected by DRM (copy protection), so Speeedy cannot open it. Use a copy of the book without DRM.";
 
 const unsupported = (why: string): ParseFailure =>
