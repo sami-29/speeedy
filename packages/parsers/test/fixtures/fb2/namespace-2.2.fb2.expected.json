@@ -1,0 +1,21 @@
+{
+	"outcome": "document",
+	"format": "fb2",
+	"title": "Örnek Kitap",
+	"encoding": "utf-8",
+	"language": "tr",
+	"blocks": 4,
+	"kinds": [
+		"heading",
+		"paragraph",
+		"quote",
+		"paragraph"
+	],
+	"spans": 0,
+	"first": "Bölüm bir\nÇok güzel bir gün",
+	"last": "مرحبا بالعالم.\nשלום עולם.",
+	"words": [
+		18,
+		18
+	]
+}

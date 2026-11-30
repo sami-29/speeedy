@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<fb:FictionBook xmlns:fb="http://www.gribuser.ru/xml/fictionbook/2.2">
+<fb:description><fb:title-info><fb:book-title>Örnek Kitap</fb:book-title></fb:title-info></fb:description>
+<fb:body>
+<fb:section><fb:title><fb:p>Bölüm bir</fb:p></fb:title><fb:p>Çok güzel bir gün ve deniz için de bu sakin bir sabah.</fb:p><fb:cite><fb:p>مرحبا بالعالم.</fb:p></fb:cite><fb:p>שלום עולם.</fb:p></fb:section>
+</fb:body>
+</fb:FictionBook>

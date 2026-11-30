@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+ <description>
+  <title-info>
+   <genre>prose</genre>
+   <author><first-name>Test</first-name><last-name>Writer</last-name></author>
+   <book-title>The Lamp-Keeper</book-title>
+   <annotation><p>This annotation is not part of the book.</p></annotation>
+   <coverpage><image l:href="#pic"/></coverpage>
+   <lang>en</lang>
+  </title-info>
+  <document-info><history><p>Written by hand for the tests.</p></history></document-info>
+ </description>
+ <body>
+  <title><p>The Lamp-Keeper</p></title>
+  <section>
+   <title><p>Chapter one</p><p>The tide</p></title>
+   <epigraph><p>Light first.</p><text-author>A sailor</text-author></epigraph>
+   <p>The keeper <emphasis>climbed</emphasis> the <strong>iron</strong> stairs at dusk.<a l:href="#n1" type="note">[1]</a></p>
+   <empty-line/>
+   <p>See the <a l:href="https://example.org/tides">tide tables</a> for more.</p>
+   <image l:href="#pic" alt="A lighthouse"/>
+   <section>
+    <title><p>A smaller part</p></title>
+    <p>The oil can stood by the door.</p>
+   </section>
+  </section>
+  <section>
+   <title><p>Chapter two</p></title>
+   <subtitle>Morning</subtitle>
+   <poem><stanza><v>The lamp goes out,</v><v>the sea goes grey.</v></stanza></poem>
+   <table><tr><th>Hour</th><th>Tide</th></tr><tr><td>Six</td><td>High</td></tr></table>
+  </section>
+ </body>
+ <body name="notes">
+  <section id="n1"><title><p>1</p></title><p>A footnote nobody reads aloud.</p></section>
+ </body>
+ <binary id="pic" content-type="image/png">iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ</binary>
+</FictionBook>
