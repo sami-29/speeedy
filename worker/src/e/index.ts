@@ -2,7 +2,7 @@ import { readCapped } from "../body";
 import { json } from "../respond";
 import { type CleanEvent, validateBatch } from "./validate";
 
-/** Far above any real batch (20 events, one with 500 characters of text). */
+/** Far above any real batch (20 events, or one feedback message of 2,000 characters). */
 const MAX_BODY_BYTES = 65_536;
 
 /**
@@ -65,6 +65,16 @@ export async function handleE(
 
 	const checked = validateBatch(body);
 	if (!checked.ok) return json(400, { error: checked.reason });
+
+	if (checked.feedback) {
+		// Spam protection for the free text, in place of a widget that would set cookies: a
+		// limit per IP and a honeypot. The IP is the limiter's key and nothing else.
+		const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+		const { success } = await env.FEEDBACK_LIMITER.limit({ key: ip });
+		if (!success) return json(429, { error: "rate_limited" });
+		// A bot that filled the hidden field gets the answer a real reader gets.
+		if (checked.feedback.trap !== "") return json(202, { ok: true });
+	}
 
 	ctx.waitUntil(
 		forward(

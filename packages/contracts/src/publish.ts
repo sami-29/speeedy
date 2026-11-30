@@ -54,7 +54,7 @@ function describe(prop: PropRow): string {
 		case "bool":
 			return "yes or no";
 		case "text":
-			return `free text, up to ${prop.max} characters (the survey form only)`;
+			return `free text, up to ${prop.max} characters (typed into a survey or feedback form only)`;
 	}
 }
 

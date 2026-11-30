@@ -13,6 +13,7 @@ import {
 	type EventProps,
 	pageviewFor,
 } from "./events.ts";
+import { FEEDBACK_EVENT } from "./surveys.ts";
 
 /** The most events the Worker accepts in one request. */
 export const MAX_EVENTS_PER_BATCH = 20;
@@ -33,6 +34,8 @@ export interface AnalyticsOptions {
 	experiments?: () => Readonly<Record<string, string>>;
 }
 
+export type FeedbackResult = "sent" | "rate_limited" | "failed";
+
 export interface Analytics {
 	/** Random per Visit, held in memory only, new on every reload. */
 	readonly visitId: string;
@@ -46,11 +49,14 @@ export interface Analytics {
 	 * once the Visit has sent its limit.
 	 */
 	trackError(error: unknown, code: ErrorCode): boolean;
-	/** Sends one feedback message now, with the honeypot field. Never throws. */
+	/**
+	 * Sends one feedback message now, alone, so the reader can be told whether it arrived.
+	 * `trap` is the form's honeypot field, empty for a reader. Never throws.
+	 */
 	sendFeedback(
-		props: Record<string, string>,
+		props: EventProps<typeof FEEDBACK_EVENT>,
 		trap: string,
-	): Promise<"sent" | "rate_limited" | "failed">;
+	): Promise<FeedbackResult>;
 	/** Sends what is queued now. Never throws. */
 	flush(): Promise<void>;
 }
@@ -76,6 +82,18 @@ export function createAnalytics(options: AnalyticsOptions = {}): Analytics {
 	let queue: Queued[] = [];
 	let scheduled = false;
 
+	// Nothing is stored and no cookie is sent. The browser's fetch takes `credentials`; the
+	// Workers type for it does not.
+	const post = (body: unknown): Promise<Response> =>
+		send(endpoint, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+			credentials: "omit",
+			referrerPolicy: "no-referrer",
+			keepalive: true,
+		} as RequestInit);
+
 	async function flush(): Promise<void> {
 		scheduled = false;
 		const batches: Queued[][] = [];
@@ -85,16 +103,7 @@ export function createAnalytics(options: AnalyticsOptions = {}): Analytics {
 		queue = [];
 		for (const events of batches) {
 			try {
-				// The browser's fetch takes `credentials`; the Workers type for it does not.
-				const init = {
-					method: "POST",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify({ visit: visitId, events }),
-					credentials: "omit",
-					referrerPolicy: "no-referrer",
-					keepalive: true,
-				} as RequestInit;
-				await send(endpoint, init);
+				await post({ visit: visitId, events });
 			} catch {
 				// Analytics is best effort; a lost batch is not worth an error.
 			}
@@ -109,12 +118,19 @@ export function createAnalytics(options: AnalyticsOptions = {}): Analytics {
 		}
 	}
 
-	function enqueue(event: string, props: unknown): boolean {
+	/** The event against the registry, with the active flag variants added. */
+	function check(event: string, props: unknown) {
 		const merged =
 			typeof props === "object" && props !== null && !Array.isArray(props)
 				? { ...props, ...options.experiments?.() }
 				: props;
-		const checked = checkEvent(allowed, event, merged);
+		return checkEvent(allowed, event, merged);
+	}
+
+	function enqueue(event: string, props: unknown): boolean {
+		// Feedback goes only through `sendFeedback`, which carries the honeypot.
+		if (event === FEEDBACK_EVENT) return false;
+		const checked = check(event, props);
 		if (!checked.ok) return false;
 		push({ event, properties: checked.properties });
 		return true;
@@ -146,7 +162,21 @@ export function createAnalytics(options: AnalyticsOptions = {}): Analytics {
 			return enqueue(view.event, view.properties);
 		},
 		trackError: enqueueError,
-		sendFeedback: async () => "failed",
+		async sendFeedback(props, trap) {
+			const checked = check(FEEDBACK_EVENT, props);
+			if (!checked.ok) return "failed";
+			try {
+				const response = await post({
+					visit: visitId,
+					website: trap,
+					events: [{ event: FEEDBACK_EVENT, properties: checked.properties }],
+				});
+				if (response.status === 202) return "sent";
+				return response.status === 429 ? "rate_limited" : "failed";
+			} catch {
+				return "failed";
+			}
+		},
 		flush,
 	};
 }

@@ -34,8 +34,79 @@ Sent by: the app. Schema version 1.
 | `idea_classroom` | yes or no | no |
 | `idea_bilingual` | yes or no | no |
 | `idea_ai_help` | yes or no | no |
-| `own_idea` | free text, up to 500 characters (the survey form only) | no |
+| `own_idea` | free text, up to 500 characters (typed into a survey or feedback form only) | no |
 | `reads` | one of `articles`, `books`, `papers`, `documents`, `fiction`, `news`, `other` | no |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `survey_found`
+
+The answer to the one-question survey 'How did you find Speeedy?', asked once after a first minute of reading. One fixed choice.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `answer` | one of `google`, `ai`, `reddit`, `school`, `friend`, `other` | yes |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `survey_reading`
+
+The answer to the one-question survey 'What are you mainly reading?', asked once after the third Session. One fixed choice.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `answer` | one of `study`, `work`, `leisure`, `training` | yes |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `survey_disappointment`
+
+The answer to the one-question survey 'How would you feel if Speeedy disappeared?', asked once after the fifth Session. One fixed choice.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `answer` | one of `very`, `somewhat`, `not` | yes |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `survey_voice_rating`
+
+A rating of the on-device voice, asked once after the reader has listened to it. One fixed choice.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `answer` | one of `good`, `ok`, `bad` | yes |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `survey_next`
+
+The answer to the one-question survey 'What should Speeedy add next?', asked once, after the tenth Session or of a Plus subscriber. One fixed choice.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `answer` | one of `ai`, `languages`, `voices`, `other`, `nothing` | yes |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `feedback_sent`
+
+A feedback message a reader typed and sent: what it is about, which part of Speeedy, the message itself, and the app version, route and surface it was sent from. No email address, and no document text unless the reader typed it in.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `topic` | one of `bug`, `idea`, `praise`, `other` | yes |
+| `area` | one of `reading`, `files`, `listen`, `library`, `other` | yes |
+| `message` | free text, up to 2000 characters (typed into a survey or feedback form only) | yes |
+| `app_version` | free text, up to 32 characters (typed into a survey or feedback form only) | yes |
+| `route` | one of `/`, `/reader`, `/library`, `/stats`, `/training`, `/s`, `/account/[page]`, `/reading-speed-test`, `/pdf-speed-reader`, `/epub-speed-reader`, `/adhd-reading-tool`, `/text-to-speech-reader`, `/spreeder-alternative`, `/learn`, `/learn/[slug]`, `/share-link`, `/support`, `/plus`, `/privacy`, `/privacy/events`, `/terms`, `/changelog`, `other` | yes |
+| `surface` | one of `web`, `pwa`, `twa`, `share-link` | yes |
 | `exp_pipeline_check` | one of `off`, `on` | no |
 
 ## `daily_goal_met`

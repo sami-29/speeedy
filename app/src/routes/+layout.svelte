@@ -1,6 +1,7 @@
 <script lang="ts">
 import { onMount } from "svelte";
 import "../app.css";
+import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import NewsletterForm from "#lib/NewsletterForm.svelte";
 import { newsletterPageFor, showsFooterForm } from "#lib/newsletter.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -145,12 +146,16 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 
 <UpdateNotice />
 
-{#if showForm}
+<!-- The reader carries its own way to feedback, inside the part of it that scrolls. -->
+{#if path !== "/reader"}
 	<footer class="rule-heavy mt-s-5 poster px-gutter py-s-4">
 		<div class="poster-head"></div>
 		<div class="grid gap-s-3">
-			<NewsletterForm page={newsletterPageFor(path)} />
-			<p class="caption text-ink-3">{m.newsletter_address()}</p>
+			{#if showForm}
+				<NewsletterForm page={newsletterPageFor(path)} />
+				<p class="caption text-ink-3">{m.newsletter_address()}</p>
+			{/if}
+			<FeedbackButton />
 		</div>
 	</footer>
 {/if}
@@ -166,35 +171,5 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 		min-width: 14rem;
 		border-radius: var(--radius-control);
 		color: var(--color-ink);
-	}
-
-	.choice {
-		display: flex;
-		align-items: center;
-		gap: var(--spacing-s-1);
-		min-height: 44px;
-		cursor: pointer;
-	}
-
-	/* Drawn from the tokens, as the checkboxes are: the browser's own radio is a flat
-	   grey in dark schemes. */
-	.choice input {
-		appearance: none;
-		flex: none;
-		width: 1.25rem;
-		height: 1.25rem;
-		margin: 0;
-		border: 2px solid var(--color-ink-3);
-		border-radius: 50%;
-		background: var(--color-paper);
-		cursor: pointer;
-	}
-
-	.choice input:checked {
-		border-color: var(--color-accent);
-		background: radial-gradient(
-			var(--color-accent) 0 42%,
-			var(--color-paper) 46%
-		);
 	}
 </style>

@@ -19,6 +19,14 @@
 			"name": "NEWSLETTER_LIMITER",
 			"namespace_id": "1001",
 			"simple": { "limit": 5, "period": 60 }
+		},
+		// Feedback messages through /api/e, per IP, on the same terms. With the form's
+		// honeypot this is the spam protection: Turnstile is not used, because Cloudflare's
+		// docs say it relies on cookies, and Speeedy sets none for a reader who is not signed in.
+		{
+			"name": "FEEDBACK_LIMITER",
+			"namespace_id": "1002",
+			"simple": { "limit": 3, "period": 60 }
 		}
 	],
 	// The remote config of feature flags lives in KV so the owner can change it without a

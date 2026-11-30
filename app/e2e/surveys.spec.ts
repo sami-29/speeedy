@@ -135,7 +135,8 @@ test.describe("the feedback form", () => {
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
 		const dialog = await openFeedback(page);
-		await dialog.getByRole("radio", { name: "A bug" }).focus();
+		// "k" on a button would start the reading if the page behind heard it.
+		await dialog.getByRole("button", { name: "Close" }).focus();
 		await page.keyboard.press("k");
 		await fill(page, "k and space stay in the box");
 		await page.keyboard.press("Escape");

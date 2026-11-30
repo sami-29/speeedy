@@ -563,6 +563,36 @@
 	}
 }
 
+/* A radio with its label, 44px high. The radio is drawn from the tokens, as the checkboxes
+   are: the browser's own is a flat grey in dark schemes. */
+@utility choice {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-s-1);
+	min-height: 44px;
+	cursor: pointer;
+
+	& input[type="radio"] {
+		appearance: none;
+		flex: none;
+		width: 1.25rem;
+		height: 1.25rem;
+		margin: 0;
+		border: 2px solid var(--color-ink-3);
+		border-radius: 50%;
+		background: var(--color-paper);
+		cursor: pointer;
+	}
+
+	& input[type="radio"]:checked {
+		border-color: var(--color-accent);
+		background: radial-gradient(
+			var(--color-accent) 0 42%,
+			var(--color-paper) 46%
+		);
+	}
+}
+
 /* While the reader plays, the header drops to 35% like the rest of the reading chrome.
    The reader sets `data-reading` on the root; hover and keyboard focus bring it back. */
 header {
