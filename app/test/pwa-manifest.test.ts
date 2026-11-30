@@ -81,6 +81,12 @@ describe("web app manifest", () => {
 			".fb2",
 		])
 			expect(extensions, wanted).toContain(wanted);
+		// Kindle and FictionBook types: AZW3 (KF8) is the IANA-registered
+		// application/vnd.amazon.mobi8-ebook; MOBI and FB2 have only their common x- types.
+		const accept = handlers[0]?.accept ?? {};
+		expect(accept["application/x-mobipocket-ebook"]).toEqual([".mobi"]);
+		expect(accept["application/vnd.amazon.mobi8-ebook"]).toEqual([".azw3"]);
+		expect(accept["application/x-fictionbook+xml"]).toEqual([".fb2"]);
 		// Formats the parsers cannot read yet are not offered.
 		for (const unread of [".doc", ".rtf"])
 			expect(extensions, unread).not.toContain(unread);
