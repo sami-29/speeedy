@@ -55,6 +55,11 @@
    be stronger than the cap. */
 :root[data-tint]:not([data-focus="on"]) [data-surface] {
 	background-color: var(--tint-ground);
+	/* The page's text starts at the surface's edge, so the tint runs one step past each
+	   side. It is flat fill drawn outside the box: the text does not move. */
+	box-shadow:
+		calc(-1 * var(--spacing-s-1)) 0 0 var(--tint-ground),
+		var(--spacing-s-1) 0 0 var(--tint-ground);
 }
 
 :root[data-tint][data-focus="on"] main {

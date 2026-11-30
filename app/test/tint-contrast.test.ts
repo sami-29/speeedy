@@ -22,7 +22,7 @@ const css = readCss("../src/lib/reader/tint/tint.css");
 /** The value of a custom property under `attrs`, as the cascade would leave it. */
 function property(name: string, attrs: Record<string, string>): string {
 	const values = matchingBodies(css, attrs).flatMap((body) =>
-		[...body.matchAll(new RegExp(`--${name}:s*([^;]+);`, "g"))].map((match) =>
+		[...body.matchAll(new RegExp(`--${name}:\\s*([^;]+);`, "g"))].map((match) =>
 			match[1].trim(),
 		),
 	);
