@@ -100,6 +100,16 @@ describe("odd but finite times", () => {
 		sameJson(pickLatest(a, b), pickLatest(b, a));
 	});
 
+	it("-0 and 0 are one amount of active time: either order keeps the same Session", () => {
+		const a = session("s", { activeMs: -0 });
+		const b = session("s", { activeMs: 0, wpm: 1 });
+		// A tie, so the larger canonical JSON is kept: wpm 200 sorts above wpm 1.
+		sameJson(mergeSession(a, b), a);
+		sameJson(mergeSession(b, a), a);
+	});
+
+	// The properties below compare `time + 0`: `toBe` is `Object.is`, which tells -0 from 0,
+	// and adding 0 turns -0 into 0 while leaving every other number as it is.
 	it("a Session never loses active time, however big or small the numbers", () => {
 		fc.assert(
 			fc.property(
@@ -109,7 +119,7 @@ describe("odd but finite times", () => {
 					const a = session("s", { activeMs: x });
 					const b = session("s", { activeMs: y, wpm: 1 });
 					const m = mergeSession(a, b);
-					expect(m.activeMs).toBe(Math.max(x, y));
+					expect(m.activeMs + 0).toBe(Math.max(x, y) + 0);
 					sameJson(m, mergeSession(b, a));
 				},
 			),
@@ -125,7 +135,7 @@ describe("odd but finite times", () => {
 				(x, y) => {
 					const a = { id: "d", contentHash: "h", deletedAt: x };
 					const b = { id: "d", contentHash: "h", deletedAt: y };
-					expect(mergeTombstone(a, b).deletedAt).toBe(Math.max(x, y));
+					expect(mergeTombstone(a, b).deletedAt + 0).toBe(Math.max(x, y) + 0);
 					sameJson(mergeTombstone(a, b), mergeTombstone(b, a));
 				},
 			),

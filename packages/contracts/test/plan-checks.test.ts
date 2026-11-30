@@ -7,7 +7,6 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
-	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -49,12 +48,14 @@ const SKIPPED_DIRS = new Set([
 ]);
 const SOURCE = /\.(?:ts|tsx|js|jsx|mjs|svelte|html)$/;
 
+// Links are skipped: what one points at is not this tree's source, and following one into
+// a place that refuses it throws (EPERM on Windows).
 function* sourceFiles(dir: string): Generator<string> {
-	for (const name of readdirSync(dir)) {
-		if (SKIPPED_DIRS.has(name)) continue;
-		const path = join(dir, name);
-		if (statSync(path).isDirectory()) yield* sourceFiles(path);
-		else if (SOURCE.test(name)) yield path;
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		if (SKIPPED_DIRS.has(entry.name) || entry.isSymbolicLink()) continue;
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) yield* sourceFiles(path);
+		else if (SOURCE.test(entry.name)) yield path;
 	}
 }
 
