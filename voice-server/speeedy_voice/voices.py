@@ -1,0 +1,1 @@
+VOICES: tuple[str, ...] = ()

@@ -1,0 +1,724 @@
+[
+	{
+		"text": "I can't believe it's already over.",
+		"words": [
+			["I", 0, 1],
+			["can't", 2, 7],
+			["believe", 8, 15],
+			["it's", 16, 20],
+			["already", 21, 28],
+			["over.", 29, 34]
+		]
+	},
+	{
+		"text": "She'd have gone if they'd asked her.",
+		"words": [
+			["She'd", 0, 5],
+			["have", 6, 10],
+			["gone", 11, 15],
+			["if", 16, 18],
+			["they'd", 19, 25],
+			["asked", 26, 31],
+			["her.", 32, 36]
+		]
+	},
+	{
+		"text": "We're sure you've seen what he'll do.",
+		"words": [
+			["We're", 0, 5],
+			["sure", 6, 10],
+			["you've", 11, 17],
+			["seen", 18, 22],
+			["what", 23, 27],
+			["he'll", 28, 33],
+			["do.", 34, 37]
+		]
+	},
+	{
+		"text": "Don't stop; don't look back.",
+		"words": [
+			["Don't", 0, 5],
+			["stop;", 6, 11],
+			["don't", 12, 17],
+			["look", 18, 22],
+			["back.", 23, 28]
+		]
+	},
+	{
+		"text": "The cat sat on the mat.",
+		"words": [
+			["The", 0, 3],
+			["cat", 4, 7],
+			["sat", 8, 11],
+			["on", 12, 14],
+			["the", 15, 18],
+			["mat.", 19, 23]
+		]
+	},
+	{
+		"text": "Put it on the table by the window.",
+		"words": [
+			["Put", 0, 3],
+			["it", 4, 6],
+			["on", 7, 9],
+			["the", 10, 13],
+			["table", 14, 19],
+			["by", 20, 22],
+			["the", 23, 26],
+			["window.", 27, 34]
+		]
+	},
+	{
+		"text": "On the other hand, nobody noticed.",
+		"words": [
+			["On", 0, 2],
+			["the", 3, 6],
+			["other", 7, 12],
+			["hand,", 13, 18],
+			["nobody", 19, 25],
+			["noticed.", 26, 34]
+		]
+	},
+	{
+		"text": "He paid $3.50 for a coffee.",
+		"words": [
+			["He", 0, 2],
+			["paid", 3, 7],
+			["$3.50", 8, 13],
+			["for", 14, 17],
+			["a", 18, 19],
+			["coffee.", 20, 27]
+		]
+	},
+	{
+		"text": "In 1616 the poet died at 52.",
+		"words": [
+			["In", 0, 2],
+			["1616", 3, 7],
+			["the", 8, 11],
+			["poet", 12, 16],
+			["died", 17, 21],
+			["at", 22, 24],
+			["52.", 25, 28]
+		]
+	},
+	{
+		"text": "The meeting is on the 21st of June.",
+		"words": [
+			["The", 0, 3],
+			["meeting", 4, 11],
+			["is", 12, 14],
+			["on", 15, 17],
+			["the", 18, 21],
+			["21st", 22, 26],
+			["of", 27, 29],
+			["June.", 30, 35]
+		]
+	},
+	{
+		"text": "About 1,000,000 people live there.",
+		"words": [
+			["About", 0, 5],
+			["1,000,000", 6, 15],
+			["people", 16, 22],
+			["live", 23, 27],
+			["there.", 28, 34]
+		]
+	},
+	{
+		"text": "The score was 3 to 2 after 90 minutes.",
+		"words": [
+			["The", 0, 3],
+			["score", 4, 9],
+			["was", 10, 13],
+			["3", 14, 15],
+			["to", 16, 18],
+			["2", 19, 20],
+			["after", 21, 26],
+			["90", 27, 29],
+			["minutes.", 30, 38]
+		]
+	},
+	{
+		"text": "Chapter 7 begins on page 245.",
+		"words": [
+			["Chapter", 0, 7],
+			["7", 8, 9],
+			["begins", 10, 16],
+			["on", 17, 19],
+			["page", 20, 24],
+			["245.", 25, 29]
+		]
+	},
+	{
+		"text": "It grew by 12.5% in the 1990s.",
+		"words": [
+			["It", 0, 2],
+			["grew", 3, 7],
+			["by", 8, 10],
+			["12.5%", 11, 16],
+			["in", 17, 19],
+			["the", 20, 23],
+			["1990s.", 24, 30]
+		]
+	},
+	{
+		"text": "The dog's bone is under the neighbours' fence.",
+		"words": [
+			["The", 0, 3],
+			["dog's", 4, 9],
+			["bone", 10, 14],
+			["is", 15, 17],
+			["under", 18, 23],
+			["the", 24, 27],
+			["neighbours'", 28, 39],
+			["fence.", 40, 46]
+		]
+	},
+	{
+		"text": "James's car and the children's toys were gone.",
+		"words": [
+			["James's", 0, 7],
+			["car", 8, 11],
+			["and", 12, 15],
+			["the", 16, 19],
+			["children's", 20, 30],
+			["toys", 31, 35],
+			["were", 36, 40],
+			["gone.", 41, 46]
+		]
+	},
+	{
+		"text": "Her mother-in-law's recipe is state-of-the-art.",
+		"words": [
+			["Her", 0, 3],
+			["mother-", 4, 11],
+			["in-", 11, 14],
+			["law's", 14, 19],
+			["recipe", 20, 26],
+			["is", 27, 29],
+			["state-", 30, 36],
+			["of-", 36, 39],
+			["the-", 39, 43],
+			["art.", 43, 47]
+		]
+	},
+	{
+		"text": "\"Wait,\" she said, \"where are you going?\"",
+		"words": [
+			["\"Wait,\"", 0, 7],
+			["she", 8, 11],
+			["said,", 12, 17],
+			["\"where", 18, 24],
+			["are", 25, 28],
+			["you", 29, 32],
+			["going?\"", 33, 40]
+		]
+	},
+	{
+		"text": "He called it a “minor” problem.",
+		"words": [
+			["He", 0, 2],
+			["called", 3, 9],
+			["it", 10, 12],
+			["a", 13, 14],
+			["“minor”", 15, 22],
+			["problem.", 23, 31]
+		]
+	},
+	{
+		"text": "‘Never again,’ he muttered.",
+		"words": [
+			["‘Never", 0, 6],
+			["again,’", 7, 14],
+			["he", 15, 17],
+			["muttered.", 18, 27]
+		]
+	},
+	{
+		"text": "The sign read: \"No entry.\"",
+		"words": [
+			["The", 0, 3],
+			["sign", 4, 8],
+			["read:", 9, 14],
+			["\"No", 15, 18],
+			["entry.\"", 19, 26]
+		]
+	},
+	{
+		"text": "Well, that's odd...",
+		"words": [["Well,", 0, 5], ["that's", 6, 12], ["odd...", 13, 19]]
+	},
+	{
+		"text": "Wait — what happened?",
+		"words": [["Wait—", 0, 6], ["what", 7, 11], ["happened?", 12, 21]]
+	},
+	{
+		"text": "It works (mostly) as described.",
+		"words": [
+			["It", 0, 2],
+			["works", 3, 8],
+			["(mostly)", 9, 17],
+			["as", 18, 20],
+			["described.", 21, 31]
+		]
+	},
+	{
+		"text": "The well-known author arrived early.",
+		"words": [
+			["The", 0, 3],
+			["well-", 4, 9],
+			["known", 9, 14],
+			["author", 15, 21],
+			["arrived", 22, 29],
+			["early.", 30, 36]
+		]
+	},
+	{
+		"text": "Is this the end? No! Not yet.",
+		"words": [
+			["Is", 0, 2],
+			["this", 3, 7],
+			["the", 8, 11],
+			["end?", 12, 16],
+			["No!", 17, 20],
+			["Not", 21, 24],
+			["yet.", 25, 29]
+		]
+	},
+	{
+		"text": "Dr. Smith lives on Baker St. now.",
+		"words": [
+			["Dr.", 0, 3],
+			["Smith", 4, 9],
+			["lives", 10, 15],
+			["on", 16, 18],
+			["Baker", 19, 24],
+			["St.", 25, 28],
+			["now.", 29, 33]
+		]
+	},
+	{
+		"text": "The U.S.A. and the U.K. agreed.",
+		"words": [
+			["The", 0, 3],
+			["U.S.A.", 4, 10],
+			["and", 11, 14],
+			["the", 15, 18],
+			["U.K.", 19, 23],
+			["agreed.", 24, 31]
+		]
+	},
+	{
+		"text": "Mr. and Mrs. Jones left at 10:30.",
+		"words": [
+			["Mr.", 0, 3],
+			["and", 4, 7],
+			["Mrs.", 8, 12],
+			["Jones", 13, 18],
+			["left", 19, 23],
+			["at", 24, 26],
+			["10:", 27, 30],
+			["30.", 30, 33]
+		]
+	},
+	{
+		"text": "Use e.g. a pencil, i.e. something erasable.",
+		"words": [
+			["Use", 0, 3],
+			["e.g.", 4, 8],
+			["a", 9, 10],
+			["pencil,", 11, 18],
+			["i.e.", 19, 23],
+			["something", 24, 33],
+			["erasable.", 34, 43]
+		]
+	},
+	{
+		"text": "I read the book yesterday and will read it again.",
+		"words": [
+			["I", 0, 1],
+			["read", 2, 6],
+			["the", 7, 10],
+			["book", 11, 15],
+			["yesterday", 16, 25],
+			["and", 26, 29],
+			["will", 30, 34],
+			["read", 35, 39],
+			["it", 40, 42],
+			["again.", 43, 49]
+		]
+	},
+	{
+		"text": "They live near the live music venue.",
+		"words": [
+			["They", 0, 4],
+			["live", 5, 9],
+			["near", 10, 14],
+			["the", 15, 18],
+			["live", 19, 23],
+			["music", 24, 29],
+			["venue.", 30, 36]
+		]
+	},
+	{
+		"text": "To record a record is easy.",
+		"words": [
+			["To", 0, 2],
+			["record", 3, 9],
+			["a", 10, 11],
+			["record", 12, 18],
+			["is", 19, 21],
+			["easy.", 22, 27]
+		]
+	},
+	{
+		"text": "The wind will wind around the tower.",
+		"words": [
+			["The", 0, 3],
+			["wind", 4, 8],
+			["will", 9, 13],
+			["wind", 14, 18],
+			["around", 19, 25],
+			["the", 26, 29],
+			["tower.", 30, 36]
+		]
+	},
+	{
+		"text": "I used to use a used car.",
+		"words": [
+			["I", 0, 1],
+			["used", 2, 6],
+			["to", 7, 9],
+			["use", 10, 13],
+			["a", 14, 15],
+			["used", 16, 20],
+			["car.", 21, 25]
+		]
+	},
+	{
+		"text": "That is the house that Jack built.",
+		"words": [
+			["That", 0, 4],
+			["is", 5, 7],
+			["the", 8, 11],
+			["house", 12, 17],
+			["that", 18, 22],
+			["Jack", 23, 27],
+			["built.", 28, 34]
+		]
+	},
+	{
+		"text": "An apple, an hour and a unicorn.",
+		"words": [
+			["An", 0, 2],
+			["apple,", 3, 9],
+			["an", 10, 12],
+			["hour", 13, 17],
+			["and", 18, 21],
+			["a", 22, 23],
+			["unicorn.", 24, 32]
+		]
+	},
+	{
+		"text": "The apple fell to the ground.",
+		"words": [
+			["The", 0, 3],
+			["apple", 4, 9],
+			["fell", 10, 14],
+			["to", 15, 17],
+			["the", 18, 21],
+			["ground.", 22, 29]
+		]
+	},
+	{
+		"text": "To the east, to a friend, to us.",
+		"words": [
+			["To", 0, 2],
+			["the", 3, 6],
+			["east,", 7, 12],
+			["to", 13, 15],
+			["a", 16, 17],
+			["friend,", 18, 25],
+			["to", 26, 28],
+			["us.", 29, 32]
+		]
+	},
+	{
+		"text": "AT&T and the BBC reported it.",
+		"words": [
+			["AT&", 0, 3],
+			["T", 3, 4],
+			["and", 5, 8],
+			["the", 9, 12],
+			["BBC", 13, 16],
+			["reported", 17, 25],
+			["it.", 26, 29]
+		]
+	},
+	{
+		"text": "The NASA probe passed Mars.",
+		"words": [
+			["The", 0, 3],
+			["NASA", 4, 8],
+			["probe", 9, 14],
+			["passed", 15, 21],
+			["Mars.", 22, 27]
+		]
+	},
+	{
+		"text": "She whispered, 'maybe tomorrow'.",
+		"words": [
+			["She", 0, 3],
+			["whispered,", 4, 14],
+			["'maybe", 15, 21],
+			["tomorrow'.", 22, 32]
+		]
+	},
+	{
+		"text": "Prices rose 3% on Monday, then fell.",
+		"words": [
+			["Prices", 0, 6],
+			["rose", 7, 11],
+			["3%", 12, 14],
+			["on", 15, 17],
+			["Monday,", 18, 25],
+			["then", 26, 30],
+			["fell.", 31, 36]
+		]
+	},
+	{
+		"text": "He ran 5km in under 30 minutes.",
+		"words": [
+			["He", 0, 2],
+			["ran", 3, 6],
+			["5km", 7, 10],
+			["in", 11, 13],
+			["under", 14, 19],
+			["30", 20, 22],
+			["minutes.", 23, 31]
+		]
+	},
+	{
+		"text": "The file is called report_final.pdf, I think.",
+		"words": [
+			["The", 0, 3],
+			["file", 4, 8],
+			["is", 9, 11],
+			["called", 12, 18],
+			["report_final.pdf,", 19, 36],
+			["I", 37, 38],
+			["think.", 39, 45]
+		]
+	},
+	{
+		"text": "Email me at sam@example.com tomorrow.",
+		"words": [
+			["Email", 0, 5],
+			["me", 6, 8],
+			["at", 9, 11],
+			["sam@", 12, 16],
+			["example.com", 16, 27],
+			["tomorrow.", 28, 37]
+		]
+	},
+	{
+		"text": "Visit https://example.com/a-page for more.",
+		"words": [
+			["Visit", 0, 5],
+			["https://", 6, 14],
+			["example.com/", 14, 26],
+			["a-", 26, 28],
+			["page", 28, 32],
+			["for", 33, 36],
+			["more.", 37, 42]
+		]
+	},
+	{
+		"text": "No.",
+		"words": [["No.", 0, 3]]
+	},
+	{
+		"text": "Oh, I see — you mean the other one!",
+		"words": [
+			["Oh,", 0, 3],
+			["I", 4, 5],
+			["see—", 6, 11],
+			["you", 12, 15],
+			["mean", 16, 20],
+			["the", 21, 24],
+			["other", 25, 30],
+			["one!", 31, 35]
+		]
+	},
+	{
+		"text": "The 1980s were louder than the 2000s.",
+		"words": [
+			["The", 0, 3],
+			["1980s", 4, 9],
+			["were", 10, 14],
+			["louder", 15, 21],
+			["than", 22, 26],
+			["the", 27, 30],
+			["2000s.", 31, 37]
+		]
+	},
+	{
+		"text": "Room 101 is on the 3rd floor.",
+		"words": [
+			["Room", 0, 4],
+			["101", 5, 8],
+			["is", 9, 11],
+			["on", 12, 14],
+			["the", 15, 18],
+			["3rd", 19, 22],
+			["floor.", 23, 29]
+		]
+	},
+	{
+		"text": "We'll meet at half past seven, won't we?",
+		"words": [
+			["We'll", 0, 5],
+			["meet", 6, 10],
+			["at", 11, 13],
+			["half", 14, 18],
+			["past", 19, 23],
+			["seven,", 24, 30],
+			["won't", 31, 36],
+			["we?", 37, 40]
+		]
+	},
+	{
+		"text": "Rock 'n' roll isn't dead.",
+		"words": [
+			["Rock", 0, 4],
+			["'n'", 5, 8],
+			["roll", 9, 13],
+			["isn't", 14, 19],
+			["dead.", 20, 25]
+		]
+	},
+	{
+		"text": "Naïve readers love a café and a résumé.",
+		"words": [
+			["Naïve", 0, 5],
+			["readers", 6, 13],
+			["love", 14, 18],
+			["a", 19, 20],
+			["café", 21, 25],
+			["and", 26, 29],
+			["a", 30, 31],
+			["résumé.", 32, 39]
+		]
+	},
+	{
+		"text": "",
+		"words": []
+	},
+	{
+		"text": "—",
+		"words": []
+	},
+	{
+		"text": "...",
+		"words": []
+	},
+	{
+		"text": "  leading and trailing  ",
+		"words": [["leading", 2, 9], ["and", 10, 13], ["trailing", 14, 22]]
+	},
+	{
+		"text": "two\n\nlines\tand a tab",
+		"words": [
+			["two", 0, 3],
+			["lines", 5, 10],
+			["and", 11, 14],
+			["a", 15, 16],
+			["tab", 17, 20]
+		]
+	},
+	{
+		"text": "(\"really\")?(yes)",
+		"words": [["(\"really\")?", 0, 11], ["(yes)", 11, 16]]
+	},
+	{
+		"text": "end.Start",
+		"words": [["end.Start", 0, 9]]
+	},
+	{
+		"text": "a - b -- c — d",
+		"words": [["a-", 0, 3], ["b--", 4, 8], ["c—", 9, 12], ["d", 13, 14]]
+	},
+	{
+		"text": "smile 😀 then 𝔘𝔫𝔦𝔠𝔬𝔡𝔢 text",
+		"words": [
+			["smile😀", 0, 8],
+			["then", 9, 13],
+			["𝔘𝔫𝔦𝔠𝔬𝔡𝔢", 14, 28],
+			["text", 29, 33]
+		]
+	},
+	{
+		"text": "snake_case and __dunder__ names",
+		"words": [
+			["snake_case", 0, 10],
+			["and", 11, 14],
+			["__dunder__", 15, 25],
+			["names", 26, 31]
+		]
+	},
+	{
+		"text": "3.14.15 and 1,5 or 10'000",
+		"words": [
+			["3.14.15", 0, 7],
+			["and", 8, 11],
+			["1,5", 12, 15],
+			["or", 16, 18],
+			["10'000", 19, 25]
+		]
+	},
+	{
+		"text": "[1] See p. 4-5, §2.",
+		"words": [
+			["[1]", 0, 3],
+			["See", 4, 7],
+			["p.", 8, 10],
+			["4-", 11, 13],
+			["5,", 13, 15],
+			["§2.", 16, 19]
+		]
+	},
+	{
+		"text": "¿Qué? «Oui», „so“ ‹ja›",
+		"words": [
+			["¿Qué?", 0, 5],
+			["«Oui»,", 6, 12],
+			["„so“", 13, 17],
+			["‹ja›", 18, 22]
+		]
+	},
+	{
+		"text": "rock'n'roll y’all o'clock",
+		"words": [["rock'n'roll", 0, 11], ["y’all", 12, 17], ["o'clock", 18, 25]]
+	},
+	{
+		"text": "C++ and C# at 20°C",
+		"words": [
+			["C++", 0, 3],
+			["and", 4, 7],
+			["C#", 8, 10],
+			["at", 11, 13],
+			["20°", 14, 17],
+			["C", 17, 18]
+		]
+	},
+	{
+		"text": "# Heading *bold* ~tilde~ `code`",
+		"words": [
+			["#Heading", 0, 9],
+			["*bold*", 10, 16],
+			["~tilde~", 17, 24],
+			["`code`", 25, 31]
+		]
+	}
+]
