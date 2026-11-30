@@ -1,6 +1,7 @@
 <script lang="ts">
 import { type Snippet, untrack } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { DEFAULT_DISPLAY_SETTINGS, textStyle } from "./display/settings.ts";
 import type { ModeProps } from "./modes.ts";
 import { type PacerDom, renderPacer } from "./pacer/dom.ts";
 import { followCursor } from "./pacer/follow.ts";
@@ -28,12 +29,20 @@ let {
 	engine,
 	doc,
 	autoplay = true,
+	aids = DEFAULT_DISPLAY_SETTINGS,
 	follow,
 	label,
 	testid = "pacer",
 	below,
 	still = false,
 }: ModeProps & Extras = $props();
+
+// The face, size and spacing the reader picked, as custom properties for the styles below.
+const textVars = $derived(
+	Object.entries(textStyle(aids))
+		.map(([name, value]) => `${name}: ${value}`)
+		.join("; "),
+);
 
 let pane: HTMLElement | undefined;
 let text: HTMLElement | undefined;
@@ -55,9 +64,11 @@ $effect(() => {
 	const stop = takeOver
 		? untrack(() => takeOver(view, frame))
 		: followCursor(current, view.show);
-	// A change of the pane's size moves the current line: put it back in view.
+	// A change of the pane's size, or of the text's with its face or size, moves the current
+	// line: put it back in view.
 	const observer = new ResizeObserver(() => view.reveal());
 	observer.observe(pane);
+	observer.observe(text);
 	// Playing runs the Engine's listeners here; whatever they read must not restart the view.
 	const owns = !untrack(() => still);
 	if (owns && untrack(() => autoplay)) untrack(() => current.play());
@@ -81,7 +92,7 @@ $effect(() => {
 		tabindex="0"
 		bind:this={pane}
 	>
-		<div class="text" bind:this={text}></div>
+		<div class="text" style={textVars} bind:this={text}></div>
 	</section>
 	{#if below}
 		<div class="below" data-chrome>{@render below()}</div>
@@ -151,8 +162,11 @@ $effect(() => {
 		display: grid;
 		gap: var(--spacing-s-2);
 		max-width: 52ch;
-		font-size: clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem);
+		font-family: var(--aid-font, inherit);
+		font-size: calc(clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem) * var(--aid-size, 1));
 		line-height: 1.55;
+		letter-spacing: var(--aid-spacing, normal);
+		word-spacing: var(--aid-word-spacing, normal);
 		overflow-wrap: anywhere;
 	}
 
@@ -198,7 +212,7 @@ $effect(() => {
 	/* Headings: heavy and condensed, a rule above the section heads. */
 	.text :global([data-kind="heading"]) {
 		margin-top: var(--spacing-s-4);
-		font-size: 1.25rem;
+		font-size: calc(1.25rem * var(--aid-size, 1));
 		font-weight: 830;
 		line-height: 1;
 		letter-spacing: -0.02em;
@@ -206,12 +220,12 @@ $effect(() => {
 	}
 
 	.text :global([data-kind="heading"][data-level="1"]) {
-		font-size: clamp(2rem, 1.4rem + 2.4vw, 3rem);
+		font-size: calc(clamp(2rem, 1.4rem + 2.4vw, 3rem) * var(--aid-size, 1));
 		line-height: 0.95;
 	}
 
 	.text :global([data-kind="heading"][data-level="2"]) {
-		font-size: 1.75rem;
+		font-size: calc(1.75rem * var(--aid-size, 1));
 	}
 
 	.text :global([data-kind="heading"][data-level="1"]),
@@ -263,13 +277,13 @@ $effect(() => {
 	.text :global([data-kind="table-text"]) {
 		padding-block: var(--spacing-s-1);
 		border-bottom: 2px solid var(--color-rule);
-		font-size: 1rem;
+		font-size: calc(1rem * var(--aid-size, 1));
 		font-weight: 500;
 		font-feature-settings: "tnum";
 	}
 
 	.text :global([data-kind="caption"]) {
-		font-size: 0.8125rem;
+		font-size: calc(0.8125rem * var(--aid-size, 1));
 		font-weight: 600;
 		line-height: 1.5;
 		color: var(--color-ink-2);
@@ -283,7 +297,7 @@ $effect(() => {
 
 	.text :global([data-kind="image-placeholder"] .tag) {
 		display: block;
-		font-size: 0.9375rem;
+		font-size: calc(0.9375rem * var(--aid-size, 1));
 		font-weight: 750;
 		line-height: 1.5;
 	}

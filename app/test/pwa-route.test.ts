@@ -61,6 +61,16 @@ describe("routeFor", () => {
 	});
 });
 
+describe("routeFor: the reading faces", () => {
+	it("keeps a face the reader picks from its first use", () => {
+		expect(route("/fonts/reading/opendyslexic-latin-400.woff2")).toBe("font");
+		expect(route("/fonts/reading/OFL-inconsolata.txt")).toBe("network");
+		expect(
+			route("https://elsewhere.test/fonts/reading/fira-mono-latin-400.woff2"),
+		).toBe("network");
+	});
+});
+
 describe("routeFor: the on-device voice", () => {
 	it("serves the voice's worker and runtime from the voice's own cache, offline too", () => {
 		expect(route("/_app/immutable/workers/kokoro.worker-BuIIhfUY.js")).toBe(

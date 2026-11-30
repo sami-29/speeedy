@@ -72,6 +72,15 @@ const build = {
 const list = precacheList(build);
 
 describe("precacheList", () => {
+	it("leaves the optional reading faces to be kept on first use", () => {
+		const built = precacheList({
+			immutable: [],
+			assets: ["fonts/reading/opendyslexic-latin-400.woff2"],
+			prerendered: [],
+		});
+		expect(built).not.toContain("/fonts/reading/opendyslexic-latin-400.woff2");
+	});
+
 	it("holds the app shell: every app page, the fallback page, scripts, styles and fonts", () => {
 		for (const page of SHELL_PAGES) expect(list, page).toContain(page);
 		expect(list).toContain(FALLBACK_PAGE);

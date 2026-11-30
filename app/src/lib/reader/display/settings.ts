@@ -1,5 +1,5 @@
 import type { OrpFocus } from "@speeedy/engine";
-import type { NumberRange } from "../settings.ts";
+import { clampRange, type NumberRange } from "../range.ts";
 
 /**
  * The Display and Words settings: how the words look. None of them reaches the Engine, so
@@ -13,6 +13,7 @@ export type DisplaySettings = {
 	dyslexiaFont: boolean;
 	/** The text's size, as a percentage of the usual one. */
 	textSize: number;
+	/** The weight of the word in RSVP. */
 	fontWeight: number;
 	/** Extra space between letters, in em. */
 	letterSpacing: number;
@@ -24,11 +25,11 @@ export type DisplaySettings = {
 	orpColour: string;
 	/** Marks above and below the pivot letter. */
 	orpGuides: boolean;
-	/** Leave a word's closing punctuation off the screen. */
+	/** Leave each word's closing punctuation off the screen. */
 	hidePunctuation: boolean;
 	/** Bold the first letters of each word. */
 	bionic: boolean;
-	/** Where in the word the pivot letter is taken. */
+	/** Where in the word the pivot letter is taken (1.x's `bionicFocusPosition`). */
 	focusPosition: OrpFocus;
 	/** Faint words before and after the one on screen. */
 	peripheral: boolean;
@@ -51,6 +52,16 @@ export const FONT_FAMILIES = [
 	"ibm-plex-mono",
 ] as const;
 export type FontFamily = (typeof FONT_FAMILIES)[number];
+
+/** The monospace faces by their `@font-face` family names (`display.css`, `app.css`). */
+export const FONT_NAMES: Record<Exclude<FontFamily, "theme">, string> = {
+	"jetbrains-mono": "JetBrains Mono",
+	"fira-mono": "Fira Mono",
+	"source-code-pro": "Source Code Pro",
+	inconsolata: "Inconsolata",
+	"ibm-plex-mono": "IBM Plex Mono",
+};
+const DYSLEXIA_FONT = "OpenDyslexic";
 
 export const FOCUS_POSITIONS = [
 	"early",
@@ -123,14 +134,87 @@ export const DISPLAY_SETTING_IDS = Object.keys(
 	DEFAULT_DISPLAY_SETTINGS,
 ) as (keyof DisplaySettings)[];
 
+const SWITCHES = [
+	"dyslexiaFont",
+	"orpMark",
+	"orpGuides",
+	"hidePunctuation",
+	"bionic",
+	"peripheral",
+	"colourQuotes",
+	"colourAsides",
+] as const;
+
+const NUMBERS = [
+	["textSize", TEXT_SIZE_RANGE],
+	["fontWeight", FONT_WEIGHT_RANGE],
+	["letterSpacing", LETTER_SPACING_RANGE],
+	["pivotOffset", PIVOT_OFFSET_RANGE],
+	["peripheralCount", PERIPHERAL_COUNT_RANGE],
+] as const;
+
+const COLOURS = ["orpColour", "quoteColour", "asideColour"] as const;
+/** Only a plain hex colour is kept: the value goes into a style. */
+const HEX = /^#[0-9a-f]{6}$/i;
+
 /** What is sound in a stored value; the rest is left out. */
 export function displaySettingsFrom(
-	_value: Record<string, unknown>,
+	value: Record<string, unknown>,
 ): Partial<DisplaySettings> {
-	return {};
+	const settings: Partial<DisplaySettings> = {};
+	for (const key of SWITCHES) {
+		const stored = value[key];
+		if (typeof stored === "boolean") settings[key] = stored;
+	}
+	for (const [key, range] of NUMBERS) {
+		const stored = value[key];
+		if (typeof stored === "number" && Number.isFinite(stored)) {
+			settings[key] = clampRange(range, stored);
+		}
+	}
+	for (const key of COLOURS) {
+		const stored = value[key];
+		if (typeof stored === "string" && (stored === "" || HEX.test(stored))) {
+			settings[key] = stored.toLowerCase();
+		}
+	}
+	const family = FONT_FAMILIES.find((entry) => entry === value.fontFamily);
+	if (family) settings.fontFamily = family;
+	const position = FOCUS_POSITIONS.find(
+		(entry) => entry === value.focusPosition,
+	);
+	if (position) settings.focusPosition = position;
+	return settings;
 }
 
-/** The CSS custom properties the reading surfaces draw their text with. */
-export function textStyle(_settings: DisplaySettings): Record<string, string> {
-	return {};
+/** A monospace face runs wide: the word is set this much smaller, as in the Classic theme. */
+const MONO_SCALE = "0.86";
+
+/** 1.x's spacing with the dyslexia font: at least this much more between letters. */
+const DYSLEXIA_SPACING = 0.08;
+
+/**
+ * The CSS custom properties the reading surfaces draw their text with. A property that is
+ * left out keeps the surface's own value.
+ */
+export function textStyle(settings: DisplaySettings): Record<string, string> {
+	const spacing = settings.dyslexiaFont
+		? settings.letterSpacing + DYSLEXIA_SPACING
+		: settings.letterSpacing;
+	const style: Record<string, string> = {
+		"--aid-size": String(settings.textSize / 100),
+		"--aid-weight": String(settings.fontWeight),
+		"--aid-spacing": `${Number(spacing.toFixed(2))}em`,
+	};
+	if (settings.dyslexiaFont) {
+		style["--aid-font"] =
+			`"${DYSLEXIA_FONT}", ui-sans-serif, system-ui, sans-serif`;
+		style["--aid-word-spacing"] = "0.2em";
+		style["--aid-line-height"] = "1.5";
+	} else if (settings.fontFamily !== "theme") {
+		style["--aid-font"] =
+			`"${FONT_NAMES[settings.fontFamily]}", ui-monospace, monospace`;
+		style["--word-scale"] = MONO_SCALE;
+	}
+	return style;
 }

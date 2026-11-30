@@ -5,22 +5,29 @@ import { settings } from "./settings-panel";
 const TEXT =
 	'Reading "quietly" (every evening) matters. Another sentence follows here, with more words.';
 
+// One long last sentence, so a short text is still playing when Pause is pressed.
+const FILLER = ` And ${Array.from({ length: 80 }, (_, i) => `w${i + 1}`).join(" ")}`;
+
 const word = (page: Page) => page.getByTestId("word");
 const stage = (page: Page) => page.getByTestId("stage");
 
 /** Paste a text and pause on its first word, so each change can be looked at. */
 async function openPaused(page: Page, text = TEXT) {
 	await page.goto("/reader");
-	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
+	await start(page, text);
+}
+
+/** From the paste box: start the text and pause on its first word. */
+async function start(page: Page, text: string) {
+	await page.getByRole("textbox", { name: "Text to read" }).fill(text + FILLER);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(word(page)).toHaveText(/\S/);
 	await page.getByRole("button", { name: "Pause", exact: true }).click();
 	await expect(
 		page.getByRole("button", { name: "Play", exact: true }),
 	).toBeVisible();
-	// The pause may land on a later word: go back to the first.
-	await page.keyboard.press("ArrowLeft");
-	await page.keyboard.press("ArrowLeft");
+	// The pause may land on a later word: go back, sentence by sentence, to the first.
+	for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowLeft");
 }
 
 const box = (panel: Locator, name: string) =>
@@ -40,12 +47,21 @@ const css = (target: Locator, property: string) =>
 		property,
 	);
 
-/** The centre of the pivot letter, left to right, as a fraction of the stage's width. */
+/** The centre of the pivot letter's glyph, without the letter spacing that trails it. */
+async function pivotCentre(page: Page) {
+	const pivot = word(page).locator('[data-part="pivot"]');
+	const box = await pivot.boundingBox();
+	if (!box) throw new Error("nothing to measure");
+	const spacing = Number.parseFloat(await css(pivot, "letter-spacing")) || 0;
+	return box.x + (box.width - spacing) / 2;
+}
+
+/** Where that centre sits, left to right, as a fraction of the stage's width. */
 async function pivotAt(page: Page) {
-	const pivot = await word(page).locator('[data-part="pivot"]').boundingBox();
+	const centre = await pivotCentre(page);
 	const frame = await stage(page).boundingBox();
-	if (!pivot || !frame) throw new Error("nothing to measure");
-	return (pivot.x + pivot.width / 2 - frame.x) / frame.width;
+	if (!frame) throw new Error("nothing to measure");
+	return (centre - frame.x) / frame.width;
 }
 
 test.describe("display settings", () => {
@@ -106,19 +122,20 @@ test.describe("display settings", () => {
 		await open
 			.getByRole("combobox", { name: "Font" })
 			.selectOption("ibm-plex-mono");
-		await type(spin(open, "Text size"), "150");
 		await type(spin(open, "Font weight"), "400");
 		await type(spin(open, "Letter spacing"), "0.1");
+		// The pivot letter stays on the axis whatever the face and spacing.
+		await expect.poll(() => pivotAt(page)).toBeCloseTo(0.35, 2);
+		await type(spin(open, "Text size"), "150");
 		expect(await css(word(page), "font-family")).toContain("IBM Plex Mono");
+		// A chosen monospace face is set a little smaller, as the Classic theme's is.
 		await expect
 			.poll(async () => Number.parseFloat(await css(word(page), "font-size")))
-			.toBeCloseTo(size * 1.5, 0);
+			.toBeCloseTo(size * 0.86 * 1.5, 0);
 		expect(await css(word(page), "font-weight")).toBe("400");
 		expect(
 			Number.parseFloat(await css(word(page), "letter-spacing")),
 		).toBeGreaterThan(0);
-		// The pivot letter stays on the axis whatever the spacing.
-		expect(await pivotAt(page)).toBeCloseTo(0.35, 2);
 		// The chosen face is fetched, not left to a fallback.
 		expect(
 			await page.evaluate(async () => {
@@ -137,10 +154,9 @@ test.describe("display settings", () => {
 		await type(spin(open, "Pivot offset"), "10");
 		await expect.poll(() => pivotAt(page)).toBeCloseTo(0.45, 2);
 		const axis = await stage(page).getByTestId("axis").boundingBox();
-		const pivot = await word(page).locator('[data-part="pivot"]').boundingBox();
-		if (!axis || !pivot) throw new Error("nothing to measure");
+		if (!axis) throw new Error("no axis");
 		expect(
-			Math.abs(axis.x + axis.width / 2 - (pivot.x + pivot.width / 2)),
+			Math.abs(axis.x + axis.width / 2 - (await pivotCentre(page))),
 		).toBeLessThan(3);
 	});
 
@@ -185,7 +201,8 @@ test.describe("display settings", () => {
 	test("shows the words around the flash, one to three each side", async ({
 		page,
 	}) => {
-		await openPaused(page, "one two three four five six seven.");
+		await openPaused(page, "one two three four five six seven eight nine ten.");
+		// Read on a few words, so there are words on both sides.
 		await page.keyboard.press("Space");
 		await expect(word(page)).toHaveText("four", { timeout: 10_000 });
 		await page.keyboard.press("Space");
@@ -206,21 +223,23 @@ test.describe("display settings", () => {
 	test("colours quotes and asides, each with its own colour", async ({
 		page,
 	}) => {
-		await openPaused(page);
-		const open = await settings(page);
-		await box(open, "Colour quotes").check();
-		await box(open, "Colour asides").check();
-		await open.getByLabel("Quote colour").fill("#116611");
-		await open.getByLabel("Aside colour").fill("#661166");
 		const side = word(page).locator('[data-part="after"]');
-		// Reading, "quietly", (every
-		await page.keyboard.press("Space");
-		await expect(word(page)).toHaveText('"quietly"', { timeout: 10_000 });
-		await page.keyboard.press("Space");
+		await openPaused(page, '"Quoted" words.');
+		await expect(word(page)).toHaveText('"Quoted"');
+		const open = await settings(page);
+		const plain = await css(side, "color");
+		await box(open, "Colour quotes").check();
+		await expect.poll(() => css(side, "color")).not.toBe(plain);
+		await open.getByLabel("Quote colour").fill("#116611");
 		await expect.poll(() => css(side, "color")).toBe("rgb(17, 102, 17)");
-		await page.keyboard.press("Space");
-		await expect(word(page)).toHaveText("(every", { timeout: 10_000 });
-		await page.keyboard.press("Space");
+		await box(open, "Colour asides").check();
+		await open.getByLabel("Aside colour").fill("#661166");
+		await expect.poll(() => css(side, "color")).toBe("rgb(17, 102, 17)");
+
+		await open.getByRole("button", { name: "Close settings" }).click();
+		await page.getByRole("button", { name: "New text" }).click();
+		await start(page, "(Aside) words.");
+		await expect(word(page)).toHaveText("(Aside)");
 		await expect.poll(() => css(side, "color")).toBe("rgb(102, 17, 102)");
 	});
 
@@ -233,7 +252,8 @@ test.describe("display settings", () => {
 		await open
 			.getByRole("combobox", { name: "Font" })
 			.selectOption("fira-mono");
-		await openPaused(page);
+		// The reader comes back to the same text.
+		await page.reload();
 		await expect(word(page).locator("b").first()).toBeVisible();
 		await expect(page.getByTestId("peripheral-after")).toBeVisible();
 		expect(await css(word(page), "font-family")).toContain("Fira Mono");

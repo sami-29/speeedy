@@ -5,6 +5,11 @@ import {
 } from "@speeedy/contracts";
 import type { Clock, Engine } from "@speeedy/engine";
 import type { Component } from "svelte";
+import {
+	DISPLAY_SETTING_IDS,
+	type DisplaySettings,
+	TEXT_SETTING_IDS,
+} from "./display/settings.ts";
 import type { PauseView } from "./settings.ts";
 
 /** What every Reading Mode view receives from the reader shell. */
@@ -24,6 +29,8 @@ export type ModeProps = {
 	language?: string;
 	/** What a mode that shows one word at a time shows while paused (RSVP). */
 	pauseView?: PauseView;
+	/** How the words look: render only, never the Timeline. */
+	aids?: DisplaySettings;
 	/** The number on show while the start countdown runs, or null (RSVP). */
 	count?: number | null;
 };
@@ -65,6 +72,7 @@ readerModes.register({
 		"rewindStep",
 		"countdown",
 		"pauseView",
+		...DISPLAY_SETTING_IDS,
 	],
 });
 
@@ -88,6 +96,7 @@ readerModes.register({
 		"rampTarget",
 		"rampLength",
 		"rewindStep",
+		...TEXT_SETTING_IDS,
 	],
 });
 
@@ -99,7 +108,7 @@ readerModes.register({
 	// The voice sets the pace, not the reader's speed, so no pacing rule shapes its time.
 	pacingRules: [],
 	clock: "web-speech",
-	settingsUsed: ["voice", "voiceRate"],
+	settingsUsed: ["voice", "voiceRate", ...TEXT_SETTING_IDS],
 });
 
 /**

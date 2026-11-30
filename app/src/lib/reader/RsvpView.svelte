@@ -2,6 +2,13 @@
 import type { Frame } from "@speeedy/engine";
 import { untrack } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { DEFAULT_DISPLAY_SETTINGS, textStyle } from "./display/settings.ts";
+import {
+	flashParts,
+	flashTint,
+	peripheralWords,
+	type Segment,
+} from "./display/word.ts";
 import type { ModeProps } from "./modes.ts";
 import PacerView from "./PacerView.svelte";
 import { frameRange } from "./pacer/follow.ts";
@@ -14,6 +21,7 @@ let {
 	autoplay = true,
 	pauseView = "focus",
 	count = null,
+	aids = DEFAULT_DISPLAY_SETTINGS,
 }: ModeProps = $props();
 
 // Paused, the reader can see the word's sentence or the whole text in place of the word.
@@ -23,6 +31,24 @@ let sentence = $state.raw<PausedSentence | null>(null);
 // The start countdown shows its number where the word will be: nothing else is on the stage.
 const counting = $derived(count !== null);
 const full = $derived(paused && !counting && pauseView === "fulltext");
+const inContext = $derived(
+	paused && !counting && pauseView === "context" && sentence !== null,
+);
+// The words around the flash. The paused sentence says the same and takes their place.
+const around = $derived(aids.peripheral && !counting && !inContext);
+
+// What the display settings come to on the stage: custom properties the styles below read.
+const stageStyle = $derived(
+	Object.entries({
+		...textStyle(aids),
+		"--offset": `${aids.pivotOffset}cqi`,
+		...(aids.orpColour && { "--aid-pivot": aids.orpColour }),
+		"--aid-quote": aids.quoteColour || "var(--reading-quote)",
+		"--aid-aside": aids.asideColour || "var(--reading-aside)",
+	})
+		.map(([name, value]) => `${name}: ${value}`)
+		.join("; "),
+);
 
 // The word is written straight into these nodes from the engine's frame events.
 // Nothing about the word is reactive state, so playing never re-renders the component.
@@ -30,22 +56,67 @@ let word: HTMLElement | undefined;
 let before: HTMLElement | undefined;
 let pivot: HTMLElement | undefined;
 let after: HTMLElement | undefined;
+// State, so that the words around are filled in as soon as their rows are on the page.
+let wordsBefore = $state<HTMLElement>();
+let wordsAfter = $state<HTMLElement>();
+let words = "";
 
-$effect(() => {
-	const current = engine;
-	let words = "";
-	const show = (frame: Frame) => {
-		if (before) before.textContent = frame.orp.before;
-		if (pivot) pivot.textContent = frame.orp.pivot;
-		if (after) after.textContent = frame.orp.after;
+/** Put a flash's stretches into a node: plain text, with the bold ones in `<b>`. */
+function fill(node: HTMLElement | undefined, segments: readonly Segment[]) {
+	if (!node) return;
+	node.replaceChildren(
+		...segments.map(({ text, strong }) => {
+			if (!strong) return document.createTextNode(text);
+			const bold = document.createElement("b");
+			bold.textContent = text;
+			return bold;
+		}),
+	);
+}
+
+/**
+ * Draw a Frame. The Engine's handlers call this from inside the effect that plays it, so
+ * everything it reads is untracked: a setting must never restart that effect.
+ */
+const show = (frame: Frame) =>
+	untrack(() => {
+		const parts = flashParts(frame, aids);
+		fill(before, parts.before);
+		fill(pivot, parts.pivot);
+		fill(after, parts.after);
+		if (wordsBefore || wordsAfter) {
+			const near = peripheralWords(
+				engine.timeline.frames,
+				engine.index,
+				aids.peripheralCount,
+				aids.hidePunctuation,
+			);
+			if (wordsBefore) wordsBefore.textContent = near.before;
+			if (wordsAfter) wordsAfter.textContent = near.after;
+		}
+		if (!word) return;
+		const tint = flashTint(frame, aids);
+		if (tint) word.dataset.tint = tint;
+		else delete word.dataset.tint;
 		// A chunk of several words is set smaller so it still fits beside the axis.
 		const next = String(frame.words);
-		if (word && next !== words) {
+		if (next !== words) {
 			words = next;
 			word.style.setProperty("--words", next);
 			word.toggleAttribute("data-chunk", frame.words > 1);
 		}
-	};
+	});
+
+// A change of settings, or the rows around the word arriving, redraws the Frame on screen.
+$effect(() => {
+	void [aids, wordsBefore, wordsAfter];
+	untrack(() => {
+		if (engine.frame) show(engine.frame);
+	});
+});
+
+$effect(() => {
+	const current = engine;
 	// The handlers run inside the effect when it plays: untrack keeps it off their state.
 	const place = () =>
 		untrack(() => {
@@ -89,13 +160,36 @@ $effect(() => {
 </script>
 
 <!-- The word stays mounted under the full text: its nodes are written to directly. -->
-<section class="stage" data-testid="stage" aria-label={m.reader_stage_label()} hidden={full}>
-	<div class="axis" aria-hidden="true"></div>
-	<p class="word" class:counting data-testid="word" bind:this={word}><span class="side before" data-part="before" bind:this={before}></span><span class="pivot" data-part="pivot" bind:this={pivot}></span><span class="side after" data-part="after" bind:this={after}></span></p>
+<section
+	class="stage"
+	data-testid="stage"
+	aria-label={m.reader_stage_label()}
+	hidden={full}
+	style={stageStyle}
+	data-offset={aids.pivotOffset === 0 ? undefined : aids.pivotOffset}
+>
+	<div class="axis" data-testid="axis" aria-hidden="true"></div>
+	<div class="track">
+		{#if around}
+			<p class="around around-before" data-testid="peripheral-before" aria-hidden="true" dir="auto" bind:this={wordsBefore}></p>
+		{/if}
+		<p
+			class="word"
+			class:counting
+			data-testid="word"
+			data-bionic={aids.bionic ? "" : undefined}
+			data-guides={aids.orpGuides ? "" : undefined}
+			data-unmarked={aids.orpMark ? undefined : ""}
+			bind:this={word}
+		><span class="side before" data-part="before" bind:this={before}></span><span class="pivot" data-part="pivot" bind:this={pivot}></span><span class="side after" data-part="after" bind:this={after}></span></p>
+		{#if around}
+			<p class="around around-after" data-testid="peripheral-after" aria-hidden="true" dir="auto" bind:this={wordsAfter}></p>
+		{/if}
+	</div>
 	{#if counting}
 		<p class="count numeral" data-testid="countdown" role="status">{count}</p>
 	{/if}
-	{#if paused && !counting && pauseView === "context" && sentence}
+	{#if inContext && sentence}
 		<p class="context" data-testid="paused-sentence" aria-label={m.reader_paused_sentence_label()}>
 			{sentence.before}<mark>{sentence.now}</mark>{sentence.after}
 		</p>
@@ -108,26 +202,35 @@ $effect(() => {
 		still
 		autoplay={false}
 		{clock}
+		{aids}
 		testid="paused-text"
 		label={m.reader_paused_text_label()}
 	/>
 {/if}
 
 <style>
-	/* The stage is as wide as <main>, so its 35% is the page's reading axis. */
+	/* The stage is as wide as <main>, so its 35% is the page's reading axis. The pivot offset
+	   is in cqi, a share of the stage's width, wherever it is used. */
 	.stage {
 		position: relative;
 		display: flex;
 		align-items: center;
 		min-height: 36vh;
 		overflow-x: clip;
+		container-type: inline-size;
+	}
+
+	.track {
+		position: relative;
+		flex: 1;
+		min-width: 0;
 	}
 
 	/* The page draws the axis from 861px up. Below that, the stage draws its own. */
 	.axis {
 		position: absolute;
 		inset-block: 0;
-		left: 35%;
+		left: calc(35% + var(--offset, 0cqi));
 		width: 3px;
 		background: var(--color-red);
 	}
@@ -136,6 +239,30 @@ $effect(() => {
 		.axis {
 			display: none;
 		}
+
+		/* With a pivot offset the line moves with the letter: the stage draws it, and covers
+		   the page's own line for its height. */
+		.stage[data-offset] .axis {
+			display: block;
+		}
+
+		.stage[data-offset]::before {
+			content: "";
+			position: absolute;
+			inset-block: 0;
+			left: 35%;
+			width: 3px;
+			background: var(--color-paper);
+		}
+	}
+
+	/* In the focus state nothing else is on screen, so the moved line runs its full height. */
+	:global(:root[data-focus="on"]) .stage[data-offset] .axis {
+		inset-block: -100dvh;
+	}
+
+	:global(:root[data-focus="on"] main:has([data-offset])::before) {
+		display: none;
 	}
 
 	/* A box centred on the axis, with the pivot letter in the middle column. The word is
@@ -148,17 +275,38 @@ $effect(() => {
 		display: grid;
 		grid-template-columns: 1fr auto 1fr;
 		width: calc(70% + 3px);
-		margin: 0;
-		font-family: var(--font-word);
+		margin: 0 0 0 var(--offset, 0cqi);
+		font-family: var(--aid-font, var(--font-word));
 		/* A theme's word face can run wider than Archivo; --word-scale evens it out. */
 		font-size: calc(
-			clamp(2.25rem, 1rem + 5.5vw, 5.5rem) * var(--word-scale, 1) /
-				(1 + (var(--words, 1) - 1) * 0.45)
+			clamp(2.25rem, 1rem + 5.5vw, 5.5rem) * var(--word-scale, 1) *
+				var(--aid-size, 1) / (1 + (var(--words, 1) - 1) * 0.45)
 		);
-		font-weight: 600;
+		font-weight: var(--aid-weight, 600);
 		font-variation-settings: "wdth" 100;
-		line-height: 1.1;
+		line-height: var(--aid-line-height, 1.1);
+		letter-spacing: var(--aid-spacing, 0em);
+		word-spacing: var(--aid-word-spacing, normal);
+		/* The spacing trails each letter, the pivot too: half of it back centres the letter. */
+		translate: calc(var(--aid-spacing, 0em) / 2) 0;
 		white-space: pre;
+	}
+
+	/* Bionic: the first letters of each word heavier, the rest lighter. */
+	.word[data-bionic] {
+		font-weight: clamp(300, calc(var(--aid-weight, 600) - 200), 600);
+	}
+
+	.word :global(b) {
+		font-weight: min(900, calc(var(--aid-weight, 600) + 200));
+	}
+
+	.word:global([data-tint="quote"]) {
+		color: var(--aid-quote);
+	}
+
+	.word:global([data-tint="aside"]) {
+		color: var(--aid-aside);
 	}
 
 	/* A chunk is wide, and its after part (" workplace.") often outgrows the right column,
@@ -170,8 +318,8 @@ $effect(() => {
 	   word keeps the old box: it has no gap between words to show, and its drift on
 	   narrow screens predates this rule. */
 	.word:global([data-chunk]) {
-		width: 100%;
-		grid-template-columns: 1fr auto 1fr calc(30% - 3px);
+		width: calc(100% - var(--offset, 0cqi));
+		grid-template-columns: 1fr auto 1fr calc(30cqi - 3px - var(--offset, 0cqi));
 	}
 
 	/* An item that spans a flexible column has no automatic minimum, so give it one. */
@@ -188,7 +336,7 @@ $effect(() => {
 	.count {
 		position: absolute;
 		inset-block: 0;
-		left: 0;
+		left: var(--offset, 0cqi);
 		display: grid;
 		place-items: center;
 		width: calc(70% + 3px);
@@ -208,7 +356,58 @@ $effect(() => {
 	}
 
 	.pivot {
-		color: var(--color-red);
+		position: relative;
+		color: var(--aid-pivot, var(--color-red));
+	}
+
+	.word[data-unmarked] .pivot {
+		color: inherit;
+	}
+
+	/* Guide marks: a short stroke above and below the letter, in ink so it reads against
+	   the red line, or in the reader's pivot colour. */
+	.word[data-guides] .pivot::before,
+	.word[data-guides] .pivot::after {
+		content: "";
+		position: absolute;
+		left: calc(50% - var(--aid-spacing, 0em) / 2 - 1.5px);
+		width: 3px;
+		height: 0.3em;
+		background: var(--aid-pivot, var(--color-ink));
+	}
+
+	.word[data-guides] .pivot::before {
+		bottom: 100%;
+	}
+
+	.word[data-guides] .pivot::after {
+		top: 100%;
+	}
+
+	/* The words around: those read end at the line from the left, above; those to come
+	   start from it, below. Neither crosses it, and neither moves the word. */
+	.around {
+		position: absolute;
+		margin: 0;
+		font-family: var(--aid-font, var(--font-word));
+		font-size: calc(clamp(1rem, 0.85rem + 0.6vw, 1.75rem) * var(--aid-size, 1));
+		font-weight: 500;
+		letter-spacing: var(--aid-spacing, 0em);
+		line-height: 1.3;
+		color: var(--color-ink-3);
+	}
+
+	.around-before {
+		bottom: calc(100% + 0.3em);
+		left: var(--spacing-gutter);
+		right: calc(100% - 35cqi - var(--offset, 0cqi) + var(--spacing-s-1));
+		text-align: right;
+	}
+
+	.around-after {
+		top: calc(100% + 0.3em);
+		left: calc(35cqi + var(--offset, 0cqi) + 3px + var(--spacing-s-1));
+		right: var(--spacing-gutter);
 	}
 
 	.stage[hidden] {

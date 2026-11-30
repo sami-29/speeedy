@@ -5,7 +5,8 @@ import { PDF_PRECACHE_EXCLUDE } from "@speeedy/parsers/precache";
  * named; there is no glob, so a new heavy file in the build is not cached by accident.
  *
  * In: the app pages, their scripts and styles, the parser and Timeline workers, fonts, brand
- * and icons. Out: pdf.js and its worker (`PDF_PRECACHE_EXCLUDE`, fetched when a PDF is first
+ * and icons. Out: the reading faces a reader can pick (`READING_FONTS`, kept from first use),
+ * pdf.js and its worker (`PDF_PRECACHE_EXCLUDE`, fetched when a PDF is first
  * opened), the on-device voice (its worker, the ONNX runtime's WASM, and any model, voice or
  * lexicon file, which have their own opt-in download and cache), source maps and the public
  * pages, which a reader reaches online.
@@ -43,6 +44,14 @@ export const VOICE_FILES =
  */
 export const VOICE_CACHE = "speeedy-kokoro-v1";
 const SOURCE_MAP = /\.map$/;
+
+/**
+ * The faces a reader can pick for the text. Most readers never do, so none is precached:
+ * the worker keeps each one the first time it is fetched, and it works offline from then on.
+ * The files carry no content hash: a changed face needs a new cache name.
+ */
+export const READING_FONTS = /^\/fonts\/reading\/[\w-]+\.woff2$/;
+export const READING_FONT_CACHE = "speeedy-reading-fonts-v1";
 
 /** The static files the app shell, the header and the install flow use. */
 const STATIC_FILES =

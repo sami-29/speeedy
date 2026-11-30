@@ -7,7 +7,8 @@
 // cache. It caches nothing else: PDF code goes to the network, so a PDF offline fails the
 // way it would in any browser, with a message. The on-device voice's worker and runtime are
 // served from the voice's own cache (`VOICE_CACHE`), which the voice fills when the reader
-// agrees to its download and which this worker only reads, never fills or deletes.
+// agrees to its download and which this worker only reads, never fills or deletes. A face
+// the reader picks for the text is kept the first time it is fetched.
 //
 // A new version installs and then waits. It takes over only when the reader chooses to
 // switch (the page sends SKIP_WAITING) or when every tab has closed, so a page never loses
@@ -20,6 +21,7 @@ import {
 	FALLBACK_PAGE,
 	isStaleCache,
 	precacheList,
+	READING_FONT_CACHE,
 	VOICE_CACHE,
 } from "../lib/pwa/precache.ts";
 import { cacheKeyFor, routeFor } from "../lib/pwa/route.ts";
@@ -99,6 +101,22 @@ async function fromVoiceCache(request: Request): Promise<Response> {
 	return fetch(request);
 }
 
+/** A face the reader picked: the copy kept from last time, else fetched and kept. */
+async function readingFont(request: Request): Promise<Response> {
+	try {
+		const cache = await caches.open(READING_FONT_CACHE);
+		const hit = await cache.match(request.url, { ignoreVary: true });
+		if (hit) return hit;
+		const response = await fetch(request);
+		// A full store only means the face is fetched again next time.
+		if (response.ok)
+			await cache.put(request.url, response.clone()).catch(() => {});
+		return response;
+	} catch {
+		return fetch(request);
+	}
+}
+
 /** A page the precache does not hold: the network, then the cached fallback page offline. */
 async function pageOrFallback(request: Request): Promise<Response> {
 	try {
@@ -122,6 +140,8 @@ scope.addEventListener("fetch", (event) => {
 			? fromPrecache(event.request)
 			: route === "voice"
 				? fromVoiceCache(event.request)
-				: pageOrFallback(event.request),
+				: route === "font"
+					? readingFont(event.request)
+					: pageOrFallback(event.request),
 	);
 });

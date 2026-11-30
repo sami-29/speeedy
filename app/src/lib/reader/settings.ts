@@ -3,7 +3,10 @@ import {
 	DEFAULT_DISPLAY_SETTINGS,
 	type DisplaySettings,
 } from "./display/settings.ts";
+import { clampRange, type NumberRange } from "./range.ts";
 import { clampWpm, WPM_MAX, WPM_MIN } from "./wpm.ts";
+
+export { clampRange, type NumberRange };
 
 /** What the reader controls. The engine's settings are derived from these. */
 export type ReaderSettings = DisplaySettings & {
@@ -86,14 +89,6 @@ export function withPreset(
 export const MIN_CHUNK_SIZE = 1;
 export const MAX_CHUNK_SIZE = 5;
 
-/** A number setting's range, its step in the panel and the decimals it keeps. */
-export type NumberRange = {
-	min: number;
-	max: number;
-	step: number;
-	decimals: number;
-};
-
 /** 1.x's ranges: a sentence pause of 1x to 10x, a paragraph pause of 1x to 3x. */
 export const SENTENCE_PAUSE_RANGE: NumberRange = {
 	min: 1,
@@ -126,14 +121,6 @@ export const REWIND_STEP_RANGE: NumberRange = {
 	step: 1,
 	decimals: 0,
 };
-
-/** `value` rounded to the range's decimals and held between its ends. NaN is its minimum. */
-export function clampRange(range: NumberRange, value: number): number {
-	if (Number.isNaN(value)) return range.min;
-	const scale = 10 ** range.decimals;
-	const rounded = Math.round(value * scale) / scale;
-	return Math.min(Math.max(rounded, range.min), range.max);
-}
 
 const PAUSE_KEYS = [
 	"punctuationPauses",
