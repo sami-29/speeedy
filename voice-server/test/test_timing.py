@@ -8,8 +8,9 @@ import pytest
 from speeedy_voice.timing import PhonemeToken, join_timestamps
 
 GOLDEN = json.loads(
-    (Path(__file__).resolve().parents[2] / "packages/kokoro/test/fixtures/join-timestamps.json")
-    .read_text(encoding="utf-8")
+    (
+        Path(__file__).resolve().parents[2] / "packages/kokoro/test/fixtures/join-timestamps.json"
+    ).read_text(encoding="utf-8")
 )
 
 

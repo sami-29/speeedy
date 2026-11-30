@@ -183,6 +183,25 @@ describe("CI", () => {
 		}
 	});
 
+	it("stops a stale run when a new push arrives", () => {
+		assert.match(ci(), /^concurrency:\n.*\n {2}cancel-in-progress: true$/m);
+	});
+
+	it("checks the voice server image for GPL, on what the image installs", () => {
+		const job = ci().slice(ci().indexOf("\n  voice-server:\n"));
+		const sync = job.indexOf(
+			"uv sync --frozen --no-dev --no-binary-package av",
+		);
+		const check = job.indexOf("python -m speeedy_voice.licences");
+		assert.ok(sync > 0 && check > sync, "image packages, then the check");
+		assert.ok(
+			job.indexOf("uv sync --frozen --no-binary-package av") > check,
+			"dev tools are installed after the check",
+		);
+		assert.match(job, /build-ffmpeg\.sh/);
+		assert.match(job, /REQUIRE_KOKORO_ASSETS/);
+	});
+
 	it("uses Node 22.22 or newer and the pinned pnpm from packageManager", () => {
 		const yaml = ci();
 		assert.doesNotMatch(yaml, /node-version: (20|22)$/m);

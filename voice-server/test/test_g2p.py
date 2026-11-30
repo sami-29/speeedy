@@ -114,8 +114,10 @@ def test_odd_whitespace_changes_nothing():
     assert joined(run("  Two\n\n  cats\tsat.  ")) == joined(run("Two cats sat."))
 
 
-@pytest.mark.parametrize("text", ["9" * 480, "Call 123456789012345678901234567890 now.",
-                                  "1,000,000,000,000,000,000,000 stars"])
+@pytest.mark.parametrize(
+    "text",
+    ["9" * 480, "Call 123456789012345678901234567890 now.", "1,000,000,000,000,000,000,000 stars"],
+)
 def test_very_long_numbers_are_read_digit_by_digit(text):
     result = run(text)
     assert all(spoken(result))

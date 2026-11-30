@@ -17,8 +17,13 @@ FRAME = 1024 / SAMPLE_RATE  # one AAC frame
 def decode(data: bytes):
     with av.open(io.BytesIO(data)) as container:
         (stream,) = container.streams.audio
-        info = (container.format.name, stream.codec_context.name, stream.codec_context.profile,
-                stream.codec_context.sample_rate, stream.codec_context.channels)
+        info = (
+            container.format.name,
+            stream.codec_context.name,
+            stream.codec_context.profile,
+            stream.codec_context.sample_rate,
+            stream.codec_context.channels,
+        )
         samples = np.concatenate([f.to_ndarray().reshape(-1) for f in container.decode(stream)])
     return info, samples
 
@@ -42,8 +47,19 @@ def test_audio_is_aac_lc_mono_at_about_32_kbps():
     assert 24_000 <= len(data) * 8 / 10 <= 40_000
 
 
+@pytest.mark.parametrize("length", [24_000, 30_001])
+def test_a_sound_plays_when_it_was_made(length):
+    # The encoder delays the audio by 1024 samples; the container has to say so, or every
+    # word is highlighted 43 ms before it is heard.
+    click = np.zeros(length, np.float32)
+    click[12_000:12_050] = 0.9
+    _, samples = decode(encode_aac(click))
+    assert abs(int(np.argmax(np.abs(samples) > 0.2)) - 12_000) <= 8
+    assert samples.size == length
+
+
 def test_one_timed_word_per_text_word(synthesizer):
-    text = "On the 21st, we're \"done\" — mostly."
+    text = 'On the 21st, we\'re "done" — mostly.'
     speech = synthesizer.synthesize(text, "af_heart", 1.0)
     check_words(text, speech)
     _, samples = decode(speech.audio)
@@ -66,7 +82,7 @@ def test_the_voice_and_speed_reach_the_model(synthesizer, model):
 
 
 def test_a_silent_word_is_logged_as_a_server_error(synthesizer, caplog):
-    text = "The 日本 flag."
+    text = "The Ω flag."
     with caplog.at_level(logging.DEBUG):
         speech = synthesizer.synthesize(text, "af_heart", 1.0)
     check_words(text, speech)
@@ -81,8 +97,7 @@ def test_a_clean_sentence_logs_nothing(synthesizer, caplog):
 
 
 def test_long_input_is_made_in_pieces_and_stays_in_step(synthesizer, model):
-    text = ("Several quite remarkable considerations, however improbable, deserve attention. "
-            * 6)[:500]
+    text = ("The year 1987 brought 345678 remarkable considerations, apparently. " * 8)[:500]
     speech = synthesizer.synthesize(text, "af_heart", 1.0)
     assert len(model.calls) > 1
     check_words(text, speech)

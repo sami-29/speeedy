@@ -80,6 +80,9 @@ def test_the_image_is_built_from_the_lock_without_the_gpl_wheel(recorded):
 def test_the_real_sdk_accepts_the_definition():
     done = subprocess.run(
         [sys.executable, "-c", "import app; assert app.app.name == 'speeedy-voice'"],
-        cwd=ROOT, capture_output=True, text=True, timeout=120,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
     assert done.returncode == 0, done.stderr

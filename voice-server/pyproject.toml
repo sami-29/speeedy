@@ -59,3 +59,8 @@ addopts = "-q"
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+
+# Named here so a developer's own ruff settings change nothing.
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W"]
+ignore = ["B008"]

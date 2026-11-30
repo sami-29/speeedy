@@ -57,7 +57,10 @@ def test_speech_with_a_time_for_every_word(synthesizer, voice):
         last = start
     # The audio is loud inside the first word and quiet after the last one.
     first = speech.words[0]
-    rms = lambda a, b: float(np.sqrt(np.mean(samples[int(a * 24_000) : int(b * 24_000)] ** 2)))
+
+    def rms(a, b):
+        return float(np.sqrt(np.mean(samples[int(a * 24_000) : int(b * 24_000)] ** 2)))
+
     assert rms(first[1], first[2]) > rms(speech.seconds - 0.05, speech.seconds)
 
 

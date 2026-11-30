@@ -53,8 +53,8 @@ def test_permissive_licences_pass(tmp_path, metadata):
         "Classifier: License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
         "Classifier: License :: OSI Approved :: GNU Affero General Public License v3",
         "License: GPL",
-        # LGPL passes only for the packages named in the check.
-        "Classifier: License :: OSI Approved :: GNU Library or Lesser General Public License (LGPL)",
+        # LGPL passes only for named packages.
+        "Classifier: License :: OSI Approved :: GNU Lesser General Public License v3 (LGPLv3)",
         # An allowlist: a licence the check does not know, or none at all, fails.
         "License: Commercial",
         "Summary: says nothing about a licence",
@@ -66,8 +66,12 @@ def test_other_licences_fail(tmp_path, metadata):
 
 
 def test_gpl_wins_over_a_permissive_classifier(tmp_path):
-    dist(tmp_path, "bad", "Classifier: License :: OSI Approved :: MIT License",
-         "License-Expression: GPL-3.0-only")
+    dist(
+        tmp_path,
+        "bad",
+        "Classifier: License :: OSI Approved :: MIT License",
+        "License-Expression: GPL-3.0-only",
+    )
     assert named(problems([tmp_path])) == ["bad"]
 
 
@@ -75,7 +79,10 @@ def test_the_phonemizers_misaki_en_brings_are_banned_by_name(tmp_path):
     for name in ("phonemizer-fork", "espeakng-loader", "phonemizer", "py-espeak-ng"):
         dist(tmp_path, name, "License-Expression: MIT")
     assert named(problems([tmp_path])) == [
-        "espeakng-loader", "phonemizer", "phonemizer-fork", "py-espeak-ng"
+        "espeakng-loader",
+        "phonemizer",
+        "phonemizer-fork",
+        "py-espeak-ng",
     ]
 
 
@@ -86,8 +93,12 @@ def test_named_lgpl_package(tmp_path):
 
 @pytest.mark.parametrize(
     "path",
-    ["av.libs/libx264-d6533a8d.so.165", "av.libs/libx265-eebb7db1.so.217",
-     "pkg/libespeak-ng.so.1", "av.libs/libx264-165-abc.dll"],
+    [
+        "av.libs/libx264-d6533a8d.so.165",
+        "av.libs/libx265-eebb7db1.so.217",
+        "pkg/libespeak-ng.so.1",
+        "av.libs/libx264-165-abc.dll",
+    ],
 )
 def test_bundled_gpl_libraries_fail_whatever_the_metadata_says(tmp_path, path):
     dist(tmp_path, "av", "License-Expression: BSD-3-Clause", files={path: b"\x7fELF"})
