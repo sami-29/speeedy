@@ -21,6 +21,7 @@ import {
 	type PauseView,
 	type ReaderSettings,
 } from "./settings.ts";
+import TintSettings from "./tint/TintSettings.svelte";
 
 let {
 	open = $bindable(),
@@ -256,6 +257,8 @@ function remove(preset: Preset) {
 			<p class="caption text-ink-2">{m.reader_voices_note()}</p>
 		{/if}
 	</section>
+
+	<TintSettings {settings} {onchange} />
 
 	<section aria-labelledby="group-presets">
 		<h3 id="group-presets" class="group label">{m.reader_group_presets()}</h3>

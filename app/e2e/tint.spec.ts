@@ -235,16 +235,26 @@ test.describe("colour tints", () => {
 							root.dataset.theme = look.theme;
 							root.dataset.scheme = look.scheme;
 							root.dataset.tint = look.tint;
-							const token = (name: string) =>
-								getComputedStyle(root)
-									.getPropertyValue(`--color-${name}`)
-									.trim();
-							return {
+							// The built stylesheet may shorten a hex value: let the browser resolve it.
+							const probe = document.body.appendChild(
+								document.createElement("i"),
+							);
+							const token = (name: string) => {
+								probe.style.color = `var(--color-${name})`;
+								const parts = getComputedStyle(probe).color.match(/\d+/g) ?? [];
+								return `#${parts
+									.slice(0, 3)
+									.map((part) => Number(part).toString(16).padStart(2, "0"))
+									.join("")}`;
+							};
+							const drawn = {
 								paper: token("paper"),
 								ink: token("ink"),
 								faint: token("ink-3"),
 								pivot: token("red"),
 							};
+							probe.remove();
+							return drawn;
 						},
 						{ theme, scheme, tint },
 					);

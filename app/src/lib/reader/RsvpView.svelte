@@ -88,8 +88,8 @@ $effect(() => {
 </script>
 
 <!-- The word stays mounted under the full text: its nodes are written to directly. -->
-<section class="stage" data-testid="stage" aria-label={m.reader_stage_label()} hidden={full}>
-	<div class="axis" aria-hidden="true"></div>
+<section class="stage" data-testid="stage" data-surface aria-label={m.reader_stage_label()} hidden={full}>
+	<div class="axis" data-axis aria-hidden="true"></div>
 	<p class="word" class:counting data-testid="word" bind:this={word}><span class="side before" data-part="before" bind:this={before}></span><span class="pivot" data-part="pivot" bind:this={pivot}></span><span class="side after" data-part="after" bind:this={after}></span></p>
 	{#if counting}
 		<p class="count numeral" data-testid="countdown" role="status">{count}</p>

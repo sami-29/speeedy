@@ -38,6 +38,7 @@ import {
 	type ReaderCommand,
 	WORD_REWIND,
 } from "./shortcuts.ts";
+import { applyTint } from "./tint/apply.ts";
 import WpmSlider from "./WpmSlider.svelte";
 import { clampWpm } from "./wpm.ts";
 
@@ -233,6 +234,9 @@ $effect(() => {
 		delete root.dataset.focus;
 	};
 });
+
+// The tint's stylesheet draws it from marks on the root (tint/tint.css).
+$effect(() => applyTint(document.documentElement, settings));
 
 // A visual mode pauses on a hidden tab, so the reader does not lose text they never saw.
 $effect(() => {
