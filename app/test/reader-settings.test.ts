@@ -35,6 +35,8 @@ describe("reader settings", () => {
 			pauseView: "focus",
 			showProgress: true,
 			removeCitations: false,
+			tint: "none",
+			tintIntensity: 60,
 		});
 	});
 

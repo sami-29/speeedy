@@ -33,6 +33,8 @@ describe("reader settings on this device", () => {
 			pauseView: "context" as const,
 			showProgress: false,
 			removeCitations: true,
+			tint: "mint" as const,
+			tintIntensity: 80,
 		};
 		saveReaderSettings(storage, saved);
 		expect(loadReaderSettings(storage)).toEqual(saved);

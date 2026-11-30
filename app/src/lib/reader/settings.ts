@@ -1,4 +1,5 @@
 import type { EngineSettings } from "@speeedy/engine";
+import { DEFAULT_TINT_SETTINGS, type TintSettings } from "./tint/settings.ts";
 import { clampWpm, WPM_MAX, WPM_MIN } from "./wpm.ts";
 
 /** What the reader controls. The engine's settings are derived from these. */
@@ -35,7 +36,7 @@ export type ReaderSettings = {
 	showProgress: boolean;
 	/** Take inline citations such as "[4]" or "(Smith, 2020)" out of the next text opened. */
 	removeCitations: boolean;
-};
+} & TintSettings;
 
 export const PAUSE_VIEWS = ["focus", "context", "fulltext"] as const;
 export type PauseView = (typeof PAUSE_VIEWS)[number];
@@ -57,6 +58,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
 	pauseView: "focus",
 	showProgress: true,
 	removeCitations: false,
+	...DEFAULT_TINT_SETTINGS,
 };
 
 /**
