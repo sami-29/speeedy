@@ -21,13 +21,15 @@
 			"simple": { "limit": 5, "period": 60 }
 		},
 		// Feedback messages through /api/e, per IP, on the same terms. With the form's
-		// honeypot this is the spam protection: Turnstile is not used, because Speeedy sets no
-		// cookie for a reader who is not signed in, and Cloudflare's docs (read 2026-11-30) say
-		// Turnstile "relies on" cookies and local storage:
-		// https://developers.cloudflare.com/turnstile/get-started/mobile-implementation/
-		// The `cf_clearance` cookie comes only with pre-clearance, which is opt-in
-		// (/cloudflare-challenges/concepts/clearance/), but no page there says a plain widget
-		// sets no cookie, and the Challenge Platform lists others (`cf_chl_rc_*`).
+		// honeypot this is the spam protection. Turnstile is not used: Speeedy sets no cookie
+		// for a reader who is not signed in, and Cloudflare's docs (read 2026-11-30) do not
+		// promise that a plain widget sets none.
+		// - "relies on" cookies and local storage, said under WebView integration:
+		//   https://developers.cloudflare.com/turnstile/get-started/mobile-implementation/
+		// - `cf_clearance` comes only with pre-clearance, which is off by default:
+		//   https://developers.cloudflare.com/cloudflare-challenges/concepts/clearance/
+		// - the Challenge Platform lists further cookies (`cf_chl_rc_*`):
+		//   https://developers.cloudflare.com/fundamentals/reference/policies-compliances/cloudflare-cookies/
 		{
 			"name": "FEEDBACK_LIMITER",
 			"namespace_id": "1002",

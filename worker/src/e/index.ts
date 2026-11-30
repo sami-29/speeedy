@@ -67,7 +67,7 @@ export async function handleE(
 	if (!checked.ok) return json(400, { error: checked.reason });
 
 	if (checked.feedback) {
-		// Spam protection for the free text, in place of a widget that would set cookies: a
+		// Spam protection for the free text, in place of Turnstile (see wrangler.jsonc): a
 		// limit per IP and a honeypot. The IP is the limiter's key and nothing else.
 		const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
 		const { success } = await env.FEEDBACK_LIMITER.limit({ key: ip });
