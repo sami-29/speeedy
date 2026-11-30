@@ -122,3 +122,39 @@ describe("fb2", () => {
 		expect(textsOf(picked)).toEqual(["аx"]);
 	});
 });
+
+describe("fb2: told by its bytes", () => {
+	const book = fb2("<body><section><p>Body text.</p></section></body>");
+
+	it("finds the root after a BOM, comments and a DOCTYPE, under any name", async () => {
+		const prolog =
+			'<?xml version="1.0"?>\n<!-- saved by a converter -->\n<?xml-stylesheet href="a.css"?>\n<!DOCTYPE FictionBook [<!ENTITY a "b">]>\n';
+		const body = `<fb:FictionBook xmlns:fb="${NS}"><fb:body><fb:section><fb:p>Body text.</fb:p></fb:section></fb:body></fb:FictionBook>`;
+		const withBom = new Uint8Array([0xef, 0xbb, 0xbf, ...utf8(prolog + body)]);
+		for (const name of ["book.xml", "book", "book.txt"]) {
+			const result = expectSuccess(await parse(withBom, name));
+			expect(result.format).toBe("fb2");
+			expect(textsOf(result)).toEqual(["Body text."]);
+		}
+		expect(expectSuccess(await parse(book, "book.html")).format).toBe("fb2");
+	});
+
+	it("leaves ordinary XML and HTML to the readers they belong to", async () => {
+		const rss = utf8(
+			'<?xml version="1.0"?><rss><channel><title>FictionBook news</title><FictionBook>x</FictionBook></channel></rss>',
+		);
+		expect(expectSuccess(await parse(rss, "feed.xml")).format).toBe("txt");
+		const page = utf8(
+			"<!DOCTYPE html><html><body><p>About &lt;FictionBook&gt; files.</p></body></html>",
+		);
+		const html = expectSuccess(await parse(page, "page.html"));
+		expect(html.format).toBe("html");
+		expect(textsOf(html)).toEqual(["About <FictionBook> files."]);
+		const almost = utf8(
+			`<?xml version="1.0"?><FictionBookmark xmlns="${NS}"><body><p>x</p></body></FictionBookmark>`,
+		);
+		expect(expectSuccess(await parse(almost, "a.xml")).format).toBe("txt");
+		const unclosed = utf8(`<!-- no end ${"x".repeat(5000)}<FictionBook>`);
+		expect(expectSuccess(await parse(unclosed, "a.xml")).format).toBe("txt");
+	});
+});

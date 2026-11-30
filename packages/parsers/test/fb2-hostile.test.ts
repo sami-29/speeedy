@@ -24,6 +24,22 @@ function mulberry32(seed: number): () => number {
 	};
 }
 
+describe("fb2 hostile: spans", () => {
+	it("stops with too-big past two million spans in the book", {
+		timeout: 120_000,
+	}, async () => {
+		// Each of three different wrappers marks every paragraph once: 3 spans a block, so
+		// 700,000 short paragraphs (5.6 MB) cross the two-million ceiling.
+		const outcome = await read(
+			book(
+				`<emphasis><strong><a l:href="https://example.com">${"<p>x</p>".repeat(700_000)}`,
+			),
+		);
+		expectError(outcome, "too-big");
+		if (!outcome.ok) expect(outcome.message).toMatch(/formatting/);
+	});
+});
+
 describe("fb2 hostile: entities and DTDs", () => {
 	it("expands no declared entity, so there is no billion laughs", async () => {
 		const prolog =

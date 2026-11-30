@@ -76,10 +76,13 @@ describe("web app manifest", () => {
 			".epub",
 			".odt",
 			".pdf",
+			".mobi",
+			".azw3",
+			".fb2",
 		])
 			expect(extensions, wanted).toContain(wanted);
 		// Formats the parsers cannot read yet are not offered.
-		for (const unread of [".mobi", ".azw3", ".fb2", ".doc", ".rtf"])
+		for (const unread of [".doc", ".rtf"])
 			expect(extensions, unread).not.toContain(unread);
 	});
 

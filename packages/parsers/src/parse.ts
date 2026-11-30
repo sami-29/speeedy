@@ -9,7 +9,7 @@ import { decodeBytes } from "./decode";
 import { docToBlocks, isCompoundFile } from "./doc";
 import { docxToBlocks } from "./docx";
 import { epubToBlocks } from "./epub";
-import { fb2ToBlocks } from "./fb2";
+import { fb2ToBlocks, isFictionBook } from "./fb2";
 import { htmlToBlocks } from "./html";
 import { detectLanguage, normalizeLanguageTag } from "./language";
 import { type MarkdownMeta, markdownToBlocks } from "./markdown";
@@ -467,7 +467,8 @@ export async function parse(
 		if (KINDLE_EXTENSIONS.has(extension)) {
 			return failure("unsupported", "This file is not a MOBI or AZW3 book.");
 		}
-		if (extension === "fb2") {
+		// So are FictionBooks, which are often saved as .xml or with no extension at all.
+		if (extension === "fb2" || isFictionBook(view)) {
 			return parseFictionBook(view, options, titleFromFileName(segment));
 		}
 		// Past the package names above, RTF and Word 97 files are told apart by their bytes:

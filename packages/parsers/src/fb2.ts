@@ -28,7 +28,6 @@ export const FB2_LIMITS = {
 	/** Characters of readable text, as for the main part of a Word package. */
 	text: 64 * 1024 * 1024,
 	spansPerBlock: 50_000,
-	openSpans: 64,
 	/** Pictures waiting for the paragraph around them to end. */
 	waitingImages: 10_000,
 } as const;
@@ -69,6 +68,53 @@ function hrefOf(attribs: Record<string, string>): string | undefined {
 		if (local(key) === "href") return attribs[key];
 	}
 	return undefined;
+}
+
+/** How far into a file the root element is looked for. */
+const SNIFF_WINDOW = 4096;
+const ROOT = /^<(?:[A-Za-z_][\w.-]{0,63}:)?FictionBook[\s/>]/;
+
+/**
+ * Whether a file is a FictionBook by its bytes: after an optional BOM and the prolog (the
+ * XML declaration, comments, processing instructions, a DOCTYPE), the root element is
+ * `FictionBook` under any prefix. Any other root, an HTML page or an RSS feed, is not one.
+ */
+export function isFictionBook(bytes: Uint8Array): boolean {
+	const head = bytes.subarray(0, SNIFF_WINDOW);
+	const label =
+		head[0] === 0xff && head[1] === 0xfe
+			? "utf-16le"
+			: head[0] === 0xfe && head[1] === 0xff
+				? "utf-16be"
+				: "latin1";
+	// The markup before the root is ASCII, which every ASCII-compatible encoding (UTF-8,
+	// windows-1251, KOI8-R) keeps byte for byte, so latin1 reads it whatever the file says.
+	// A UTF-16 decoder drops its own BOM; read as latin1, the UTF-8 one is three characters.
+	const text = new TextDecoder(label).decode(head);
+	let at = text.startsWith("ï»¿") ? 3 : 0;
+	for (;;) {
+		while (at < text.length && /\s/.test(text.charAt(at))) at++;
+		const rest = text.slice(at, at + 128);
+		let end: number;
+		if (rest.startsWith("<?")) end = after(text, "?>", at + 2);
+		else if (rest.startsWith("<!--")) end = after(text, "-->", at + 4);
+		else if (rest.startsWith("<!")) {
+			// A DOCTYPE, with an internal subset in brackets if it has one.
+			const bracket = text.indexOf("[", at);
+			const close = text.indexOf(">", at);
+			const subset = bracket !== -1 && (close === -1 || bracket < close);
+			end = subset ? after(text, ">", after(text, "]", bracket)) : close + 1;
+		} else return ROOT.test(rest);
+		if (end <= at) return false;
+		at = end;
+	}
+}
+
+/** The index just past the next `token` from `from`, or 0 when there is none. */
+function after(text: string, token: string, from: number): number {
+	if (from <= 0) return 0;
+	const found = text.indexOf(token, from);
+	return found === -1 ? 0 : found + token.length;
 }
 
 export function fb2ToBlocks(xml: string, sink: BlockSink): Fb2Meta {
@@ -214,18 +260,25 @@ export function fb2ToBlocks(xml: string, sink: BlockSink): Fb2Meta {
 		}
 	};
 
-	/** The span an element stands for, if it is one. */
+	/**
+	 * The span an element stands for, if it is one. An element of a kind that is already open
+	 * adds nothing, since the open one covers all of it, so it opens no span. Without that, an
+	 * emphasis nested 64 times around a section would give every block 64 identical spans.
+	 */
 	const spanFor = (
 		name: string,
 		attribs: Record<string, string>,
 	): OpenSpan | null => {
-		if (open.length >= FB2_LIMITS.openSpans) return null;
-		if (name === "emphasis" || name === "strong") {
-			return { kind: name, href: "", start: length };
-		}
-		if (name !== "a") return null;
+		const kind =
+			name === "emphasis" || name === "strong"
+				? name
+				: name === "a"
+					? "link"
+					: null;
+		if (kind === null || open.some((span) => span.kind === kind)) return null;
+		if (kind !== "link") return { kind, href: "", start: length };
 		const href = safeHref(hrefOf(attribs) ?? "");
-		return href === null ? null : { kind: "link", href, start: length };
+		return href === null ? null : { kind, href, start: length };
 	};
 
 	readXml(xml, {

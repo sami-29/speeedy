@@ -196,9 +196,10 @@ function readHeader(record: Uint8Array): Header {
 		textRecords: u16(record, 8),
 		utf8,
 		version,
-		// Older or odd headers have no trailing-data flags, whatever those bytes hold.
-		trailing:
-			length >= 0xe4 && length <= 500 && version >= 5 ? u16(record, 0xf2) : 0,
+		// Older or shorter headers have no trailing-data flags, whatever those bytes hold.
+		// Calibre (ebooks/mobi/reader/headers.py) reads them from a header of any length
+		// from 0xE4 up, for version 5 and later.
+		trailing: length >= 0xe4 && version >= 5 ? u16(record, 0xf2) : 0,
 		huff: u32(record, 112),
 		huffCount: u32(record, 116),
 		skeleton: version >= 8 ? u32(record, 252, NONE) : NONE,

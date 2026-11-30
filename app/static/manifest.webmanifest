@@ -47,6 +47,9 @@
 				"text/html": [".html", ".htm"],
 				"application/pdf": [".pdf"],
 				"application/epub+zip": [".epub"],
+				"application/x-mobipocket-ebook": [".mobi"],
+				"application/vnd.amazon.ebook": [".azw3"],
+				"application/x-fictionbook+xml": [".fb2"],
 				"application/vnd.oasis.opendocument.text": [".odt"],
 				"application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"]
 			}

@@ -623,6 +623,18 @@ describe("html: hostile input", () => {
 		}
 	});
 
+	it("stops with too-big past two million spans", {
+		timeout: 120_000,
+	}, async () => {
+		// Three different wrappers mark every paragraph once: 3 spans a block, so 700,000
+		// short paragraphs (5.6 MB) cross the two-million ceiling.
+		const outcome = await html(
+			`<b><i><a href="https://example.com">${"<p>x</p>".repeat(700_000)}`,
+		);
+		expectError(outcome, "too-big");
+		if (!outcome.ok) expect(outcome.message).toMatch(/formatting/);
+	});
+
 	it("caps list depth", { timeout: 30_000 }, async () => {
 		const depth = 250;
 		const outcome = await html(
