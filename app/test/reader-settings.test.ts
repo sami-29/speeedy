@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_DISPLAY_SETTINGS } from "../src/lib/reader/display/settings.ts";
 import {
 	clampRange,
 	DEFAULT_READER_SETTINGS,
@@ -19,6 +20,7 @@ const settings = (change: Partial<ReaderSettings> = {}): ReaderSettings => ({
 describe("reader settings", () => {
 	it("default to 250 WPM, one word, pauses on, smart speed and ramp off; the paused view, progress bar and citations as in 1.x", () => {
 		expect(DEFAULT_READER_SETTINGS).toEqual({
+			...DEFAULT_DISPLAY_SETTINGS,
 			wpm: 250,
 			chunkSize: 1,
 			smartSpeed: false,
