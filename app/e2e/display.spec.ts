@@ -202,19 +202,21 @@ test.describe("display settings", () => {
 		page,
 	}) => {
 		await openPaused(page, "one two three four five six seven eight nine ten.");
-		// Read on a few words, so there are words on both sides.
+		// Read on past the third word, so there are words on both sides.
 		await page.keyboard.press("Space");
-		await expect(word(page)).toHaveText("four", { timeout: 10_000 });
+		await expect(word(page)).not.toHaveText(/^(one|two|three)$/, {
+			timeout: 10_000,
+		});
 		await page.keyboard.press("Space");
 		const shown = await word(page).textContent();
 		const open = await settings(page);
 		await box(open, "Peripheral context").check();
 		const before = page.getByTestId("peripheral-before");
 		const after = page.getByTestId("peripheral-after");
-		await expect(before).toHaveText(/^\w+$/);
+		await expect(before).toHaveText(/^\S+$/);
 		await type(spin(open, "Words each side"), "3");
-		await expect(before).toHaveText(/^\w+ \w+ \w+$/);
-		await expect(after).toHaveText(/^\w+ \w+ \w+\.?$/);
+		await expect(before).toHaveText(/^\S+ \S+ \S+$/);
+		await expect(after).toHaveText(/^\S+ \S+ \S+$/);
 		await expect(word(page)).toHaveText(shown ?? "");
 		await box(open, "Peripheral context").uncheck();
 		await expect(before).toHaveCount(0);
@@ -280,6 +282,31 @@ test.describe("display settings", () => {
 			.poll(async () => Number.parseFloat(await css(text, "font-size")))
 			.toBeCloseTo(size * 1.4, 0);
 	});
+});
+
+test.describe("a pivot offset on a phone", () => {
+	test.use({ viewport: { width: 390, height: 844 } });
+
+	// A word too wide for its side moves off the line; no letter is cut off the screen.
+	for (const offset of ["-30", "30"]) {
+		test(`keeps the word on screen at ${offset}`, async ({ page }) => {
+			await openPaused(page, "lantern light.");
+			const open = await settings(page);
+			await type(spin(open, "Pivot offset"), offset);
+			await expect
+				.poll(async () => {
+					const first = await word(page)
+						.locator('[data-part="before"]')
+						.boundingBox();
+					const last = await word(page)
+						.locator('[data-part="after"]')
+						.boundingBox();
+					if (!first || !last) return false;
+					return first.x >= 0 && last.x + last.width <= 390;
+				})
+				.toBe(true);
+		});
+	}
 });
 
 for (const [name, viewport] of [

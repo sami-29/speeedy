@@ -118,9 +118,10 @@ const positionName = (position: (typeof FOCUS_POSITIONS)[number]) =>
 </div>
 
 <style>
+	/* These rows carry on from "Words per flash" above: no rule or gap between them. */
 	.settings {
 		display: grid;
-		border-top: var(--rule-heavy) solid var(--color-ink);
+		margin-top: calc(-1 * var(--spacing-s-1));
 	}
 
 	.position {

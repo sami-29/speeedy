@@ -218,6 +218,12 @@ $effect(() => {
 		min-height: 36vh;
 		overflow-x: clip;
 		container-type: inline-size;
+		/* Where the line and the pivot letter are, and the box centred on them that stays on
+		   the stage: a word too wide for its side grows its column and moves off the line,
+		   rather than run off the screen. With no offset the box is the left 70%. */
+		--at: calc(35cqi + var(--offset, 0cqi));
+		--half: min(var(--at), calc(100cqi - var(--at)));
+		--start: calc(var(--at) - var(--half));
 	}
 
 	.track {
@@ -230,7 +236,7 @@ $effect(() => {
 	.axis {
 		position: absolute;
 		inset-block: 0;
-		left: calc(35% + var(--offset, 0cqi));
+		left: var(--at);
 		width: 3px;
 		background: var(--color-red);
 	}
@@ -274,8 +280,8 @@ $effect(() => {
 		position: relative;
 		display: grid;
 		grid-template-columns: 1fr auto 1fr;
-		width: calc(70% + 3px);
-		margin: 0 0 0 var(--offset, 0cqi);
+		width: calc(2 * var(--half) + 3px);
+		margin: 0 0 0 var(--start);
 		font-family: var(--aid-font, var(--font-word));
 		/* A theme's word face can run wider than Archivo; --word-scale evens it out. */
 		font-size: calc(
@@ -318,8 +324,8 @@ $effect(() => {
 	   word keeps the old box: it has no gap between words to show, and its drift on
 	   narrow screens predates this rule. */
 	.word:global([data-chunk]) {
-		width: calc(100% - var(--offset, 0cqi));
-		grid-template-columns: 1fr auto 1fr calc(30cqi - 3px - var(--offset, 0cqi));
+		width: calc(100cqi - var(--start));
+		grid-template-columns: 1fr auto 1fr calc(100cqi - var(--start) - 2 * var(--half) - 3px);
 	}
 
 	/* An item that spans a flexible column has no automatic minimum, so give it one. */
@@ -336,10 +342,10 @@ $effect(() => {
 	.count {
 		position: absolute;
 		inset-block: 0;
-		left: var(--offset, 0cqi);
+		left: var(--start);
 		display: grid;
 		place-items: center;
-		width: calc(70% + 3px);
+		width: calc(2 * var(--half) + 3px);
 		margin: 0;
 		font-size: clamp(4rem, 2rem + 8vw, 8rem);
 		line-height: 1;
@@ -400,13 +406,13 @@ $effect(() => {
 	.around-before {
 		bottom: calc(100% + 0.3em);
 		left: var(--spacing-gutter);
-		right: calc(100% - 35cqi - var(--offset, 0cqi) + var(--spacing-s-1));
+		right: calc(100% - var(--at) + var(--spacing-s-1));
 		text-align: right;
 	}
 
 	.around-after {
 		top: calc(100% + 0.3em);
-		left: calc(35cqi + var(--offset, 0cqi) + 3px + var(--spacing-s-1));
+		left: calc(var(--at) + 3px + var(--spacing-s-1));
 		right: var(--spacing-gutter);
 	}
 
