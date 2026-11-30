@@ -40,3 +40,13 @@ Every file under `fixtures/rtf/` and `fixtures/doc/` was made for this repositor
 - `fixtures/rtf/word-turkish-cp1254.rtf`, `word-russian-cp1251.rtf`, `unicode-uc0.rtf` and `unicode-uc1.rtf` were written by hand in the style of Word's RTF (`\ansicpg`, `\fcharset`, `\'hh` escapes and `\uN` with and without fallback characters). The `\'hh` bytes were produced by encoding the text with the matching Windows code page.
 
 Hostile RTF and compound-file cases are built in test code (`doc-builder.ts`, inline strings), not stored as files.
+
+## MOBI, AZW3 and FB2 fixtures
+
+Every file under `fixtures/mobi/` and `fixtures/fb2/` was made for this repository; the text is original.
+
+- `fixtures/mobi/calibre.mobi` (MOBI 6) and `calibre.azw3` (KF8) were made with Calibre 8.12 (`ebook-convert`) from a small hand-written HTML page with Turkish, Russian, Arabic and Hebrew sentences and two headings.
+- `fixtures/mobi/drm-synthetic.mobi` is `calibre.mobi` with the encryption field of its first record set to 2. Nothing in it is encrypted and no real DRM was obtained or removed.
+- `fixtures/fb2/*.fb2` were written by hand: a FictionBook 2.0 book with notes and a picture, a Windows-1251 book, and a book in the 2.2 namespace with an element prefix.
+
+HUFF/CDIC compression, combined MOBI and KF8 files and hostile cases are built in test code (`mobi-builder.ts`), not stored as files.

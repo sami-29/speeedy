@@ -29,6 +29,8 @@ export const FB2_LIMITS = {
 	text: 64 * 1024 * 1024,
 	spansPerBlock: 50_000,
 	openSpans: 64,
+	/** Pictures waiting for the paragraph around them to end. */
+	waitingImages: 10_000,
 } as const;
 
 const MAX_ALT = 1000;
@@ -53,6 +55,9 @@ type OpenSpan = {
 	start: number;
 };
 
+const tooBig = (): ParseFailure =>
+	new ParseFailure("too-big", "This book is too large for Speeedy to open.");
+
 const local = (name: string): string => name.slice(name.indexOf(":") + 1);
 
 const level = (depth: number): Level =>
@@ -68,8 +73,9 @@ function hrefOf(attribs: Record<string, string>): string | undefined {
 
 export function fb2ToBlocks(xml: string, sink: BlockSink): Fb2Meta {
 	const path: string[] = [];
-	const inline: (OpenSpan | null)[] = [];
-	let openSpans = 0;
+	/** Per open element in the body: whether it opened the span on top of `open`. */
+	const marked: boolean[] = [];
+	const open: OpenSpan[] = [];
 	let isBook = false;
 	let inBody = false;
 	/** Depth of the element whose whole content is being left out, or 0. */
@@ -108,7 +114,7 @@ export function fb2ToBlocks(xml: string, sink: BlockSink): Fb2Meta {
 		let text = parts.join("");
 		if (lastSpace) text = text.slice(0, -1);
 		if (text !== "") {
-			for (const span of inline) if (span !== null) closeSpan(span);
+			for (const span of open) closeSpan(span);
 			const marks = tidySpans(spans, text);
 			if (heading !== null) {
 				sink.push({ kind: "heading", level: heading, text, spans: marks });
@@ -122,7 +128,7 @@ export function fb2ToBlocks(xml: string, sink: BlockSink): Fb2Meta {
 		length = 0;
 		lastSpace = false;
 		spans = [];
-		for (const span of inline) if (span !== null) span.start = 0;
+		for (const span of open) span.start = 0;
 		for (const image of queued) sink.push(image);
 	};
 
@@ -135,12 +141,7 @@ export function fb2ToBlocks(xml: string, sink: BlockSink): Fb2Meta {
 		}
 		if (chunk === "") return;
 		total += chunk.length;
-		if (total > FB2_LIMITS.text) {
-			throw new ParseFailure(
-				"too-big",
-				"This book is too large for Speeedy to open.",
-			);
-		}
+		if (total > FB2_LIMITS.text) throw tooBig();
 		lastSpace = chunk.charCodeAt(chunk.length - 1) === 32;
 		parts.push(chunk);
 		length += chunk.length;
@@ -182,13 +183,12 @@ export function fb2ToBlocks(xml: string, sink: BlockSink): Fb2Meta {
 		} else if (GROUPS.has(name)) {
 			flush();
 		} else if (name === "image") {
-			const alt = clip(
-				tidyLine(normalizeText(attribs.alt ?? attribs.title ?? "")),
-				MAX_ALT,
-			);
+			const raw = (attribs.alt ?? attribs.title ?? "").slice(0, MAX_ALT * 4);
+			const alt = clip(tidyLine(normalizeText(raw)), MAX_ALT);
 			const image: Block = { kind: "image-placeholder", alt };
 			if (length === 0) sink.push(image);
-			else pending.push(image);
+			else if (pending.length < FB2_LIMITS.waitingImages) pending.push(image);
+			else throw tooBig();
 		}
 	};
 
@@ -219,7 +219,7 @@ export function fb2ToBlocks(xml: string, sink: BlockSink): Fb2Meta {
 		name: string,
 		attribs: Record<string, string>,
 	): OpenSpan | null => {
-		if (openSpans >= FB2_LIMITS.openSpans) return null;
+		if (open.length >= FB2_LIMITS.openSpans) return null;
 		if (name === "emphasis" || name === "strong") {
 			return { kind: name, href: "", start: length };
 		}
@@ -233,7 +233,7 @@ export function fb2ToBlocks(xml: string, sink: BlockSink): Fb2Meta {
 			const name = local(qualified);
 			path.push(name);
 			if (path.length === 1) {
-				if (name !== "FictionBook") {
+				if (!isBook && name !== "FictionBook") {
 					throw new ParseFailure("unsupported", NOT_A_BOOK);
 				}
 				isBook = true;
@@ -259,8 +259,8 @@ export function fb2ToBlocks(xml: string, sink: BlockSink): Fb2Meta {
 			}
 			openElement(name, attribs);
 			const span = spanFor(name, attribs);
-			if (span !== null) openSpans++;
-			inline.push(span);
+			if (span !== null) open.push(span);
+			marked.push(span !== null);
 		},
 		close(qualified) {
 			const name = local(qualified);
@@ -285,16 +285,15 @@ export function fb2ToBlocks(xml: string, sink: BlockSink): Fb2Meta {
 				inBody = false;
 				return;
 			}
-			const span = inline.pop();
-			if (span) {
-				closeSpan(span);
-				openSpans--;
+			if (marked.pop()) {
+				const span = open.pop();
+				if (span !== undefined) closeSpan(span);
 			}
 			closeElement(name);
 		},
 		text(data) {
 			if (capture !== null) {
-				if (captured.length < MAX_TITLE_SOURCE) captured += data;
+				captured += data.slice(0, MAX_TITLE_SOURCE - captured.length);
 			} else if (inBody && skipFrom === 0) {
 				append(data);
 			}
