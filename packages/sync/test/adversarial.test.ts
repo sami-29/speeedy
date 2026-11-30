@@ -37,6 +37,15 @@ import {
 
 const RUNS = { numRuns: 500 };
 
+/** `RUNS`, after first trying the two zeros, which random doubles rarely pair. */
+const WITH_ZEROS = {
+	...RUNS,
+	examples: [
+		[-0, 0],
+		[0, -0],
+	] as [number, number][],
+};
+
 const emptyPush = (overrides: Partial<Push> = {}): Push => ({
 	documents: [],
 	uploads: [],
@@ -104,7 +113,7 @@ describe("odd but finite times", () => {
 					sameJson(m, mergeSession(b, a));
 				},
 			),
-			RUNS,
+			WITH_ZEROS,
 		);
 	});
 
@@ -120,7 +129,7 @@ describe("odd but finite times", () => {
 					sameJson(mergeTombstone(a, b), mergeTombstone(b, a));
 				},
 			),
-			RUNS,
+			WITH_ZEROS,
 		);
 	});
 });
