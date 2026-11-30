@@ -21,6 +21,8 @@ const copy = $derived(current ? SURVEY_COPY[current] : undefined);
 onMount(() => {
 	const stop = controller.subscribe(() => {
 		current = controller.current();
+		// A new question takes the place of the last one's thanks for good.
+		if (current) thanked = false;
 	});
 	const stopSaved = onSessionSaved(() => void controller.check());
 	current = controller.current();
