@@ -1,4 +1,8 @@
 import { expect, it } from "vitest";
+import {
+	DISPLAY_SETTING_IDS,
+	TEXT_SETTING_IDS,
+} from "../src/lib/reader/display/settings.ts";
 import { pausesWhenHidden, readerModes } from "../src/lib/reader/modes.ts";
 
 it("registers RSVP as a mode through the registry", () => {
@@ -35,10 +39,20 @@ it("drives Pacer with the timer Clock and the same pacing rules as RSVP", () => 
 	const rsvp = readerModes.get("rsvp");
 	const pacer = readerModes.get("pacer");
 	expect(pacer?.pacingRules).toEqual(rsvp?.pacingRules);
-	// The same settings, less the paused view (Pacer always shows the whole text) and the
-	// start countdown (a count needs the single word's stage).
+	// The same settings, less the paused view (Pacer always shows the whole text), the
+	// start countdown (a count needs the single word's stage) and the display settings that
+	// draw that one word. Running text takes the face, size and spacing.
+	const wordOnly = [
+		"pauseView",
+		"countdown",
+		...DISPLAY_SETTING_IDS.filter(
+			(id) => !(TEXT_SETTING_IDS as readonly string[]).includes(id),
+		),
+	];
 	expect(pacer?.settingsUsed).toEqual(
-		rsvp?.settingsUsed.filter((id) => id !== "pauseView" && id !== "countdown"),
+		rsvp?.settingsUsed.filter(
+			(id) => !(wordOnly as readonly string[]).includes(id),
+		),
 	);
 	expect(typeof pacer?.view).toBe("function");
 });

@@ -15,6 +15,7 @@ import {
 	shortcutName,
 } from "./copy.ts";
 import { createCountdown } from "./countdown.ts";
+import "./display/display.css";
 import { loadFocusOnPlay, saveFocusOnPlay } from "./focus.ts";
 import {
 	DEFAULT_MODE_ID,
@@ -426,6 +427,7 @@ function onKeydown(event: KeyboardEvent) {
 			{autoplay}
 			{language}
 			pauseView={settings.pauseView}
+			aids={settings}
 			{count}
 			clock={reading.clocks[mode.clock] ?? reading.useClock(mode.clock)}
 		/>
