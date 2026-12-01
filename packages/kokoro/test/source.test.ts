@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -32,9 +33,15 @@ describe("source rules", () => {
 	});
 
 	it("does not commit the model or the lexicon data", () => {
-		const files = readdirSync(packageRoot, { recursive: true })
-			.map(String)
-			.filter((f) => !f.startsWith("node_modules") && !f.startsWith(".cache"));
+		// A hook can set these, and git would then take this folder for the repository root.
+		const { GIT_DIR, GIT_WORK_TREE, ...env } = process.env;
+		// What git tracks or has staged under this package, as paths relative to it.
+		const files = execFileSync("git", ["ls-files", "-z"], {
+			cwd: packageRoot,
+			encoding: "utf8",
+			env,
+		}).split("\0");
+		expect(files).toContain("test/source.test.ts");
 		expect(
 			files.filter((f) => /\.(onnx|bin)$|us_(gold|silver)\.json$/.test(f)),
 		).toEqual([]);
