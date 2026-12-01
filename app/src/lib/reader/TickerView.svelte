@@ -97,7 +97,13 @@ $effect(() => {
 		width: 100%;
 		height: 2em;
 		overflow: clip;
+		/* Opaque, to cover the axis, in the same ground as around it: the paper, and over it
+		   the colour tint (`--tint-ground`) when one is set. A flat fill, not a gradient. */
 		background-color: var(--color-paper);
+		background-image: linear-gradient(
+			var(--tint-ground, transparent),
+			var(--tint-ground, transparent)
+		);
 		font-family: var(--aid-font, var(--font-word));
 		font-size: calc(
 			clamp(2rem, 1.2rem + 3.2vw, 4rem) * var(--word-scale, 1) *
