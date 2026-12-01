@@ -259,7 +259,9 @@ $effect(() => {
 			inset-block: 0;
 			left: 35%;
 			width: 3px;
-			background: var(--color-paper);
+			background:
+				linear-gradient(var(--tint-ground, transparent), var(--tint-ground, transparent)),
+				var(--color-paper);
 		}
 	}
 

@@ -22,7 +22,7 @@
 }
 
 :root[data-theme="cozy"] {
-	--tint-max: 0.5;
+	--tint-max: 0.48;
 }
 
 :root[data-theme="cozy"][data-scheme="dark"] {
