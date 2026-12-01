@@ -2,6 +2,12 @@
 import { m } from "#lib/paraglide/messages.js";
 import NumberRow from "./NumberRow.svelte";
 import {
+	POMODORO_BREAK_RANGE,
+	POMODORO_FOCUS_RANGE,
+	POMODORO_LONG_BREAK_RANGE,
+	POMODORO_ROUNDS_RANGE,
+} from "./pomodoro/settings.ts";
+import {
 	MAX_CHUNK_SIZE,
 	MIN_CHUNK_SIZE,
 	type NumberRange,
@@ -116,6 +122,56 @@ const rampRows = $derived<Row[]>(
 			]
 		: [],
 );
+const pomodoroRows = $derived<Row[]>(
+	settings.pomodoro
+		? [
+				{
+					kind: "switch",
+					id: "pomodoroShowTimer",
+					label: m.pomodoro_show(),
+					note: m.pomodoro_show_note(),
+					checked: settings.pomodoroShowTimer,
+					sub: true,
+				},
+				{
+					kind: "number",
+					id: "pomodoroFocusMinutes",
+					label: m.pomodoro_focus_length(),
+					unit: m.pomodoro_unit_minutes(),
+					value: settings.pomodoroFocusMinutes,
+					range: POMODORO_FOCUS_RANGE,
+					sub: true,
+				},
+				{
+					kind: "number",
+					id: "pomodoroBreakMinutes",
+					label: m.pomodoro_break_length(),
+					unit: m.pomodoro_unit_minutes(),
+					value: settings.pomodoroBreakMinutes,
+					range: POMODORO_BREAK_RANGE,
+					sub: true,
+				},
+				{
+					kind: "number",
+					id: "pomodoroLongBreakMinutes",
+					label: m.pomodoro_long_break_length(),
+					unit: m.pomodoro_unit_minutes(),
+					value: settings.pomodoroLongBreakMinutes,
+					range: POMODORO_LONG_BREAK_RANGE,
+					sub: true,
+				},
+				{
+					kind: "number",
+					id: "pomodoroRounds",
+					label: m.pomodoro_rounds(),
+					note: m.pomodoro_rounds_note(),
+					value: settings.pomodoroRounds,
+					range: POMODORO_ROUNDS_RANGE,
+					sub: true,
+				},
+			]
+		: [],
+);
 const all = $derived<Row[]>([
 	{
 		kind: "switch",
@@ -156,6 +212,14 @@ const all = $derived<Row[]>([
 		note: m.reader_countdown_note(),
 		checked: settings.countdown,
 	},
+	{
+		kind: "switch",
+		id: "pomodoro",
+		label: m.pomodoro_on(),
+		note: m.pomodoro_on_note(),
+		checked: settings.pomodoro,
+	},
+	...pomodoroRows,
 ]);
 const rows = $derived(all.filter((item) => used.includes(item.id)));
 const chunk = $derived(used.includes("chunkSize"));

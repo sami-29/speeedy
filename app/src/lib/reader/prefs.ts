@@ -1,6 +1,12 @@
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
 import { displaySettingsFrom } from "./display/settings.ts";
 import {
+	POMODORO_BREAK_RANGE,
+	POMODORO_FOCUS_RANGE,
+	POMODORO_LONG_BREAK_RANGE,
+	POMODORO_ROUNDS_RANGE,
+} from "./pomodoro/settings.ts";
+import {
 	clampRange,
 	DEFAULT_READER_SETTINGS,
 	MAX_CHUNK_SIZE,
@@ -30,6 +36,8 @@ const SWITCHES = [
 	"countdown",
 	"showProgress",
 	"removeCitations",
+	"pomodoro",
+	"pomodoroShowTimer",
 ] as const;
 
 /** The numbers a reader sets, each held to its range. */
@@ -39,6 +47,10 @@ const NUMBERS = [
 	["rampTarget", RAMP_TARGET_RANGE],
 	["rampLength", RAMP_LENGTH_RANGE],
 	["rewindStep", REWIND_STEP_RANGE],
+	["pomodoroFocusMinutes", POMODORO_FOCUS_RANGE],
+	["pomodoroBreakMinutes", POMODORO_BREAK_RANGE],
+	["pomodoroLongBreakMinutes", POMODORO_LONG_BREAK_RANGE],
+	["pomodoroRounds", POMODORO_ROUNDS_RANGE],
 ] as const;
 
 /** A full set of settings from anything: what is sound is kept, the rest is the default. */

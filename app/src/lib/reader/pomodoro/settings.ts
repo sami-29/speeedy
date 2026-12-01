@@ -1,3 +1,5 @@
+import type { NumberRange } from "../range.ts";
+
 export type PomodoroSettings = {
 	/** Break up reading into focus rounds with a break after each. */
 	pomodoro: boolean;
@@ -20,3 +22,34 @@ export const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
 	pomodoroLongBreakMinutes: 20,
 	pomodoroRounds: 4,
 };
+
+/** 1.x's ranges, in minutes and rounds. */
+export const POMODORO_FOCUS_RANGE: NumberRange = {
+	min: 5,
+	max: 120,
+	step: 5,
+	decimals: 0,
+};
+export const POMODORO_BREAK_RANGE: NumberRange = {
+	min: 1,
+	max: 60,
+	step: 1,
+	decimals: 0,
+};
+export const POMODORO_LONG_BREAK_RANGE: NumberRange = {
+	min: 5,
+	max: 60,
+	step: 5,
+	decimals: 0,
+};
+export const POMODORO_ROUNDS_RANGE: NumberRange = {
+	min: 2,
+	max: 8,
+	step: 1,
+	decimals: 0,
+};
+
+/** The panel's Pomodoro rows. */
+export const POMODORO_SETTING_IDS = Object.keys(
+	DEFAULT_POMODORO_SETTINGS,
+) as (keyof PomodoroSettings)[];

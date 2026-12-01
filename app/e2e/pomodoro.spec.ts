@@ -96,7 +96,7 @@ test.describe("Pomodoro", () => {
 		await expect(field(page, "Focus length")).toHaveValue("25");
 		await expect(field(page, "Break length")).toHaveValue("5");
 		await expect(field(page, "Long break length")).toHaveValue("20");
-		await expect(field(page, "Rounds before a long break")).toHaveValue("4");
+		await expect(field(page, "Rounds")).toHaveValue("4");
 		await expect(
 			panel.getByRole("checkbox", { name: "Show the timer" }),
 		).toBeChecked();
@@ -107,7 +107,7 @@ test.describe("Pomodoro", () => {
 		await setNumber(page, "Focus length", 50);
 		await setNumber(page, "Break length", 10);
 		await setNumber(page, "Long break length", 30);
-		await setNumber(page, "Rounds before a long break", 3);
+		await setNumber(page, "Rounds", 3);
 		await expect(timer(page)).toHaveText("Break in 50:00", {
 			useInnerText: true,
 		});
@@ -118,7 +118,7 @@ test.describe("Pomodoro", () => {
 		await expect(field(page, "Focus length")).toHaveValue("50");
 		await expect(field(page, "Break length")).toHaveValue("10");
 		await expect(field(page, "Long break length")).toHaveValue("30");
-		await expect(field(page, "Rounds before a long break")).toHaveValue("3");
+		await expect(field(page, "Rounds")).toHaveValue("3");
 
 		await on.uncheck();
 		await expect(timer(page)).toHaveCount(0);
