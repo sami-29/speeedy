@@ -34,8 +34,8 @@ async function setNumber(page: Page, label: string, value: number) {
 async function turnOn(page: Page) {
 	const panel = await settings(page);
 	await panel.getByRole("checkbox", { name: "Pomodoro timer" }).check();
-	await setNumber(page, "Focus length", 5);
-	await setNumber(page, "Break length", 1);
+	await setNumber(page, "Focus", 5);
+	await setNumber(page, "Break", 1);
 	await button(page, "Close settings").click();
 }
 
@@ -90,12 +90,12 @@ test.describe("Pomodoro", () => {
 		const panel = await settings(page);
 		const on = panel.getByRole("checkbox", { name: "Pomodoro timer" });
 		await expect(on).not.toBeChecked();
-		await expect(field(page, "Focus length")).toHaveCount(0);
+		await expect(field(page, "Focus")).toHaveCount(0);
 
 		await on.check();
-		await expect(field(page, "Focus length")).toHaveValue("25");
-		await expect(field(page, "Break length")).toHaveValue("5");
-		await expect(field(page, "Long break length")).toHaveValue("20");
+		await expect(field(page, "Focus")).toHaveValue("25");
+		await expect(field(page, "Break")).toHaveValue("5");
+		await expect(field(page, "Long break")).toHaveValue("20");
 		await expect(field(page, "Rounds")).toHaveValue("4");
 		await expect(
 			panel.getByRole("checkbox", { name: "Show the timer" }),
@@ -104,9 +104,9 @@ test.describe("Pomodoro", () => {
 			useInnerText: true,
 		});
 
-		await setNumber(page, "Focus length", 50);
-		await setNumber(page, "Break length", 10);
-		await setNumber(page, "Long break length", 30);
+		await setNumber(page, "Focus", 50);
+		await setNumber(page, "Break", 10);
+		await setNumber(page, "Long break", 30);
 		await setNumber(page, "Rounds", 3);
 		await expect(timer(page)).toHaveText("Break in 50:00", {
 			useInnerText: true,
@@ -115,9 +115,9 @@ test.describe("Pomodoro", () => {
 		await page.reload();
 		await settings(page);
 		await expect(on).toBeChecked();
-		await expect(field(page, "Focus length")).toHaveValue("50");
-		await expect(field(page, "Break length")).toHaveValue("10");
-		await expect(field(page, "Long break length")).toHaveValue("30");
+		await expect(field(page, "Focus")).toHaveValue("50");
+		await expect(field(page, "Break")).toHaveValue("10");
+		await expect(field(page, "Long break")).toHaveValue("30");
 		await expect(field(page, "Rounds")).toHaveValue("3");
 
 		await on.uncheck();
