@@ -1,0 +1,42 @@
+{
+	"version": 1,
+	"speed": 1,
+	"voices": [
+		"af_heart"
+	],
+	"samples": {
+		"welcome": {
+			"contentHash": "217c81681ee52cc57b64da37063769d8171d85d65fbcf4a19f4d610060a0482f",
+			"voices": {
+				"af_heart": {
+					"audio": "/sample-audio/welcome.af_heart.m4a",
+					"timings": "/sample-audio/welcome.af_heart.json",
+					"bytes": 194781,
+					"seconds": 48.975
+				}
+			}
+		},
+		"the-lighthouse": {
+			"contentHash": "c4945dd5c7a398b627b14420b2b598939e45a51fe6003a7fbdef862589266a4c",
+			"voices": {
+				"af_heart": {
+					"audio": "/sample-audio/the-lighthouse.af_heart.m4a",
+					"timings": "/sample-audio/the-lighthouse.af_heart.json",
+					"bytes": 220958,
+					"seconds": 54.95
+				}
+			}
+		},
+		"why-eyes-stop": {
+			"contentHash": "49e5a8f456577295bfd9bfb42fade0928081fa7114e79598b9a25eafad0f4ddc",
+			"voices": {
+				"af_heart": {
+					"audio": "/sample-audio/why-eyes-stop.af_heart.m4a",
+					"timings": "/sample-audio/why-eyes-stop.af_heart.json",
+					"bytes": 236901,
+					"seconds": 59
+				}
+			}
+		}
+	}
+}

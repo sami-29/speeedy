@@ -92,6 +92,9 @@ export class FakeBuffer {
 		this.sampleRate = sampleRate;
 		this.data = new Float32Array(length);
 	}
+	get duration() {
+		return this.length / this.sampleRate;
+	}
 	getChannelData() {
 		return this.data;
 	}
@@ -100,12 +103,17 @@ export class FakeBuffer {
 export class FakeSource extends FakeNode {
 	buffer: FakeBuffer | null = null;
 	loop = false;
+	playbackRate = new FakeParam(1);
 	startedAt: number | undefined;
+	startOffset: number | undefined;
+	startDuration: number | undefined;
 	stoppedAt: number | undefined;
 	onended: (() => void) | null = null;
 	ended = false;
-	start(time = 0) {
+	start(time = 0, offset?: number, duration?: number) {
 		this.startedAt = time;
+		this.startOffset = offset;
+		this.startDuration = duration;
 	}
 	stop(time = 0) {
 		this.stoppedAt = time;
@@ -164,6 +172,14 @@ export class FakeContext implements AudioContextLike {
 	}
 	createBuffer(channels: number, length: number, sampleRate: number) {
 		const buffer = new FakeBuffer(channels, length, sampleRate);
+		this.buffers.push(buffer);
+		return buffer;
+	}
+	/** Optional override for decodeAudioData in tests. */
+	decodeAudio?: (audioData: ArrayBuffer) => Promise<FakeBuffer> | FakeBuffer;
+	async decodeAudioData(audioData: ArrayBuffer) {
+		if (this.decodeAudio) return await this.decodeAudio(audioData);
+		const buffer = new FakeBuffer(1, this.sampleRate * 10, this.sampleRate);
 		this.buffers.push(buffer);
 		return buffer;
 	}

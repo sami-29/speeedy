@@ -383,6 +383,7 @@
 	"listen_on_device_download_failed": "The download stopped. Check the connection and try again.",
 	"listen_on_device_slow": "The on-device voice is too slow on this device, so the browser voice reads instead.",
 	"listen_on_device_failed": "The on-device voice stopped, so the browser voice reads instead. Choose it again to retry.",
+	"listen_sample_voice": "{name} (Server Voice, free sample)",
 	"sound_label": "Sound",
 	"sound_ambient": "Ambient noise",
 	"sound_ambient_none": "Off",
