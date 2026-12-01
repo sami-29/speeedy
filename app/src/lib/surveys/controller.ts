@@ -42,9 +42,11 @@ function recall(storage: SurveysOptions["storage"]): Memory {
 
 /**
  * Decides which micro-survey is on screen: at most one, none twice, and no second one until
- * the reader has finished another Session. They are asked in the order of `MICRO_SURVEYS`;
- * one whose moment has not come does not hold the later ones back. The page calls `check` on
- * a quiet screen, never over the text being read.
+ * the reader has finished another Session. They are asked strictly in the order of
+ * `MICRO_SURVEYS`: the first one not yet shown is the only one that can come, and while its
+ * moment has not come nothing comes. The one exception is the voice rating, which cannot be
+ * answered before the reader has heard the on-device voice, so it takes no place in the line
+ * until then. The page calls `check` on a quiet screen, never over the text being read.
  */
 export function createSurveys({
 	storage,
@@ -74,6 +76,10 @@ export function createSurveys({
 		open = next;
 		for (const listener of [...listeners]) listener();
 	};
+
+	/** Whether a survey holds its place in the line: the voice rating waits for the voice. */
+	const inLine = (name: MicroSurvey, memory: Memory): boolean =>
+		name !== "survey_voice_rating" || memory.heardVoice;
 
 	async function isDue(
 		name: MicroSurvey,
@@ -106,21 +112,21 @@ export function createSurveys({
 		if (open || all.length === 0) return;
 		const memory = recall(storage);
 		if (all.length <= memory.shownAtSessions) return;
-		for (const name of MICRO_SURVEYS) {
-			if (memory.shown.includes(name)) continue;
-			if (!(await isDue(name, all, memory))) continue;
-			// Read again: a refusal may have come while the answer was on its way.
-			const latest = recall(storage);
-			if (latest.off) return;
-			// It counts as shown from now; without a record of that it is not shown at all.
-			const kept = remember({
-				...latest,
-				shown: [...latest.shown, name],
-				shownAtSessions: all.length,
-			});
-			if (kept) show(name);
-			return;
-		}
+		// The next one in line: the first not yet shown. A later one never goes ahead of it.
+		const name = MICRO_SURVEYS.find(
+			(survey) => !memory.shown.includes(survey) && inLine(survey, memory),
+		);
+		if (!name || !(await isDue(name, all, memory))) return;
+		// Read again: a refusal may have come while the answer was on its way.
+		const latest = recall(storage);
+		if (latest.off) return;
+		// It counts as shown from now; without a record of that it is not shown at all.
+		const kept = remember({
+			...latest,
+			shown: [...latest.shown, name],
+			shownAtSessions: all.length,
+		});
+		if (kept) show(name);
 	}
 
 	/** Takes the survey off the screen. The next one waits for another Session. */
