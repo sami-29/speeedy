@@ -213,12 +213,12 @@ async function openListen(page: Page, text: string = SENTENCES) {
 }
 
 test.describe("Listen with browser voices", () => {
-	test("is a Reading Mode beside RSVP and Pacer", async ({ page }) => {
+	test("is a Reading Mode beside RSVP, Pacer and Ticker", async ({ page }) => {
 		await stubSpeech(page);
 		await startPasted(page);
 		await expect(
 			page.getByRole("group", { name: "Reading Mode" }).getByRole("button"),
-		).toHaveText(["RSVP", "Pacer", "Listen"]);
+		).toHaveText(["RSVP", "Pacer", "Ticker", "Listen"]);
 	});
 
 	test("speaks one sentence at a time and highlights the word being spoken", async ({
