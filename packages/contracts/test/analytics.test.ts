@@ -171,7 +171,11 @@ describe("typed send function", () => {
 
 	it("sends every valid example the registry generates", async () => {
 		const { analytics, sent } = harness();
-		const examples = validExamples(EVENTS).filter((e) => e.origin === "client");
+		// Feedback is the one client event `track` leaves out: it goes only through
+		// `sendFeedback`, with the honeypot (see surveys.test.ts).
+		const examples = validExamples(EVENTS).filter(
+			(e) => e.origin === "client" && e.event !== "feedback_sent",
+		);
 		for (const ex of examples) {
 			assert.equal(
 				analytics.track(ex.event as never, ex.properties as never),

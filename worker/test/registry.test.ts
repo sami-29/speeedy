@@ -83,6 +83,8 @@ describe("generated cases through /api/e", () => {
 			captured.length = 0;
 			const response = await post({
 				visit: VISIT,
+				// The feedback form's honeypot, which a feedback message cannot do without.
+				website: "",
 				events: [{ event: ex.event, properties: ex.properties }],
 			});
 			expect(response.status, ex.event).toBe(202);

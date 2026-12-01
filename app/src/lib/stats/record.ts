@@ -13,6 +13,7 @@ import {
 import type { DocumentSource, LibraryStore } from "#lib/library/store.ts";
 import { trackEvent } from "#lib/telemetry.ts";
 import type { VisitContext } from "#lib/visit.ts";
+import { sessionSaved } from "./saved.ts";
 import { sessionStartProps } from "./session-start.ts";
 
 export type SessionRecording = {
@@ -85,6 +86,7 @@ export function recordSessions({
 
 	const save = async (record: SessionRecord) => {
 		const stored = await store.addSession({ ...record, documentId });
+		sessionSaved();
 		const [sessions, goalChanges] = await Promise.all([
 			store.sessions(),
 			store.dailyGoalChanges(),
