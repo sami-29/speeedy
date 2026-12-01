@@ -88,6 +88,7 @@ $effect(() => {
 	<section
 		class="pane"
 		data-testid={testid}
+		data-surface
 		aria-label={label ?? m.reader_pacer_label()}
 		tabindex="0"
 		bind:this={pane}

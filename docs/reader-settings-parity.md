@@ -46,8 +46,8 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 31 | clickSoundPitch | Audio | built | "Tick pitch", ×0.1 to ×3.0 in steps of 0.1 |
 | 32 | ambientNoise | Audio | built | white, pink or brown noise |
 | 33 | ambientVolume | Audio | built | default 30% (1.x: 50%) |
-| 34 | irlenMode | Comfort | owned by #77 | |
-| 35 | irlenOpacity | Comfort | owned by #77 | |
+| 34 | irlenMode | Comfort | built (#77) | "Colour tint": none, peach, mint or parchment, 1.x's three colours. Drawn beneath the text (1.x laid it over the text) |
+| 35 | irlenOpacity | Comfort | built (#77) | "Intensity", 10 to 100% in steps of 10, default 60%, of the strongest tint the theme allows at WCAG AA (1.x: an opacity, default 0.18; 60% of Paper's light cap is 0.2) |
 | 36 | fontWeight | Display | built (#29) | "Font weight", 300 to 800; default 600, the weight the RSVP word already had (1.x: 400) |
 | 37 | pauseView | Paused view | built | RSVP shows the word, its sentence or the full text while paused |
 | 38 | quoteHighlightColor | Words | built (#29) | "Quote colour"; the default is a blue that passes AA on every theme |
@@ -59,7 +59,7 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 44 | removeCitations | Reading features | built | Strips `[1]`-style and (Author, 2020)-style citations from pasted text and `.txt` files. Applies to the next text opened |
 | 45 | tickerMode | Ticker | owned by #76 | |
 
-Totals: 37 built, 7 owned by another ticket, 1 dropped. The Comfort group has no rows in the panel yet: #77 owns it. Pacer and Listen show running text, so they take the font, text size, letter spacing and dyslexia font and none of the rows that draw one word.
+Totals: 39 built, 5 owned by another ticket, 1 dropped. Pacer and Listen show running text, so they take the font, text size, letter spacing and dyslexia font and none of the rows that draw one word.
 
 ## 2.0 settings in the same panel
 

@@ -1,0 +1,73 @@
+/* Colour tints: 1.x's peach, mint and parchment, drawn beneath the reading text and never
+   over it, so they change the ground and leave the ink alone. applyTint puts `data-tint`
+   and `--tint-intensity` (a percentage) on the root. */
+
+/* The strongest tint each theme takes, as an alpha over its ground: past it, some colour on
+   the reading surface drops under WCAG AA. test/tint-contrast.test.ts holds every cap. */
+:root {
+	--tint-max: 0.33;
+}
+
+/* Paper in dark. */
+:root[data-scheme="dark"] {
+	--tint-max: 0.12;
+}
+
+:root[data-theme="classic"] {
+	--tint-max: 0.4;
+}
+
+:root[data-theme="classic"][data-scheme="dark"] {
+	--tint-max: 0.075;
+}
+
+:root[data-theme="cozy"] {
+	--tint-max: 0.5;
+}
+
+:root[data-theme="cozy"][data-scheme="dark"] {
+	--tint-max: 0.18;
+}
+
+:root[data-tint="peach"] {
+	--tint-colour: #ffa050;
+}
+
+:root[data-tint="mint"] {
+	--tint-colour: #50c88c;
+}
+
+:root[data-tint="parchment"] {
+	--tint-colour: #d2b96e;
+}
+
+:root[data-tint] {
+	--tint-ground: color-mix(
+		in srgb,
+		var(--tint-colour) calc(var(--tint-intensity) * var(--tint-max) * 1%),
+		transparent
+	);
+}
+
+/* The tint is a background, so it is under the text by construction. Out of the focus state
+   it is the reading surface's: the RSVP stage, or the page of Pacer and Listen. In the focus
+   state the surface is the whole screen, so <main> takes it instead; never both, which would
+   be stronger than the cap. */
+:root[data-tint]:not([data-focus="on"]) [data-surface] {
+	background-color: var(--tint-ground);
+	/* The page's text starts at the surface's edge, so the tint runs one step past each
+	   side. It is flat fill drawn outside the box: the text does not move. */
+	box-shadow:
+		calc(-1 * var(--spacing-s-1)) 0 0 var(--tint-ground),
+		var(--spacing-s-1) 0 0 var(--tint-ground);
+}
+
+:root[data-tint][data-focus="on"] main {
+	background-color: var(--tint-ground);
+}
+
+/* From 861px the page draws the reading axis, beneath the stage, so a tinted stage would
+   colour it. The stage draws its own axis over the tint, on the same line. */
+:root[data-tint]:not([data-focus="on"]) [data-surface] > [data-axis] {
+	display: block;
+}

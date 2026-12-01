@@ -13,6 +13,7 @@ import {
 	type ReaderSettings,
 	SENTENCE_PAUSE_RANGE,
 } from "./settings.ts";
+import { TINT_INTENSITY_RANGE, TINTS } from "./tint/settings.ts";
 import { clampWpm } from "./wpm.ts";
 
 /**
@@ -39,6 +40,7 @@ const NUMBERS = [
 	["rampTarget", RAMP_TARGET_RANGE],
 	["rampLength", RAMP_LENGTH_RANGE],
 	["rewindStep", REWIND_STEP_RANGE],
+	["tintIntensity", TINT_INTENSITY_RANGE],
 ] as const;
 
 /** A full set of settings from anything: what is sound is kept, the rest is the default. */
@@ -68,6 +70,8 @@ export function readerSettingsFrom(value: unknown): ReaderSettings {
 	}
 	const view = PAUSE_VIEWS.find((entry) => entry === value.pauseView);
 	if (view) settings.pauseView = view;
+	const tint = TINTS.find((entry) => entry === value.tint);
+	if (tint) settings.tint = tint;
 	return settings;
 }
 
