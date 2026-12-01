@@ -73,3 +73,22 @@ Totals: 44 built, 1 dropped. Pacer, Ticker and Listen show running text, so they
 | Voices and voice speed | Audio (Listen) | `speeedy.listen`. The controls stay beside the Listen view, and the panel points to them |
 | Pomodoro timer on or off, and whether it is shown | Pomodoro | `speeedy.reader` |
 | Named presets | Presets | `speeedy.presets`. A preset keeps the reader settings, the sound and the Reading Mode |
+
+## What the 1.x import carries (#33)
+
+On a device's first 2.0 load, the import (`app/src/lib/legacy-import/`) reads 1.x's `speeedy-db` read-only and carries every setting in the table above that 2.0 has, each held to 2.0's range. A setting the reader has already chosen in 2.0 is never overwritten. Two 1.x fields do not carry: `focusPosition` (unused in 1.x) and `tickerMode` (2.0 does not remember the Reading Mode). The test `app/test/legacy-settings.test.ts` checks that all 45 fields are in one list or the other.
+
+| 1.x | 2.0 | Rule |
+|---|---|---|
+| `wpm`, `chunkSize` | `wpm`, `chunkSize` | Clamped: 1.x's 50 becomes 100 |
+| `theme` (`light`, `dark`, `system`) | appearance | The theme family stays Paper |
+| `fontSize` | `textSize` | A share of 1.x's 80 px. 48 and 80 are 1.x's defaults and are not carried |
+| `pivotOffset` | `pivotOffset` | Halved (1.x counts from half the reading area). -10 and -20 are 1.x's defaults and are not carried |
+| `highlightColor`, `quoteHighlightColor`, `parenHighlightColor` | `orpColour`, `quoteColour`, `asideColour` | Only a colour that is not 1.x's default |
+| `irlenMode`, `irlenOpacity` | `tint`, `tintIntensity` | Opacity is a share of 1.x's strongest, 0.5 |
+| `clickSoundEnabled`, `clickSoundPitch`, `ambientNoise`, `ambientVolume` | tick, tick pitch, ambient noise, its volume | |
+| `focusModeEnabled` | Focus when I press Play | |
+| `goals` | Daily Goal | Only a goal in minutes. A goal in words is dropped |
+| `speeedy:last-doc-id` | the document `/reader` opens | When none is open |
+
+Everything else in the table carries by name with the same value. Sessions, totals, Streaks, the Benchmark baseline and the profile name and avatar are not read: stats start fresh.

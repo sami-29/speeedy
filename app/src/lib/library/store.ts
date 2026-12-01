@@ -198,6 +198,10 @@ export type AddDocumentInput = {
 	language: string;
 	source?: DocumentSource;
 	sourceUrl?: string | null;
+	/** For the 1.x import: when the text was first kept, from its old record. */
+	createdAt?: number;
+	/** For the 1.x import: where the reader had got to, and when. */
+	resume?: { position: Position; progress: number; readAt: number };
 };
 
 export type LibraryStore = {
@@ -495,6 +499,13 @@ export function createLibraryStore(
 				return { meta: existing, duplicate: true };
 			}
 			const source = input.source ?? "own";
+			const resume =
+				input.resume &&
+				isPosition(input.resume.position) &&
+				isNumber(input.resume.progress) &&
+				isNumber(input.resume.readAt)
+					? input.resume
+					: undefined;
 			const meta: DocumentMeta = {
 				id: newId(),
 				title,
@@ -505,11 +516,11 @@ export function createLibraryStore(
 				contentHash,
 				source,
 				sourceUrl: input.sourceUrl ?? null,
-				position: { block: 0, offset: 0 },
-				positionChangedAt: 0,
-				progress: 0,
-				createdAt: now(),
-				lastReadAt: null,
+				position: resume?.position ?? { block: 0, offset: 0 },
+				positionChangedAt: resume?.readAt ?? 0,
+				progress: resume ? Math.min(1, Math.max(0, resume.progress)) : 0,
+				createdAt: isNumber(input.createdAt) ? input.createdAt : now(),
+				lastReadAt: resume?.readAt ?? null,
 				// A stranger wrote a Share Link's text: Sync leaves it alone until the reader says so.
 				deviceOnly: source === "share",
 				deviceOnlyChangedAt: 0,
