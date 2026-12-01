@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+<description><title-info><book-title>Маяк</book-title><lang>ru</lang></title-info></description>
+<body>
+<section><title><p>Глава первая</p></title><p>Смотритель поднялся по железной лестнице и зажег лампу.</p></section>
+<section><title><p>Глава вторая</p></title><p>Утром лампа погасла, и море стало серым.</p></section>
+</body>
+</FictionBook>

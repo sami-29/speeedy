@@ -1,7 +1,13 @@
 import type { Block, Span } from "@speeedy/contracts";
 import { type Handler, Parser } from "htmlparser2";
 import { clip, normalizeText, tidyLine } from "./clean";
-import { type BlockSink, MAX_BLOCKS, ParseFailure } from "./types";
+import {
+	type BlockSink,
+	MAX_BLOCKS,
+	MAX_SPANS,
+	ParseFailure,
+	tooMuchMarkup,
+} from "./types";
 
 /**
  * HTML to Document blocks, with no DOM, so it runs in a Web Worker. It reads the page as a
@@ -38,7 +44,6 @@ export const LINK_DENSITY_MAX = 0.8;
 const MAX_DEPTH = 512;
 const MAX_ELEMENTS = 5_000_000;
 const MAX_LIST_DEPTH = 10;
-const MAX_OPEN_SPANS = 64;
 const MAX_SPANS_PER_BLOCK = 50_000;
 const MAX_ALT = 1000;
 const MAX_HREF = 2048;
@@ -352,6 +357,7 @@ function readPass(html: string, options: PassOptions): PassResult {
 	let lastSpace = false;
 	let linkChars = 0;
 	let runSpans: Span[] = [];
+	let spanCount = 0;
 	let pending: Block[] = [];
 
 	let depth = 0;
@@ -376,6 +382,10 @@ function readPass(html: string, options: PassOptions): PassResult {
 				"too-big",
 				"This file has more paragraphs than Speeedy can open.",
 			);
+		}
+		if ("spans" in block) {
+			spanCount += block.spans.length;
+			if (spanCount > MAX_SPANS) throw tooMuchMarkup();
 		}
 		candidates.push({ block, linkChars: chars, inMain: mainDepth > 0 });
 	};
@@ -627,9 +637,15 @@ function readPass(html: string, options: PassOptions): PassResult {
 			}
 		}
 		if (frame.span !== null) {
-			frame.spanStart = length;
-			if (openInline.length < MAX_OPEN_SPANS) openInline.push(frame);
-			else frame.span = null;
+			// An element of a kind that is already open adds nothing, since the open one
+			// covers all of it. Without this, `<i>` nested 64 times around a page would give
+			// every block 64 identical spans.
+			const kind = frame.span;
+			if (openInline.some((outer) => outer.span === kind)) frame.span = null;
+			else {
+				frame.spanStart = length;
+				openInline.push(frame);
+			}
 		}
 	};
 

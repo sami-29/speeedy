@@ -27,6 +27,9 @@ const FORMATS: Record<SourceFormat, FileFormat> = {
 	odt: "odt",
 	rtf: "rtf",
 	doc: "doc",
+	mobi: "mobi",
+	azw3: "azw3",
+	fb2: "fb2",
 	pdf: "pdf",
 	pasted: "other",
 };

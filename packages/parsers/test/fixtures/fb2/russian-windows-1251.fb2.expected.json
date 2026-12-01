@@ -1,0 +1,21 @@
+{
+	"outcome": "document",
+	"format": "fb2",
+	"title": "Маяк",
+	"encoding": "windows-1251",
+	"language": "ru",
+	"blocks": 4,
+	"kinds": [
+		"heading",
+		"paragraph",
+		"heading",
+		"paragraph"
+	],
+	"spans": 0,
+	"first": "Глава первая\nСмотритель поднялся",
+	"last": "лампа погасла, и море стало серым.",
+	"words": [
+		19,
+		19
+	]
+}

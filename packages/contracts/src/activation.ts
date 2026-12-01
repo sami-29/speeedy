@@ -96,6 +96,9 @@ export const FILE_FORMATS = [
 	"rtf",
 	"doc",
 	"pdf",
+	"mobi",
+	"azw3",
+	"fb2",
 	"other",
 ] as const;
 export type FileFormat = (typeof FILE_FORMATS)[number];

@@ -1,0 +1,32 @@
+{
+	"outcome": "document",
+	"format": "fb2",
+	"title": "The Lamp-Keeper",
+	"encoding": "utf-8",
+	"language": "en",
+	"blocks": 15,
+	"kinds": [
+		"heading",
+		"heading",
+		"quote",
+		"quote",
+		"paragraph",
+		"paragraph",
+		"image-placeholder",
+		"heading",
+		"paragraph",
+		"heading",
+		"heading",
+		"paragraph",
+		"paragraph",
+		"table-text",
+		"table-text"
+	],
+	"spans": 3,
+	"first": "The Lamp-Keeper\nChapter one The tide",
+	"last": "the sea goes grey.\nHour Tide\nSix High",
+	"words": [
+		51,
+		51
+	]
+}

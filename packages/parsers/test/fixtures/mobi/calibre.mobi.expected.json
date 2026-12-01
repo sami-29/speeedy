@@ -1,0 +1,23 @@
+{
+	"outcome": "document",
+	"title": "Örnek Kitap – Книга – كتاب",
+	"encoding": null,
+	"language": "en",
+	"blocks": 6,
+	"first": "Bölüm 1: Giriş\nÇok güzel bir gün.",
+	"last": "ص عربي تجريبي.\nשלום עולם. זהו טקסט עברי.",
+	"words": [
+		32,
+		32
+	],
+	"format": "mobi",
+	"kinds": [
+		"paragraph",
+		"paragraph",
+		"paragraph",
+		"paragraph",
+		"paragraph",
+		"paragraph"
+	],
+	"spans": 2
+}
