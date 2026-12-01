@@ -35,47 +35,15 @@ describe("the display aids' copy", () => {
 	});
 });
 
-// The colours quotes and asides take until the reader picks their own.
+// The colours quotes and asides take until the reader picks their own. Paper has one hue, so
+// the defaults are weights of the theme's ink, not hues of their own; their contrast is held
+// by `theme-contrast.test.ts` (ink-2, ink-3) and `tint-contrast.test.ts` (every tint).
 describe("the quote and aside colours", () => {
-	const css = () => read("../src/lib/reader/display/display.css");
-	const block = (selector: string) => {
-		const body = css().split(`\n${selector} {`)[1];
-		return body?.slice(0, body.indexOf("}")) ?? "";
-	};
-	const colour = (body: string, name: string) =>
-		body.match(new RegExp(`--reading-${name}: (#[0-9a-f]{6});`, "i"))?.[1] ??
-		"";
-	const luminance = (hex: string) => {
-		const [r, g, b] = [1, 3, 5].map((i) => {
-			const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
-			return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-		}) as [number, number, number];
-		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-	};
-	const contrast = (a: string, b: string) => {
-		const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [
-			number,
-			number,
-		];
-		return (hi + 0.05) / (lo + 0.05);
-	};
+	const css = read("../src/lib/reader/display/display.css");
 
-	it("pass WCAG AA on every theme's ground", () => {
-		const grounds = {
-			":root": ["#eff1f1", "#f3f3f8", "#dce6de"],
-			':root[data-scheme="dark"]': ["#111314", "#1a2027", "#1c1714"],
-		};
-		for (const [selector, papers] of Object.entries(grounds)) {
-			for (const name of ["quote", "aside"]) {
-				const ink = colour(block(selector), name);
-				expect(ink, `${selector} ${name}`).toMatch(/^#/);
-				for (const paper of papers) {
-					expect(
-						contrast(ink, paper),
-						`${name} on ${paper}`,
-					).toBeGreaterThanOrEqual(4.5);
-				}
-			}
-		}
+	it("are theme ink tokens, with no colour of their own", () => {
+		expect(css).toMatch(/--reading-quote:\s*var\(--color-ink-2\);/);
+		expect(css).toMatch(/--reading-aside:\s*var\(--color-ink-3\);/);
+		expect(css).not.toMatch(/--reading-(quote|aside):\s*#/i);
 	});
 });

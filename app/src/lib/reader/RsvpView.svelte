@@ -2,6 +2,12 @@
 import type { Frame } from "@speeedy/engine";
 import { untrack } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
+import {
+	MARK_CONTRAST,
+	readableColour,
+	readGround,
+	TEXT_CONTRAST,
+} from "./display/readable.ts";
 import { DEFAULT_DISPLAY_SETTINGS, textStyle } from "./display/settings.ts";
 import {
 	flashParts,
@@ -37,18 +43,40 @@ const inContext = $derived(
 // The words around the flash. The paused sentence says the same and takes their place.
 const around = $derived(aids.peripheral && !counting && !inContext);
 
+// The colour behind the word. A colour the reader picked is used only while it can be read
+// against this, so it is read again whenever the theme, the scheme or the tint changes.
+let ground = $state("");
+$effect(() => {
+	const root = document.documentElement;
+	const read = () => {
+		ground = readGround(root);
+	};
+	read();
+	const observer = new MutationObserver(read);
+	observer.observe(root, {
+		attributes: true,
+		attributeFilter: ["data-theme", "data-scheme", "data-tint", "style"],
+	});
+	return () => observer.disconnect();
+});
+
 // What the display settings come to on the stage: custom properties the styles below read.
-const stageStyle = $derived(
-	Object.entries({
+const stageStyle = $derived.by(() => {
+	const orp = readableColour(aids.orpColour, ground, MARK_CONTRAST);
+	return Object.entries({
 		...textStyle(aids),
 		"--offset": `${aids.pivotOffset}cqi`,
-		...(aids.orpColour && { "--aid-pivot": aids.orpColour }),
-		"--aid-quote": aids.quoteColour || "var(--reading-quote)",
-		"--aid-aside": aids.asideColour || "var(--reading-aside)",
+		...(orp && { "--aid-pivot": orp }),
+		"--aid-quote":
+			readableColour(aids.quoteColour, ground, TEXT_CONTRAST) ||
+			"var(--reading-quote)",
+		"--aid-aside":
+			readableColour(aids.asideColour, ground, TEXT_CONTRAST) ||
+			"var(--reading-aside)",
 	})
 		.map(([name, value]) => `${name}: ${value}`)
-		.join("; "),
-);
+		.join("; ");
+});
 
 // The word is written straight into these nodes from the engine's frame events.
 // Nothing about the word is reactive state, so playing never re-renders the component.

@@ -19,7 +19,7 @@ export type DisplaySettings = {
 	letterSpacing: number;
 	/** How far the pivot letter and its line sit from the axis, in % of the stage's width. */
 	pivotOffset: number;
-	/** Colour the pivot letter. */
+	/** Colour the ORP. */
 	orpMark: boolean;
 	/** The pivot's colour as `#rrggbb`, or empty for the theme's. */
 	orpColour: string;

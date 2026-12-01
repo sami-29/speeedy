@@ -180,15 +180,11 @@
 	font-display: swap;
 }
 
-/* The colours quotes and asides take until the reader picks their own. One pair for the
-   light grounds and one for the dark, each AA on all three themes
-   (`test/display-copy.test.ts`). */
+/* The colours quotes and asides take until the reader picks their own: two weights of the
+   theme's ink, so the aids add no hue to a theme (Paper has one). Quotes are Soft Ink and
+   asides Faint Ink, each AA on its theme's paper (`test/theme-contrast.test.ts`) and on every
+   tint (`test/tint-contrast.test.ts`). */
 :root {
-	--reading-quote: #1d5a85;
-	--reading-aside: #6b3a8c;
-}
-
-:root[data-scheme="dark"] {
-	--reading-quote: #8cc4ee;
-	--reading-aside: #cfa9ee;
+	--reading-quote: var(--color-ink-2);
+	--reading-aside: var(--color-ink-3);
 }
