@@ -369,6 +369,13 @@ function remove(preset: Preset) {
 			</ul>
 		{/if}
 	</section>
+
+	<section aria-labelledby="group-classic">
+		<h3 id="group-classic" class="group label">{m.reader_group_classic()}</h3>
+		<p class="caption text-ink-2">{m.reader_classic_note()}</p>
+		<!-- Classic is its own build, not a route of this app: a full page load, never the client router. -->
+		<a class="classic label underline" href="/classic/" data-sveltekit-reload>{m.reader_classic_link()}</a>
+	</section>
 </aside>
 
 <style>
@@ -490,6 +497,13 @@ function remove(preset: Preset) {
 		min-height: 44px;
 		padding-inline: var(--spacing-s-1);
 		font: inherit;
+	}
+
+	.classic {
+		display: inline-flex;
+		align-items: center;
+		justify-self: start;
+		min-height: 44px;
 	}
 
 	.presets {

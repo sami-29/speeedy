@@ -137,6 +137,29 @@ describe("feedback through /api/e", () => {
 		expect(forwarded).not.toContain("website");
 	});
 
+	it("takes a message from /classic, the 1.x app, with its route", async () => {
+		const response = await post(
+			withTrap("", [
+				{
+					...feedback,
+					properties: {
+						...feedback.properties,
+						area: "other",
+						app_version: "classic",
+						route: "/classic",
+						surface: "web",
+					},
+				},
+			]),
+			freshIp(),
+		);
+		expect(response.status).toBe(202);
+		expect(batches[0]?.[0]?.properties).toMatchObject({
+			app_version: "classic",
+			route: "/classic",
+		});
+	});
+
 	it("drops a submission that filled the honeypot, and answers as it would a reader", async () => {
 		const real = await post(withTrap());
 		const trapped = await post(withTrap("https://spam.example"));

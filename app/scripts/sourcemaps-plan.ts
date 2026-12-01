@@ -51,7 +51,17 @@ export function sourcemapPlan(env: Env): SourcemapPlan {
 				: DEFAULT_HOST,
 		},
 		commands: [
-			["posthog-cli", "sourcemap", "inject", "--directory", BUILD_DIRECTORY],
+			[
+				"posthog-cli",
+				"sourcemap",
+				"inject",
+				"--directory",
+				BUILD_DIRECTORY,
+				// Speeedy Classic (build/classic) is the frozen 1.x app: it has no source maps, and
+				// its bundles stay as they were built.
+				"--exclude",
+				"**/classic/**",
+			],
 			[
 				"posthog-cli",
 				"sourcemap",

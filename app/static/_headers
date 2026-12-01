@@ -23,6 +23,12 @@ https://*.speeedy.pages.dev/*
   Referrer-Policy: no-referrer
 /account/*
   X-Robots-Tag: noindex
+# Speeedy Classic, the frozen 1.x app at /classic/ (the `classic` package, copied into static/classic
+# at build time). It is a second copy of the app, so it is not indexed; its page says noindex too.
+/classic
+  X-Robots-Tag: noindex
+/classic/*
+  X-Robots-Tag: noindex
 
 # Cross-origin isolation, only where the on-device voice runs threaded WASM. Never on other
 # pages: handoff, checkout return and share flows need their window opener.
