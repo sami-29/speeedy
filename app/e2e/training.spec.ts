@@ -117,6 +117,25 @@ test.describe("the /training hub", () => {
 		await expect(page.getByTestId("drill-start")).toBeEnabled();
 	});
 
+	test("underlines the header's Training link on the hub and on each drill page", async ({
+		page,
+	}) => {
+		const link = page
+			.getByRole("navigation", { name: "Main" })
+			.getByRole("link", { name: "Training", exact: true });
+		for (const path of [
+			"/training",
+			"/training/sprints",
+			"/training/chunk-width",
+		]) {
+			await page.goto(path);
+			await expect(link).toHaveAttribute("aria-current", /^(page|true)$/);
+			await expect(link).toHaveCSS("text-decoration-line", "underline");
+		}
+		await page.goto("/stats");
+		await expect(link).not.toHaveAttribute("aria-current", /./);
+	});
+
 	test("shows the Benchmark's latest score after a test", async ({ page }) => {
 		await page.clock.install();
 		await page.goto("/reading-speed-test");

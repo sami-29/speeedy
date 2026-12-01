@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tick pitch**: set the pitch of the tick on each word.
 - **Pacing settings**: set the sentence pause (1 to 10), the paragraph pause (1 to 3), a comma pause and the pause after a closing aside, as in 1.x. The speed ramp now builds from your speed to a target speed over a length you choose.
 - **Rewind step and start countdown**: a Words button and the J key go back by a number of words you set (5 to start with), beside the sentence, paragraph and chapter rewinds. RSVP can count 3, 2, 1 before it starts.
-- **Display settings**: choose the theme's font, one of five monospace fonts or OpenDyslexic, and set the text size, weight, letter spacing, pivot offset, pivot colour and guide marks, or hide trailing punctuation. Pacer and Listen take the font, size and spacing.
+- **Display settings**: choose the theme's font, one of five monospace fonts or OpenDyslexic, and set the text size, weight, letter spacing, ORP offset, ORP colour and guide marks, or hide trailing punctuation. Pacer and Listen take the font, size and spacing.
 - **Word settings**: Bionic emphasis, the focus position, 1 to 3 words of peripheral context on each side, and a colour each for quotes and asides. None of these changes the timing.
 - **Training drills**: speed sprints and chunk-width practice on built-in passages, each followed by questions, with an optional warm-up ramp. Each drill keeps its own chart and table of results, and the Training page shows the latest one.
 
@@ -56,7 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Peripheral context ghost words for spatial awareness
 - Pause view modes: focus, context, and full-text with click-to-seek
 - Seekable progress bar — click or drag to jump to any position; pauses playback during drag and resumes when released
-- Font size, font family, letter spacing, font weight, and pivot offset controls
+- Font size, font family, letter spacing, font weight, and ORP offset controls
 - ORP guide markers
 - Quote and aside colorization
 - Countdown before playback

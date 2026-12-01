@@ -181,6 +181,9 @@ test.describe("the 2.0 notice", () => {
 		await expect(notice).toBeVisible();
 		await expect(notice).toContainText("Free Pledge is unchanged");
 		await expect(notice).toContainText(
+			"Your documents stay on your device. Speeedy never sees them.",
+		);
+		await expect(notice).toContainText(
 			"No cookies, unless you sign in to Plus. No ad trackers.",
 		);
 		await expect(

@@ -29,6 +29,7 @@ The repo is a pnpm workspace: `app`, `worker`, `packages/engine`, `packages/pars
 | `pnpm test:unit` | Run the workspace-shape test and each package's unit tests |
 | `pnpm test:worker` | Run the Worker tests |
 | `pnpm e2e` | Run the app's Playwright tests. They build and serve the site on port 4173; set `PW_PORT` to use another port (a busy port fails the run, it is never reused) |
+| `pnpm --filter @speeedy/app sample-audio` | Regenerate the built-in samples' Listen audio and timings. Run it by hand (it needs the Kokoro model) whenever a sample's text changes; `pnpm test:unit` fails until you have |
 
 ---
 

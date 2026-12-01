@@ -52,7 +52,7 @@ const share = $derived(
 </script>
 
 <div role="group" aria-label={m.listen_settings_label()} class="settings" data-testid="listen-settings">
-	<div class="row">
+	<div class="row pick">
 		<label class="label" for="listen-voice">{m.listen_voice()}</label>
 		<select
 			id="listen-voice"
@@ -160,9 +160,18 @@ const share = $derived(
 		border-bottom: 2px solid var(--color-ink);
 	}
 
+	/* A voice's name can be long ("Microsoft Aria Online (Natural) - English (United States)"),
+	   and a select is as wide as its longest option. The picker takes what the label leaves and
+	   no more, so a narrow screen never scrolls across. */
+	.pick {
+		grid-template-columns: auto minmax(0, 1fr);
+	}
+
 	.select {
 		min-height: 44px;
+		min-width: 0;
 		max-width: 100%;
+		justify-self: end;
 		padding: var(--spacing-s-1);
 		font-weight: 650;
 	}

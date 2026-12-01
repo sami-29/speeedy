@@ -4,6 +4,10 @@
 //   node scripts/generate-sample-audio.ts --check   fail if committed files are stale or missing
 //   node scripts/generate-sample-audio.ts --fake    use voice-server's offline tone model
 //
+// This is a manual step, not part of `pnpm build`: it needs the Kokoro model and a Python
+// environment. Run it by hand whenever a built-in sample's text changes and commit the files
+// it writes. `test:unit` runs `--check`, which fails until you have.
+//
 // Uses voice-server's Kokoro-82M Python synthesizer locally (CPU, no Modal account needed)
 // and gates regeneration on each sample's content hash so unchanged samples are skipped.
 import { spawn } from "node:child_process";

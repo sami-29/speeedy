@@ -122,19 +122,47 @@ describe("when a micro-survey is due", () => {
 		expect(await reach(14)).toBe("survey_reading");
 	});
 
-	it("does not hold the later ones back for one that is not due", async () => {
-		const { reach } = harness();
-		// No activation and no on-device voice: the others still come.
-		expect(await reach(3, 0)).toBe("survey_reading");
+	it("never asks a later one before an earlier one that has not been shown", async () => {
+		const { surveys, reach } = harness();
+		// Three Sessions and none a minute long: "what are you reading" is due by its count,
+		// but "how did you find us" has not had its moment, so nothing is asked yet.
+		expect(await reach(3, 0)).toBeNull();
+		expect(await reach(4, 0)).toBeNull();
+		// The first minute of reading: the first survey comes, then each in its turn.
+		expect(await reach(5, 1)).toBe("survey_found");
+		surveys.dismiss();
+		expect(await reach(6, 1)).toBe("survey_reading");
+		surveys.dismiss();
+		expect(await reach(7, 1)).toBe("survey_disappointment");
 	});
 
 	it("asks about the on-device voice only once the reader has heard it", async () => {
-		const { surveys, reach } = harness();
-		expect(await reach(1)).toBe("survey_found");
-		surveys.dismiss();
-		expect(await reach(2)).toBeNull();
+		const storage = memoryStorage(
+			JSON.stringify({
+				shown: MICRO_SURVEYS.slice(0, 3),
+				off: false,
+				shownAtSessions: 5,
+				heardVoice: false,
+			}),
+		);
+		const { surveys, reach } = harness({ storage });
+		expect(await reach(6)).toBeNull();
 		surveys.heardVoice();
-		expect(await reach(2)).toBe("survey_voice_rating");
+		expect(await reach(7)).toBe("survey_voice_rating");
+	});
+
+	it("does not hold the last one back for a voice the reader never heard", async () => {
+		const storage = memoryStorage(
+			JSON.stringify({
+				shown: MICRO_SURVEYS.slice(0, 3),
+				off: false,
+				shownAtSessions: 5,
+				heardVoice: false,
+			}),
+		);
+		const { reach } = harness({ storage });
+		expect(await reach(9)).toBeNull();
+		expect(await reach(10)).toBe("survey_next");
 	});
 
 	it("asks what to add next after the 10th Session, not before", async () => {
@@ -152,8 +180,17 @@ describe("when a micro-survey is due", () => {
 	});
 
 	it("asks a Plus subscriber what to add next before the 10th Session, once", async () => {
-		const { surveys, world, reach } = harness({ plus: true });
-		expect(await reach(1, 0)).toBe("survey_next");
+		// The three before it have been asked; the voice rating is not due.
+		const storage = memoryStorage(
+			JSON.stringify({
+				shown: MICRO_SURVEYS.slice(0, 3),
+				off: false,
+				shownAtSessions: 5,
+				heardVoice: false,
+			}),
+		);
+		const { surveys, world, reach } = harness({ plus: true, storage });
+		expect(await reach(6)).toBe("survey_next");
 		surveys.dismiss();
 		await reach(12);
 		expect(surveys.current()).not.toBe("survey_next");

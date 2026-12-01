@@ -14,6 +14,7 @@ import { legacyNotice } from "./notice.svelte.ts";
 				{legacyNotice.brought > 0 ? m.legacy_notice_brought() : m.legacy_notice_settings_only()}
 			</p>
 			<p class="max-w-[60ch]">{m.legacy_notice_pledge()}</p>
+			<p class="max-w-[60ch]">{m.legacy_notice_documents()}</p>
 			<p class="max-w-[60ch]">
 				{m.privacy_analytics_lead()}
 				<a class="underline" href={localizeHref("/privacy/events")}>{m.privacy_analytics_events_link()}</a>

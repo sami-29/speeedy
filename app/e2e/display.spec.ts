@@ -81,9 +81,9 @@ test.describe("display settings", () => {
 		await expect(spin(open, "Text size")).toHaveValue("100");
 		await expect(spin(open, "Font weight")).toHaveValue("600");
 		await expect(spin(open, "Letter spacing")).toHaveValue("0.00");
-		await expect(spin(open, "Pivot offset")).toHaveValue("0");
-		await expect(box(open, "Colour the pivot letter")).toBeChecked();
-		await expect(open.getByLabel("Pivot colour")).toBeVisible();
+		await expect(spin(open, "ORP offset")).toHaveValue("0");
+		await expect(box(open, "Colour the ORP")).toBeChecked();
+		await expect(open.getByLabel("ORP colour")).toBeVisible();
 		await expect(box(open, "Guide marks")).not.toBeChecked();
 		await expect(box(open, "Hide trailing punctuation")).not.toBeChecked();
 		await expect(open.getByTestId("chunk")).toHaveText("1");
@@ -100,7 +100,7 @@ test.describe("display settings", () => {
 		await openPaused(page);
 		await expect(word(page)).toHaveText("Reading");
 		const open = await settings(page);
-		await box(open, "Colour the pivot letter").uncheck();
+		await box(open, "Colour the ORP").uncheck();
 		await box(open, "Bionic emphasis").check();
 		await box(open, "Dyslexia font").check();
 		await expect(word(page).locator("b").first()).toBeVisible();
@@ -151,7 +151,7 @@ test.describe("display settings", () => {
 		await openPaused(page);
 		expect(await pivotAt(page)).toBeCloseTo(0.35, 2);
 		const open = await settings(page);
-		await type(spin(open, "Pivot offset"), "10");
+		await type(spin(open, "ORP offset"), "10");
 		await expect.poll(() => pivotAt(page)).toBeCloseTo(0.45, 2);
 		const axis = await stage(page).getByTestId("axis").boundingBox();
 		if (!axis) throw new Error("no axis");
@@ -166,10 +166,10 @@ test.describe("display settings", () => {
 		await openPaused(page);
 		const open = await settings(page);
 		const pivot = word(page).locator('[data-part="pivot"]');
-		await open.getByLabel("Pivot colour").fill("#0055aa");
+		await open.getByLabel("ORP colour").fill("#0055aa");
 		await expect.poll(() => css(pivot, "color")).toBe("rgb(0, 85, 170)");
 		await open
-			.getByRole("button", { name: "Theme colour for the pivot" })
+			.getByRole("button", { name: "Theme colour for the ORP" })
 			.click();
 		await expect.poll(() => css(pivot, "color")).not.toBe("rgb(0, 85, 170)");
 		const marks = () =>
@@ -245,6 +245,28 @@ test.describe("display settings", () => {
 		await expect.poll(() => css(side, "color")).toBe("rgb(102, 17, 102)");
 	});
 
+	test("never draws a quote in a colour the ground swallows", async ({
+		page,
+	}) => {
+		const side = word(page).locator('[data-part="after"]');
+		await openPaused(page, '"Quoted" words.');
+		await expect(word(page)).toHaveText('"Quoted"');
+		const open = await settings(page);
+		await box(open, "Colour quotes").check();
+		// The theme's own colour for quotes, before any pick.
+		const themed = await expect
+			.poll(() => css(side, "color"))
+			.not.toBe("")
+			.then(() => css(side, "color"));
+		// Paper light's ground, picked as the quote colour: 1:1, so it is not used.
+		await open.getByLabel("Quote colour").fill("#eff1f1");
+		await expect.poll(() => css(side, "color")).toBe(themed);
+		expect(themed).not.toBe("rgb(239, 241, 241)");
+		// A colour that can be read is used.
+		await open.getByLabel("Quote colour").fill("#116611");
+		await expect.poll(() => css(side, "color")).toBe("rgb(17, 102, 17)");
+	});
+
 	test("keeps every setting across a reload", async ({ page }) => {
 		await openPaused(page);
 		let open = await settings(page);
@@ -272,7 +294,7 @@ test.describe("display settings", () => {
 		const open = await settings(page);
 		await open.getByRole("button", { name: "Pacer" }).click();
 		await expect(box(open, "Bionic emphasis")).toHaveCount(0);
-		await expect(spin(open, "Pivot offset")).toHaveCount(0);
+		await expect(spin(open, "ORP offset")).toHaveCount(0);
 		const text = page.getByTestId("pacer").locator("p").first();
 		const size = Number.parseFloat(await css(text, "font-size"));
 		await box(open, "Dyslexia font").check();
@@ -292,7 +314,7 @@ test.describe("a pivot offset on a phone", () => {
 		test(`keeps the words on screen at ${offset}`, async ({ page }) => {
 			await openPaused(page, "lantern light.");
 			const open = await settings(page);
-			await type(spin(open, "Pivot offset"), offset);
+			await type(spin(open, "ORP offset"), offset);
 			await box(open, "Peripheral context").check();
 			const onScreen = async (target: Locator) => {
 				const found = await target.boundingBox();
@@ -331,7 +353,7 @@ for (const [name, viewport] of [
 			]) {
 				await box(open, label).check();
 			}
-			await type(spin(open, "Pivot offset"), "-8");
+			await type(spin(open, "ORP offset"), "-8");
 			const results = await new AxeBuilder({ page }).analyze();
 			expect(results.violations).toEqual([]);
 			const overflow = () =>

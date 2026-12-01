@@ -1,4 +1,5 @@
 import type { Block, Document } from "@speeedy/contracts";
+import { isSentenceEnd } from "@speeedy/engine/sentence";
 import { SAMPLES, type Sample } from "../library/samples.ts";
 import type { VoiceLike } from "../reader/listen/voices.ts";
 
@@ -91,13 +92,26 @@ export function sampleVoiceId(
 	return voice.voiceURI.slice(SAMPLE_VOICE_PREFIX.length) || undefined;
 }
 
-export function sampleAudioUrls(
+/** The file names of one sample's audio and Word Timings for one voice. */
+export function sampleAudioFiles(
 	sampleId: string,
 	voiceId: string,
 ): { audio: string; timings: string } {
 	return {
-		audio: `/sample-audio/${sampleId}.${voiceId}.m4a`,
-		timings: `/sample-audio/${sampleId}.${voiceId}.json`,
+		audio: `${sampleId}.${voiceId}.m4a`,
+		timings: `${sampleId}.${voiceId}.json`,
+	};
+}
+
+/** Where those files are served from. */
+export function sampleAudioUrls(
+	sampleId: string,
+	voiceId: string,
+): { audio: string; timings: string } {
+	const files = sampleAudioFiles(sampleId, voiceId);
+	return {
+		audio: `/sample-audio/${files.audio}`,
+		timings: `/sample-audio/${files.timings}`,
 	};
 }
 
@@ -105,9 +119,6 @@ export function sampleAudioUrls(
 function textOfBlock(block: Block): string {
 	return block.kind === "image-placeholder" ? block.alt : block.text;
 }
-
-/** Same sentence-end rule as `@speeedy/engine`'s `navigation.ts`. */
-const SENTENCE_END = /[.!?…。！？؟][)\]}"'”’»›]*$/u;
 
 function sameDocument(a: Document, b: Document): boolean {
 	if (a.blocks.length !== b.blocks.length) return false;
@@ -130,10 +141,7 @@ export function sampleForDocument(doc: Document): Sample | undefined {
  * Extract the exact sentences Listen will ask a Speaker to say for `doc`, matching
  * `@speeedy/engine`'s `sentenceBounds` (verified against `buildTimeline` in unit tests).
  */
-export function extractSampleSentences(
-	doc: Document,
-	_language = "en",
-): ExtractedSentence[] {
+export function extractSampleSentences(doc: Document): ExtractedSentence[] {
 	const found: ExtractedSentence[] = [];
 	const blocks = doc.blocks
 		.filter((block) => block.kind !== "image-placeholder")
@@ -152,7 +160,7 @@ export function extractSampleSentences(
 		let from = 0;
 		for (let i = 0; i < tokens.length; i++) {
 			const token = tokens[i] as (typeof tokens)[number];
-			const isEnd = i === tokens.length - 1 || SENTENCE_END.test(token.text);
+			const isEnd = i === tokens.length - 1 || isSentenceEnd(token.text);
 			if (!isEnd) continue;
 			const first = tokens[from] as (typeof tokens)[number];
 			const sentenceText = text.slice(first.start, token.end);

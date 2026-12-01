@@ -18,16 +18,10 @@ import {
 // colour drawn on the reading surface to WCAG AA.
 
 const css = readCss("../src/lib/reader/tint/tint.css");
-// Quotes and asides take these colours until the reader picks their own.
-const displayCss = readCss("../src/lib/reader/display/display.css");
 
 /** The value of a custom property under `attrs`, as the cascade would leave it. */
-function property(
-	name: string,
-	attrs: Record<string, string>,
-	source: string = css,
-): string {
-	const values = matchingBodies(source, attrs).flatMap((body) =>
+function property(name: string, attrs: Record<string, string>): string {
+	const values = matchingBodies(css, attrs).flatMap((body) =>
 		[...body.matchAll(new RegExp(`--${name}:\\s*([^;]+);`, "g"))].map((match) =>
 			match[1].trim(),
 		),
@@ -52,11 +46,8 @@ function over(top: string, ground: string, alpha: number): string {
 	return `#${channels.join("")}`;
 }
 
-/** The colour of a token, or of a `--reading-*` default, under a theme and scheme. */
+/** The colour of a token under a theme and scheme. */
 function colourOf(name: string, theme: string, scheme: string): string {
-	if (name === "quote" || name === "aside") {
-		return property(`reading-${name}`, { theme, scheme }, displayCss);
-	}
 	return tokensFor(theme, scheme)[name];
 }
 
@@ -67,9 +58,8 @@ const drawn: [string, number][] = [
 	["ink-2", 4.5],
 	["ink-3", 4.5],
 	["red-ink", 4.5],
-	// The colours quotes and asides take until the reader picks their own.
-	["quote", 4.5],
-	["aside", 4.5],
+	// Quotes and asides take ink-2 and ink-3 until the reader picks their own colour
+	// (display.css), so they are covered above.
 	// The pivot letter and the countdown (large text), the axis, the current word's rule
 	// and the focus ring.
 	["red", 3],

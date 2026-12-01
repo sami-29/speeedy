@@ -137,6 +137,24 @@ describe("feedback through /api/e", () => {
 		expect(forwarded).not.toContain("website");
 	});
 
+	it("answers 502 when PostHog refuses it, so the form keeps the text", async () => {
+		network.use(
+			http.post("https://posthog.test/batch/", () =>
+				HttpResponse.json({ status: 0 }, { status: 500 }),
+			),
+		);
+		const response = await post(withTrap());
+		expect(response.status).toBe(502);
+		expect(await response.json()).toEqual({ error: "forward_failed" });
+	});
+
+	it("answers 502 when PostHog cannot be reached", async () => {
+		network.use(
+			http.post("https://posthog.test/batch/", () => HttpResponse.error()),
+		);
+		expect((await post(withTrap())).status).toBe(502);
+	});
+
 	it("takes a message from /classic, the 1.x app, with its route", async () => {
 		const response = await post(
 			withTrap("", [

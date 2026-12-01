@@ -69,6 +69,14 @@ const nav = $derived([
 	{ href: "/training", label: m.nav_training(), essential: false },
 ]);
 
+// The link to the page the reader is on is underlined. A page inside a section (a drill
+// under Training) marks its section's link too, as the place the reader is within.
+function current(href: string): "page" | "true" | undefined {
+	const path = page.url.pathname;
+	if (path === href) return "page";
+	return path.startsWith(`${href}/`) ? "true" : undefined;
+}
+
 const families = $derived<{ id: ThemeFamily; label: string }[]>([
 	{ id: "paper", label: m.theme_paper() },
 	{ id: "classic", label: m.theme_classic() },
@@ -96,8 +104,8 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 			{#each nav as item (item.href)}
 				<a
 					href={localizeHref(item.href)}
-					aria-current={page.url.pathname === item.href ? "page" : undefined}
-					class="inline-flex min-h-11 items-center no-underline hover:underline aria-[current=page]:underline {item.essential
+					aria-current={current(item.href)}
+					class="inline-flex min-h-11 items-center no-underline hover:underline aria-[current]:underline {item.essential
 						? ''
 						: 'max-[860px]:hidden'}">{item.label}</a
 				>
