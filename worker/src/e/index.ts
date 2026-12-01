@@ -24,15 +24,17 @@ function toPostHog(token: string, visit: string, events: CleanEvent[]): string {
 	});
 }
 
-async function forward(host: string, body: string): Promise<void> {
+/** Whether PostHog took the batch. Never throws. */
+async function forward(host: string, body: string): Promise<boolean> {
 	try {
-		await fetch(`${host.replace(/\/+$/, "")}/batch/`, {
+		const response = await fetch(`${host.replace(/\/+$/, "")}/batch/`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body,
 		});
+		return response.ok;
 	} catch {
-		// The reader's answer is already sent; a lost event is not worth an error here.
+		return false;
 	}
 }
 
@@ -76,11 +78,20 @@ export async function handleE(
 		if (checked.feedback.trap !== "") return json(202, { ok: true });
 	}
 
-	ctx.waitUntil(
-		forward(
-			env.POSTHOG_HOST,
-			toPostHog(env.POSTHOG_PROJECT_TOKEN, checked.visit, checked.events),
-		),
+	const batch = toPostHog(
+		env.POSTHOG_PROJECT_TOKEN,
+		checked.visit,
+		checked.events,
 	);
+	if (checked.feedback) {
+		// A written message is not one event among many: the reader is waiting on it and
+		// has no other copy. Say whether it got through, so the form keeps the text and
+		// offers another try.
+		return (await forward(env.POSTHOG_HOST, batch))
+			? json(202, { ok: true })
+			: json(502, { error: "forward_failed" });
+	}
+	// An event is answered before PostHog is: a lost one is not worth an error.
+	ctx.waitUntil(forward(env.POSTHOG_HOST, batch));
 	return json(202, { ok: true });
 }
