@@ -3,7 +3,9 @@ import {
 	checkException,
 	EXCEPTION_EVENT,
 	EXCEPTION_SCHEMA_VERSION,
+	FEEDBACK_EVENT,
 	toPostHogException,
+	toPostHogSurvey,
 } from "@speeedy/contracts";
 import { ALLOWLIST } from "./allowlist";
 
@@ -18,8 +20,13 @@ export interface CleanEvent {
 	properties: Record<string, unknown>;
 }
 
+/** Set when the batch is a feedback message: what the form's honeypot field held. */
+export interface Feedback {
+	trap: string;
+}
+
 export type Validation =
-	| { ok: true; visit: string; events: CleanEvent[] }
+	| { ok: true; visit: string; events: CleanEvent[]; feedback?: Feedback }
 	| { ok: false; reason: string };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -30,6 +37,19 @@ function reject(reason: string): Validation {
 	return { ok: false, reason };
 }
 
+/**
+ * A checked registry event as PostHog is to receive it: a micro-survey answer or a feedback
+ * message becomes a `survey sent` response, everything else goes as it is.
+ */
+function forPostHog(event: CleanEvent): CleanEvent {
+	const survey = toPostHogSurvey(
+		event.event,
+		event.properties,
+		crypto.randomUUID(),
+	);
+	return survey ? { ...event, ...survey } : event;
+}
+
 /** Checks a whole batch against the allowlist. One bad event rejects the batch. */
 export function validateBatch(body: unknown): Validation {
 	if (!isObject(body)) return reject("body_not_object");
@@ -38,6 +58,15 @@ export function validateBatch(body: unknown): Validation {
 	const { events } = body;
 	if (!Array.isArray(events) || events.length === 0) return reject("no_events");
 	if (events.length > MAX_EVENTS_PER_BATCH) return reject("too_many_events");
+
+	// A feedback message travels alone with its honeypot field, so each one is counted
+	// against the rate limit and can be dropped without losing anything else.
+	let feedback: Feedback | undefined;
+	if (events.some((item) => isObject(item) && item.event === FEEDBACK_EVENT)) {
+		if (events.length !== 1) return reject("feedback_not_alone");
+		if (typeof body.website !== "string") return reject("bad_feedback");
+		feedback = { trap: body.website };
+	}
 
 	const clean: CleanEvent[] = [];
 	for (const item of events) {
@@ -61,11 +90,13 @@ export function validateBatch(body: unknown): Validation {
 		}
 		const checked = checkEvent(ALLOWLIST, item.event, item.properties);
 		if (!checked.ok) return reject(checked.reason);
-		clean.push({
-			event: item.event,
-			schemaVersion: checked.schemaVersion,
-			properties: checked.properties,
-		});
+		clean.push(
+			forPostHog({
+				event: item.event,
+				schemaVersion: checked.schemaVersion,
+				properties: checked.properties,
+			}),
+		);
 	}
-	return { ok: true, visit: body.visit, events: clean };
+	return { ok: true, visit: body.visit, events: clean, feedback };
 }

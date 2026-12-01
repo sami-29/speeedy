@@ -3,6 +3,7 @@ import {
 	type ClientEventName,
 	createAnalytics,
 	type EventProps,
+	type FeedbackResult,
 	type Flags,
 	injectedFlagConfig,
 	installErrorCapture,
@@ -54,6 +55,16 @@ export function startErrorCapture(): () => void {
 			return true;
 		},
 	});
+}
+
+/** Sends a feedback message now and says whether it arrived. `trap` is the honeypot field. */
+export function sendFeedback(
+	props: EventProps<"feedback_sent">,
+	trap: string,
+): Promise<FeedbackResult> {
+	return start()
+		.then((t) => t.analytics.sendFeedback(props, trap))
+		.catch(() => "failed");
 }
 
 /** Queues a registered event. Properties are enums and bounded numbers, checked by the registry. */

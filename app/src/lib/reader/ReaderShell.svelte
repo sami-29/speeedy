@@ -4,6 +4,7 @@ import type { BackUnit } from "@speeedy/engine";
 import { onMount, tick, untrack } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
 import { attachReadingSound } from "#lib/audio/reading-sound.ts";
+import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { deviceStorage } from "../device-storage.ts";
 import ChapterList from "./ChapterList.svelte";
@@ -240,6 +241,12 @@ $effect(() => {
 	if (!mode || !pausesWhenHidden(mode)) return;
 	return pauseWhenHidden(reading.engine, { document });
 });
+
+/** Nothing is read behind the feedback form. */
+function stopForFeedback() {
+	countdown.cancel();
+	reading.engine.pause();
+}
 
 /** A change the reader made: it applies at once and is kept on this device. */
 function setSettings(change: Partial<ReaderSettings>) {
@@ -488,6 +495,7 @@ function onKeydown(event: KeyboardEvent) {
 		{#if failed}
 			<p role="status" class="label text-red-ink">{m.reader_rebuild_failed()}</p>
 		{/if}
+		<FeedbackButton onopen={stopForFeedback} />
 	</div>
 </section>
 
