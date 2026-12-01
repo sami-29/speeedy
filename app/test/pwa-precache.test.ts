@@ -81,6 +81,11 @@ describe("precacheList", () => {
 		expect(built).not.toContain("/fonts/reading/opendyslexic-latin-400.woff2");
 	});
 
+	it("holds the drill pages, so practice works offline", () => {
+		expect(list).toContain("/training/sprints");
+		expect(list).toContain("/training/chunk-width");
+	});
+
 	it("holds the app shell: every app page, the fallback page, scripts, styles and fonts", () => {
 		for (const page of SHELL_PAGES) expect(list, page).toContain(page);
 		expect(list).toContain(FALLBACK_PAGE);

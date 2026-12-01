@@ -1,3 +1,4 @@
+import { answered, askable, countCorrect, pickPassage } from "../quiz.ts";
 import type { BenchmarkPassage, BenchmarkQuestion } from "./passages.ts";
 import { comprehensionScore, countWords, wordsPerMinute } from "./score.ts";
 
@@ -39,34 +40,6 @@ export type Benchmark = {
 	again(): void;
 };
 
-/** Fisher-Yates, so the right answer is not always in the same place. */
-function shuffled<T>(items: readonly T[], random: () => number): T[] {
-	const out = [...items];
-	for (let i = out.length - 1; i > 0; i--) {
-		const j = Math.min(i, Math.floor(random() * (i + 1)));
-		[out[i], out[j]] = [out[j] as T, out[i] as T];
-	}
-	return out;
-}
-
-/** The questions with their options mixed, each `correct` pointing at the same text. */
-function askable(
-	questions: readonly BenchmarkQuestion[],
-	random: () => number,
-): BenchmarkQuestion[] {
-	return questions.map((question) => {
-		const order = shuffled(
-			question.options.map((_, index) => index),
-			random,
-		);
-		return {
-			q: question.q,
-			options: order.map((index) => question.options[index] as string),
-			correct: order.indexOf(question.correct),
-		};
-	});
-}
-
 export function createBenchmark(options: {
 	passages: readonly BenchmarkPassage[];
 	now: () => number;
@@ -81,13 +54,6 @@ export function createBenchmark(options: {
 	let result: BenchmarkResult | null = null;
 	let startedAt = 0;
 	let elapsedMs = 0;
-
-	const pick = (): BenchmarkPassage => {
-		const others = passages.filter((passage) => passage.id !== lastId);
-		const pool = others.length > 0 ? others : passages;
-		const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
-		return pool[index] as BenchmarkPassage;
-	};
 
 	return {
 		state() {
@@ -112,7 +78,7 @@ export function createBenchmark(options: {
 
 		start() {
 			if (phase !== "intro" || passages.length === 0) return;
-			current = pick();
+			current = pickPassage(passages, lastId, random);
 			lastId = current.id;
 			phase = "reading";
 			startedAt = now();
@@ -128,18 +94,13 @@ export function createBenchmark(options: {
 
 		answer(question, option) {
 			if (phase !== "quiz") return;
-			const asked = questions[question];
-			if (!asked || !Number.isInteger(option)) return;
-			if (option < 0 || option >= asked.options.length) return;
-			answers = answers.map((each, i) => (i === question ? option : each));
+			answers = answered(questions, answers, question, option);
 		},
 
 		submit() {
 			if (phase !== "quiz" || !current) return undefined;
-			if (answers.some((each) => each === null)) return undefined;
-			const correct = answers.filter(
-				(each, i) => each === questions[i]?.correct,
-			).length;
+			const correct = countCorrect(questions, answers);
+			if (correct === undefined) return undefined;
 			const words = countWords(current.text);
 			result = {
 				wpm: wordsPerMinute(words, elapsedMs),

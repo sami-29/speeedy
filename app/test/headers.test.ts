@@ -45,6 +45,8 @@ describe("cross-origin isolation headers", () => {
 	it("keeps the noindex rule for app routes", () => {
 		expect(at("/reader")["x-robots-tag"]).toBe("noindex");
 		expect(at("/account/x")["x-robots-tag"]).toBe("noindex");
+		expect(at("/training/sprints")["x-robots-tag"]).toBe("noindex");
+		expect(at("/training/chunk-width")["x-robots-tag"]).toBe("noindex");
 		expect(at("/")["x-robots-tag"]).toBeUndefined();
 	});
 });
