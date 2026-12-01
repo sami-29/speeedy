@@ -26,7 +26,16 @@ function prerenderedPublicPaths(): string[] {
 		}
 	};
 	walk(root, "");
-	const app = ["/reader", "/library", "/stats", "/training", "/s", "/account"];
+	// /classic is 1.x copied into the build after SvelteKit: noindexed, never in the sitemap.
+	const app = [
+		"/reader",
+		"/library",
+		"/stats",
+		"/training",
+		"/s",
+		"/account",
+		"/classic",
+	];
 	return paths
 		.filter((p) => !app.some((a) => p === a || p.startsWith(`${a}/`)))
 		.sort();
