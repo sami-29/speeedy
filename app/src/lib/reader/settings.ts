@@ -3,6 +3,10 @@ import {
 	DEFAULT_DISPLAY_SETTINGS,
 	type DisplaySettings,
 } from "./display/settings.ts";
+import {
+	DEFAULT_POMODORO_SETTINGS,
+	type PomodoroSettings,
+} from "./pomodoro/settings.ts";
 import { clampRange, type NumberRange } from "./range.ts";
 import { DEFAULT_TINT_SETTINGS, type TintSettings } from "./tint/settings.ts";
 import { clampWpm, WPM_MAX, WPM_MIN } from "./wpm.ts";
@@ -10,46 +14,48 @@ import { clampWpm, WPM_MAX, WPM_MIN } from "./wpm.ts";
 export { clampRange, type NumberRange };
 
 /** What the reader controls. The engine's settings are derived from these. */
-export type ReaderSettings = DisplaySettings & {
-	/** Reading speed, in words per minute. */
-	wpm: number;
-	/** Words per flash, 1 to 5. */
-	chunkSize: number;
-	/** Quicken short and common words, slow long ones. */
-	smartSpeed: boolean;
-	/** Stretch the flash on punctuation. Off holds every pause at none. */
-	punctuationPauses: boolean;
-	/** How strongly a sentence end holds its word: 1 is the usual pause, 10 ten times it. */
-	sentencePause: number;
-	/** How much longer the first word of a paragraph stays up: 1 is no longer. */
-	paragraphPause: number;
-	/** Pause on commas and semicolons like on a sentence end. */
-	commaPause: boolean;
-	/** A short extra pause on the word that closes a bracket or quotation. */
-	asidePause: boolean;
-	/** Start each stretch of reading at the set speed and build up to the target speed. */
-	speedRamp: boolean;
-	/** The speed the ramp builds to, in words per minute. */
-	rampTarget: number;
-	/** The words the ramp takes to reach the target, counted from Play. */
-	rampLength: number;
-	/** Words the rewind-by-words key and button go back. */
-	rewindStep: number;
-	/** Count 3, 2, 1 before RSVP starts. */
-	countdown: boolean;
-	/** What a paused RSVP shows: the word, its sentence, or the whole text. */
-	pauseView: PauseView;
-	/** The progress bar under the reading surface. */
-	showProgress: boolean;
-	/** Take inline citations such as "[4]" or "(Smith, 2020)" out of the next text opened. */
-	removeCitations: boolean;
-} & TintSettings;
+export type ReaderSettings = DisplaySettings &
+	PomodoroSettings & {
+		/** Reading speed, in words per minute. */
+		wpm: number;
+		/** Words per flash, 1 to 5. */
+		chunkSize: number;
+		/** Quicken short and common words, slow long ones. */
+		smartSpeed: boolean;
+		/** Stretch the flash on punctuation. Off holds every pause at none. */
+		punctuationPauses: boolean;
+		/** How strongly a sentence end holds its word: 1 is the usual pause, 10 ten times it. */
+		sentencePause: number;
+		/** How much longer the first word of a paragraph stays up: 1 is no longer. */
+		paragraphPause: number;
+		/** Pause on commas and semicolons like on a sentence end. */
+		commaPause: boolean;
+		/** A short extra pause on the word that closes a bracket or quotation. */
+		asidePause: boolean;
+		/** Start each stretch of reading at the set speed and build up to the target speed. */
+		speedRamp: boolean;
+		/** The speed the ramp builds to, in words per minute. */
+		rampTarget: number;
+		/** The words the ramp takes to reach the target, counted from Play. */
+		rampLength: number;
+		/** Words the rewind-by-words key and button go back. */
+		rewindStep: number;
+		/** Count 3, 2, 1 before RSVP starts. */
+		countdown: boolean;
+		/** What a paused RSVP shows: the word, its sentence, or the whole text. */
+		pauseView: PauseView;
+		/** The progress bar under the reading surface. */
+		showProgress: boolean;
+		/** Take inline citations such as "[4]" or "(Smith, 2020)" out of the next text opened. */
+		removeCitations: boolean;
+	} & TintSettings;
 
 export const PAUSE_VIEWS = ["focus", "context", "fulltext"] as const;
 export type PauseView = (typeof PAUSE_VIEWS)[number];
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
 	...DEFAULT_DISPLAY_SETTINGS,
+	...DEFAULT_POMODORO_SETTINGS,
 	wpm: 250,
 	chunkSize: 1,
 	smartSpeed: false,

@@ -18,7 +18,7 @@ const settings = (change: Partial<ReaderSettings> = {}): ReaderSettings => ({
 });
 
 describe("reader settings", () => {
-	it("default to 250 WPM, one word, pauses on, smart speed and ramp off; the paused view, progress bar and citations as in 1.x", () => {
+	it("default to 250 WPM, one word, pauses on, smart speed and ramp off; the paused view, progress bar, citations and Pomodoro as in 1.x", () => {
 		expect(DEFAULT_READER_SETTINGS).toEqual({
 			...DEFAULT_DISPLAY_SETTINGS,
 			wpm: 250,
@@ -39,6 +39,12 @@ describe("reader settings", () => {
 			removeCitations: false,
 			tint: "none",
 			tintIntensity: 60,
+			pomodoro: false,
+			pomodoroShowTimer: true,
+			pomodoroFocusMinutes: 25,
+			pomodoroBreakMinutes: 5,
+			pomodoroLongBreakMinutes: 20,
+			pomodoroRounds: 4,
 		});
 	});
 

@@ -7,6 +7,7 @@ import DisplaySettings from "./display/DisplaySettings.svelte";
 import { DISPLAY_SETTING_IDS, TEXT_SETTING_IDS } from "./display/settings.ts";
 import WordSettings from "./display/WordSettings.svelte";
 import type { ModeId } from "./modes.ts";
+import { POMODORO_SETTING_IDS } from "./pomodoro/settings.ts";
 import {
 	deletePreset,
 	loadPresets,
@@ -280,6 +281,16 @@ function remove(preset: Preset) {
 			</label>
 			<p id="citations-note" class="caption text-ink-2">{m.reader_remove_citations_note()}</p>
 		</div>
+	</section>
+
+	<section aria-labelledby="group-pomodoro">
+		<h3 id="group-pomodoro" class="group label">{m.reader_group_pomodoro()}</h3>
+		<ReadingSettings
+			{settings}
+			{onchange}
+			used={POMODORO_SETTING_IDS}
+			label={m.reader_group_pomodoro()}
+		/>
 	</section>
 
 	<section aria-labelledby="group-audio">

@@ -1,12 +1,12 @@
 <script lang="ts">
 import type { Document } from "@speeedy/contracts";
 import type { BackUnit } from "@speeedy/engine";
-import { onMount, tick, untrack } from "svelte";
+import { onDestroy, onMount, tick, untrack } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
 import { attachReadingSound } from "#lib/audio/reading-sound.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import { m } from "#lib/paraglide/messages.js";
-import { deviceStorage } from "../device-storage.ts";
+import { deviceStorage, tabStorage } from "../device-storage.ts";
 import ChapterList from "./ChapterList.svelte";
 import {
 	backWordsName,
@@ -27,6 +27,15 @@ import {
 import type { Chapter } from "./navigation.ts";
 import ProgressChart from "./ProgressChart.svelte";
 import { pauseWhenHidden } from "./pacer/hidden.ts";
+import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
+import PomodoroTimer from "./pomodoro/PomodoroTimer.svelte";
+import {
+	clearPomodoro,
+	createPomodoro,
+	createWallClock,
+	type Pomodoro,
+	type PomodoroState,
+} from "./pomodoro/timer.ts";
 import { saveReaderSettings } from "./prefs.ts";
 import type { Preset } from "./presets.ts";
 import type { Reading } from "./reading.ts";
@@ -75,9 +84,41 @@ let modeId = $state(modes[0]?.id ?? DEFAULT_MODE_ID);
 const mode = $derived(readerModes.get(modeId));
 // A mode that is paced by a voice has no reading speed: the controls for it are left out.
 const usesWpm = $derived(mode?.settingsUsed.includes("wpm") ?? true);
-// A shared text waits for Play. After a switch, the next mode plays if the last one was.
+
+// The Pomodoro timer, while the reader has it on. It is kept for this tab, so a new text or
+// a refresh carries on with the same round or break.
+let pomodoro: Pomodoro | undefined;
+let timer = $state.raw<PomodoroState>();
+const onBreak = $derived(timer !== undefined && timer.phase !== "focus");
+
+function startPomodoro() {
+	pomodoro = createPomodoro({
+		engine: reading.engine,
+		clock: createWallClock(),
+		lengths: () => settings,
+		storage: tabStorage(),
+		onchange: (state) => {
+			timer = state;
+		},
+	});
+	timer = pomodoro.state;
+}
+
+function stopPomodoro() {
+	pomodoro?.dispose();
+	pomodoro = undefined;
+	timer = undefined;
+}
+
+// Made before the mode view, which plays as it mounts unless a break holds it.
 // svelte-ignore state_referenced_locally
-let autoplay = $state(source !== "share");
+if (settings.pomodoro) startPomodoro();
+onDestroy(() => pomodoro?.dispose());
+
+// A shared text waits for Play, and so does a text opened during a break. After a switch,
+// the next mode plays if the last one was.
+// svelte-ignore state_referenced_locally
+let autoplay = $state(source !== "share" && !onBreak);
 
 // Only RSVP counts in: the count takes the place of its word.
 const usesCountdown = $derived(
@@ -257,6 +298,16 @@ function setSettings(change: Partial<ReaderSettings>) {
 	settings = { ...settings, ...change };
 	reading.live.change(enginePatch(change, settings));
 	saveReaderSettings(deviceStorage(), settings);
+	followPomodoroSettings();
+}
+
+/** Start, stop or update the timer after a change of settings. */
+function followPomodoroSettings() {
+	if (settings.pomodoro && !pomodoro) startPomodoro();
+	else if (!settings.pomodoro && pomodoro) {
+		stopPomodoro();
+		clearPomodoro(tabStorage());
+	} else pomodoro?.refresh();
 }
 
 function closeSettings() {
@@ -299,6 +350,19 @@ function togglePlay() {
 		if (focusOnPlay) void enterFocus();
 		countdown.start();
 	} else engine.play();
+}
+
+/** End the break. Reading stays paused, with the keyboard on Play. */
+async function endBreak() {
+	pomodoro?.endBreak();
+	await tick();
+	toggle?.focus();
+}
+
+/** The reader is done with the break: back to the controls, and on with the text. */
+async function resumeReading() {
+	await endBreak();
+	togglePlay();
 }
 
 /** Rewind. There is nowhere to go back to without chapters, so that rewind does nothing. */
@@ -346,7 +410,8 @@ function run(command: ReaderCommand) {
 
 function onKeydown(event: KeyboardEvent) {
 	wake();
-	if (event.defaultPrevented) return;
+	// A break takes the screen: the reader's keys wait behind it.
+	if (event.defaultPrevented || onBreak) return;
 	if (event.key === "Escape" && focused) {
 		event.preventDefault();
 		void leaveFocus();
@@ -430,6 +495,10 @@ function onKeydown(event: KeyboardEvent) {
 	</div>
 </div>
 
+{#if timer?.phase === "focus" && settings.pomodoroShowTimer}
+	<PomodoroTimer remainingMs={timer.remainingMs} />
+{/if}
+
 {#if mode}
 	{#await mode.view() then view}
 		<view.default
@@ -502,6 +571,16 @@ function onKeydown(event: KeyboardEvent) {
 		<FeedbackButton onopen={stopForFeedback} />
 	</div>
 </section>
+
+{#if timer && onBreak}
+	<PomodoroBreak
+		{timer}
+		rounds={settings.pomodoroRounds}
+		onresume={resumeReading}
+		onextend={() => pomodoro?.extendBreak()}
+		onclose={endBreak}
+	/>
+{/if}
 
 <div id="reader-settings">
 	<SettingsPanel

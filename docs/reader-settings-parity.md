@@ -9,6 +9,8 @@ Each of the 45 fields in 1.x's `ReaderSettings` (`src/models/types.ts` on `main`
 - `speeedy.focus`: `app/src/lib/reader/focus.ts`
 - `speeedy.presets`: `app/src/lib/reader/presets.ts`
 
+The running Pomodoro timer (its phase, the time read and the rounds) is in `sessionStorage` under `speeedy.pomodoro`, so it lasts as long as the tab, as in 1.x (`app/src/lib/reader/pomodoro/timer.ts`).
+
 The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 
 | # | 1.x field | Group | 2.0 | Where, or why not |
@@ -52,14 +54,14 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 37 | pauseView | Paused view | built | RSVP shows the word, its sentence or the full text while paused |
 | 38 | quoteHighlightColor | Words | built (#29) | "Quote colour"; the default is a blue that passes AA on every theme |
 | 39 | parenHighlightColor | Words | built (#29) | "Aside colour"; the default is a purple that passes AA on every theme |
-| 40 | pomodoroReadMinutes | Pomodoro | owned by #75 | |
-| 41 | pomodoroBreakMinutes | Pomodoro | owned by #75 | |
-| 42 | pomodoroLongBreakMinutes | Pomodoro | owned by #75 | |
-| 43 | pomodoroSessionsBeforeLongBreak | Pomodoro | owned by #75 | |
+| 40 | pomodoroReadMinutes | Pomodoro | built (#75) | "Focus", 5 to 120 minutes, default 25 as in 1.x. Counts only while reading |
+| 41 | pomodoroBreakMinutes | Pomodoro | built (#75) | "Break", 1 to 60 minutes, default 5 as in 1.x |
+| 42 | pomodoroLongBreakMinutes | Pomodoro | built (#75) | "Long break", 5 to 60 minutes, default 20 as in 1.x |
+| 43 | pomodoroSessionsBeforeLongBreak | Pomodoro | built (#75) | "Rounds", 2 to 8, default 4 as in 1.x. Called rounds because a Session is something else in 2.0 |
 | 44 | removeCitations | Reading features | built | Strips `[1]`-style and (Author, 2020)-style citations from pasted text and `.txt` files. Applies to the next text opened |
 | 45 | tickerMode | Ticker | owned by #76 | |
 
-Totals: 39 built, 5 owned by another ticket, 1 dropped. Pacer and Listen show running text, so they take the font, text size, letter spacing and dyslexia font and none of the rows that draw one word.
+Totals: 43 built, 1 owned by another ticket, 1 dropped. Pacer and Listen show running text, so they take the font, text size, letter spacing and dyslexia font and none of the rows that draw one word.
 
 ## 2.0 settings in the same panel
 
@@ -69,4 +71,5 @@ Totals: 39 built, 5 owned by another ticket, 1 dropped. Pacer and Listen show ru
 | Speed Zones | Pacing | sets the WPM |
 | Sound: volumes, ambient noise, tick, tick pitch | Audio | `speeedy.audio` |
 | Voices and voice speed | Audio (Listen) | `speeedy.listen`. The controls stay beside the Listen view, and the panel points to them |
+| Pomodoro timer on or off, and whether it is shown | Pomodoro | `speeedy.reader` |
 | Named presets | Presets | `speeedy.presets`. A preset keeps the reader settings, the sound and the Reading Mode |

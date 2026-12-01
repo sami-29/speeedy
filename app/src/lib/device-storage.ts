@@ -7,6 +7,15 @@ export function deviceStorage(): Storage | undefined {
 	}
 }
 
+/** sessionStorage, which lasts as long as the tab, or nothing where storage is blocked. */
+export function tabStorage(): Storage | undefined {
+	try {
+		return window.sessionStorage;
+	} catch {
+		return undefined;
+	}
+}
+
 /** A plain object, as opposed to null, an array or a primitive. */
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);

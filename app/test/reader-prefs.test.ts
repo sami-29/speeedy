@@ -145,3 +145,41 @@ describe("reader settings on this device", () => {
 		expect(SYNCED_SETTINGS).not.toContain(READER_PREFS_KEY);
 	});
 });
+
+describe("the Pomodoro settings on this device", () => {
+	it("come back as they were saved", () => {
+		const storage = memory();
+		const saved = {
+			...DEFAULT_READER_SETTINGS,
+			pomodoro: true,
+			pomodoroShowTimer: false,
+			pomodoroFocusMinutes: 50,
+			pomodoroBreakMinutes: 10,
+			pomodoroLongBreakMinutes: 30,
+			pomodoroRounds: 3,
+		};
+		saveReaderSettings(storage, saved);
+		expect(loadReaderSettings(storage)).toEqual(saved);
+	});
+
+	it("are held to their ranges, in whole minutes and rounds", () => {
+		const storage = memory();
+		storage.data.set(
+			READER_PREFS_KEY,
+			JSON.stringify({
+				pomodoro: "yes",
+				pomodoroFocusMinutes: 1,
+				pomodoroBreakMinutes: 90,
+				pomodoroLongBreakMinutes: 12.4,
+				pomodoroRounds: 20,
+			}),
+		);
+		expect(loadReaderSettings(storage)).toEqual({
+			...DEFAULT_READER_SETTINGS,
+			pomodoroFocusMinutes: 5,
+			pomodoroBreakMinutes: 60,
+			pomodoroLongBreakMinutes: 12,
+			pomodoroRounds: 8,
+		});
+	});
+});
