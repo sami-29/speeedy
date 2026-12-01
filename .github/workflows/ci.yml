@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main, "2.0"]
 
+# A new push stops the run it makes stale.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 # pnpm/action-setup reads the version from `packageManager` in package.json.
 # Node 22.22.2 is the floor: jsdom 30 needs it, lint-staged 17 needs 22.22.1, and posthog-node,
 # wrangler and pnpm 11+ need 22.22. 22.22 here resolves to the newest 22.22.x.
@@ -90,3 +95,46 @@ jobs:
         with:
           name: playwright-report
           path: app/test-results
+
+  # The server voice (Python). The licence check runs over exactly what the Modal image
+  # installs: no dev tools, and PyAV built against the image's own LGPL FFmpeg, because the
+  # one in PyAV's wheel is GPL. The tests then run on those same packages.
+  voice-server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: voice-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: 0.13.1
+          python-version: 3.12
+          enable-cache: true
+          # uv keeps the PyAV it built, which was built against this FFmpeg.
+          cache-dependency-glob: |
+            voice-server/uv.lock
+            voice-server/scripts/build-ffmpeg.sh
+      - uses: actions/cache@v4
+        with:
+          path: ~/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('voice-server/scripts/build-ffmpeg.sh') }}
+      - run: bash scripts/build-ffmpeg.sh "$HOME/ffmpeg"
+      - run: |
+          echo "PKG_CONFIG_PATH=$HOME/ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$HOME/ffmpeg/lib" >> "$GITHUB_ENV"
+      - run: uv sync --frozen --no-dev --no-binary-package av
+      - name: Licence check (no GPL in the image)
+        run: uv run --no-sync python -m speeedy_voice.licences "$HOME/ffmpeg"
+      - run: uv sync --frozen --no-binary-package av
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      # Kokoro-82M's weights are fetched once per pinned revision, for the real-model tests.
+      - uses: actions/cache@v4
+        with:
+          path: voice-server/.cache/kokoro
+          key: kokoro-82m-${{ hashFiles('voice-server/speeedy_voice/assets.py') }}
+      - run: uv run --no-sync python -m speeedy_voice.assets
+      - run: uv run --no-sync pytest
+        env:
+          REQUIRE_KOKORO_ASSETS: "1"

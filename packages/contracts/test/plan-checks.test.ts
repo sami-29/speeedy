@@ -44,6 +44,7 @@ const SKIPPED_DIRS = new Set([
 	".git",
 	".wrangler",
 	".svelte-kit",
+	".venv",
 	"build",
 ]);
 const SOURCE = /\.(?:ts|tsx|js|jsx|mjs|svelte|html)$/;

@@ -56,3 +56,10 @@ app/project.inlang/cache
 
 # Kokoro model, voice and lexicon downloads (fetched at runtime, never committed)
 packages/kokoro/.cache
+
+# voice server
+.venv/
+__pycache__/
+voice-server/.cache
+.pytest_cache/
+.ruff_cache/

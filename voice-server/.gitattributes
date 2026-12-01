@@ -1,0 +1,2 @@
+# Run by Linux (the image and CI), whatever machine they were checked out on.
+*.sh text eol=lf
