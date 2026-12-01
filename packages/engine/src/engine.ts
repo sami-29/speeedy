@@ -35,6 +35,8 @@ export type Engine = {
 	readonly frame: Frame | undefined;
 	/** Where the current Frame starts. */
 	readonly position: Position | undefined;
+	/** How far the Clock is through the current Frame, from 0 to 1. */
+	readonly progress: number;
 	play(): void;
 	pause(): void;
 	/** Move to the Frame at (or just before) a Position. Out-of-range Positions clamp. */
@@ -323,6 +325,9 @@ export function createEngine(options: EngineOptions): Engine {
 		},
 		get position() {
 			return currentFrame()?.position;
+		},
+		get progress() {
+			return 0;
 		},
 		play() {
 			if (playing || frames.length === 0) return;

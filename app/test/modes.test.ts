@@ -31,6 +31,7 @@ it("registers Pacer through the same registry, after RSVP", () => {
 	expect(readerModes.modes().map((mode) => mode.id)).toEqual([
 		"rsvp",
 		"pacer",
+		"ticker",
 		"listen",
 	]);
 });
@@ -61,10 +62,24 @@ it("pauses the visual modes on a hidden tab, and leaves audio modes playing", ()
 	expect(pausesWhenHidden({ clock: "timer" })).toBe(true);
 	expect(pausesWhenHidden({ clock: "audio" })).toBe(false);
 	expect(pausesWhenHidden({ clock: "web-speech" })).toBe(false);
-	for (const id of ["rsvp", "pacer"]) {
+	for (const id of ["rsvp", "pacer", "ticker"]) {
 		const mode = readerModes.get(id);
 		expect(mode && pausesWhenHidden(mode)).toBe(true);
 	}
+});
+
+it("registers Ticker through the same registry, on the timer Clock with Pacer's pacing", () => {
+	const pacer = readerModes.get("pacer");
+	const ticker = readerModes.get("ticker");
+	expect(ticker).toMatchObject({
+		kind: "mode",
+		id: "ticker",
+		analyticsValue: "ticker",
+		clock: "timer",
+	});
+	expect(ticker?.pacingRules).toEqual(pacer?.pacingRules);
+	expect(ticker?.settingsUsed).toEqual(pacer?.settingsUsed);
+	expect(typeof ticker?.view).toBe("function");
 });
 
 it("registers Listen through the same registry, on the Web Speech Clock", () => {
@@ -92,8 +107,8 @@ it("paces Listen by the voice: no pacing rules, and no reading speed among its s
 	);
 });
 
-it("gives RSVP and Pacer every pacing setting: the pauses, the ramp with its target and length, the rewind step", () => {
-	for (const id of ["rsvp", "pacer"]) {
+it("gives the visual modes every pacing setting: the pauses, the ramp with its target and length, the rewind step", () => {
+	for (const id of ["rsvp", "pacer", "ticker"]) {
 		expect(readerModes.get(id)?.settingsUsed, id).toEqual(
 			expect.arrayContaining([
 				"smartSpeed",

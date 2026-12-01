@@ -542,6 +542,12 @@ test.describe("keyboard", () => {
 		);
 		await expect(page.getByTestId("pacer")).toBeVisible();
 		await page.keyboard.press("m");
+		await expect(modes.getByRole("button", { name: "Ticker" })).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		await expect(page.getByTestId("ticker")).toBeVisible();
+		await page.keyboard.press("m");
 		await expect(modes.getByRole("button", { name: "Listen" })).toHaveAttribute(
 			"aria-pressed",
 			"true",
