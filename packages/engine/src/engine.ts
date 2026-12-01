@@ -35,6 +35,11 @@ export type Engine = {
 	readonly frame: Frame | undefined;
 	/** Where the current Frame starts. */
 	readonly position: Position | undefined;
+	/**
+	 * How far the Clock is through the current Frame, from 0 to 1, for a view that moves
+	 * within a Frame (Ticker). 0 while paused: playing again starts the Frame over.
+	 */
+	readonly progress: number;
 	play(): void;
 	pause(): void;
 	/** Move to the Frame at (or just before) a Position. Out-of-range Positions clamp. */
@@ -323,6 +328,12 @@ export function createEngine(options: EngineOptions): Engine {
 		},
 		get position() {
 			return currentFrame()?.position;
+		},
+		get progress() {
+			const frame = currentFrame();
+			if (!playing || !frame || frame.durationMs <= 0) return 0;
+			const through = (timeNow() - frame.startMs) / frame.durationMs;
+			return Math.min(Math.max(through, 0), 1);
 		},
 		play() {
 			if (playing || frames.length === 0) return;

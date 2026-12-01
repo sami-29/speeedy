@@ -44,7 +44,7 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 27 | rewindStep | Pacing | built (#74) | "Rewind step", 1 to 50 words, default 5 as in 1.x. Used by the Words button and the J key; 2.0's sentence, paragraph and chapter rewinds (#21) stay |
 | 28 | bionicFocusPosition | Words | built (#29) | "Focus position": early, balanced or late. As in 1.x it moves the pivot letter within the word, with Bionic on or off |
 | 29 | countdownEnabled | Pacing | built (#74) | "Start countdown", RSVP only; 3, 2, 1 at 800 ms each as in 1.x, off by default |
-| 30 | clickSoundEnabled | Audio | built | "Tick on each word", in RSVP and Pacer; default off (1.x: on) |
+| 30 | clickSoundEnabled | Audio | built | "Tick on each word", in RSVP, Pacer and Ticker; default off (1.x: on) |
 | 31 | clickSoundPitch | Audio | built | "Tick pitch", ×0.1 to ×3.0 in steps of 0.1 |
 | 32 | ambientNoise | Audio | built | white, pink or brown noise |
 | 33 | ambientVolume | Audio | built | default 30% (1.x: 50%) |
@@ -59,15 +59,15 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 42 | pomodoroLongBreakMinutes | Pomodoro | built (#75) | "Long break", 5 to 60 minutes, default 20 as in 1.x |
 | 43 | pomodoroSessionsBeforeLongBreak | Pomodoro | built (#75) | "Rounds", 2 to 8, default 4 as in 1.x. Called rounds because a Session is something else in 2.0 |
 | 44 | removeCitations | Reading features | built | Strips `[1]`-style and (Author, 2020)-style citations from pasted text and `.txt` files. Applies to the next text opened |
-| 45 | tickerMode | Ticker | owned by #76 | |
+| 45 | tickerMode | Ticker | built (#76) | A Reading Mode, not a switch: pick Ticker in the Reading Mode group |
 
-Totals: 43 built, 1 owned by another ticket, 1 dropped. Pacer and Listen show running text, so they take the font, text size, letter spacing and dyslexia font and none of the rows that draw one word.
+Totals: 44 built, 1 dropped. Pacer, Ticker and Listen show running text, so they take the font, text size, letter spacing and dyslexia font and none of the rows that draw one word.
 
 ## 2.0 settings in the same panel
 
 | Setting | Panel group | Kept in |
 |---|---|---|
-| Reading Mode (RSVP, Pacer, Listen) | Reading Mode | a preset only; the reader opens in its default mode |
+| Reading Mode (RSVP, Pacer, Ticker, Listen) | Reading Mode | a preset only; the reader opens in its default mode |
 | Speed Zones | Pacing | sets the WPM |
 | Sound: volumes, ambient noise, tick, tick pitch | Audio | `speeedy.audio` |
 | Voices and voice speed | Audio (Listen) | `speeedy.listen`. The controls stay beside the Listen view, and the panel points to them |

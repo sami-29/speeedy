@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Reader settings panel**: a sidebar on desktop and a sheet on phones, where every change applies at once. It holds Reading Mode, pacing, words, the paused view, the progress bar, remove-citations and sound, and your settings stay on this device.
 - **Colour tints**: peach, mint or parchment behind the reading text, with an intensity, on any theme. They are for comfort only, since the evidence that tints help reading is weak. Each theme caps the strength so the text keeps WCAG AA contrast.
 - **Presets**: save the current reader settings, sound and Reading Mode under a name, and apply them again in one step.
+- **Ticker mode**: a Reading Mode where one line of the text scrolls sideways at your speed, slowing for punctuation and paragraphs. Switching to or from it keeps your place.
 - **Paused view**: while paused, RSVP can show the word, its sentence or the full text.
 - **Tick pitch**: set the pitch of the tick on each word.
 - **Pacing settings**: set the sentence pause (1 to 10), the paragraph pause (1 to 3), a comma pause and the pause after a closing aside, as in 1.x. The speed ramp now builds from your speed to a target speed over a length you choose.

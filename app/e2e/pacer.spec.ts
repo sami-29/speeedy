@@ -147,6 +147,11 @@ test.describe("Reading Mode switch", () => {
 			"true",
 		);
 		await page.keyboard.press("m");
+		await expect(modeButton(page, "Ticker")).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		await page.keyboard.press("m");
 		await expect(modeButton(page, "Listen")).toHaveAttribute(
 			"aria-pressed",
 			"true",
@@ -162,7 +167,7 @@ test.describe("Reading Mode switch", () => {
 			"true",
 		);
 		await page.keyboard.press("Shift+m");
-		await expect(modeButton(page, "Pacer")).toHaveAttribute(
+		await expect(modeButton(page, "Ticker")).toHaveAttribute(
 			"aria-pressed",
 			"true",
 		);

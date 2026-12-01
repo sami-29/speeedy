@@ -38,6 +38,7 @@ export const shortcutName = (id: ShortcutId): string =>
 const MODE_NAMES: Record<string, () => string> = {
 	rsvp: m.mode_rsvp,
 	pacer: m.mode_pacer,
+	ticker: m.mode_ticker,
 	listen: m.mode_listen,
 };
 

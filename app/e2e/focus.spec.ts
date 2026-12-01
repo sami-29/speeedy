@@ -122,7 +122,7 @@ test.describe("focus state", () => {
 
 		// The same in Pacer, whose view starts the Engine itself. Listen plays only with a
 		// browser voice, which headless Chromium lacks; it goes through the same Play hook.
-		for (const mode of ["Pacer"]) {
+		for (const mode of ["Pacer", "Ticker"]) {
 			await modeButton(page, mode).click();
 			await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
 			await page.getByRole("button", { name: "Play" }).click();
@@ -160,6 +160,7 @@ test.describe("focus state", () => {
 			const surfaces = [
 				["RSVP", word(page)],
 				["Pacer", page.getByTestId("pacer")],
+				["Ticker", page.getByTestId("ticker")],
 				["Listen", page.getByTestId("listen")],
 			] as const;
 			for (const [mode, surface] of surfaces) {
@@ -194,6 +195,7 @@ test.describe("focus state", () => {
 		// Listen shows the same page under its own name.
 		for (const [mode, id] of [
 			["Pacer", "pacer"],
+			["Ticker", "ticker"],
 			["Listen", "listen"],
 		]) {
 			await modeButton(page, mode).click();
@@ -229,7 +231,7 @@ test.describe("focus state", () => {
 		expect(after - before).toBeLessThan(5);
 	});
 
-	for (const mode of ["RSVP", "Pacer", "Listen"]) {
+	for (const mode of ["RSVP", "Pacer", "Ticker", "Listen"]) {
 		test(`keyboard and screen-reader users can leave it and reach every control, in ${mode}`, async ({
 			page,
 		}) => {

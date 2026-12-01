@@ -16,7 +16,7 @@ import type { PauseView } from "./settings.ts";
 export type ModeProps = {
 	/** The Engine the shell controls. The view shows its Frames and starts playing it. */
 	engine: Engine;
-	/** The text being read, for the modes that show it (Pacer). */
+	/** The text being read, for the modes that show it (Pacer). Ticker shows the Frames. */
 	doc: Document;
 	/** Start playing at once. False shows the first word and waits for Play (shared text). */
 	autoplay?: boolean;
@@ -76,11 +76,8 @@ readerModes.register({
 	],
 });
 
-readerModes.register({
-	kind: "mode",
-	id: "pacer",
-	analyticsValue: "pacer",
-	view: () => import("./PacerView.svelte"),
+/** The modes that show running text at the reader's speed: Pacer and Ticker. */
+const RUNNING_TEXT = {
 	pacingRules: ["base-wpm", "smart-speed", "punctuation-pauses", "ramp"],
 	clock: "timer",
 	settingsUsed: [
@@ -98,6 +95,22 @@ readerModes.register({
 		"rewindStep",
 		...TEXT_SETTING_IDS,
 	],
+} as const;
+
+readerModes.register({
+	kind: "mode",
+	id: "pacer",
+	analyticsValue: "pacer",
+	view: () => import("./PacerView.svelte"),
+	...RUNNING_TEXT,
+});
+
+readerModes.register({
+	kind: "mode",
+	id: "ticker",
+	analyticsValue: "ticker",
+	view: () => import("./TickerView.svelte"),
+	...RUNNING_TEXT,
 });
 
 readerModes.register({

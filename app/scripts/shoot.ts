@@ -1,7 +1,7 @@
 // Measures page scroll on a running preview, per screen size and Reading Mode.
 //
 //   pnpm build && pnpm preview --port 4173      in another shell
-//   node scripts/shoot.ts                       /reader at 320x640, 390x844, 1440x900 in RSVP, Pacer, Listen
+//   node scripts/shoot.ts                       /reader at 320x640, 390x844, 1440x900 in each mode
 //   node scripts/shoot.ts --sizes 390x844 --modes pacer --png .scratch/shots
 //   node scripts/shoot.ts --route /library      a page without Reading Modes: one row per size
 //
@@ -13,7 +13,12 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { type Browser, chromium, type Page } from "@playwright/test";
 
-const MODES = { rsvp: "RSVP", pacer: "Pacer", listen: "Listen" } as const;
+const MODES = {
+	rsvp: "RSVP",
+	pacer: "Pacer",
+	ticker: "Ticker",
+	listen: "Listen",
+} as const;
 type Mode = keyof typeof MODES;
 
 const TEXT = `one two three four five six seven eight nine ten ${"more words to read ".repeat(80)}`;
@@ -28,7 +33,7 @@ const { values } = parseArgs({
 		url: { type: "string", default: "http://localhost:4173" },
 		route: { type: "string", default: "/reader" },
 		sizes: { type: "string", default: "320x640,390x844,1440x900" },
-		modes: { type: "string", default: "rsvp,pacer,listen" },
+		modes: { type: "string", default: "rsvp,pacer,ticker,listen" },
 		png: { type: "string" },
 	},
 });
