@@ -32,14 +32,18 @@ export interface GainNodeLike extends AudioNodeLike {
 }
 
 export interface BufferLike {
+	readonly duration?: number;
+	readonly sampleRate?: number;
+	readonly length?: number;
 	getChannelData(channel: number): Float32Array;
 }
 
 export interface BufferSourceLike extends AudioNodeLike {
 	buffer: BufferLike | null;
 	loop: boolean;
+	readonly playbackRate?: AudioParamLike;
 	onended?: (() => void) | null;
-	start(time?: number): void;
+	start(time?: number, offset?: number, duration?: number): void;
 	stop(time?: number): void;
 }
 
@@ -63,6 +67,7 @@ export interface AudioContextLike extends AudioTimeSource {
 		length: number,
 		sampleRate: number,
 	): BufferLike;
+	decodeAudioData?(audioData: ArrayBuffer): Promise<BufferLike>;
 	resume(): Promise<void>;
 	close(): Promise<void>;
 	addEventListener(type: "statechange", listener: () => void): void;
