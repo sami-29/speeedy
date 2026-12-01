@@ -72,6 +72,7 @@
 	"legacy_notice_brought": "Your 1.x Library came with you: each document, your place in it and your reader settings. Stats and Streaks start fresh.",
 	"legacy_notice_settings_only": "Your reader settings came with you. Stats and Streaks start fresh.",
 	"legacy_notice_pledge": "The Free Pledge is unchanged: everything that runs on your device is free forever, there are no ads, and reading never needs an account.",
+	"legacy_notice_documents": "Your documents stay on your device. Speeedy never sees them.",
 	"legacy_notice_classic": "Prefer the old app? It is still here:",
 	"legacy_notice_classic_link": "Speeedy Classic",
 	"legacy_notice_dismiss": "Got it",
