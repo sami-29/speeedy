@@ -11,6 +11,8 @@ import {
 	type SampleAudioManifest,
 	type SampleSentenceTiming,
 	type SampleTimingsFile,
+	sampleAudioFiles,
+	sampleAudioUrls,
 } from "../src/lib/voice/sample-audio.ts";
 
 /** Cloudflare Pages single-asset size limit (25 MiB). */
@@ -128,8 +130,9 @@ function filesExist(
 	voices: readonly string[],
 ): boolean {
 	for (const voice of voices) {
-		if (!existsSync(join(outDir, `${sampleId}.${voice}.m4a`))) return false;
-		if (!existsSync(join(outDir, `${sampleId}.${voice}.json`))) return false;
+		const files = sampleAudioFiles(sampleId, voice);
+		if (!existsSync(join(outDir, files.audio))) return false;
+		if (!existsSync(join(outDir, files.timings))) return false;
 	}
 	return true;
 }
@@ -180,7 +183,7 @@ export async function generateSampleAudio(
 			continue;
 		}
 
-		const extracted = extractSampleSentences(sample.document, sample.language);
+		const extracted = extractSampleSentences(sample.document);
 		const voiceEntries: SampleAudioManifest["samples"][string]["voices"] = {};
 
 		for (const voice of voices) {
@@ -192,8 +195,7 @@ export async function generateSampleAudio(
 			});
 			validateSynthesized(sample.id, voice, extracted, synthesized);
 
-			const audioFile = `${sample.id}.${voice}.m4a`;
-			const timingsFile = `${sample.id}.${voice}.json`;
+			const files = sampleAudioFiles(sample.id, voice);
 			const timingsPayload: SampleTimingsFile = {
 				version: 1,
 				sampleId: sample.id,
@@ -203,16 +205,15 @@ export async function generateSampleAudio(
 				sentences: synthesized.sentences,
 			};
 
-			writeFileSync(join(options.outDir, audioFile), synthesized.audio);
+			writeFileSync(join(options.outDir, files.audio), synthesized.audio);
 			writeFileSync(
-				join(options.outDir, timingsFile),
+				join(options.outDir, files.timings),
 				`${JSON.stringify(timingsPayload, null, "\t")}\n`,
 				"utf8",
 			);
 
 			voiceEntries[voice] = {
-				audio: `/sample-audio/${audioFile}`,
-				timings: `/sample-audio/${timingsFile}`,
+				...sampleAudioUrls(sample.id, voice),
 				bytes: synthesized.audio.byteLength,
 				seconds: synthesized.seconds,
 			};

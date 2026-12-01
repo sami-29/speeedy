@@ -3,6 +3,7 @@ import {
 	type Document,
 	type Position,
 } from "@speeedy/contracts";
+import { isSentenceEnd } from "./sentence";
 import type { Frame } from "./types";
 
 /** How far back a rewind goes. */
@@ -10,9 +11,6 @@ export type BackUnit = "sentence" | "paragraph" | "chapter";
 
 /** Headings at these levels or shallower start a chapter. */
 const CHAPTER_HEADING_MAX_LEVEL = 2;
-
-/** A sentence-ending mark, possibly followed by closing quotes or brackets: `.` `?"` `!)`. */
-const SENTENCE_END = /[.!?…。！？؟][)\]}"'”’»›]*$/u;
 
 /**
  * Where chapters start: the beginning of every heading of level 1 or 2. A Document with
@@ -52,7 +50,7 @@ export function startIndexes(
 		const previous = frames[index - 1];
 		const newBlock =
 			!previous || previous.position.block !== frame.position.block;
-		if (newBlock || (unit === "sentence" && SENTENCE_END.test(previous.text))) {
+		if (newBlock || (unit === "sentence" && isSentenceEnd(previous.text))) {
 			starts.push(index);
 		}
 	});
@@ -62,7 +60,7 @@ export function startIndexes(
 /** The Frames of one sentence: the first and last, as indexes. */
 export type SentenceBounds = { from: number; to: number };
 
-const endsSentence = (frame: Frame): boolean => SENTENCE_END.test(frame.text);
+const endsSentence = (frame: Frame): boolean => isSentenceEnd(frame.text);
 
 /**
  * The sentence the Frame at `index` is in, by the same rule as `startIndexes`: a sentence

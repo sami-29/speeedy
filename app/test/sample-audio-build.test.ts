@@ -94,10 +94,7 @@ describe("sample audio build step", () => {
 			) as SampleTimingsFile;
 			expect(timings.sampleId).toBe(sample.id);
 			expect(timings.voice).toBe("af_heart");
-			const expectedSentences = extractSampleSentences(
-				sample.document,
-				sample.language,
-			);
+			const expectedSentences = extractSampleSentences(sample.document);
 			expect(timings.sentences).toHaveLength(expectedSentences.length);
 			for (const sentence of timings.sentences) {
 				expect(sentence.words).toHaveLength(tokenize(sentence.text).length);
@@ -264,10 +261,9 @@ describe("sample audio build step", () => {
 				}
 				i = to + 1;
 			}
-			const extracted = extractSampleSentences(
-				sample.document,
-				sample.language,
-			).map((entry) => entry.text);
+			const extracted = extractSampleSentences(sample.document).map(
+				(entry) => entry.text,
+			);
 			expect(extracted).toEqual(fromEngine);
 		}
 	});

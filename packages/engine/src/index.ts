@@ -44,6 +44,7 @@ export {
 	smartSpeedRule,
 	sprintRule,
 } from "./pacing";
+export { isSentenceEnd } from "./sentence";
 export {
 	createSessionTracker,
 	type PageTargets,
