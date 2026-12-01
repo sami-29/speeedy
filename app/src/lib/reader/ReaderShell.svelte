@@ -407,7 +407,7 @@ function onKeydown(event: KeyboardEvent) {
 		onclick={() => (settingsOpen ? closeSettings() : (settingsOpen = true))}
 		>{m.reader_settings_open()}</button
 	>
-	<div role="group" aria-label={m.reader_mode_label()} class="segment-group">
+	<div role="group" aria-label={m.reader_mode_label()} class="segment-group modes">
 		{#each modes as entry (entry.id)}
 			<button
 				type="button"
@@ -516,6 +516,13 @@ function onKeydown(event: KeyboardEvent) {
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--spacing-s-2);
+	}
+
+	/* Four modes do not fit the narrowest phones at the usual padding. */
+	@media (max-width: 359px) {
+		.modes > button {
+			padding-inline: var(--spacing-s-1);
+		}
 	}
 
 	.stack {
