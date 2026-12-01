@@ -11,6 +11,8 @@ import { pauseWhenHidden } from "#lib/reader/pacer/hidden.ts";
 import { loadReaderSettings } from "#lib/reader/prefs.ts";
 import RsvpView from "#lib/reader/RsvpView.svelte";
 import { DEFAULT_READER_SETTINGS } from "#lib/reader/settings.ts";
+import { applyTint } from "#lib/reader/tint/apply.ts";
+import "#lib/reader/tint/tint.css";
 import { WPM_MAX, WPM_MIN, WPM_STEP } from "#lib/reader/wpm.ts";
 import { createDrill } from "./drills/controller.ts";
 import type { DrillKind } from "./drills/pacing.ts";
@@ -94,6 +96,9 @@ onMount(() => {
 		runner.stop();
 	};
 });
+
+// The reader's colour tint, drawn by tint.css from marks on the root, as in the reader.
+$effect(() => applyTint(document.documentElement, reader));
 
 // The header dims while the words run, as it does in the reader (app.css).
 $effect(() => {
