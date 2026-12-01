@@ -27,7 +27,7 @@ const PAGES = [
 		path: "/epub-speed-reader",
 		title: "EPUB Speed Reader, Free in Your Browser | Speeedy",
 		description:
-			"Open a DRM-free EPUB and read it with RSVP, Pacer or Listen, picking up where you left off. Free, no account, the book stays on your device.",
+			"Open a DRM-free EPUB and read it with RSVP, Pacer, Ticker or Listen, picking up where you left off. Free, no account, the book stays on your device.",
 	},
 	{
 		prefix: "adhd",
