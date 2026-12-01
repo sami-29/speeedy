@@ -15,11 +15,13 @@
 		"lint": "node scripts/lint-runes.ts",
 		"paraglide": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy url baseLocale",
 		"typecheck": "pnpm paraglide && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p src/service-worker/tsconfig.json",
-		"test:unit": "pnpm icons:check && vitest run",
+		"test:unit": "pnpm icons:check && pnpm sample-audio:check && vitest run",
 		"bench": "vitest bench --run",
 		"e2e": "playwright test",
 		"icons": "node scripts/generate-icons.ts",
-		"icons:check": "node scripts/generate-icons.ts --check"
+		"icons:check": "node scripts/generate-icons.ts --check",
+		"sample-audio": "node scripts/generate-sample-audio.ts",
+		"sample-audio:check": "node scripts/generate-sample-audio.ts --check"
 	},
 	"dependencies": {
 		"@speeedy/contracts": "workspace:*",

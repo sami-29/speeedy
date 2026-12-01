@@ -1,7 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { tokenize } from "@speeedy/engine";
+import { blockText } from "@speeedy/contracts";
+import { buildTimeline, sentenceBounds, tokenize } from "@speeedy/engine";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	generateSampleAudio,
@@ -239,5 +240,35 @@ describe("sample audio build step", () => {
 				blocks: [{ kind: "paragraph", text: "Not a sample.", spans: [] }],
 			}),
 		).toBeUndefined();
+	});
+
+	it("extracts the exact sentences Listener gets from the Engine Timeline", () => {
+		for (const sample of SAMPLES) {
+			const timeline = buildTimeline(
+				sample.document,
+				{},
+				{ language: sample.language },
+			);
+			const fromEngine: string[] = [];
+			let i = 0;
+			while (i < timeline.frames.length) {
+				const { from, to } = sentenceBounds(timeline.frames, i);
+				const first = timeline.frames[from];
+				const last = timeline.frames[to];
+				if (!first || !last) break;
+				const block = sample.document.blocks[first.position.block];
+				if (block) {
+					fromEngine.push(
+						blockText(block).slice(first.position.offset, last.end.offset),
+					);
+				}
+				i = to + 1;
+			}
+			const extracted = extractSampleSentences(
+				sample.document,
+				sample.language,
+			).map((entry) => entry.text);
+			expect(extracted).toEqual(fromEngine);
+		}
 	});
 });

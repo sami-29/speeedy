@@ -43,7 +43,13 @@ const TIMINGS: SampleTimingsFile = {
 
 function makeHarness(options: { failFetch?: boolean } = {}) {
 	const contexts = fakeContexts();
-	const audio = createAudioSystem({ createContext: contexts.create });
+	const audio = createAudioSystem({
+		createContext: () => {
+			const ctx = contexts.create();
+			ctx.outputLatency = 0;
+			return ctx;
+		},
+	});
 	const scheduler = fakeScheduler();
 	const clock = createAudioClock(() => audio.context, scheduler.options);
 	const requests: string[] = [];
@@ -70,7 +76,8 @@ function makeHarness(options: { failFetch?: boolean } = {}) {
 	};
 
 	const flush = async () => {
-		for (let i = 0; i < 6; i++) await Promise.resolve();
+		for (let i = 0; i < 10; i++) await Promise.resolve();
+		await new Promise((resolve) => setTimeout(resolve, 0));
 	};
 
 	return { contexts, audio, clock, scheduler, requests, fakeFetch, flush };

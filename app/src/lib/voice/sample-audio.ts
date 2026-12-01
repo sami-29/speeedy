@@ -1,5 +1,5 @@
-import type { Document } from "@speeedy/contracts";
-import type { Sample } from "../library/samples.ts";
+import type { Block, Document } from "@speeedy/contracts";
+import { SAMPLES, type Sample } from "../library/samples.ts";
 import type { VoiceLike } from "../reader/listen/voices.ts";
 
 /** Prefix for pre-generated sample Server Voices in Listen's voice list. */
@@ -68,37 +68,110 @@ export type ExtractedSentence = {
 	blockBreakAfter: boolean;
 };
 
-export function sampleVoiceLike(
-	_voice: SampleVoice,
-	_label?: string,
-): VoiceLike {
-	throw new Error("not implemented");
+export function sampleVoiceLike(voice: SampleVoice, label?: string): VoiceLike {
+	return {
+		voiceURI: `${SAMPLE_VOICE_PREFIX}${voice.id}`,
+		name: label ?? voice.name,
+		lang: voice.lang,
+		localService: false,
+		default: false,
+	};
 }
 
-export function isSampleVoice(_voice: VoiceLike | undefined): boolean {
-	return false;
+export function isSampleVoice(voice: VoiceLike | undefined): boolean {
+	return voice?.voiceURI.startsWith(SAMPLE_VOICE_PREFIX) ?? false;
 }
 
 export function sampleVoiceId(
-	_voice: VoiceLike | undefined,
+	voice: VoiceLike | undefined,
 ): string | undefined {
-	return undefined;
+	if (!voice?.voiceURI.startsWith(SAMPLE_VOICE_PREFIX)) {
+		return undefined;
+	}
+	return voice.voiceURI.slice(SAMPLE_VOICE_PREFIX.length) || undefined;
 }
 
 export function sampleAudioUrls(
-	_sampleId: string,
-	_voiceId: string,
+	sampleId: string,
+	voiceId: string,
 ): { audio: string; timings: string } {
-	throw new Error("not implemented");
+	return {
+		audio: `/sample-audio/${sampleId}.${voiceId}.m4a`,
+		timings: `/sample-audio/${sampleId}.${voiceId}.json`,
+	};
 }
 
-export function sampleForDocument(_doc: Document): Sample | undefined {
-	return undefined;
+/** Same text extraction as `@speeedy/contracts`'s `blockText`, kept local for Node scripts. */
+function textOfBlock(block: Block): string {
+	switch (block.kind) {
+		case "paragraph":
+		case "heading":
+		case "quote":
+			return block.text;
+		case "list-item":
+			return block.text;
+		case "image":
+			return block.alt;
+	}
 }
 
+/** Same sentence-end rule as `@speeedy/engine`'s `navigation.ts`. */
+const SENTENCE_END = /[.!?…。！？؟][)\]}"'”’»›]*$/u;
+
+function sameDocument(a: Document, b: Document): boolean {
+	if (a.blocks.length !== b.blocks.length) return false;
+	for (let i = 0; i < a.blocks.length; i++) {
+		const left = a.blocks[i];
+		const right = b.blocks[i];
+		if (!left || !right) return false;
+		if (left.kind !== right.kind) return false;
+		if (textOfBlock(left) !== textOfBlock(right)) return false;
+	}
+	return true;
+}
+
+/** Identify which built-in sample `doc` is, if any, by its text and block structure. */
+export function sampleForDocument(doc: Document): Sample | undefined {
+	return SAMPLES.find((sample) => sameDocument(sample.document, doc));
+}
+
+/**
+ * Extract the exact sentences Listen will ask a Speaker to say for `doc`, matching
+ * `@speeedy/engine`'s `sentenceBounds` (verified against `buildTimeline` in unit tests).
+ */
 export function extractSampleSentences(
-	_doc: Document,
-	_language?: string,
+	doc: Document,
+	_language = "en",
 ): ExtractedSentence[] {
-	throw new Error("not implemented");
+	const found: ExtractedSentence[] = [];
+	const blocks = doc.blocks
+		.map((block) => textOfBlock(block))
+		.filter((text) => text.trim() !== "");
+
+	for (let b = 0; b < blocks.length; b++) {
+		const text = blocks[b] as string;
+		const tokens = [...text.matchAll(/\S+/gu)].map((match) => ({
+			text: match[0],
+			start: match.index ?? 0,
+			end: (match.index ?? 0) + match[0].length,
+		}));
+		if (tokens.length === 0) continue;
+
+		let from = 0;
+		for (let i = 0; i < tokens.length; i++) {
+			const token = tokens[i] as (typeof tokens)[number];
+			const isEnd = i === tokens.length - 1 || SENTENCE_END.test(token.text);
+			if (!isEnd) continue;
+			const first = tokens[from] as (typeof tokens)[number];
+			const sentenceText = text.slice(first.start, token.end);
+			if (sentenceText.trim() !== "") {
+				found.push({
+					text: sentenceText,
+					blockBreakAfter: i === tokens.length - 1 && b < blocks.length - 1,
+				});
+			}
+			from = i + 1;
+		}
+	}
+	return found;
 }

@@ -16,6 +16,14 @@ import {
 } from "#lib/voice/kokoro-speaker.ts";
 import type { OnDeviceState, OnDeviceVoice } from "#lib/voice/on-device.ts";
 import { voiceRating } from "#lib/voice/rating.ts";
+import {
+	DEFAULT_SAMPLE_VOICES,
+	isSampleVoice,
+	sampleForDocument,
+	sampleVoiceId,
+	sampleVoiceLike,
+} from "#lib/voice/sample-audio.ts";
+import { createSampleSpeaker } from "#lib/voice/sample-speaker.ts";
 import { deviceStorage } from "../device-storage.ts";
 import ListenControls from "./ListenControls.svelte";
 import { browserSpeech } from "./listen/browser.ts";
@@ -59,6 +67,17 @@ let status = $state<"idle" | "speaking" | "blocked" | "failed">("idle");
 let wordSync = $state<"unknown" | "word" | "sentence">("unknown");
 let listener: Listener | undefined;
 
+// Built-in sample documents ship with pre-generated Server Voice audio and Word Timings,
+// free for everyone without touching Voice Hours or calling any Worker voice route.
+const sample = untrack(() => sampleForDocument(doc));
+const sampleVoices = sample
+	? DEFAULT_SAMPLE_VOICES.map((voice) =>
+			sampleVoiceLike(voice, m.listen_sample_voice({ name: voice.name })),
+		)
+	: [];
+let sampleChoice = $state<string | null>(sampleVoices[0]?.voiceURI ?? null);
+const canSpeak = Boolean(speech || sampleVoices.length > 0);
+
 // The on-device voice speaks English only, and needs a worker, Cache Storage and Web Audio.
 // Checking whether it is downloaded reads the cache alone: no worker starts and no host is
 // asked until the reader agrees to the download.
@@ -95,19 +114,30 @@ onDestroy(() => {
 });
 
 const code = $derived(baseLanguage(language));
+const pickedSample = $derived(
+	sampleChoice
+		? sampleVoices.find((voice) => voice.voiceURI === sampleChoice)
+		: undefined,
+);
+// On a sample document, the pre-generated Server Voice leads unless the reader picks another.
 // The on-device voice is used only when the reader chose it: never picked on its own.
 const choice = $derived(
-	deviceReady && prefs.voices[code ?? "und"] === KOKORO_VOICE.voiceURI
-		? { voice: deviceVoice, matched: true }
-		: pickVoice(voices, language, prefs.voices[code ?? "und"]),
+	pickedSample
+		? { voice: pickedSample, matched: true }
+		: deviceReady && prefs.voices[code ?? "und"] === KOKORO_VOICE.voiceURI
+			? { voice: deviceVoice, matched: true }
+			: pickVoice(voices, language, prefs.voices[code ?? "und"]),
 );
-/** The voices worth offering: those that speak the document's language, if any do. */
+/** The voices worth offering: sample Server Voices (on samples), on-device, then browser. */
 const offered = $derived.by(() => {
 	const same = code
 		? voices.filter((voice) => baseLanguage(voice.lang) === code)
 		: [];
 	const browser = same.length > 0 ? same : voices;
-	return deviceReady ? [deviceVoice, ...browser] : browser;
+	const withDevice = deviceReady ? [deviceVoice, ...browser] : browser;
+	return sampleVoices.length > 0
+		? [...sampleVoices, ...withDevice]
+		: withDevice;
 });
 
 // A change of voice or speed, from the reader or from a late voice list, carries on from the
@@ -129,7 +159,7 @@ const languageNote = $derived.by(() => {
 });
 
 const problem = $derived(
-	!speech
+	!canSpeak
 		? m.listen_unsupported()
 		: status === "blocked"
 			? m.listen_blocked()
@@ -146,23 +176,36 @@ const deviceNote = $derived(
 			: null,
 );
 
+const unavailableSpeaker: Speaker = {
+	speak(_job, handlers) {
+		handlers.error("failed");
+	},
+	cancel() {},
+};
+
 /**
- * Listen's Speaker: the on-device voice for its own sentences, the browser's for the rest.
- * The on-device voice plays through the voice bus on the audio Clock; when it fails or is
- * too slow here, the browser's voice takes over and the choice moves to it.
+ * Listen's Speaker: pre-generated static audio for sample Server Voices, the on-device voice
+ * for its own sentences, and the browser's for the rest. Static and on-device voices play
+ * through the voice bus on the audio Clock and fall back to the browser's voice on failure.
  */
-function speakerFor(browser: Speaker, device: OnDeviceVoice | undefined) {
-	if (!device) return browser;
+function speakerFor(
+	browser: Speaker | undefined,
+	device: OnDeviceVoice | undefined,
+) {
+	const fallback = browser ?? unavailableSpeaker;
+	if (!device && !sample) return fallback;
 	const sound = audio();
 	const clock = createAudioClock(() => sound.context);
 	let own: Speaker | undefined;
-	const make = () =>
-		createKokoroSpeaker({
+	const sampleSpeakers = new Map<string, Speaker>();
+	const makeDevice = () => {
+		if (!device) return fallback;
+		return createKokoroSpeaker({
 			render: (sentence, speed, signal) =>
 				device.render(sentence, speed, signal),
 			audio: sound,
 			clock,
-			fallback: browser,
+			fallback,
 			onFallback: (reason) => {
 				gaveWay = reason;
 				// A failed voice is made again if the reader picks it again.
@@ -171,9 +214,32 @@ function speakerFor(browser: Speaker, device: OnDeviceVoice | undefined) {
 			},
 			onPlayed: (seconds) => voiceRating().played("kokoro", seconds),
 		});
+	};
+	const makeSample = (voiceId: string) =>
+		createSampleSpeaker({
+			sampleId: sample?.id ?? "",
+			voiceId,
+			audio: sound,
+			clock,
+			fallback: browser,
+			onFallback: () => {
+				sampleChoice = null;
+			},
+		});
 	return routeSpeaker((voice) => {
-		if (!isKokoroVoice(voice)) return browser;
-		own ??= make();
+		if (sample && isSampleVoice(voice)) {
+			const voiceId = sampleVoiceId(voice);
+			if (voiceId) {
+				let created = sampleSpeakers.get(voiceId);
+				if (!created) {
+					created = makeSample(voiceId);
+					sampleSpeakers.set(voiceId, created);
+				}
+				return created;
+			}
+		}
+		if (!device || !isKokoroVoice(voice)) return fallback;
+		own ??= makeDevice();
 		return own;
 	});
 }
@@ -188,7 +254,7 @@ function asSpeechClock(value: unknown): SpeechClock {
 
 function follow(view: PacerDom, pane: HTMLElement) {
 	const current = engine;
-	if (!speech) {
+	if (!canSpeak) {
 		// Nothing can speak, so nothing plays: Play shows the notice and the Cursor stays.
 		const stop = current.on("play", () => current.pause());
 		return stop;
@@ -197,7 +263,7 @@ function follow(view: PacerDom, pane: HTMLElement) {
 		engine: current,
 		document: untrack(() => doc),
 		clock: asSpeechClock(untrack(() => clock)),
-		speaker: speakerFor(speech.speaker, onDevice),
+		speaker: speakerFor(speech?.speaker, onDevice),
 		language: untrack(() => language),
 		voice: untrack(() => choice.voice),
 		rate: untrack(() => prefs.rate),
@@ -238,6 +304,11 @@ function follow(view: PacerDom, pane: HTMLElement) {
 }
 
 function chooseVoice(uri: string | undefined) {
+	if (sample && uri && sampleVoices.some((voice) => voice.voiceURI === uri)) {
+		sampleChoice = uri;
+		return;
+	}
+	sampleChoice = null;
 	if (uri === KOKORO_VOICE.voiceURI) gaveWay = null;
 	prefs = withVoice(prefs, language, uri);
 	savePrefs(storage, prefs);
@@ -262,7 +333,7 @@ function changeRate(direction: 1 | -1) {
 	{clock}
 	{language}
 	{aids}
-	autoplay={speech ? autoplay : false}
+	autoplay={canSpeak ? autoplay : false}
 	{follow}
 	label={m.listen_label()}
 	testid="listen"

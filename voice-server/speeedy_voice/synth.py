@@ -92,7 +92,10 @@ class Synthesizer:
         for british in (False, True):
             self._g2p_for(british)
 
-    def synthesize(self, text: str, voice: str, speed: float) -> Speech:
+    def synthesize_pcm(
+        self, text: str, voice: str, speed: float
+    ) -> tuple[np.ndarray, list[tuple[int, float, float]], float]:
+        """Synthesize one sentence to raw mono 24 kHz float32 samples and Word Timings."""
         words = tokenize(text)
         if not words:
             raise NothingToSay
@@ -138,4 +141,8 @@ class Synthesizer:
             start, end = (last, last) if span is None else (min(round(t, 3), seconds) for t in span)
             timings.append((utf16_offset(text, word.start), start, end))
             last = end
-        return Speech(encode_aac(np.concatenate(pieces)), timings, seconds)
+        return np.concatenate(pieces), timings, seconds
+
+    def synthesize(self, text: str, voice: str, speed: float) -> Speech:
+        samples, timings, seconds = self.synthesize_pcm(text, voice, speed)
+        return Speech(encode_aac(samples), timings, seconds)
