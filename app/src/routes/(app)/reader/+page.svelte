@@ -3,6 +3,7 @@ import type { Document, Position } from "@speeedy/contracts";
 import { onDestroy, onMount } from "svelte";
 import { deviceStorage } from "#lib/device-storage.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
+import { startLegacyImport } from "#lib/legacy-import/start.ts";
 import { library, recoverPositions } from "#lib/library/instance.ts";
 import { createPositionKeeper } from "#lib/library/pending-position.ts";
 import {
@@ -175,6 +176,7 @@ async function open(
 /** Open the document the Library holds as current, at its Position. */
 async function restore() {
 	try {
+		await startLegacyImport();
 		await recoverPositions();
 		const store = library();
 		const id = await store.currentId();

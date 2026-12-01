@@ -2,6 +2,8 @@
 import { onMount } from "svelte";
 import "../app.css";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
+import LegacyNotice from "#lib/legacy-import/LegacyNotice.svelte";
+import { legacyNotice } from "#lib/legacy-import/notice.svelte.ts";
 import NewsletterForm from "#lib/NewsletterForm.svelte";
 import { newsletterPageFor, showsFooterForm } from "#lib/newsletter.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -24,6 +26,12 @@ let { children } = $props();
 
 // Uncaught errors are reported by code and stack frames only, never their message.
 onMount(startErrorCapture);
+
+// A reader who comes from 1.x: bring the Library over on the first load, then say so once.
+// A page of the app has read its saved settings already, so it reloads to pick up the new ones.
+onMount(() => {
+	void legacyNotice.start(page.route.id?.startsWith("/(app)") ?? false);
+});
 
 // Tell the reader, in a plain line, when a new version of the app is waiting.
 onMount(startUpdateWatch);
@@ -139,6 +147,8 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 		{/if}
 	</div>
 </header>
+
+<LegacyNotice />
 
 <main id="main" class="poster-axis pb-s-6">
 	{@render children()}

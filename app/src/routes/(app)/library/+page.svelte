@@ -4,6 +4,7 @@ import { onDestroy, onMount } from "svelte";
 import { TRUSTED_ORIGINS } from "#lib/launcher/config.ts";
 import { startLauncherReceiver } from "#lib/launcher/receiver.ts";
 import { saveLauncherPage } from "#lib/launcher/save.ts";
+import { startLegacyImport } from "#lib/legacy-import/start.ts";
 import BackupPanel from "#lib/library/BackupPanel.svelte";
 import IntakePanel from "#lib/library/IntakePanel.svelte";
 import { library, recoverPositions } from "#lib/library/instance.ts";
@@ -51,6 +52,7 @@ const lastRead = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 async function refresh() {
 	try {
+		await startLegacyImport();
 		await recoverPositions();
 		docs = await library().list();
 		error = "";
