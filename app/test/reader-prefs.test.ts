@@ -17,6 +17,7 @@ describe("reader settings on this device", () => {
 	it("come back as they were saved", () => {
 		const storage = memory();
 		const saved = {
+			...DEFAULT_READER_SETTINGS,
 			wpm: 420,
 			chunkSize: 3,
 			smartSpeed: true,

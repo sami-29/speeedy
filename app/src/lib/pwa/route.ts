@@ -1,4 +1,4 @@
-import { VOICE_FILES } from "./precache.ts";
+import { READING_FONTS, VOICE_FILES } from "./precache.ts";
 
 /** How the service worker answers one request. */
 export type Route =
@@ -6,6 +6,8 @@ export type Route =
 	| "precache"
 	/** The on-device voice's worker or runtime: from the voice's own cache, else the network. */
 	| "voice"
+	/** A face the reader picked: from the font cache, else the network, and then kept. */
+	| "font"
 	/** A page the precache does not hold: the network, then the cached fallback page. */
 	| "page"
 	/** Not the service worker's business: the browser handles it as if there were none. */
@@ -28,6 +30,7 @@ export function routeFor(
 	if (url.origin !== context.origin) return "network";
 	if (context.precached.has(cacheKeyFor(url))) return "precache";
 	if (VOICE_FILES.test(url.pathname)) return "voice";
+	if (READING_FONTS.test(url.pathname)) return "font";
 	// Anything else that is not a page (a PDF chunk, `version.json`) is never cached here, so
 	// it always comes from the network.
 	return request.mode === "navigate" ? "page" : "network";

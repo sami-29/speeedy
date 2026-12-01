@@ -34,7 +34,14 @@ import type { ModeProps } from "./modes.ts";
 import PacerView from "./PacerView.svelte";
 import type { PacerDom } from "./pacer/dom.ts";
 
-let { engine, doc, autoplay = true, clock, language }: ModeProps = $props();
+let {
+	engine,
+	doc,
+	autoplay = true,
+	clock,
+	language,
+	aids,
+}: ModeProps = $props();
 
 /** A drag along the progress bar speaks once it has stopped for this long. */
 const SEEK_SETTLE_MS = 150;
@@ -254,6 +261,7 @@ function changeRate(direction: 1 | -1) {
 	{doc}
 	{clock}
 	{language}
+	{aids}
 	autoplay={speech ? autoplay : false}
 	{follow}
 	label={m.listen_label()}

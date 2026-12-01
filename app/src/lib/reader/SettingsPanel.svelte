@@ -3,6 +3,9 @@ import SoundSettings from "#lib/audio/SoundSettings.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { deviceStorage } from "../device-storage.ts";
 import { modeName } from "./copy.ts";
+import DisplaySettings from "./display/DisplaySettings.svelte";
+import { DISPLAY_SETTING_IDS, TEXT_SETTING_IDS } from "./display/settings.ts";
+import WordSettings from "./display/WordSettings.svelte";
 import type { ModeId } from "./modes.ts";
 import {
 	deletePreset,
@@ -71,6 +74,25 @@ const pausedName = (view: PauseView) =>
 
 const usesWpm = $derived(used.includes("wpm"));
 const words = $derived(used.filter((id) => id === "chunkSize"));
+// The face, size and spacing, and what marks the pivot, go under Display; what draws the
+// word itself goes under Words.
+const DISPLAY_IDS: readonly string[] = [
+	...TEXT_SETTING_IDS,
+	"fontWeight",
+	"pivotOffset",
+	"orpMark",
+	"orpColour",
+	"orpGuides",
+	"hidePunctuation",
+];
+const display = $derived(used.filter((id) => DISPLAY_IDS.includes(id)));
+const wordAids = $derived(
+	used.filter(
+		(id) =>
+			(DISPLAY_SETTING_IDS as readonly string[]).includes(id) &&
+			!DISPLAY_IDS.includes(id),
+	),
+);
 const PACING_IDS: readonly string[] = [
 	"smartSpeed",
 	"punctuationPauses",
@@ -188,10 +210,20 @@ function remove(preset: Preset) {
 		</section>
 	{/if}
 
-	{#if words.length > 0}
+	{#if words.length > 0 || wordAids.length > 0}
 		<section aria-labelledby="group-words">
 			<h3 id="group-words" class="group label">{m.reader_group_words()}</h3>
 			<ReadingSettings {settings} {onchange} used={words} label={m.reader_group_words()} />
+			{#if wordAids.length > 0}
+				<WordSettings {settings} {onchange} used={wordAids} />
+			{/if}
+		</section>
+	{/if}
+
+	{#if display.length > 0}
+		<section aria-labelledby="group-display">
+			<h3 id="group-display" class="group label">{m.reader_group_display()}</h3>
+			<DisplaySettings {settings} {onchange} used={display} />
 		</section>
 	{/if}
 

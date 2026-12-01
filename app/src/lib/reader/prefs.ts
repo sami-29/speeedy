@@ -1,4 +1,5 @@
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
+import { displaySettingsFrom } from "./display/settings.ts";
 import {
 	clampRange,
 	DEFAULT_READER_SETTINGS,
@@ -43,7 +44,10 @@ const NUMBERS = [
 /** A full set of settings from anything: what is sound is kept, the rest is the default. */
 export function readerSettingsFrom(value: unknown): ReaderSettings {
 	if (!isRecord(value)) return { ...DEFAULT_READER_SETTINGS };
-	const settings: ReaderSettings = { ...DEFAULT_READER_SETTINGS };
+	const settings: ReaderSettings = {
+		...DEFAULT_READER_SETTINGS,
+		...displaySettingsFrom(value),
+	};
 	if (typeof value.wpm === "number" && Number.isFinite(value.wpm)) {
 		settings.wpm = clampWpm(value.wpm);
 	}
