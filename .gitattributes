@@ -1,0 +1,27 @@
+* text=auto eol=lf
+
+# Never touch the bytes of these.
+*.m4a binary
+*.mp3 binary
+*.wav binary
+*.ogg binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.avif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.pdf binary
+*.epub binary
+*.docx binary
+*.odt binary
+*.onnx binary
+*.zip binary
+
+# Parser fixtures are test inputs: their line endings are part of the input.
+packages/parsers/test/fixtures/** -text
