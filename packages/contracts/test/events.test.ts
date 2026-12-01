@@ -168,6 +168,12 @@ describe("pageviews carry the route only", () => {
 		["/privacy/events/", "/privacy/events"],
 		["/terms", "/terms"],
 		["/privacy/other", "other"],
+		// 1.x, served at /classic/. Its hash routes are not routes of ours: one route, counted once.
+		["/classic/", "/classic"],
+		["/classic", "/classic"],
+		["/classic/#/app", "/classic"],
+		["https://speeedy.app/classic/?ref=x#/read/SGVsbG8", "/classic"],
+		["/classic/assets/index.js", "other"],
 		["/account/email", "/account/[page]"],
 		["/training/sprints", "/training/sprints"],
 		["/training/chunk-width/", "/training/chunk-width"],

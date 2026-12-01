@@ -83,6 +83,8 @@ export const ROUTES = [
 	"/privacy/events",
 	"/terms",
 	"/changelog",
+	// 1.x, served as its own app at /classic/. Its hash routes are not counted, only the visit.
+	"/classic",
 	"other",
 ] as const;
 

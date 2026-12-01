@@ -12,7 +12,18 @@
 			"!pnpm-lock.yaml",
 			"!app/static",
 			"!app/brand",
-			"!packages/parsers/test/fixtures"
+			"!packages/parsers/test/fixtures",
+			"!classic/index.html",
+			"!classic/public",
+			"!classic/tsconfig.json",
+			"!classic/src/assets",
+			"!classic/src/components",
+			"!classic/src/data",
+			"!classic/src/models",
+			"!classic/src/services",
+			"!classic/src/utils",
+			"!classic/src/config.ts",
+			"!classic/src/index.css"
 		]
 	},
 	"css": {

@@ -49,6 +49,8 @@ packages/*/dist
 
 # app build output and generated files
 app/build
+# Speeedy Classic, copied in from the classic package by app/scripts/include-classic.ts
+app/static/classic
 app/.svelte-kit
 app/src/lib/paraglide
 app/playwright-report

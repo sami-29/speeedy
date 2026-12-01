@@ -101,6 +101,14 @@ describe("POST /api/e with an allowlisted event", () => {
 		expect(captured[0].body.batch[0].properties.own_idea).toBe("x".repeat(500));
 	});
 
+	it("counts a pageview of /classic, the 1.x app, by its route only", async () => {
+		const response = await post(batch({ route: "/classic" }, "$pageview"));
+
+		expect(response.status).toBe(202);
+		expect(captured[0].body.batch[0].event).toBe("$pageview");
+		expect(captured[0].body.batch[0].properties.route).toBe("/classic");
+	});
+
 	it("lets a property the client left out stay out", async () => {
 		await post(batch({}));
 

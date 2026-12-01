@@ -12,7 +12,7 @@ Sent by: the app. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
-| `route` | one of `/`, `/reader`, `/library`, `/stats`, `/training`, `/training/sprints`, `/training/chunk-width`, `/s`, `/account/[page]`, `/reading-speed-test`, `/pdf-speed-reader`, `/epub-speed-reader`, `/adhd-reading-tool`, `/text-to-speech-reader`, `/spreeder-alternative`, `/learn`, `/learn/[slug]`, `/share-link`, `/support`, `/plus`, `/privacy`, `/privacy/events`, `/terms`, `/changelog`, `other` | yes |
+| `route` | one of `/`, `/reader`, `/library`, `/stats`, `/training`, `/training/sprints`, `/training/chunk-width`, `/s`, `/account/[page]`, `/reading-speed-test`, `/pdf-speed-reader`, `/epub-speed-reader`, `/adhd-reading-tool`, `/text-to-speech-reader`, `/spreeder-alternative`, `/learn`, `/learn/[slug]`, `/share-link`, `/support`, `/plus`, `/privacy`, `/privacy/events`, `/terms`, `/changelog`, `/classic`, `other` | yes |
 | `exp_pipeline_check` | one of `off`, `on` | no |
 
 ## `feature_survey_answered`
@@ -105,7 +105,7 @@ Sent by: the app. Schema version 1.
 | `area` | one of `reading`, `files`, `listen`, `library`, `other` | yes |
 | `message` | free text, up to 2000 characters (typed into a survey or feedback form only) | yes |
 | `app_version` | free text, up to 32 characters (typed into a survey or feedback form only) | yes |
-| `route` | one of `/`, `/reader`, `/library`, `/stats`, `/training`, `/training/sprints`, `/training/chunk-width`, `/s`, `/account/[page]`, `/reading-speed-test`, `/pdf-speed-reader`, `/epub-speed-reader`, `/adhd-reading-tool`, `/text-to-speech-reader`, `/spreeder-alternative`, `/learn`, `/learn/[slug]`, `/share-link`, `/support`, `/plus`, `/privacy`, `/privacy/events`, `/terms`, `/changelog`, `other` | yes |
+| `route` | one of `/`, `/reader`, `/library`, `/stats`, `/training`, `/training/sprints`, `/training/chunk-width`, `/s`, `/account/[page]`, `/reading-speed-test`, `/pdf-speed-reader`, `/epub-speed-reader`, `/adhd-reading-tool`, `/text-to-speech-reader`, `/spreeder-alternative`, `/learn`, `/learn/[slug]`, `/share-link`, `/support`, `/plus`, `/privacy`, `/privacy/events`, `/terms`, `/changelog`, `/classic`, `other` | yes |
 | `surface` | one of `web`, `pwa`, `twa`, `share-link` | yes |
 | `exp_pipeline_check` | one of `off`, `on` | no |
 

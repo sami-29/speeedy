@@ -1,0 +1,36 @@
+{
+	"name": "@speeedy/classic",
+	"private": true,
+	"version": "1.3.0",
+	"description": "Speeedy 1.x, frozen, served at /classic. The only changes from 1.x are the base path, the noindex tag and the banner.",
+	"type": "module",
+	"scripts": {
+		"build": "vite build",
+		"typecheck": "tsc --noEmit",
+		"test:unit": "vitest run"
+	},
+	"dependencies": {
+		"@speeedy/contracts": "workspace:*",
+		"@tailwindcss/vite": "4.2.2",
+		"html-to-image": "1.11.13",
+		"idb": "8.0.3",
+		"jszip": "3.10.1",
+		"lit": "3.3.2",
+		"lucide": "1.7.0",
+		"mammoth": "1.12.0",
+		"motion": "12.38.0",
+		"pdfjs-dist": "5.5.207",
+		"qrcode": "1.5.4",
+		"tailwindcss": "4.2.2"
+	},
+	"devDependencies": {
+		"@types/jszip": "3.4.1",
+		"@types/qrcode": "1.5.6",
+		"daisyui": "5.5.19",
+		"jsdom": "29.0.1",
+		"typescript": "6.0.3",
+		"vite": "8.3.5",
+		"vite-plugin-pwa": "1.2.0",
+		"vitest": "4.1.2"
+	}
+}
