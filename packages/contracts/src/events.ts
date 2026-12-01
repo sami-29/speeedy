@@ -25,6 +25,18 @@ import {
 } from "./flags.ts";
 import { LISTEN_LANGUAGES } from "./listen.ts";
 import { NEWSLETTER_PAGES, NEWSLETTER_TOPICS } from "./newsletter.ts";
+import {
+	APP_VERSION_MAX,
+	choiceValues,
+	DISAPPOINTMENT_CHOICES,
+	FEEDBACK_AREA_CHOICES,
+	FEEDBACK_MESSAGE_MAX,
+	FEEDBACK_TOPIC_CHOICES,
+	FOUND_CHOICES,
+	NEXT_CHOICES,
+	READING_CHOICES,
+	VOICE_RATING_CHOICES,
+} from "./surveys.ts";
 
 export type PropSpec = { optional?: boolean } & (
 	| { kind: "enum"; values: readonly string[] }
@@ -76,6 +88,17 @@ export type Route = (typeof ROUTES)[number];
 
 const answer = { kind: "bool", optional: true } as const;
 
+/** A micro-survey: one enum answer and nothing else. */
+function microSurvey<const V extends string>(description: string, values: V[]) {
+	return {
+		origin: "client",
+		kind: "survey",
+		schemaVersion: 1,
+		description,
+		props: { answer: { kind: "enum", values } },
+	} as const;
+}
+
 const DECLARED_EVENTS = {
 	$pageview: {
 		origin: "client",
@@ -119,6 +142,42 @@ const DECLARED_EVENTS = {
 					"other",
 				],
 			},
+		},
+	},
+	survey_found: microSurvey(
+		"The answer to the one-question survey 'How did you find Speeedy?', asked once after a first minute of reading. One fixed choice.",
+		choiceValues(FOUND_CHOICES),
+	),
+	survey_reading: microSurvey(
+		"The answer to the one-question survey 'What are you mainly reading?', asked once after the third Session. One fixed choice.",
+		choiceValues(READING_CHOICES),
+	),
+	survey_disappointment: microSurvey(
+		"The answer to the one-question survey 'How would you feel if Speeedy disappeared?', asked once after the fifth Session. One fixed choice.",
+		choiceValues(DISAPPOINTMENT_CHOICES),
+	),
+	survey_voice_rating: microSurvey(
+		"A rating of the on-device voice, asked once after the reader has listened to it. One fixed choice.",
+		choiceValues(VOICE_RATING_CHOICES),
+	),
+	survey_next: microSurvey(
+		"The answer to the one-question survey 'What should Speeedy add next?', asked once, after the tenth Session or of a Plus subscriber. One fixed choice.",
+		choiceValues(NEXT_CHOICES),
+	),
+	feedback_sent: {
+		origin: "client",
+		kind: "survey",
+		schemaVersion: 1,
+		description:
+			"A feedback message a reader typed and sent: what it is about, which part of Speeedy, the message itself, and the app version, route and surface it was sent from. No email address, and no document text unless the reader typed it in.",
+		props: {
+			topic: { kind: "enum", values: choiceValues(FEEDBACK_TOPIC_CHOICES) },
+			area: { kind: "enum", values: choiceValues(FEEDBACK_AREA_CHOICES) },
+			// Free text, from the feedback form only.
+			message: { kind: "text", max: FEEDBACK_MESSAGE_MAX },
+			app_version: { kind: "text", max: APP_VERSION_MAX },
+			route: { kind: "enum", values: ROUTES },
+			surface: { kind: "enum", values: SURFACES },
 		},
 	},
 	daily_goal_met: {

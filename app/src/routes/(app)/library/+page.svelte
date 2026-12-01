@@ -20,6 +20,7 @@ import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { createReaderLoader, type ReaderSource } from "#lib/reader/open.ts";
 import LibraryLine from "#lib/stats/LibraryLine.svelte";
+import SurveyCard from "#lib/surveys/SurveyCard.svelte";
 import { goto } from "$app/navigation";
 
 /** How long a delete can be undone. */
@@ -252,6 +253,7 @@ const languageChoices = (doc: DocumentMeta): string[] =>
 		</section>
 	{/if}
 	<IntakePanel onadd={add} {busy} {error} />
+	<SurveyCard />
 
 	<h2 class="title poster-head">{m.library_table_label()}</h2>
 	<div>

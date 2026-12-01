@@ -12,6 +12,7 @@ import {
 	type LibraryStore,
 } from "../src/lib/library/store.ts";
 import { recordSessions } from "../src/lib/stats/record.ts";
+import { onSessionSaved } from "../src/lib/stats/saved.ts";
 
 const START = Date.UTC(2026, 10, 3, 17, 0, 0); // 12:00 in New York on 2026-11-03
 const ZONE = "America/New_York";
@@ -194,5 +195,20 @@ describe("daily_goal_met", () => {
 		expect(tracked).toEqual([
 			["daily_goal_met", { goal_minutes: "1-5", streak_days: "1" }],
 		]);
+	});
+});
+
+describe("telling the rest of the app", () => {
+	it("says a Session was saved once it is in the Library", async () => {
+		const counts: Promise<number>[] = [];
+		const stop = onSessionSaved(() => {
+			counts.push(store.sessions().then((all) => all.length));
+		});
+		const { recording, read } = setup();
+		read(5);
+		recording.end();
+		await recording.idle();
+		stop();
+		expect(await Promise.all(counts)).toEqual([1]);
 	});
 });

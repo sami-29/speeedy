@@ -6,6 +6,7 @@ import { m } from "#lib/paraglide/messages.js";
 import { LINE_HIDDEN_SETTING, loadStats } from "#lib/stats/load.ts";
 import SpeedChart from "#lib/stats/SpeedChart.svelte";
 import type { StatsView } from "#lib/stats/view.ts";
+import SurveyCard from "#lib/surveys/SurveyCard.svelte";
 
 let view = $state.raw<StatsView>();
 let today = $state("");
@@ -101,6 +102,8 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 			</p>
 		{/if}
 	</div>
+
+	<SurveyCard />
 
 	{#if view}
 		<h2 class="title poster-head">{m.stats_today_title()}</h2>

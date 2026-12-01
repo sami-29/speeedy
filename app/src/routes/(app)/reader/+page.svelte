@@ -2,6 +2,7 @@
 import type { Document, Position } from "@speeedy/contracts";
 import { onDestroy, onMount } from "svelte";
 import { deviceStorage } from "#lib/device-storage.ts";
+import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import { library, recoverPositions } from "#lib/library/instance.ts";
 import { createPositionKeeper } from "#lib/library/pending-position.ts";
 import {
@@ -26,6 +27,8 @@ import { loadReaderSettings } from "#lib/reader/prefs.ts";
 import ReaderShell from "#lib/reader/ReaderShell.svelte";
 import { type Reading, startReading } from "#lib/reader/reading.ts";
 import { type ReaderSettings, withPreset } from "#lib/reader/settings.ts";
+import { startSurveys } from "#lib/surveys/instance.ts";
+import SurveyCard from "#lib/surveys/SurveyCard.svelte";
 import { replaceState } from "$app/navigation";
 import { page } from "$app/state";
 
@@ -45,6 +48,9 @@ let dragging = $state(false);
 // each change the reader makes; a page preset below applies for this text only.
 let settings = $state<ReaderSettings>(loadReaderSettings(deviceStorage()));
 let failed = $state(false);
+// True once it is known that no text is on its way: a survey must not be spent on a start
+// panel that a restored text replaces a moment later.
+let idle = $state(false);
 let session = $state.raw<{
 	reading: Reading;
 	document: Document;
@@ -197,6 +203,9 @@ async function restore() {
 	}
 }
 
+// Only Listen on this page speaks with the on-device voice, whose rating is one of the surveys.
+onMount(startSurveys);
+
 // Text or a file handed over by another route (a paste or drop on `/`, a Share Link opened at
 // `/s`) wins over the Library's current document: open it, which also keeps it in the Library
 // with its source, and do not restore.
@@ -223,7 +232,9 @@ onMount(() => {
 			});
 			return;
 		}
-		void restore();
+		void restore().finally(() => {
+			idle = true;
+		});
 		return;
 	}
 	settings = withPreset(settings, handed.preset);
@@ -237,6 +248,7 @@ onMount(() => {
 /** Back to the start panel. The next refresh shows the panel too. */
 function leave() {
 	stopReading();
+	idle = true;
 	void library()
 		.setCurrent(null)
 		.catch(() => undefined);
@@ -334,6 +346,11 @@ function onPick(event: Event) {
 			</p>
 			<IosInstallHint />
 		</form>
+		{#if idle && !opening}
+			<SurveyCard />
+		{/if}
+		<div class="poster-head"></div>
+		<FeedbackButton />
 	</section>
 {/if}
 
