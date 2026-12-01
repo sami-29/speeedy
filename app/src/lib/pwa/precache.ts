@@ -19,6 +19,8 @@ export const SHELL_PAGES = [
 	"/library",
 	"/stats",
 	"/training",
+	"/training/sprints",
+	"/training/chunk-width",
 	"/s",
 ] as const;
 

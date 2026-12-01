@@ -1,0 +1,351 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { BENCHMARK_PASSAGES } from "../src/lib/training/benchmark/passages.ts";
+import { DRILL_PASSAGES } from "../src/lib/training/drills/passages.ts";
+
+type Passage = (typeof DRILL_PASSAGES)[number];
+
+/**
+ * Opens a drill page once it has hydrated, with its clock frozen so a run takes no real time.
+ * Axe needs real timers, so its test opens with `fake: false`.
+ */
+async function open(page: Page, path: string, { fake = true } = {}) {
+	if (fake) await page.clock.install();
+	await page.goto(path);
+	await expect(page.getByTestId("drill")).toHaveAttribute("data-ready", "true");
+	if (fake) await page.clock.pauseAt(new Date(Date.now() + 5_000));
+}
+
+const phase = (page: Page) => page.getByTestId("drill");
+const speed = (page: Page) => page.getByRole("spinbutton", { name: /^Speed/ });
+const width = (page: Page) =>
+	page.getByRole("spinbutton", { name: /^Words per flash/ });
+const ramp = (page: Page) =>
+	page.getByRole("checkbox", { name: /Warm-up ramp/ });
+
+async function setNumber(field: ReturnType<typeof speed>, value: number) {
+	await field.fill(String(value));
+	await field.press("Enter");
+}
+
+/** The passage on screen, found by the title in the run's caption. */
+async function shownPassage(page: Page): Promise<Passage> {
+	const caption = await page.getByTestId("drill-passage").textContent();
+	const found = DRILL_PASSAGES.find((passage) =>
+		caption?.includes(passage.title),
+	);
+	if (!found) throw new Error(`not a built-in passage: ${caption}`);
+	return found;
+}
+
+/** Plays the passage to its end on the frozen clock. */
+async function playThrough(page: Page) {
+	await page.clock.runFor(120_000);
+	await expect(phase(page)).toHaveAttribute("data-phase", "quiz");
+}
+
+/** Answers every question: the first `right` rightly, the rest wrongly. */
+async function answer(
+	page: Page,
+	prefix: string,
+	passage: Passage,
+	right: number,
+) {
+	const questions = page.getByTestId(`${prefix}-question`);
+	const count = await questions.count();
+	expect(count).toBeGreaterThan(0);
+	for (let i = 0; i < count; i++) {
+		const fieldset = questions.nth(i);
+		const asked = ((await fieldset.locator("legend").textContent()) ?? "")
+			.replace(/^\s*\d+\.\s*/, "")
+			.trim();
+		const known = passage.questions.find((q) => q.q === asked);
+		if (!known) throw new Error(`unknown question: ${asked}`);
+		const wanted =
+			i < right
+				? known.options[known.correct]
+				: known.options.find((_, o) => o !== known.correct);
+		await fieldset
+			.locator("label", { hasText: wanted as string })
+			.first()
+			.click();
+	}
+	await page.getByTestId(`${prefix}-submit`).click();
+	return count;
+}
+
+const stored = (page: Page) =>
+	page.evaluate(
+		() =>
+			new Promise<{ kind: string; scores: Record<string, number> }[]>(
+				(resolve, reject) => {
+					const open = indexedDB.open("speeedy-library");
+					open.onerror = () => reject(open.error);
+					open.onsuccess = () => {
+						const all = open.result
+							.transaction("trainingResults")
+							.objectStore("trainingResults")
+							.getAll();
+						all.onsuccess = () => resolve(all.result);
+						all.onerror = () => reject(all.error);
+					};
+				},
+			),
+	);
+
+test.describe("the /training hub", () => {
+	test("lists the three drills, each with a link and no result yet", async ({
+		page,
+	}) => {
+		await page.goto("/training");
+		await expect(
+			page.getByRole("heading", { level: 1, name: "Training." }),
+		).toBeVisible();
+		for (const [id, href] of [
+			["benchmark", "/reading-speed-test"],
+			["sprints", "/training/sprints"],
+			["chunk-width", "/training/chunk-width"],
+		] as const) {
+			const row = page.getByTestId(`hub-${id}`);
+			await expect(row.getByRole("link")).toHaveAttribute("href", href);
+			await expect(row.getByTestId("hub-latest")).toContainText(
+				"No result yet.",
+			);
+		}
+		await page.getByTestId("hub-sprints").getByRole("link").click();
+		await expect(page).toHaveURL(/\/training\/sprints$/);
+		await expect(page.getByTestId("drill-start")).toBeEnabled();
+	});
+
+	test("shows the Benchmark's latest score after a test", async ({ page }) => {
+		await page.clock.install();
+		await page.goto("/reading-speed-test");
+		await expect(page.getByTestId("benchmark")).toHaveAttribute(
+			"data-ready",
+			"true",
+		);
+		await page.clock.pauseAt(new Date(Date.now() + 5_000));
+		await page.getByTestId("benchmark-start").click();
+		const text =
+			(await page.getByTestId("benchmark-passage").textContent())?.trim() ?? "";
+		const passage = BENCHMARK_PASSAGES.find((each) =>
+			text.startsWith(each.text.slice(0, 40)),
+		);
+		if (!passage) throw new Error("not a built-in passage");
+		await page.clock.fastForward(60_000);
+		await page.getByTestId("benchmark-done").click();
+		await answer(page, "benchmark", passage, 7);
+		await expect(page.getByTestId("benchmark-saved")).toBeVisible();
+		await expect(page.getByTestId("benchmark-comprehension")).toHaveText("70");
+		await expect(page.getByTestId("benchmark-row")).toHaveCount(1);
+		const wpm = await page.getByTestId("benchmark-wpm").textContent();
+
+		await page.goto("/training");
+		const latest = page.getByTestId("hub-benchmark").getByTestId("hub-latest");
+		await expect(latest).toContainText(`${wpm} WPM`);
+		await expect(latest).toContainText("70% comprehension");
+	});
+});
+
+test.describe("speed sprints", () => {
+	test("runs a passage on the stage, asks questions, saves the result and plots it", async ({
+		page,
+	}) => {
+		await open(page, "/training/sprints");
+		await expect(page.getByTestId("drill-empty")).toBeVisible();
+		await expect(page.getByTestId("stage")).toHaveCount(0);
+		await setNumber(speed(page), 600);
+		await page.getByTestId("drill-start").click();
+		const passage = await shownPassage(page);
+		const stage = page.getByTestId("stage");
+		await expect(stage).toBeVisible();
+		await expect(stage).toHaveAttribute("data-surface", "");
+		await expect(page.getByTestId("word")).not.toBeEmpty();
+		await expect(page.getByTestId("drill-question")).toHaveCount(0);
+		await playThrough(page);
+		await expect(stage).toHaveCount(0);
+		await expect(page.getByTestId("drill-submit")).toBeDisabled();
+		const total = await answer(page, "drill", passage, 3);
+
+		await expect(page.getByTestId("drill-correct")).toHaveText(
+			`3 of ${total} right`,
+		);
+		await expect(page.getByTestId("drill-comprehension")).toHaveText(
+			String(Math.round((3 / total) * 100)),
+		);
+		await expect(page.getByTestId("drill-detail")).toContainText("900 WPM");
+		await expect(page.getByTestId("drill-saved")).toBeVisible();
+		await expect(page.getByTestId("drill-row")).toHaveCount(1);
+		await expect(page.getByTestId("speed-point")).toHaveCount(1);
+		const wpm = await page.getByTestId("drill-wpm").textContent();
+		await expect(page.getByTestId("drill-row")).toContainText(wpm as string);
+
+		const results = await stored(page);
+		expect(results.map((each) => each.kind)).toEqual(["sprints"]);
+		expect(results[0]?.scores.setWpm).toBe(600);
+		expect(results[0]?.scores.sprintWpm).toBe(900);
+
+		// A second run uses another passage.
+		await page.getByTestId("drill-again").click();
+		await page.getByTestId("drill-start").click();
+		expect((await shownPassage(page)).id).not.toBe(passage.id);
+		await page.getByTestId("drill-stop").click();
+
+		await page.goto("/training");
+		const latest = page.getByTestId("hub-sprints").getByTestId("hub-latest");
+		await expect(latest).toContainText(`${wpm} WPM`);
+	});
+
+	test("pauses and resumes, and a stopped run saves nothing", async ({
+		page,
+	}) => {
+		await open(page, "/training/sprints");
+		await page.getByTestId("drill-start").click();
+		await page.clock.runFor(2_000);
+		const toggle = page.getByTestId("drill-pause");
+		await expect(toggle).toBeFocused();
+		await toggle.click();
+		await expect(toggle).toHaveText("Play");
+		const held = await page.getByTestId("word").textContent();
+		await page.clock.runFor(120_000);
+		await expect(phase(page)).toHaveAttribute("data-phase", "playing");
+		await expect(page.getByTestId("word")).toHaveText(held as string);
+		await toggle.click();
+		await expect(toggle).toHaveText("Pause");
+		await page.clock.runFor(2_000);
+		await expect(page.getByTestId("word")).not.toHaveText(held as string);
+
+		await page.getByTestId("drill-stop").click();
+		await expect(phase(page)).toHaveAttribute("data-phase", "intro");
+		await expect(page.getByTestId("stage")).toHaveCount(0);
+		await expect(page.getByTestId("drill-start")).toBeFocused();
+		await expect(page.getByTestId("drill-empty")).toBeVisible();
+	});
+
+	test("counts in first when the reader's countdown is on", async ({
+		page,
+	}) => {
+		await page.addInitScript(() =>
+			localStorage.setItem("speeedy.reader", '{"countdown":true}'),
+		);
+		await open(page, "/training/sprints");
+		await page.getByTestId("drill-start").click();
+		await expect(page.getByTestId("countdown")).toHaveText("3");
+		await page.clock.runFor(2_500);
+		await expect(page.getByTestId("countdown")).toHaveCount(0);
+		await expect(page.getByTestId("drill-pause")).toHaveText("Pause");
+	});
+});
+
+test.describe("chunk-width practice", () => {
+	test("shows several words a flash, keeps its settings and saves the warm-up with the result", async ({
+		page,
+	}) => {
+		await open(page, "/training/chunk-width");
+		await expect(width(page)).toHaveValue("2");
+		await expect(ramp(page)).not.toBeChecked();
+		await setNumber(speed(page), 600);
+		await setNumber(width(page), 3);
+		await ramp(page).check();
+
+		await page.reload();
+		await expect(phase(page)).toHaveAttribute("data-ready", "true");
+		await expect(speed(page)).toHaveValue("600");
+		await expect(width(page)).toHaveValue("3");
+		await expect(ramp(page)).toBeChecked();
+
+		await page.getByTestId("drill-start").click();
+		const passage = await shownPassage(page);
+		const first = passage.text.split(/\s+/).slice(0, 3).join(" ");
+		await expect(page.getByTestId("word")).toHaveText(first);
+		await playThrough(page);
+		const total = await answer(page, "drill", passage, 99);
+		await expect(page.getByTestId("drill-comprehension")).toHaveText("100");
+		await expect(page.getByTestId("drill-detail")).toContainText(
+			"3 words per flash",
+		);
+		await expect(page.getByTestId("drill-detail")).toContainText("warm-up");
+		await expect(page.getByTestId("drill-saved")).toBeVisible();
+		await expect(page.getByTestId("drill-row")).toHaveCount(1);
+		await expect(page.getByTestId("drill-row").locator("td").nth(1)).toHaveText(
+			"3",
+		);
+		const results = await stored(page);
+		expect(results.map((each) => each.kind)).toEqual(["chunk-width"]);
+		expect(results[0]?.scores).toMatchObject({
+			chunkWidth: 3,
+			ramp: 1,
+			setWpm: 600,
+			questions: total,
+		});
+
+		await page.goto("/training");
+		const latest = page
+			.getByTestId("hub-chunk-width")
+			.getByTestId("hub-latest");
+		await expect(latest).toContainText("3 words per flash");
+		await expect(latest).toContainText("100% comprehension");
+	});
+});
+
+test.describe("the Training pages", () => {
+	for (const width of [390, 1440]) {
+		test(`pass axe and fit at ${width}px in every step`, async ({ page }) => {
+			test.setTimeout(150_000);
+			await page.setViewportSize({ width, height: 900 });
+			const check = async (label: string) => {
+				const results = await new AxeBuilder({ page })
+					.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+					.analyze();
+				expect(results.violations, label).toEqual([]);
+				const overflow = await page.evaluate(
+					() =>
+						document.documentElement.scrollWidth -
+						document.documentElement.clientWidth,
+				);
+				expect(overflow, `${label} overflows`).toBeLessThanOrEqual(0);
+			};
+			const shot = async (name: string) => {
+				if (!process.env.SHOTS) return;
+				await page.screenshot({
+					path: `${process.env.SHOTS}/${name}-${width}.png`,
+					fullPage: name !== "running",
+				});
+			};
+
+			await open(page, "/training/chunk-width", { fake: false });
+			await page.evaluate(() => document.fonts.ready);
+			await check("intro");
+			await setNumber(speed(page), 600);
+			await page.getByTestId("drill-start").click();
+			const passage = await shownPassage(page);
+			await expect(page.getByTestId("word")).not.toBeEmpty();
+			await page.waitForTimeout(1_500);
+			await shot("running");
+			// The header is dimmed while the words run, so axe looks at the run paused.
+			await page.getByTestId("drill-pause").click();
+			await check("paused");
+			await page.getByTestId("drill-pause").click();
+			await expect(phase(page)).toHaveAttribute("data-phase", "quiz", {
+				timeout: 60_000,
+			});
+			await check("questions");
+			await answer(page, "drill", passage, 99);
+			await expect(page.getByTestId("drill-saved")).toBeVisible();
+			await check("results");
+			await shot("result");
+
+			await page.reload();
+			await expect(page.getByTestId("drill-row")).toHaveCount(1);
+			await shot("drill");
+
+			await page.goto("/training");
+			await expect(
+				page.getByTestId("hub-chunk-width").getByTestId("hub-latest"),
+			).toContainText("WPM");
+			await page.evaluate(() => document.fonts.ready);
+			await check("hub");
+			await shot("hub");
+		});
+	}
+});

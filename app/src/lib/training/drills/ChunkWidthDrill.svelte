@@ -1,1 +1,5 @@
-<!-- The view is built with the /training page. -->
+<script lang="ts">
+import PacedDrill from "../PacedDrill.svelte";
+</script>
+
+<PacedDrill drill="chunk-width" />

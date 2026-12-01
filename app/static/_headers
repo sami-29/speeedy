@@ -16,6 +16,8 @@ https://*.speeedy.pages.dev/*
   X-Robots-Tag: noindex
 /training
   X-Robots-Tag: noindex
+/training/*
+  X-Robots-Tag: noindex
 /s
   X-Robots-Tag: noindex
   Referrer-Policy: no-referrer

@@ -52,6 +52,8 @@ export const ROUTES = [
 	"/library",
 	"/stats",
 	"/training",
+	"/training/sprints",
+	"/training/chunk-width",
 	"/s",
 	"/account/[page]",
 	"/reading-speed-test",

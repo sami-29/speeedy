@@ -163,12 +163,13 @@ $effect(() => {
 <section
 	class="stage"
 	data-testid="stage"
+	data-surface
 	aria-label={m.reader_stage_label()}
 	hidden={full}
 	style={stageStyle}
 	data-offset={aids.pivotOffset === 0 ? undefined : aids.pivotOffset}
 >
-	<div class="axis" data-testid="axis" aria-hidden="true"></div>
+	<div class="axis" data-testid="axis" data-axis aria-hidden="true"></div>
 	<div class="track">
 		{#if around}
 			<p class="around around-before" data-testid="peripheral-before" aria-hidden="true" dir="auto" bind:this={wordsBefore}></p>
