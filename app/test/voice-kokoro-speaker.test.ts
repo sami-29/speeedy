@@ -193,7 +193,8 @@ describe("The on-device voice: playing a sentence", () => {
 		r.speaker.speak(r.job("One two.", { rate: 1.3 }), r.handlers);
 		await settle();
 		expect(r.kokoro.generations[0]?.speed).toBe(1.3);
-		expect(r.source && "playbackRate" in r.source).toBe(false);
+		expect(r.source?.playbackRate.value).toBe(1);
+		expect(r.source?.playbackRate.events).toEqual([]);
 		r.speaker.speak(r.job("One two.", { rate: 4 }), r.handlers);
 		await settle();
 		expect(r.kokoro.generations.at(-1)?.speed).toBe(1.5);

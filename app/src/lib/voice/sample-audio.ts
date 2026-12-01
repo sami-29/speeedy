@@ -103,16 +103,7 @@ export function sampleAudioUrls(
 
 /** Same text extraction as `@speeedy/contracts`'s `blockText`, kept local for Node scripts. */
 function textOfBlock(block: Block): string {
-	switch (block.kind) {
-		case "paragraph":
-		case "heading":
-		case "quote":
-			return block.text;
-		case "list-item":
-			return block.text;
-		case "image":
-			return block.alt;
-	}
+	return block.kind === "image-placeholder" ? block.alt : block.text;
 }
 
 /** Same sentence-end rule as `@speeedy/engine`'s `navigation.ts`. */
@@ -145,6 +136,7 @@ export function extractSampleSentences(
 ): ExtractedSentence[] {
 	const found: ExtractedSentence[] = [];
 	const blocks = doc.blocks
+		.filter((block) => block.kind !== "image-placeholder")
 		.map((block) => textOfBlock(block))
 		.filter((text) => text.trim() !== "");
 
