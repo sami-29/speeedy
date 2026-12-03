@@ -84,8 +84,8 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 	<title>{m.nav_stats()} - {m.site_name()}</title>
 </svelte:head>
 
-<div class="poster pt-s-6">
-	<h1 class="headline poster-head">{m.app_stats_title()}</h1>
+<div class="page-column pt-s-4">
+	<h1 class="headline">{m.app_stats_title()}</h1>
 	<div>
 		{#if error}
 			<p role="alert" class="label text-red-ink">{error}</p>
@@ -106,7 +106,7 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 	<SurveyCard />
 
 	{#if view}
-		<h2 class="title poster-head">{m.stats_today_title()}</h2>
+		<h2 class="title mt-s-3">{m.stats_today_title()}</h2>
 		<div class="rule-heavy pt-s-2">
 			<p class="figure">
 				<span data-testid="stats-today-minutes">{view.today.minutes}</span>
@@ -138,7 +138,7 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 			</form>
 		</div>
 
-		<h2 class="title poster-head">{m.stats_streak_title()}</h2>
+		<h2 class="title mt-s-3">{m.stats_streak_title()}</h2>
 		<div class="rule-heavy pt-s-2">
 			<p class="figure">
 				<span data-testid="stats-current-streak">{view.streak.current}</span>
@@ -151,14 +151,14 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 		</div>
 
 		{#if view.chart.length > 0}
-			<h2 class="title poster-head">{m.stats_speed_title()}</h2>
+			<h2 class="title mt-s-3">{m.stats_speed_title()}</h2>
 			<div class="rule-heavy pt-s-2">
 				<SpeedChart points={view.chart} />
 				<p class="caption mt-s-1 text-ink-2">{m.stats_speed_note()}</p>
 			</div>
 		{/if}
 
-		<h2 class="title poster-head">{m.stats_days_title()}</h2>
+		<h2 class="title mt-s-3">{m.stats_days_title()}</h2>
 		<div class="rule-heavy">
 			<table class="w-full border-collapse text-left">
 				<caption class="sr-only">{m.stats_days_title()}</caption>
@@ -184,7 +184,7 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 		</div>
 
 		{#if view.recent.length > 0}
-			<h2 class="title poster-head">{m.stats_sessions_title()}</h2>
+			<h2 class="title mt-s-3">{m.stats_sessions_title()}</h2>
 			<div class="rule-heavy">
 				<table class="w-full border-collapse text-left">
 					<caption class="sr-only">{m.stats_sessions_title()}</caption>
@@ -210,7 +210,6 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 			</div>
 		{/if}
 
-		<div class="poster-head"></div>
 		<div class="rule-heavy pt-s-2">
 			<label class="flex items-start gap-s-1 label">
 				<input type="checkbox" class="mt-1" checked={!lineHidden} onchange={toggleLine} />

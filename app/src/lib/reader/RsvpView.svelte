@@ -126,7 +126,7 @@ const show = (frame: Frame) =>
 		const tint = flashTint(frame, aids);
 		if (tint) word.dataset.tint = tint;
 		else delete word.dataset.tint;
-		// A chunk of several words is set smaller so it still fits beside the axis.
+		// A chunk of several words is set smaller so it still fits beside the line.
 		const next = String(frame.words);
 		if (next !== words) {
 			words = next;
@@ -143,6 +143,11 @@ $effect(() => {
 	});
 });
 
+/** Marks the word with the other of two names, so a Theme that flashes words flashes it. */
+function flash() {
+	if (word) word.dataset.flash = word.dataset.flash === "a" ? "b" : "a";
+}
+
 $effect(() => {
 	const current = engine;
 	// The handlers run inside the effect when it plays: untrack keeps it off their state.
@@ -153,7 +158,10 @@ $effect(() => {
 				: null;
 		});
 	const stops = [
-		current.on("frameShown", ({ frame }) => show(frame)),
+		current.on("frameShown", ({ frame }) => {
+			show(frame);
+			flash();
+		}),
 		// A rewind or seek while paused moves the Cursor without a `frameShown`.
 		current.on("seek", () => {
 			if (current.frame) show(current.frame);
@@ -195,9 +203,7 @@ $effect(() => {
 	aria-label={m.reader_stage_label()}
 	hidden={full}
 	style={stageStyle}
-	data-offset={aids.pivotOffset === 0 ? undefined : aids.pivotOffset}
 >
-	<div class="axis" data-testid="axis" data-axis aria-hidden="true"></div>
 	<div class="track">
 		{#if around}
 			<p class="around around-before" data-testid="peripheral-before" aria-hidden="true" dir="auto" bind:this={wordsBefore}></p>
@@ -238,7 +244,7 @@ $effect(() => {
 {/if}
 
 <style>
-	/* The stage is as wide as <main>, so its 35% is the page's reading axis. The pivot offset
+	/* The pivot letter sits on the stage's centre line, or the pivot offset from it. The offset
 	   is in cqi, a share of the stage's width, wherever it is used. */
 	.stage {
 		position: relative;
@@ -247,10 +253,10 @@ $effect(() => {
 		min-height: 36vh;
 		overflow-x: clip;
 		container-type: inline-size;
-		/* Where the line and the pivot letter are, and the box centred on them that stays on
-		   the stage: a word too wide for its side grows its column and moves off the line,
-		   rather than run off the screen. With no offset the box is the left 70%. */
-		--at: calc(35cqi + var(--offset, 0cqi));
+		/* Where the pivot letter is, and the box centred on it that stays on the stage: a word
+		   too wide for its side grows its column and moves off the line, rather than run off
+		   the screen. With no offset the box is the whole stage. */
+		--at: calc(50cqi + var(--offset, 0cqi));
 		--half: min(var(--at), calc(100cqi - var(--at)));
 		--start: calc(var(--at) - var(--half));
 	}
@@ -261,49 +267,8 @@ $effect(() => {
 		min-width: 0;
 	}
 
-	/* The page draws the axis from 861px up. Below that, the stage draws its own. */
-	.axis {
-		position: absolute;
-		inset-block: 0;
-		left: var(--at);
-		width: 3px;
-		background: var(--color-red);
-	}
-
-	@media (min-width: 861px) {
-		.axis {
-			display: none;
-		}
-
-		/* With a pivot offset the line moves with the letter: the stage draws it, and covers
-		   the page's own line for its height. */
-		.stage[data-offset] .axis {
-			display: block;
-		}
-
-		.stage[data-offset]::before {
-			content: "";
-			position: absolute;
-			inset-block: 0;
-			left: 35%;
-			width: 3px;
-			background:
-				linear-gradient(var(--tint-ground, transparent), var(--tint-ground, transparent)),
-				var(--color-paper);
-		}
-	}
-
-	/* In the focus state nothing else is on screen, so the moved line runs its full height. */
-	:global(:root[data-focus="on"]) .stage[data-offset] .axis {
-		inset-block: -100dvh;
-	}
-
-	:global(:root[data-focus="on"] main:has([data-offset]:not([hidden]))::before) {
-		display: none;
-	}
-
-	/* A box centred on the axis, with the pivot letter in the middle column. The word is
-	   cut in and out: no transition, no animation, no opacity.
+	/* A box centred on the line, with the pivot letter in the middle column. One word takes
+	   the last one's place: only a Theme with a flash animates it.
 	   `pre`, not `nowrap`: in a chunk the gap between words can start the after part
 	   ("a" | " book"), and nowrap drops a space at the edge of a grid cell. Keep the three
 	   spans on one line in the markup: with `pre`, whitespace between them is a grid item. */
@@ -311,7 +276,7 @@ $effect(() => {
 		position: relative;
 		display: grid;
 		grid-template-columns: 1fr auto 1fr;
-		width: calc(2 * var(--half) + 3px);
+		width: calc(2 * var(--half));
 		margin: 0 0 0 var(--start);
 		font-family: var(--aid-font, var(--font-word));
 		/* A theme's word face can run wider than Archivo; --word-scale evens it out. */
@@ -327,6 +292,21 @@ $effect(() => {
 		/* The spacing trails each letter, the pivot too: half of it back centres the letter. */
 		translate: calc(var(--aid-spacing, 0em) / 2) 0;
 		white-space: pre;
+	}
+
+	/* 1.x's flash, where the Theme names one (app.css). The box is centred on the line, so
+	   the pivot letter holds still while the word grows to size. */
+	.word:global([data-flash]) {
+		animation-duration: 0.08s;
+		animation-timing-function: ease;
+	}
+
+	.word:global([data-flash="a"]) {
+		animation-name: var(--flash-a);
+	}
+
+	.word:global([data-flash="b"]) {
+		animation-name: var(--flash-b);
 	}
 
 	/* Bionic: the first letters of each word heavier, the rest lighter. */
@@ -347,16 +327,16 @@ $effect(() => {
 	}
 
 	/* A chunk is wide, and its after part (" workplace.") often outgrows the right column,
-	   which moves the pivot off the axis. So a chunk's box runs to the stage's right edge,
+	   which moves the pivot off the line. So a chunk's box runs to the stage's right edge,
 	   and the after part also spans the fourth column, the stage beyond the old box. While
 	   the chunk fits the stage, both outer columns stay equal and the pivot stays on the
-	   axis. When it doesn't, the after column grows past half and the pivot moves left, as
+	   line. When it doesn't, the after column grows past half and the pivot moves left, as
 	   on a single word, so no letter is cut off while the chunk fits the screen. A single
 	   word keeps the old box: it has no gap between words to show, and its drift on
 	   narrow screens predates this rule. */
 	.word:global([data-chunk]) {
 		width: calc(100cqi - var(--start));
-		grid-template-columns: 1fr auto 1fr calc(100cqi - var(--start) - 2 * var(--half) - 3px);
+		grid-template-columns: 1fr auto 1fr calc(100cqi - var(--start) - 2 * var(--half));
 	}
 
 	/* An item that spans a flexible column has no automatic minimum, so give it one. */
@@ -376,11 +356,11 @@ $effect(() => {
 		left: var(--start);
 		display: grid;
 		place-items: center;
-		width: calc(2 * var(--half) + 3px);
+		width: calc(2 * var(--half));
 		margin: 0;
 		font-size: clamp(4rem, 2rem + 8vw, 8rem);
 		line-height: 1;
-		/* In the pivot's red, so the axis runs into the digit and does not cut through it. */
+		/* In the pivot's red: it stands where the pivot letter will. */
 		color: var(--color-red);
 	}
 
@@ -401,8 +381,8 @@ $effect(() => {
 		color: inherit;
 	}
 
-	/* Guide marks: a short stroke above and below the letter, in ink so it reads against
-	   the red line, or in the reader's pivot colour. */
+	/* Guide marks: a short stroke above and below the letter, in ink or in the reader's
+	   pivot colour. */
 	.word[data-guides] .pivot::before,
 	.word[data-guides] .pivot::after {
 		content: "";
@@ -421,7 +401,7 @@ $effect(() => {
 		top: 100%;
 	}
 
-	/* The words around: those read end at the line from the left, above; those to come
+	/* The words around: those read end at the pivot line from the left, above; those to come
 	   start from it, below. Neither crosses it, and neither moves the word. With the line
 	   near an edge they keep a few words' width and stay on screen instead. */
 	.around {
@@ -445,7 +425,7 @@ $effect(() => {
 	.around-after {
 		top: calc(100% + 0.3em);
 		left: min(
-			calc(var(--at) + 3px + var(--spacing-s-1)),
+			calc(var(--at) + var(--spacing-s-1)),
 			calc(100cqi - var(--spacing-gutter) - 7em)
 		);
 		right: var(--spacing-gutter);

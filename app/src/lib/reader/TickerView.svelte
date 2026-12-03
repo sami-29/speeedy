@@ -49,8 +49,8 @@ $effect(() => {
 });
 </script>
 
-<!-- The page draws the reading axis. The band covers it behind the words, which leaves a
-     mark above and below the line of text, as in the wordmark. -->
+<!-- The band covers the reading line behind the words, which leaves a mark above and below
+     the line of text, as in the wordmark. -->
 <section
 	class="stage"
 	data-testid="ticker"
@@ -58,7 +58,7 @@ $effect(() => {
 	aria-label={m.reader_ticker_label()}
 	style={textVars}
 >
-	<div class="axis" data-axis aria-hidden="true"></div>
+	<div class="axis" aria-hidden="true"></div>
 	<div class="band" data-testid="ticker-band" bind:this={band}>
 		<span class="probe" aria-hidden="true" bind:this={probe}>Speed reading 0123456789</span>
 		<div class="strip" data-testid="ticker-strip" bind:this={strip}></div>
@@ -66,8 +66,7 @@ $effect(() => {
 </section>
 
 <style>
-	/* As wide as <main>, so its 35% is the page's reading axis, and as tall as RSVP's stage,
-	   so switching between the two does not move the controls. */
+	/* As tall as RSVP's stage, so switching between the two does not move the controls. */
 	.stage {
 		position: relative;
 		display: flex;
@@ -76,7 +75,8 @@ $effect(() => {
 		min-height: 36vh;
 	}
 
-	/* The page draws the axis from 861px up. Below that, the stage draws its own. */
+	/* The reading line, where each word starts: left of centre, so more of the text ahead
+	   is on screen. */
 	.axis {
 		position: absolute;
 		inset-block: 0;
@@ -85,19 +85,13 @@ $effect(() => {
 		background: var(--color-red);
 	}
 
-	@media (min-width: 861px) {
-		.axis {
-			display: none;
-		}
-	}
-
 	/* One line of text, clipped at the sides of the screen, so it never scrolls the page. */
 	.band {
 		position: relative;
 		width: 100%;
 		height: 2em;
 		overflow: clip;
-		/* Opaque, to cover the axis, in the same ground as around it: the paper, and over it
+		/* Opaque, to cover the line, in the same ground as around it: the paper, and over it
 		   the colour tint (`--tint-ground`) when one is set. A flat fill, not a gradient. */
 		background-color: var(--color-paper);
 		background-image: linear-gradient(

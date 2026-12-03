@@ -49,7 +49,7 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 32 | ambientNoise | Audio | built | white, pink or brown noise |
 | 33 | ambientVolume | Audio | built | default 30% (1.x: 50%) |
 | 34 | irlenMode | Comfort | built (#77) | "Colour tint": none, peach, mint or parchment, 1.x's three colours. Drawn beneath the text (1.x laid it over the text) |
-| 35 | irlenOpacity | Comfort | built (#77) | "Intensity", 10 to 100% in steps of 10, default 60%, of the strongest tint the theme allows at WCAG AA (1.x: an opacity, default 0.18; 60% of Paper's light cap is 0.2) |
+| 35 | irlenOpacity | Comfort | built (#77) | "Intensity", 10 to 100% in steps of 10, default 60%, of the strongest tint the theme allows at WCAG AA (1.x: an opacity, default 0.18; 60% of Speeedy's light cap is 0.24) |
 | 36 | fontWeight | Display | built (#29) | "Font weight", 300 to 800; default 600, the weight the RSVP word already had (1.x: 400) |
 | 37 | pauseView | Paused view | built | RSVP shows the word, its sentence or the full text while paused |
 | 38 | quoteHighlightColor | Words | built (#29) | "Quote colour"; the default is the theme's Soft Ink (`ink-2`), which passes AA on every theme |
@@ -81,7 +81,7 @@ On a device's first 2.0 load, the import (`app/src/lib/legacy-import/`) reads 1.
 | 1.x | 2.0 | Rule |
 |---|---|---|
 | `wpm`, `chunkSize` | `wpm`, `chunkSize` | Clamped: 1.x's 50 becomes 100 |
-| `theme` (`light`, `dark`, `system`) | appearance | The theme family stays Paper |
+| `theme` (`light`, `dark`, `system`) | appearance | The Theme stays Speeedy, the default |
 | `fontSize` | `textSize` | A share of 1.x's 80 px. 48 and 80 are 1.x's defaults and are not carried |
 | `pivotOffset` | `pivotOffset` | Halved (1.x counts from half the reading area). -10 and -20 are 1.x's defaults and are not carried |
 | `highlightColor`, `quoteHighlightColor`, `parenHighlightColor` | `orpColour`, `quoteColour`, `asideColour` | Only a colour that is not 1.x's default |

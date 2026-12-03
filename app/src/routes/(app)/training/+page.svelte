@@ -63,8 +63,8 @@ onMount(async () => {
 	<title>{m.nav_training()} - {m.site_name()}</title>
 </svelte:head>
 
-<div class="poster pt-s-6">
-	<h1 class="headline poster-head">{m.app_training_title()}</h1>
+<div class="page-column pt-s-4">
+	<h1 class="headline">{m.app_training_title()}</h1>
 	<div>
 		<p class="lead max-w-[46ch]">{m.training_lead()}</p>
 		{#if error}
@@ -74,8 +74,8 @@ onMount(async () => {
 
 	{#each drills as drill (drill.id)}
 		{@const last = latest.get(drill.id)}
-		<h2 class="title poster-head mt-s-4">{drill.name()}</h2>
-		<div class="rule-heavy pt-s-2 min-[861px]:mt-s-4" data-testid="hub-{drill.id}">
+		<h2 class="title mt-s-3">{drill.name()}</h2>
+		<div class="rule-heavy pt-s-2" data-testid="hub-{drill.id}">
 			<p class="label max-w-[52ch]">{drill.about()}</p>
 			<div class="mt-s-2" data-testid="hub-latest">
 				{#if last}

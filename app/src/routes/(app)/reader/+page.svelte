@@ -310,7 +310,7 @@ function onPick(event: Event) {
 	{/key}
 {:else}
 	<section
-		class="poster pt-s-6"
+		class="page-column pt-s-4"
 		data-testid="start-panel"
 		aria-labelledby="reader-title"
 		ondragover={(event) => {
@@ -320,7 +320,7 @@ function onPick(event: Event) {
 		ondragleave={onDragLeave}
 		ondrop={onDrop}
 	>
-		<h1 id="reader-title" class="headline poster-head">{m.app_reader_title()}</h1>
+		<h1 id="reader-title" class="headline">{m.app_reader_title()}</h1>
 		<form onsubmit={onSubmit} class:dragging>
 			<label for="reader-text" class="label block">{m.reader_text_label()}</label>
 			<textarea
@@ -351,7 +351,6 @@ function onPick(event: Event) {
 		{#if idle && !opening}
 			<SurveyCard />
 		{/if}
-		<div class="poster-head"></div>
 		<FeedbackButton />
 	</section>
 {/if}
@@ -362,7 +361,7 @@ function onPick(event: Event) {
 	}
 
 	.file:focus-within {
-		outline: 3px solid var(--color-accent);
+		outline: 3px solid var(--color-accent-ink);
 		outline-offset: 3px;
 	}
 </style>

@@ -81,8 +81,7 @@ $effect(() => {
 });
 </script>
 
-<div class="poster pacer">
-	<!-- The axis is drawn by the page; the text begins one gap to its right. -->
+<div class="page-column pacer">
 	<!-- The pane scrolls, so the keyboard has to reach it (axe: scrollable-region-focusable). -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<section
@@ -103,13 +102,6 @@ $effect(() => {
 <style>
 	.pacer {
 		padding-top: var(--spacing-s-2);
-	}
-
-	@media (min-width: 861px) {
-		.pane,
-		.below {
-			grid-column: 2;
-		}
 	}
 
 	.below {
@@ -148,7 +140,7 @@ $effect(() => {
 			margin-top: var(--spacing-s-2);
 		}
 
-		/* The gutter the poster row gave them. */
+		/* The gutter the page's column gave them. */
 		:global(:root[data-reader]:not([data-focus="on"])) :is(.pane, .below) {
 			margin-inline: var(--spacing-gutter);
 		}

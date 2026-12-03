@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Themes**: Speeedy is the default, with 1.x's colours, faces and motion (the page fade, the drifting dot grid and the word flash), all off under reduced motion. Editorial (experimental) and Cozy are the other two. Every screen has the same layout in all three, and the word sits in the middle of the reader.
+
 ### Added
 - **Your 1.x Library comes with you**: on your first visit to 2.0 on the same site, your 1.x documents, your place in each, your reader settings and a daily goal set in minutes are carried over, and a notice says so once. Stats and Streaks start fresh. The Library has no limit now: 1.x quietly removed the oldest document past 20, so some documents may already be gone. 1.x itself stays at `/classic`.
 - **Reader settings panel**: a sidebar on desktop and a sheet on phones, where every change applies at once. It holds Reading Mode, pacing, words, the paused view, the progress bar, remove-citations and sound, and your settings stay on this device.
@@ -23,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Joined words with 2+ words per flash** — the space next to the highlighted letter no longer disappears, so "a book" no longer shows as "abook". ([#23](https://github.com/sami-29/speeedy/issues/23))
-- **Multi-word flashes on narrow screens** — a flash of several words now keeps its highlighted letter on the reading axis. A flash too long for that moves left so it stays whole, as long as it fits the screen at all. ([#23](https://github.com/sami-29/speeedy/issues/23))
+- **Multi-word flashes on narrow screens** — a flash of several words now keeps its highlighted letter on the centre line. A flash too long for that moves left so it stays whole, as long as it fits the screen at all. ([#23](https://github.com/sami-29/speeedy/issues/23))
 
 ## [1.3.0] - 2026-06-26
 

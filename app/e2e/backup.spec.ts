@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { CANARY } from "@speeedy/contracts";
+import { settled } from "./motion.ts";
 
 // Ticket #32: the Library's backup file, downloaded from /library and restored from it on a
 // fresh browser profile. Nothing here touches a server: the file goes through the browser only.
@@ -174,6 +175,7 @@ test.describe("backup panel accessibility", () => {
 				height: viewport.height,
 			});
 			const scan = async () => {
+				await settled(page);
 				const results = await new AxeBuilder({ page }).analyze();
 				expect(results.violations).toEqual([]);
 			};

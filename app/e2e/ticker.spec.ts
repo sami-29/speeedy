@@ -241,7 +241,11 @@ test.describe("Ticker", () => {
 		for (const value of passed) expect(Math.abs(value)).toBeLessThanOrEqual(1);
 	});
 
-	for (const theme of ["Paper", "Classic", "Cozy"] as const) {
+	for (const theme of [
+		"Speeedy",
+		"Editorial (experimental)",
+		"Cozy",
+	] as const) {
 		for (const appearance of ["Light", "Dark"] as const) {
 			test(`is drawn from ${theme} ${appearance.toLowerCase()}`, async ({
 				page,

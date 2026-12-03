@@ -91,7 +91,7 @@ function onPick(event: Event) {
 	}
 
 	.file:focus-within {
-		outline: 3px solid var(--color-accent);
+		outline: 3px solid var(--color-accent-ink);
 		outline-offset: 3px;
 	}
 </style>

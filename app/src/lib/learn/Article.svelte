@@ -32,8 +32,8 @@ const accessNote = (access: Access): string | undefined =>
 	path={article.path}
 />
 
-<section class="poster pt-s-6 pb-s-5">
-	<h1 class="headline poster-head enter">{say(`${article.prefix}_headline`)}</h1>
+<section class="page-column pt-s-5 pb-s-5">
+	<h1 class="headline enter">{say(`${article.prefix}_headline`)}</h1>
 	<div>
 		<p class="lead max-w-[34ch]">{say(`${article.prefix}_lead`)}</p>
 	</div>

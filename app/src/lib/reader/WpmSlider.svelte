@@ -92,19 +92,14 @@ function endDrag(event: PointerEvent) {
 </div>
 
 <style>
-	/* The numeral gets the whole column; the steppers sit under it, so four digits at the
-	   top speed never run into the axis. They line up with the headline side of the axis. */
+	/* The steppers sit under the numeral, so four digits at the top speed take no room from
+	   them. */
 	.wpm {
 		display: grid;
+		align-content: start;
 		gap: var(--spacing-s-1);
 		justify-items: start;
 		min-width: 0;
-	}
-
-	@media (min-width: 861px) {
-		.wpm {
-			justify-items: end;
-		}
 	}
 
 	.readout {

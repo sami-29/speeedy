@@ -75,7 +75,7 @@ async function restore(event: Event) {
 </script>
 
 <section class="mt-s-5" aria-labelledby="backup-title" data-testid="backup-panel">
-	<h2 id="backup-title" class="title poster-head">{m.library_backup_title()}</h2>
+	<h2 id="backup-title" class="title mb-s-2">{m.library_backup_title()}</h2>
 	<p class="lead max-w-[52ch]">{m.library_backup_lead()}</p>
 	<div class="mt-s-3 flex flex-wrap items-center gap-s-2">
 		<button type="button" class="segment border-2 border-ink" disabled={busy} onclick={download}>
@@ -106,7 +106,7 @@ async function restore(event: Event) {
 
 <style>
 	.file:focus-within {
-		outline: 3px solid var(--color-accent);
+		outline: 3px solid var(--color-accent-ink);
 		outline-offset: 3px;
 	}
 </style>

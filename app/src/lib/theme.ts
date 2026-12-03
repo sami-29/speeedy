@@ -3,7 +3,7 @@
 // rest. src/app.html repeats readChoice and resolveScheme in plain JS for the first paint;
 // test/theme.test.ts holds the two together.
 
-export const THEME_FAMILIES = ["paper", "classic", "cozy"] as const;
+export const THEME_FAMILIES = ["speeedy", "editorial", "cozy"] as const;
 export type ThemeFamily = (typeof THEME_FAMILIES)[number];
 
 export const APPEARANCES = ["system", "light", "dark"] as const;
@@ -14,14 +14,14 @@ export type Scheme = "light" | "dark";
 export const THEME_STORAGE_KEY = "speeedy.theme";
 export const APPEARANCE_STORAGE_KEY = "speeedy.appearance";
 
-export const DEFAULT_FAMILY: ThemeFamily = "paper";
+export const DEFAULT_FAMILY: ThemeFamily = "speeedy";
 
 export const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 // The page ground of each theme, for the browser bar (`<meta name="theme-color">`).
 export const THEME_COLORS: Record<ThemeFamily, Record<Scheme, string>> = {
-	paper: { light: "#eff1f1", dark: "#111314" },
-	classic: { light: "#f3f3f8", dark: "#1a2027" },
+	speeedy: { light: "#f3f3f8", dark: "#1a2027" },
+	editorial: { light: "#eff1f1", dark: "#111314" },
 	cozy: { light: "#dce6de", dark: "#1c1714" },
 };
 
@@ -31,17 +31,15 @@ const isFamily = (value: string | null): value is ThemeFamily =>
 const isAppearance = (value: string | null): value is Appearance =>
 	(APPEARANCES as readonly (string | null)[]).includes(value);
 
-/** Reads the two saved values. The old "night" theme is Paper in dark. */
+/** Reads the two saved values. The old "night" theme is Editorial in dark. */
 export function readChoice(
 	theme: string | null,
 	appearance: string | null,
 ): { family: ThemeFamily; appearance: Appearance } {
-	const family = isFamily(theme) ? theme : DEFAULT_FAMILY;
+	const night = theme === "night";
+	const family = night ? "editorial" : isFamily(theme) ? theme : DEFAULT_FAMILY;
 	if (isAppearance(appearance)) return { family, appearance };
-	return {
-		family: theme === "night" ? "paper" : family,
-		appearance: theme === "night" ? "dark" : "system",
-	};
+	return { family, appearance: night ? "dark" : "system" };
 }
 
 export const resolveScheme = (

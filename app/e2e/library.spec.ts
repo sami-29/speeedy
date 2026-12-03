@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./motion.ts";
 
 const WORDS = Array.from({ length: 400 }, (_, i) => `word${i + 1}`);
 const TEXT = WORDS.join(" ");
@@ -209,6 +210,7 @@ for (const viewport of [
 		await page.goto("/library");
 		await expect(rowFor(page, "Axe title")).toHaveCount(1);
 		await page.evaluate(() => document.fonts.ready);
+		await settled(page);
 		const results = await new AxeBuilder({ page })
 			.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 			.analyze();

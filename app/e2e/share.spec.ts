@@ -2,6 +2,7 @@ import { deflateRawSync, inflateRawSync } from "node:zlib";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { CANARY } from "@speeedy/contracts";
+import { settled } from "./motion.ts";
 
 // The 1.x encoder from src/components/promote-page.ts on main, copied into the test only.
 const legacyEncode = (text: string) =>
@@ -383,10 +384,12 @@ for (const viewport of [
 	}) => {
 		await page.setViewportSize(viewport);
 		await createLink(page, TEXT);
-		const axe = () =>
-			new AxeBuilder({ page })
+		const axe = async () => {
+			await settled(page);
+			return new AxeBuilder({ page })
 				.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 				.analyze();
+		};
 		expect((await axe()).violations).toEqual([]);
 		await page.goto("/s#1.@@");
 		await expect(page.getByRole("alert")).toBeVisible();

@@ -78,8 +78,8 @@ async function generate() {
 	<title>Voice lab</title>
 </svelte:head>
 
-<div class="poster pt-s-6">
-	<h1 class="headline poster-head">Voice lab</h1>
+<div class="page-column pt-s-4">
+	<h1 class="headline">Voice lab</h1>
 	<dl class="mt-s-3 grid max-w-[40ch] grid-cols-2 gap-s-1">
 		<dt class="label">Cross-origin isolated</dt>
 		<dd data-testid="voice-isolated">{isolated === undefined ? "" : isolated ? "yes" : "no"}</dd>

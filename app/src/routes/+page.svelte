@@ -8,8 +8,8 @@ import Seo from "#lib/Seo.svelte";
 
 <Seo title={m.home_title()} description={m.home_description()} path="/" />
 
-<section class="poster pt-s-7 pb-s-6">
-	<h1 class="headline poster-head enter">{m.home_headline()}</h1>
+<section class="page-column pt-s-5 pb-s-6">
+	<h1 class="headline enter">{m.home_headline()}</h1>
 	<div>
 		<p class="lead max-w-[30ch]">{m.home_lead()}</p>
 		<div class="mt-s-4 max-w-[40rem]">
@@ -27,9 +27,8 @@ import Seo from "#lib/Seo.svelte";
 		</p>
 	</div>
 </section>
-<div class="rule-heavy mx-gutter"></div>
-<section class="poster pt-s-5">
-	<h2 class="title poster-head">{m.home_facts_title()}</h2>
+<section class="page-column">
+	<h2 class="title rule-heavy pt-s-4">{m.home_facts_title()}</h2>
 	<ul class="max-w-[36ch] space-y-s-1">
 		<li>{m.home_fact_account()}</li>
 		<li>{m.home_fact_local()}</li>

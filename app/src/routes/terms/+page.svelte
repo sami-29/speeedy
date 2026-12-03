@@ -12,8 +12,8 @@ const email = m.legal_contact_email();
 
 <Seo title={m.terms_title()} description={m.terms_description()} path="/terms" />
 
-<section class="poster pt-s-6 pb-s-5">
-	<h1 class="headline poster-head enter">{m.terms_headline()}</h1>
+<section class="page-column pt-s-5 pb-s-5">
+	<h1 class="headline enter">{m.terms_headline()}</h1>
 	<div class="space-y-s-3">
 		<p class="lead max-w-[34ch]">{m.terms_lead()}</p>
 		<LegalStatus />

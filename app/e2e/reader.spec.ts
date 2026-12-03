@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./motion.ts";
 
 // Long enough that a slow runner cannot reach the end before a test pauses.
 const TEXT =
@@ -148,42 +149,49 @@ test.describe("drop to read", () => {
 });
 
 test.describe("the word", () => {
-	test("sits on the red axis at 35% with its ORP letter aligned", async ({
-		page,
-	}) => {
-		await start(page, "extraordinarily");
-		const word = page.getByTestId("word");
-		await expect(word).toHaveText("extraordinarily");
-		const pivot = word.locator('[data-part="pivot"]');
-		await expect(pivot).toHaveText(/^\S$/);
-		const stage = (await page.getByTestId("stage").boundingBox()) as {
-			x: number;
-			width: number;
-		};
-		const box = (await pivot.boundingBox()) as { x: number; width: number };
-		const axisCentre = stage.x + stage.width * 0.35 + 1.5;
-		expect(Math.abs(box.x + box.width / 2 - axisCentre)).toBeLessThanOrEqual(
-			1.5,
-		);
-	});
+	for (const width of [390, 1440]) {
+		test(`sits with its ORP letter on the centre line at ${width}px`, async ({
+			page,
+		}) => {
+			await page.setViewportSize({ width, height: 844 });
+			await start(page, "extraordinary");
+			const word = page.getByTestId("word");
+			await expect(word).toHaveText("extraordinary");
+			const pivot = word.locator('[data-part="pivot"]');
+			await expect(pivot).toHaveText(/^\S$/);
+			await settled(page);
+			const box = (await pivot.boundingBox()) as { x: number; width: number };
+			expect(Math.abs(box.x + box.width / 2 - width / 2)).toBeLessThanOrEqual(
+				2,
+			);
+		});
+	}
 
-	test("the page axis is 3px at 35% on desktop", async ({ page }) => {
+	test("no rule runs down the page or through the stage", async ({ page }) => {
 		await page.setViewportSize({ width: 1280, height: 800 });
 		await start(page, "extraordinarily");
-		const axis = await page.evaluate(() => {
+		await expect(page.getByTestId("word")).toHaveText("extraordinarily");
+		const rules = await page.evaluate(() => {
 			const main = document.querySelector("main") as HTMLElement;
-			const style = getComputedStyle(main, "::before");
+			const stage = document.querySelector('[data-testid="stage"]') as Element;
+			const tall = stage.getBoundingClientRect().height * 0.9;
 			return {
-				left: Number.parseFloat(style.left),
-				width: Number.parseFloat(style.width),
-				main: main.getBoundingClientRect().width,
+				page: getComputedStyle(main, "::before").content,
+				stage: [...stage.querySelectorAll("*")].filter((el) => {
+					const box = el.getBoundingClientRect();
+					return box.width > 0 && box.width <= 4 && box.height >= tall;
+				}).length,
 			};
 		});
-		expect(axis.width).toBe(3);
-		expect(Math.abs(axis.left - axis.main * 0.35)).toBeLessThanOrEqual(1);
+		expect(rules).toEqual({ page: "none", stage: 0 });
 	});
 
-	test("cuts between words: no fade, no slide", async ({ page }) => {
+	test("cuts between words in Editorial: no fade, no slide", async ({
+		page,
+	}) => {
+		await page.addInitScript(() =>
+			localStorage.setItem("speeedy.theme", "editorial"),
+		);
 		await start(page, TEXT);
 		const word = page.getByTestId("word");
 		await expect(word).toHaveText(/\S/);

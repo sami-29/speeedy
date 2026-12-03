@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./motion.ts";
 
 // Fifty sentences of ten words, each opening with a word of its own, ten to a paragraph:
 // the word the reader shows tells which sentence the Position landed on.
@@ -106,6 +107,33 @@ const noticeOf = (page: Page) =>
 	page.getByRole("region", { name: "Speeedy 2.0" });
 
 test.describe("a returning 1.x reader", () => {
+	for (const [theme, appearance, ground] of [
+		["light", "Light", "rgb(243, 243, 248)"],
+		["dark", "Dark", "rgb(26, 32, 39)"],
+		["system", "Match system", "rgb(26, 32, 39)"],
+	] as const) {
+		test(`keeps the 1.x ${theme} setting in Speeedy`, async ({ page }) => {
+			await page.emulateMedia({
+				colorScheme: theme === "dark" ? "light" : "dark",
+			});
+			await seed1x(page, {
+				...legacy,
+				profile: {
+					...legacy.profile,
+					settings: { ...legacy.profile.settings, theme },
+				},
+			});
+			await page.goto("/library");
+			await expect(noticeOf(page)).toBeVisible();
+			await page.getByRole("button", { name: "Theme", exact: true }).click();
+			await expect(page.getByRole("radio", { name: "Speeedy" })).toBeChecked();
+			await expect(
+				page.getByRole("radio", { name: appearance, exact: true }),
+			).toBeChecked();
+			await expect(page.locator("html")).toHaveCSS("background-color", ground);
+		});
+	}
+
 	test("finds the Library, the place in each document and the settings on the first load", async ({
 		page,
 	}) => {
@@ -238,6 +266,7 @@ test.describe("the 2.0 notice", () => {
 			await page.setViewportSize(size);
 			await page.goto("/");
 			await expect(noticeOf(page)).toBeVisible();
+			await settled(page);
 			const results = await new AxeBuilder({ page }).analyze();
 			expect(results.violations).toEqual([]);
 		}
