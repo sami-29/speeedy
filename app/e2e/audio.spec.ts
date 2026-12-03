@@ -390,7 +390,7 @@ test.describe("sound", () => {
 		expect((await stub(page)).contexts).toBe(1);
 	});
 
-	test("a button, a link and a switch each sound, on any page", async ({
+	test("a button, a link and a switch each sound inside the app", async ({
 		page,
 	}) => {
 		await stubAudio(page);
@@ -408,6 +408,30 @@ test.describe("sound", () => {
 			page.getByRole("link", { name: "Training", exact: true }).click(),
 		);
 		expect(link).toEqual([660]);
+	});
+
+	// Story 39: the page never plays a sound the reader didn't ask for. Interface Sounds
+	// belong to the app; the front door, the search pages and the legal pages stay silent.
+	test("nothing sounds on the front door, a search page or a legal page", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		for (const path of [
+			"/",
+			"/reading-speed-test",
+			"/epub-speed-reader",
+			"/privacy",
+			"/terms",
+		]) {
+			await page.goto(path);
+			const pressed = await notesDuring(page, () =>
+				page
+					.getByRole("button", { name: "Send feedback", exact: true })
+					.click(),
+			);
+			expect(pressed, path).toEqual([]);
+			expect((await stub(page)).contexts, path).toBe(0);
+		}
 	});
 
 	test("Interface Sounds and the Word Tick each have a switch, and each works alone", async ({
