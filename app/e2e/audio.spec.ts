@@ -234,7 +234,7 @@ const SENTENCES = Array.from(
 async function startPasted(page: Page) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(SENTENCES);
-	await page.getByRole("button", { name: "Start" }).click();
+	await page.getByRole("button", { name: "Start", exact: true }).click();
 	await page.getByRole("button", { name: "Play", exact: true }).click();
 	await openSettings(page);
 }
@@ -293,7 +293,7 @@ async function openLevel(page: Page) {
 async function openPaused(page: Page) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(SENTENCES);
-	await page.getByRole("button", { name: "Start" }).click();
+	await page.getByRole("button", { name: "Start", exact: true }).click();
 	await expect(toggle(page)).toHaveText("Play");
 }
 
@@ -525,7 +525,7 @@ test.describe("sound", () => {
 		await page
 			.getByRole("textbox", { name: "Text to read" })
 			.fill(Array.from({ length: 4_000 }, (_, i) => `w${i}`).join(" "));
-		await page.getByRole("button", { name: "Start" }).click();
+		await page.getByRole("button", { name: "Start", exact: true }).click();
 		await openSettings(page);
 		await panel(page).getByRole("checkbox", { name: "Pomodoro timer" }).check();
 		const focus = panel(page).getByRole("spinbutton", { name: /^Focus/ });

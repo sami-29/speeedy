@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { asTable } from "./library-view.ts";
 import { settled } from "./motion.ts";
 
 // Fifty sentences of ten words, each opening with a word of its own, ten to a paragraph:
@@ -105,6 +106,10 @@ const readLegacy = (page: Page) =>
 
 const noticeOf = (page: Page) =>
 	page.getByRole("region", { name: "Speeedy 2.0" });
+
+test.beforeEach(async ({ page }) => {
+	await asTable(page);
+});
 
 test.describe("a returning 1.x reader", () => {
 	for (const [theme, appearance, ground] of [

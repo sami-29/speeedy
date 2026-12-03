@@ -29,7 +29,24 @@ let {
 	pauseView = "focus",
 	count = null,
 	aids = DEFAULT_DISPLAY_SETTINGS,
-}: ModeProps = $props();
+	testPrefix = "",
+}: ModeProps & {
+	/** Put before the test ids, where the page shows a word that is not the reader's. */
+	testPrefix?: string;
+} = $props();
+
+// The Frame the Engine starts on is drawn with the page, so a prerendered page already
+// shows its word. From the mount on, the handlers below write over it.
+const first = untrack(() => {
+	const parts = engine.frame && flashParts(engine.frame, aids);
+	const text = (segments: readonly Segment[] = []) =>
+		segments.map((segment) => segment.text).join("");
+	return {
+		before: text(parts?.before),
+		pivot: text(parts?.pivot),
+		after: text(parts?.after),
+	};
+});
 
 // Paused, the reader can see the word's sentence or the running text in place of the word.
 // A text that has not been played yet shows its word: the paused views open on a pause.
@@ -248,7 +265,7 @@ $effect(() => {
 <!-- The word stays mounted under the full text: its nodes are written to directly. -->
 <section
 	class="stage"
-	data-testid="stage"
+	data-testid="{testPrefix}stage"
 	data-surface
 	aria-label={m.reader_stage_label()}
 	hidden={full}
@@ -262,12 +279,12 @@ $effect(() => {
 		<p
 			class="word"
 			class:counting
-			data-testid="word"
+			data-testid="{testPrefix}word"
 			data-bionic={aids.bionic ? "" : undefined}
 			data-guides={aids.orpGuides ? "" : undefined}
 			data-unmarked={aids.orpMark ? undefined : ""}
 			bind:this={word}
-		><span class="side before" data-part="before" bind:this={before}></span><span class="pivot" data-part="pivot" bind:this={pivot}></span><span class="side after" data-part="after" bind:this={after}></span></p>
+		><span class="side before" data-part="before" bind:this={before}>{first.before}</span><span class="pivot" data-part="pivot" bind:this={pivot}>{first.pivot}</span><span class="side after" data-part="after" bind:this={after}>{first.after}</span></p>
 		{#if around}
 			<p class="around around-after" data-testid="peripheral-after" aria-hidden="true" dir="auto" bind:this={wordsAfter}></p>
 		{/if}

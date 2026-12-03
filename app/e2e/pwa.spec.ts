@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, type Page, test } from "@playwright/test";
+import { asTable } from "./library-view.ts";
 
 const TEXT = Array.from({ length: 200 }, (_, i) => `word${i + 1}`).join(" ");
 
@@ -32,6 +33,10 @@ async function readText(page: Page, text: string) {
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
 }
+
+test.beforeEach(async ({ page }) => {
+	await asTable(page);
+});
 
 test.describe("install", () => {
 	test("serves a manifest the browser accepts, and the page links it", async ({
@@ -202,13 +207,15 @@ test.describe("offline", () => {
 		await installed(page);
 		await context.setOffline(true);
 		await page.goto("/reader");
-		await page.locator('input[type="file"]').setInputFiles({
+		await page.getByLabel("Choose a file").setInputFiles({
 			name: "paper.pdf",
 			mimeType: "application/pdf",
 			buffer: Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"),
 		});
 		await expect(page.getByRole("alert")).toBeVisible();
-		await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Start", exact: true }),
+		).toBeVisible();
 	});
 });
 

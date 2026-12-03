@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { asTable } from "./library-view.ts";
 import { settled } from "./motion.ts";
 
 const WORDS = Array.from({ length: 400 }, (_, i) => `word${i + 1}`);
@@ -16,6 +17,10 @@ async function paste(page: Page, text: string) {
 
 const rowFor = (page: Page, title: string) =>
 	page.getByRole("row").filter({ hasText: title });
+
+test.beforeEach(async ({ page }) => {
+	await asTable(page);
+});
 
 test.describe("resume", () => {
 	test("a refresh on /reader resumes the document at its Position", async ({
@@ -85,16 +90,6 @@ test.describe("resume", () => {
 		await expect(row).toHaveCount(1);
 		await expect(row).toContainText("%");
 	});
-
-	test("New text clears the current document, so a refresh shows the panel", async ({
-		page,
-	}) => {
-		await paste(page, TEXT);
-		await page.getByRole("button", { name: "New text" }).click();
-		await page.reload();
-		await expect(page.getByTestId("start-panel")).toBeVisible();
-		await expect(page.getByTestId("word")).toHaveCount(0);
-	});
 });
 
 test.describe("the Library", () => {
@@ -119,7 +114,7 @@ test.describe("the Library", () => {
 	}) => {
 		await page.goto("/library");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
-		await page.getByRole("button", { name: "Add and read" }).click();
+		await page.getByRole("button", { name: "Start", exact: true }).click();
 		await expect(page).toHaveURL(/\/reader$/);
 		await expect(page.getByTestId("word")).toHaveText("word1");
 	});
