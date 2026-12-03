@@ -147,11 +147,14 @@ test.describe("the input row", () => {
 		await expect(page).toHaveURL(/\/library$/);
 	});
 
+	// As 1.x did: the paste fills the box, and Start reads it.
 	test("pasting anywhere on the page loads the text", async ({ page }) => {
 		await page.goto("/library");
 		await expect(textbox(page)).toBeVisible();
 		await pasteOnPage(page, TITLED);
-		await expect(page).toHaveURL(/\/reader$/);
+		await expect(textbox(page)).toHaveValue(TITLED);
+		await expect(page).toHaveURL(/\/library$/);
+		await page.getByRole("button", { name: "Start", exact: true }).click();
 		await expect(word(page)).toHaveText("Heading");
 	});
 
@@ -166,7 +169,23 @@ test.describe("the input row", () => {
 			}),
 		});
 		await page.waitForTimeout(500);
+		await expect(textbox(page)).toHaveValue("");
 		await expect(page).toHaveURL(/\/library$/);
+	});
+
+	test("a text kept here follows the reader's remove-citations setting", async ({
+		page,
+	}) => {
+		await page.addInitScript(() =>
+			localStorage.setItem(
+				"speeedy.reader",
+				JSON.stringify({ removeCitations: true }),
+			),
+		);
+		await keep(page, `Water [1] boils. ${TEXT}`);
+		await page.goto("/library");
+		await page.getByRole("button", { name: "Table", exact: true }).click();
+		await expect(page.getByRole("cell", { name: /Water boils/ })).toBeVisible();
 	});
 
 	test("a file dropped on the row opens it", async ({ page }) => {
