@@ -424,14 +424,15 @@ test.describe("settings", () => {
 	test("a flash of several words too long for its side stays whole at 390px", async ({
 		page,
 	}) => {
-		const chunk = "estimated responsibilities.";
-		const single = "internationally.";
+		const chunk = "underestimated responsibilities.";
+		const single = "internationalization.";
 		const seen = await placements(page, `${chunk} ${single} `, [chunk, single]);
 		const long = seen[chunk] as Placement;
 		expect(long.left, chunk).toBeGreaterThanOrEqual(long.stageLeft - 0.5);
 		expect(long.right, chunk).toBeLessThanOrEqual(long.stageRight + 0.5);
-		// A single word keeps its old grid, where a long one moves left and stays whole.
+		// A single word too long for its side is set smaller: whole, its pivot on the line.
 		const word = seen[single] as Placement;
+		expect(Math.abs(word.offset), single).toBeLessThanOrEqual(2);
 		expect(word.left, single).toBeGreaterThanOrEqual(word.stageLeft - 0.5);
 		expect(word.right, single).toBeLessThanOrEqual(word.stageRight + 0.5);
 	});
