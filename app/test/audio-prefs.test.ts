@@ -34,6 +34,9 @@ describe("audio preferences", () => {
 			interfaceSounds: false,
 			soundSet: "glass" as const,
 			muted: true,
+			unlockChime: "bell" as const,
+			sweepTick: true,
+			chimeOnUnlock: false,
 		};
 		saveAudioPrefs(storage, prefs);
 		expect(loadAudioPrefs(storage)).toEqual(prefs);
@@ -45,11 +48,14 @@ describe("audio preferences", () => {
 		const saved = JSON.parse(storage.data.get(AUDIO_PREFS_KEY) ?? "{}");
 		expect(Object.keys(saved).sort()).toEqual([
 			"beds",
+			"chimeOnUnlock",
 			"interfaceSounds",
 			"muted",
 			"soundSet",
+			"sweepTick",
 			"tick",
 			"tickPitch",
+			"unlockChime",
 			"volumes",
 		]);
 	});
@@ -72,6 +78,9 @@ describe("audio preferences", () => {
 				interfaceSounds: "no",
 				soundSet: "kazoo",
 				muted: "yes",
+				unlockChime: "gong",
+				sweepTick: "loud",
+				chimeOnUnlock: 0,
 			}),
 		});
 		expect(loadAudioPrefs(odd)).toEqual({
@@ -86,6 +95,9 @@ describe("audio preferences", () => {
 			interfaceSounds: true,
 			soundSet: "speeedy",
 			muted: false,
+			unlockChime: "fifth",
+			sweepTick: false,
+			chimeOnUnlock: true,
 		});
 	});
 

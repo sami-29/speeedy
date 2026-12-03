@@ -4,7 +4,12 @@ import { m } from "#lib/paraglide/messages.js";
 import { BED_IDS, type BedId, RECORDED_BEDS, RECORDINGS } from "./beds.ts";
 import { audio } from "./instance.ts";
 import { type BusName, MAX_TICK_PITCH, MIN_TICK_PITCH } from "./prefs.ts";
-import { SOUND_SET_IDS, type SoundSetId } from "./sets.ts";
+import {
+	SOUND_SET_IDS,
+	type SoundSetId,
+	UNLOCK_CHIME_IDS,
+	type UnlockChimeId,
+} from "./sets.ts";
 
 let {
 	silent,
@@ -56,6 +61,22 @@ const setNote = (set: SoundSetId) =>
 		typewriter: m.sound_set_typewriter_note,
 		glass: m.sound_set_glass_note,
 	})[set]();
+
+const chimeName = (chime: UnlockChimeId) =>
+	({
+		fifth: m.sound_unlock_fifth,
+		bell: m.sound_unlock_bell,
+		three: m.sound_unlock_three,
+		blips: m.sound_unlock_blips,
+	})[chime]();
+
+const chimeNote = (chime: UnlockChimeId) =>
+	({
+		fifth: m.sound_unlock_fifth_note,
+		bell: m.sound_unlock_bell_note,
+		three: m.sound_unlock_three_note,
+		blips: m.sound_unlock_blips_note,
+	})[chime]();
 
 function nudge(bus: BusName, direction: 1 | -1) {
 	system.setVolume(bus, prefs.volumes[bus] + direction * VOLUME_STEP);
@@ -235,6 +256,40 @@ const percent = (bus: BusName) =>
 				</span>
 			</div>
 		{/if}
+	</details>
+
+	<!-- The sound of an achievement unlocking at the end of a Session. -->
+	<details class="more">
+		<summary class="label">{m.sound_unlock_more()}</summary>
+		<fieldset class="sets">
+			<legend class="label">{m.sound_unlock()}</legend>
+			{#each UNLOCK_CHIME_IDS as chime (chime)}
+				<div class="row">
+					<label class="check label set">
+						<input
+							type="radio"
+							name="sound-unlock"
+							value={chime}
+							checked={prefs.unlockChime === chime}
+							aria-describedby="sound-unlock-{chime}-note"
+							onchange={() => system.setUnlockChime(chime)}
+						/>
+						{chimeName(chime)}
+					</label>
+					<button
+						type="button"
+						class="segment border-2 border-ink"
+						aria-label={m.sound_preview_label({ name: chimeName(chime) })}
+						data-sound="none"
+						onclick={() => system.previewUnlock(chime)}>{m.sound_preview()}</button
+					>
+					<p id="sound-unlock-{chime}-note" class="caption note text-ink-2">{chimeNote(chime)}</p>
+				</div>
+			{/each}
+		</fieldset>
+		{@render toggle("sound-sweep", m.sound_sweep(), m.sound_sweep_note(), prefs.sweepTick, (on) =>
+			system.setSweepTick(on),
+		)}
 	</details>
 </div>
 

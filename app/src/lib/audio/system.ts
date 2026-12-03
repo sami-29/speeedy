@@ -32,11 +32,20 @@ import {
 	SOUND_SET_IDS,
 	SOUND_SETS,
 	type SoundSetId,
+	SWEEP_GAIN,
+	SWEEP_HZ,
 	TICK_HZ,
 	TWO_NOTE,
+	UNLOCK_BLIPS,
+	UNLOCK_CHIME_IDS,
+	UNLOCK_CHIMES,
+	UNLOCK_HERO_S,
+	UNLOCK_SWEEP_S,
+	UNLOCK_TICKS,
+	type UnlockChimeId,
 } from "./sets.ts";
 import { fillStandIn, STAND_INS, type StandInLayer } from "./stand-ins.ts";
-import { scheduleNote } from "./synth.ts";
+import { PEAK_S, scheduleNote } from "./synth.ts";
 
 /** The slice of the Web Audio API the AudioSystem uses. A fake stands in for it in tests. */
 export interface AudioParamLike {
@@ -221,6 +230,17 @@ export interface AudioSystem {
 	preview(set: SoundSetId): void;
 	/** The chime for a Pomodoro phase that is starting. */
 	chime(chime: ChimeId): void;
+	/**
+	 * The sound of an achievement unlocking, starting now: the sweep's ticks if "Tick the
+	 * sweep" is on, then the chosen chime with its peak on the hero beat. Silent unless
+	 * "Chime on unlock" and Interface Sounds are on, and silent while muted.
+	 */
+	unlockChime(): void;
+	/** Hear an unlock chime without choosing it. Only mute silences it. */
+	previewUnlock(chime: UnlockChimeId): void;
+	setUnlockChime(chime: UnlockChimeId): void;
+	setSweepTick(on: boolean): void;
+	setChimeOnUnlock(on: boolean): void;
 	/** Called when the state or the preferences change. */
 	subscribe(listener: () => void): () => void;
 	/** Stop everything, close the context and let go of the page. */
@@ -596,9 +616,58 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 		);
 	}
 
-	function blip(current: Graph, set: SoundSetId, hz: number, when: number) {
+	function blip(
+		current: Graph,
+		set: SoundSetId,
+		hz: number,
+		when: number,
+		louder = 1,
+	) {
 		const { blip: note, pitch } = SOUND_SETS[set];
-		strike(current, note, hz * pitch, when);
+		const played = louder === 1 ? note : { ...note, gain: note.gain * louder };
+		strike(current, played, hz * pitch, when);
+	}
+
+	/**
+	 * The unlock from `start`: the sweep's ticks, one as each of the Dial's ticks lights,
+	 * then the chime, each main hit timed so it peaks on the hero beat.
+	 */
+	function playUnlock(current: Graph, chime: UnlockChimeId, start: number) {
+		const set = prefs.soundSet;
+		if (prefs.sweepTick) {
+			const [low, high] = SWEEP_HZ;
+			for (let i = 0; i < UNLOCK_TICKS; i++) {
+				const share = i / (UNLOCK_TICKS - 1);
+				blip(
+					current,
+					set,
+					low * (high / low) ** share,
+					start + share * UNLOCK_SWEEP_S,
+					SWEEP_GAIN,
+				);
+			}
+		}
+		const hero = start + UNLOCK_HERO_S - PEAK_S;
+		if (chime === "blips") {
+			UNLOCK_BLIPS.hz.forEach((hz, i) => {
+				blip(
+					current,
+					set,
+					hz,
+					hero + i * UNLOCK_BLIPS.gapSeconds,
+					UNLOCK_BLIPS.gain,
+				);
+			});
+			return;
+		}
+		for (const { hz, seconds, gain, at } of UNLOCK_CHIMES[chime]) {
+			strike(
+				current,
+				{ wave: "sine", seconds, gain, sweep: 1, noise: 0 },
+				hz,
+				hero + at,
+			);
+		}
 	}
 
 	/**
@@ -781,6 +850,28 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 					strike(current, CHIME_NOTE, hz, now + i * CHIME_GAP_S);
 				});
 			});
+		},
+		unlockChime() {
+			if (!prefs.chimeOnUnlock || !prefs.interfaceSounds) return;
+			cue((current, now) => playUnlock(current, prefs.unlockChime, now));
+		},
+		previewUnlock(chime) {
+			if (!UNLOCK_CHIME_IDS.includes(chime)) return;
+			cue((current, now) => playUnlock(current, chime, now));
+		},
+		setUnlockChime(chime) {
+			if (!UNLOCK_CHIME_IDS.includes(chime) || chime === prefs.unlockChime) {
+				return;
+			}
+			change({ ...prefs, unlockChime: chime });
+		},
+		setSweepTick(on) {
+			if (on === prefs.sweepTick) return;
+			change({ ...prefs, sweepTick: on });
+		},
+		setChimeOnUnlock(on) {
+			if (on === prefs.chimeOnUnlock) return;
+			change({ ...prefs, chimeOnUnlock: on });
 		},
 		subscribe(listener) {
 			subscribers.add(listener);

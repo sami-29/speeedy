@@ -10,6 +10,8 @@ import NewsletterForm from "#lib/NewsletterForm.svelte";
 import { newsletterPageFor, showsFooterForm } from "#lib/newsletter.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { deLocalizeUrl, localizeHref } from "#lib/paraglide/runtime.js";
+import Avatar from "#lib/profile/Avatar.svelte";
+import { watchAchievements } from "#lib/profile/state.svelte.ts";
 import UpdateNotice from "#lib/pwa/UpdateNotice.svelte";
 import { startUpdateWatch } from "#lib/pwa/updates.svelte.ts";
 import { startErrorCapture, trackPageview } from "#lib/telemetry.ts";
@@ -58,6 +60,11 @@ afterNavigate(({ type, from, to }) => {
 });
 
 const inApp = $derived(page.route.id?.startsWith("/(app)") ?? false);
+
+// The avatar's dot follows the Library on every app page: what is earned, and what is New.
+$effect(() => {
+	if (inApp) return watchAchievements();
+});
 
 // The path without a locale prefix or a trailing slash, as the route tables list it.
 const path = $derived(
@@ -111,12 +118,13 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 	href="#main">{m.skip_to_content()}</a
 >
 
-<header class="flex flex-wrap items-center justify-between gap-x-s-2 px-gutter py-s-2">
+<header class="flex flex-wrap items-center justify-between gap-x-s-2 px-gutter py-s-2 max-[400px]:gap-x-s-1">
 	<!-- Inside the app, home is the Library; on a public page, the front door. -->
 	<a href={localizeHref(inApp ? "/library" : "/")} class="wordmark inline-flex min-h-11 items-center" aria-label={m.site_name()}>
+
 		<Wordmark />
 	</a>
-	<div class="flex items-center gap-s-4 max-[860px]:gap-s-2">
+	<div class="flex items-center gap-s-4 max-[860px]:gap-s-2 max-[400px]:gap-s-1">
 		<nav aria-label={m.nav_label()} class="label flex items-center gap-s-4 max-[860px]:gap-s-2">
 			{#each nav as item (item.href)}
 				<a
@@ -131,7 +139,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 		{#if inApp}
 			<button
 				type="button"
-				class="segment border-2 border-ink"
+				class="segment border-2 border-ink max-[400px]:px-s-1"
 				popovertarget="theme-picker">{m.theme_button()}</button
 			>
 			<!-- No display class on the popover itself: it would beat the rule that hides it. -->
@@ -169,6 +177,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 				</fieldset>
 				</div>
 			</div>
+			<Avatar current={path === "/account"} />
 		{/if}
 	</div>
 </header>

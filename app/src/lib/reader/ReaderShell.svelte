@@ -6,7 +6,16 @@ import { audio } from "#lib/audio/instance.ts";
 import { attachReadingSound } from "#lib/audio/reading-sound.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import Icon from "#lib/Icon.svelte";
+import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { type Described, describe } from "#lib/profile/catalog.ts";
+import {
+	deviceTimeZone,
+	earnedBySession,
+	readHistory,
+} from "#lib/profile/history.ts";
+import { profile } from "#lib/profile/state.svelte.ts";
+import type { EndedSession } from "#lib/stats/record.ts";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
 import ChapterList from "./ChapterList.svelte";
 import {
@@ -41,6 +50,7 @@ import type { Preset } from "./presets.ts";
 import type { Reading } from "./reading.ts";
 import { type Remaining, remaining } from "./remaining.ts";
 import SeekBar from "./SeekBar.svelte";
+import SessionEnd from "./SessionEnd.svelte";
 import SettingsPanel from "./SettingsPanel.svelte";
 import Shortcuts from "./Shortcuts.svelte";
 import SpeedZones from "./SpeedZones.svelte";
@@ -254,6 +264,30 @@ const timeLeft = $derived.by(() => {
 		: m.reader_time_left_seconds({ seconds });
 });
 
+// The Session-end panel: shown when a Session reaches the last word, with what it earned.
+// A Session that ends anywhere else shows nothing here; the avatar's dot says what it earned.
+let finish = $state.raw<{
+	record: EndedSession["record"];
+	unlocks: Described[];
+}>();
+
+function onSessionEnd({ record, saved }: EndedSession) {
+	if (!record.finished) return;
+	const shown = { record, unlocks: [] as Described[] };
+	finish = shown;
+	if (!profile.prefs.showAchievements) return;
+	void saved
+		.then(async (stored) => {
+			if (!stored) return;
+			const history = await readHistory(library());
+			const unlocks = earnedBySession(history, stored.id, deviceTimeZone());
+			if (finish === shown && unlocks.length > 0) {
+				finish = { record, unlocks: unlocks.map(describe) };
+			}
+		})
+		.catch(() => undefined);
+}
+
 const wordCount = $derived(
 	m.reader_word_count({
 		word: place.word.toLocaleString(),
@@ -271,6 +305,7 @@ onMount(() => {
 		engine.on("play", () =>
 			untrack(() => {
 				playing = true;
+				finish = undefined;
 				countdown.cancel();
 				if (focusOnPlay) void enterFocus();
 			}),
@@ -296,6 +331,7 @@ onMount(() => {
 			}),
 		),
 	];
+	stops.push(reading.onSessionEnd(onSessionEnd));
 	measurePlace();
 	const sound = audio();
 	muted = sound.prefs.muted;
@@ -528,7 +564,7 @@ function onPointerDown() {
 
 /** What a press on these does is their own business, not the reading area's. */
 const OWN_PRESS =
-	"button, a, input, select, textarea, label, summary, [role='slider'], [data-chrome]";
+	"button, a, input, select, textarea, label, summary, [role='slider'], [data-chrome], [data-session-end]";
 
 /**
  * A tap on the reading area plays or pauses. On the paused text, a tap on a word goes there
@@ -661,6 +697,16 @@ const pauseView = $derived(
 				clock={reading.clocks[mode.clock] ?? reading.useClock(mode.clock)}
 			/>
 		{/await}
+	{/if}
+	{#if finish}
+		<SessionEnd
+			record={finish.record}
+			unlocks={finish.unlocks}
+			onclose={() => {
+				finish = undefined;
+				toggle?.focus();
+			}}
+		/>
 	{/if}
 </div>
 
@@ -1024,8 +1070,10 @@ const pauseView = $derived(
 		}
 	}
 
-	/* The reading area takes the room the bars leave; app.css sizes it. */
+	/* The reading area takes the room the bars leave; app.css sizes it. The Session-end
+	   panel sits inside it. */
 	.reading {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		min-height: 0;

@@ -39,6 +39,7 @@ afterEach(() => store.close());
 function setup(
 	into: Parameters<typeof recordSessions>[0]["store"] = store,
 	document: Document = DOCUMENT,
+	onSession?: Parameters<typeof recordSessions>[0]["onSession"],
 ) {
 	const clock = createManualClock();
 	const engine = createEngine({
@@ -57,6 +58,7 @@ function setup(
 		track: (event, props) => tracked.push([event, props]),
 		now: () => START + clock.now(),
 		timeZone: ZONE,
+		...(onSession ? { onSession } : {}),
 		page: {
 			window: new EventTarget(),
 			document: Object.assign(new EventTarget(), {
@@ -247,5 +249,58 @@ describe("telling the rest of the app", () => {
 		await recording.idle();
 		stop();
 		expect(await Promise.all(counts)).toEqual([1]);
+	});
+});
+
+describe("telling the reader a Session ended", () => {
+	const short: Document = {
+		version: 1,
+		blocks: [{ kind: "paragraph", text: "one two three", spans: [] }],
+	};
+
+	it("hands over the Session as it ends at the last word, then the one stored", async () => {
+		const ended: Parameters<
+			NonNullable<Parameters<typeof recordSessions>[0]["onSession"]>
+		>[0][] = [];
+		const { engine, clock, recording } = setup(store, short, (each) =>
+			ended.push(each),
+		);
+		engine.play();
+		for (let left = 1_000; left > 0; left -= 10) clock.advance(10);
+		// Told at once, before the save has finished.
+		expect(ended).toHaveLength(1);
+		expect(ended[0]?.record).toMatchObject({ finished: true, wordsRead: 3 });
+		const stored = await ended[0]?.saved;
+		expect(stored?.id).toBeTruthy();
+		expect(await store.sessions()).toEqual([stored]);
+		recording.end();
+	});
+
+	it("hands over a Session that ends before the last word, not finished", async () => {
+		const ended: { finished?: true }[] = [];
+		const { recording, read } = setup(store, DOCUMENT, ({ record }) =>
+			ended.push(record),
+		);
+		read(5);
+		recording.end();
+		await recording.idle();
+		expect(ended).toHaveLength(1);
+		expect(ended[0]).not.toHaveProperty("finished");
+	});
+
+	it("says nothing was stored when the Library will not save", async () => {
+		const broken = {
+			addSession: () => Promise.reject(new Error("storage blocked")),
+			sessions: () => Promise.reject(new Error("storage blocked")),
+			dailyGoalChanges: () => Promise.reject(new Error("storage blocked")),
+		};
+		const saved: Promise<unknown>[] = [];
+		const { recording, read } = setup(broken, DOCUMENT, (each) =>
+			saved.push(each.saved),
+		);
+		read(5);
+		recording.end();
+		expect(saved).toHaveLength(1);
+		await expect(saved[0]).resolves.toBeUndefined();
 	});
 });

@@ -463,3 +463,80 @@ describe("applying carried settings to this device", () => {
 		).toBe(false);
 	});
 });
+
+describe("the 1.x name and photo", () => {
+	const PHOTO = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ";
+	const identity = (profile: Record<string, unknown>) =>
+		carryLegacyProfile({ settings: {}, ...profile }).settings.identity;
+
+	it("carries the name and the photo", () => {
+		expect(
+			identity({
+				displayName: "  Rowan Hale ",
+				avatarEmoji: "\u{1F98A}",
+				avatarImage: PHOTO,
+			}),
+		).toEqual({ name: "Rowan Hale", photo: PHOTO });
+	});
+
+	it("never carries the emoji avatar, and leaves 1.x's default name behind", () => {
+		expect(identity({ displayName: "Reader", avatarEmoji: "\u{1F98A}" })).toBe(
+			undefined,
+		);
+		expect(identity({ avatarEmoji: "\u{1F98A}", avatarImage: null })).toBe(
+			undefined,
+		);
+	});
+
+	it("carries only an image as the photo, and a name of a sensible length", () => {
+		expect(identity({ avatarImage: "javascript:alert(1)" })).toBeUndefined();
+		expect(
+			identity({ avatarImage: "data:text/html;base64,PGI+" }),
+		).toBeUndefined();
+		expect(identity({ displayName: 42 })).toBeUndefined();
+		expect(identity({ displayName: "x".repeat(80) })?.name).toHaveLength(40);
+	});
+
+	describe("on this device", () => {
+		const memory = (initial: Record<string, string> = {}) => {
+			const map = new Map(Object.entries(initial));
+			return {
+				map,
+				getItem: (key: string) => map.get(key) ?? null,
+				setItem: (key: string, value: string) => void map.set(key, value),
+			};
+		};
+
+		it("goes where the profile reads it", () => {
+			const storage = memory();
+			expect(
+				applyCarriedSettings(
+					{ reader: {}, audio: {}, identity: { name: "Rowan", photo: PHOTO } },
+					storage,
+				),
+			).toBe(true);
+			expect(JSON.parse(storage.map.get("speeedy.profile") ?? "null")).toEqual({
+				name: "Rowan",
+				photo: PHOTO,
+			});
+		});
+
+		it("keeps a name or photo the reader already set in 2.0", () => {
+			const storage = memory({
+				"speeedy.profile": JSON.stringify({
+					name: "Ro",
+					showAchievements: false,
+				}),
+			});
+			applyCarriedSettings(
+				{ reader: {}, audio: {}, identity: { name: "Rowan", photo: PHOTO } },
+				storage,
+			);
+			expect(JSON.parse(storage.map.get("speeedy.profile") ?? "null")).toEqual({
+				name: "Ro",
+				showAchievements: false,
+				photo: PHOTO,
+			});
+		});
+	});
+});
