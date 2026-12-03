@@ -5,11 +5,13 @@ import {
 	APPEARANCE_STORAGE_KEY,
 	applyTheme,
 	DEFAULT_FAMILY,
+	LEGACY_THEMES,
 	readChoice,
 	resolveScheme,
 	THEME_COLORS,
 	THEME_STORAGE_KEY,
 } from "../src/lib/theme.ts";
+import { withThemeTable } from "../src/lib/theme-inline.ts";
 
 describe("readChoice", () => {
 	it("follows the system with the default family when nothing is saved", () => {
@@ -47,6 +49,40 @@ describe("readChoice", () => {
 		expect(readChoice("night", "light")).toEqual({
 			family: "editorial",
 			appearance: "light",
+		});
+	});
+
+	it("reads the old Paper family as Editorial, and the old Classic family as Speeedy", () => {
+		expect(readChoice("paper", null)).toEqual({
+			family: "editorial",
+			appearance: "system",
+		});
+		expect(readChoice("paper", "dark")).toEqual({
+			family: "editorial",
+			appearance: "dark",
+		});
+		expect(readChoice("classic", "light")).toEqual({
+			family: "speeedy",
+			appearance: "light",
+		});
+		expect(readChoice("classic", null)).toEqual({
+			family: "speeedy",
+			appearance: "system",
+		});
+	});
+
+	it("maps every old theme name in one table", () => {
+		expect(LEGACY_THEMES).toEqual({
+			night: { family: "editorial", appearance: "dark" },
+			paper: { family: "editorial" },
+			classic: { family: "speeedy" },
+		});
+	});
+
+	it("does not read a name off the object prototype as an old theme", () => {
+		expect(readChoice("constructor", null)).toEqual({
+			family: DEFAULT_FAMILY,
+			appearance: "system",
 		});
 	});
 
@@ -95,10 +131,12 @@ describe("applyTheme", () => {
 // The pre-paint script in app.html repeats readChoice and resolveScheme in plain JS so the
 // first paint is right. Run it against fakes and hold it to the TypeScript.
 describe("the pre-paint script in app.html", () => {
-	const html = readFileSync(
+	const template = readFileSync(
 		new URL("../src/app.html", import.meta.url),
 		"utf8",
 	);
+	// The page as served: hooks.server.ts writes the old-name table into it.
+	const html = withThemeTable(template);
 	const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
 
 	function run(
@@ -122,11 +160,21 @@ describe("the pre-paint script in app.html", () => {
 		expect(script).toContain("speeedy.theme");
 	});
 
+	it("gets the old-name table from theme.ts, not a copy", () => {
+		expect(template).not.toContain('"night"');
+		expect(script).toContain(JSON.stringify(LEGACY_THEMES));
+	});
+
 	const cases: [string | undefined, string | undefined, boolean][] = [
 		[undefined, undefined, false],
 		[undefined, undefined, true],
 		["night", undefined, false],
 		["night", "light", true],
+		["paper", undefined, true],
+		["paper", "light", true],
+		["classic", undefined, true],
+		["classic", "dark", false],
+		["constructor", undefined, false],
 		["speeedy", undefined, true],
 		["editorial", "dark", false],
 		["cozy", "light", true],
