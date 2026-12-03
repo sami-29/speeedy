@@ -3,7 +3,13 @@ import { deviceStorage } from "../device-storage.ts";
 import { library } from "../library/instance.ts";
 import type { AchievementState } from "../stats/achievements.ts";
 import { onSessionSaved } from "../stats/saved.ts";
-import { achievementsFor, deviceTimeZone, readHistory } from "./history.ts";
+import {
+	achievementsFor,
+	deviceTimeZone,
+	earnedBySession,
+	type History,
+	readHistory,
+} from "./history.ts";
 import {
 	loadProfilePrefs,
 	nameFrom,
@@ -35,6 +41,8 @@ class ProfileState {
 
 	private refreshing: Promise<void> | undefined;
 	private again = false;
+	/** The Library as the last refresh read it. Not state: nothing on screen shows it. */
+	private history: History | undefined;
 
 	constructor() {
 		if (!browser) return;
@@ -57,6 +65,7 @@ class ProfileState {
 				this.again = false;
 				try {
 					const history = await readHistory(library());
+					this.history = history;
 					this.achievements = achievementsFor(history, deviceTimeZone());
 					this.since = history.sessions.reduce<number | undefined>(
 						(first, each) =>
@@ -73,6 +82,20 @@ class ProfileState {
 			this.refreshing = undefined;
 		})();
 		return this.refreshing;
+	}
+
+	/**
+	 * What one saved Session earned: the achievements earned with it and not without it. It
+	 * reads the history the refresh after that Session's save reads, so a finished Session
+	 * reads the Library once. A Library that will not answer earns nothing.
+	 */
+	async unlocksFor(sessionId: string): Promise<AchievementState[]> {
+		const holds = () =>
+			this.history?.sessions.some((each) => each.id === sessionId) ?? false;
+		await this.refreshing;
+		if (!holds()) await this.refresh();
+		if (!this.history || !holds()) return [];
+		return earnedBySession(this.history, sessionId, deviceTimeZone());
 	}
 
 	private change(next: Partial<ProfilePrefs>) {
