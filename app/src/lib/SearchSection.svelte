@@ -1,7 +1,8 @@
 <script lang="ts">
 import type { Snippet } from "svelte";
 
-// One titled section of a search page: a heavy rule, the heading, and the text under it. Text stays within a readable line length.
+// One titled section of a search page: a heavy rule, the heading, and the text under it. Text
+// stays within a readable line length.
 let { title, children }: { title: string; children: Snippet } = $props();
 </script>
 

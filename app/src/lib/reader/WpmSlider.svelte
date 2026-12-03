@@ -96,6 +96,7 @@ function endDrag(event: PointerEvent) {
 	   them. */
 	.wpm {
 		display: grid;
+		align-content: start;
 		gap: var(--spacing-s-1);
 		justify-items: start;
 		min-width: 0;
