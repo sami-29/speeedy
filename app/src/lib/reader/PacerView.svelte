@@ -165,8 +165,23 @@ $effect(() => {
 		min-height: 6rem;
 	}
 
+	/* On a short screen a mode's controls scroll in what room there is, rather than cover the
+	   bar below. The padding and its margin leave room for a focus ring at the sides. */
 	:global(:root[data-reader]) .below {
-		flex-shrink: 0;
+		flex: 0 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding-inline: 6px;
+		margin-inline: -6px;
+	}
+
+	/* On a short phone the air around the text goes, so one control still shows whole. */
+	@media (max-height: 640px) {
+		:global(:root[data-reader]) .pacer {
+			padding-top: 0;
+			row-gap: var(--spacing-s-1);
+		}
 	}
 
 	/* A word the reader can tap to go to. */

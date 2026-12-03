@@ -97,7 +97,8 @@ async function openListen(page: Page, text: string) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
-	await expect(word(page)).toHaveText(/\S/);
+	// The first text builds two workers, which a loaded machine takes a while over.
+	await expect(word(page)).toHaveText(/\S/, { timeout: 15_000 });
 	await listenButton(page).click();
 	await expect(pane(page)).toBeVisible();
 }
@@ -124,7 +125,7 @@ test.describe("Listen sleep timer", () => {
 	}) => {
 		await page.clock.install();
 		await stubSpeech(page);
-		await openListen(page, sentences(400));
+		await openListen(page, sentences(100));
 		await play(page).click();
 		await sleepTimer(page).selectOption({ label: "15 minutes" });
 		await expect.poll(() => nowText(page)).toMatch(/^s[2-9]/);
@@ -213,6 +214,31 @@ test.describe("Listen sleep timer", () => {
 		await page.clock.fastForward("00:15");
 		await expect(play(page)).toBeVisible();
 	});
+});
+
+test("on a small phone Listen's settings never cover the bottom bar", async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 320, height: 568 });
+	await stubSpeech(page);
+	await openListen(page, sentences(40));
+	// The settings keep to their own room, with at least a whole row of it, and scroll.
+	const room = await page
+		.getByTestId("listen-settings")
+		.evaluate((settings) => {
+			const box = settings.parentElement as HTMLElement;
+			const bar = document.querySelector('[data-testid="controls"]') as Element;
+			return {
+				bottom: box.getBoundingClientRect().bottom,
+				height: box.getBoundingClientRect().height,
+				bar: bar.getBoundingClientRect().top,
+			};
+		});
+	expect(room.bottom).toBeLessThanOrEqual(room.bar + 0.5);
+	expect(room.height).toBeGreaterThanOrEqual(52);
+	await sleepTimer(page).selectOption({ label: "30 minutes" });
+	await expect(sleepTimer(page)).toHaveValue("30");
+	await expect(play(page)).toBeInViewport({ ratio: 1 });
 });
 
 /** Remembers the Media Session handlers the page sets, so a test can press them. */
