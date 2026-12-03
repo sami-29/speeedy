@@ -130,7 +130,7 @@ function fill(node: HTMLElement | undefined, segments: readonly Segment[]) {
  * stays on the line and no letter runs off the screen. It is measured as drawn, so a face,
  * a size or a screen of any width fits. Nothing to measure while the stage is hidden.
  */
-function fit() {
+function fitWord() {
 	if (!stage || !word || !before || !pivot || !after) return;
 	const width = stage.clientWidth;
 	if (width === 0) return;
@@ -182,7 +182,7 @@ const show = (frame: Frame) =>
 			word.style.setProperty("--words", next);
 			word.toggleAttribute("data-chunk", frame.words > 1);
 		}
-		fit();
+		fitWord();
 	});
 
 // A change of settings, or the rows around the word arriving, redraws the Frame on screen.
@@ -197,7 +197,7 @@ $effect(() => {
 // A new width of screen, or the reading face arriving, changes what fits.
 $effect(() => {
 	if (!stage) return;
-	const refit = () => untrack(fit);
+	const refit = () => untrack(fitWord);
 	const observer = new ResizeObserver(refit);
 	observer.observe(stage);
 	let live = true;
@@ -356,7 +356,7 @@ $effect(() => {
 		margin: 0 0 0 var(--start);
 		font-family: var(--aid-font, var(--font-word));
 		/* A theme's word face can run wider than Archivo; --word-scale evens it out. */
-		/* --fit sets a word too long for its side smaller (fit() above). */
+		/* --fit sets a word too long for its side smaller (fitWord() above). */
 		font-size: calc(
 			clamp(2.25rem, 1rem + 5.5vw, 5.5rem) * var(--word-scale, 1) *
 				var(--aid-size, 1) * var(--fit, 1) / (1 + (var(--words, 1) - 1) * 0.45)
