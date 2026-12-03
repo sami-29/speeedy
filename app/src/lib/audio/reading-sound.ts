@@ -22,9 +22,10 @@ export type ReadingSoundOptions = {
 };
 
 /**
- * Ties the AudioSystem to one reading. The ambient bed plays while the Engine plays, in any
- * mode. In a silent mode each Frame shown ticks, pitched by how it ends, unless the reader
- * switched the tick off. In a mode with a voice the bed ducks while the Engine plays. Returns a function that silences it all.
+ * Ties the AudioSystem to one reading. The Ambient Beds that are on play while the Engine
+ * plays, in any mode. In a silent mode each Frame shown ticks, pitched by how it ends, unless
+ * the reader switched the tick off. In a mode with a voice the beds duck while the Engine
+ * plays. Returns a function that silences it all.
  */
 export function attachReadingSound({
 	engine,

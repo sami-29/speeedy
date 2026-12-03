@@ -16,7 +16,7 @@ import { memoryStorage as memory } from "./fake-audio.ts";
 
 const fast: PresetSnapshot = {
 	settings: { ...DEFAULT_READER_SETTINGS, wpm: 500, chunkSize: 2 },
-	sound: { ...DEFAULT_AUDIO_PREFS, ambient: "brown" as const, tickPitch: 1.5 },
+	sound: { ...DEFAULT_AUDIO_PREFS, beds: ["brown" as const], tickPitch: 1.5 },
 	mode: "pacer",
 };
 
@@ -116,6 +116,17 @@ describe("named presets", () => {
 			storage.data.set(PRESETS_KEY, raw);
 			expect(loadPresets(storage)).toEqual([]);
 		}
+	});
+
+	it("keep the single bed of a preset saved before beds could be layered", () => {
+		const storage = memory();
+		storage.data.set(
+			PRESETS_KEY,
+			JSON.stringify([
+				{ name: "Hum", settings: {}, sound: { ambient: "brown" } },
+			]),
+		);
+		expect(loadPresets(storage)[0]?.sound.beds).toEqual(["brown"]);
 	});
 
 	it("stay on this device and are never synced", () => {

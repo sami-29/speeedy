@@ -1,7 +1,7 @@
 import { SYNCED_SETTINGS } from "@speeedy/sync";
 import { describe, expect, it } from "vitest";
+import { BED_IDS } from "../src/lib/audio/beds.ts";
 import {
-	AMBIENT_KINDS,
 	AUDIO_PREFS_KEY,
 	clampPitch,
 	clampVolume,
@@ -12,9 +12,9 @@ import {
 import { memoryStorage } from "./fake-audio.ts";
 
 describe("audio preferences", () => {
-	it("start with the sounds on, Speeedy's Set, no ambient noise and a quiet noise bed", () => {
+	it("start with the sounds on, Speeedy's Set, every bed off and a quiet bed volume", () => {
 		expect(loadAudioPrefs(memoryStorage())).toEqual(DEFAULT_AUDIO_PREFS);
-		expect(DEFAULT_AUDIO_PREFS.ambient).toBe("none");
+		expect(DEFAULT_AUDIO_PREFS.beds).toEqual([]);
 		expect(DEFAULT_AUDIO_PREFS.tick).toBe(true);
 		expect(DEFAULT_AUDIO_PREFS.interfaceSounds).toBe(true);
 		expect(DEFAULT_AUDIO_PREFS.soundSet).toBe("speeedy");
@@ -28,7 +28,7 @@ describe("audio preferences", () => {
 		const storage = memoryStorage();
 		const prefs = {
 			volumes: { voice: 0.7, ambient: 0.2, cue: 0.9 },
-			ambient: "pink" as const,
+			beds: ["pink" as const, "rain" as const],
 			tick: false,
 			tickPitch: 1.7,
 			interfaceSounds: false,
@@ -44,7 +44,7 @@ describe("audio preferences", () => {
 		saveAudioPrefs(storage, DEFAULT_AUDIO_PREFS);
 		const saved = JSON.parse(storage.data.get(AUDIO_PREFS_KEY) ?? "{}");
 		expect(Object.keys(saved).sort()).toEqual([
-			"ambient",
+			"beds",
 			"interfaceSounds",
 			"muted",
 			"soundSet",
@@ -65,7 +65,8 @@ describe("audio preferences", () => {
 		const odd = memoryStorage({
 			[AUDIO_PREFS_KEY]: JSON.stringify({
 				volumes: { voice: 4, ambient: "loud", cue: -1 },
-				ambient: "rain",
+				beds: "rain",
+				ambient: "blue",
 				tick: "yes",
 				tickPitch: "high",
 				interfaceSounds: "no",
@@ -79,7 +80,7 @@ describe("audio preferences", () => {
 				ambient: DEFAULT_AUDIO_PREFS.volumes.ambient,
 				cue: 0,
 			},
-			ambient: "none",
+			beds: [],
 			tick: true,
 			tickPitch: 1,
 			interfaceSounds: true,
@@ -113,8 +114,34 @@ describe("audio preferences", () => {
 		expect(() => saveAudioPrefs(blocked, DEFAULT_AUDIO_PREFS)).not.toThrow();
 	});
 
-	it("offer none, white, pink and brown", () => {
-		expect([...AMBIENT_KINDS]).toEqual(["none", "white", "pink", "brown"]);
+	const beds = (saved: object) =>
+		loadAudioPrefs(memoryStorage({ [AUDIO_PREFS_KEY]: JSON.stringify(saved) }))
+			.beds;
+
+	it("offer six beds: three noise colours and three recordings", () => {
+		expect([...BED_IDS]).toEqual([
+			"white",
+			"pink",
+			"brown",
+			"rain",
+			"cafe",
+			"fire",
+		]);
+	});
+
+	it("keep any layering of the beds, each once, in their own order", () => {
+		expect(beds({ beds: ["fire", "white", "kazoo", 3, "white"] })).toEqual([
+			"white",
+			"fire",
+		]);
+		expect(beds({ beds: [...BED_IDS] })).toEqual([...BED_IDS]);
+	});
+
+	it("carry over the single bed saved before beds could be layered", () => {
+		expect(beds({ ambient: "brown" })).toEqual(["brown"]);
+		expect(beds({ ambient: "none" })).toEqual([]);
+		// Once a list is saved it is the choice, even an empty one.
+		expect(beds({ ambient: "pink", beds: [] })).toEqual([]);
 	});
 
 	it("clamp a volume to a twentieth between 0 and 1", () => {
@@ -128,6 +155,7 @@ describe("audio preferences", () => {
 		for (const key of [
 			"volumes",
 			"ambient",
+			"beds",
 			"tick",
 			"interfaceSounds",
 			"soundSet",
