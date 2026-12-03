@@ -5,7 +5,7 @@ import type {
 } from "../src/lib/audio/system.ts";
 
 type ParamEvent = {
-	type: "set" | "ramp" | "target" | "cancel";
+	type: "set" | "ramp" | "exp" | "target" | "cancel";
 	value: number;
 	time: number;
 	timeConstant?: number;
@@ -31,6 +31,10 @@ export class FakeParam implements AudioParamLike {
 	}
 	linearRampToValueAtTime(value: number, time: number) {
 		this.events.push({ type: "ramp", value, time });
+		return this;
+	}
+	exponentialRampToValueAtTime(value: number, time: number) {
+		this.events.push({ type: "exp", value, time });
 		return this;
 	}
 	setTargetAtTime(value: number, time: number, timeConstant: number) {
@@ -79,6 +83,12 @@ export class FakeNode implements AudioNodeLike {
 
 export class FakeGain extends FakeNode {
 	gain = new FakeParam(1);
+}
+
+export class FakeFilter extends FakeNode {
+	type = "lowpass";
+	frequency = new FakeParam(350);
+	Q = new FakeParam(1);
 }
 
 export class FakeBuffer {
@@ -148,6 +158,7 @@ export class FakeContext implements AudioContextLike {
 	gains: FakeGain[] = [];
 	sources: FakeSource[] = [];
 	oscillators: FakeOscillator[] = [];
+	filters: FakeFilter[] = [];
 	buffers: FakeBuffer[] = [];
 	resumes = 0;
 	closes = 0;
@@ -169,6 +180,11 @@ export class FakeContext implements AudioContextLike {
 		const oscillator = new FakeOscillator();
 		this.oscillators.push(oscillator);
 		return oscillator;
+	}
+	createBiquadFilter() {
+		const filter = new FakeFilter();
+		this.filters.push(filter);
+		return filter;
 	}
 	createBuffer(channels: number, length: number, sampleRate: number) {
 		const buffer = new FakeBuffer(channels, length, sampleRate);

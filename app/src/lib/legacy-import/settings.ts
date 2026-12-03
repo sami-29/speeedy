@@ -79,6 +79,7 @@ export type CarriedSettings = {
 		ambient?: AmbientKind;
 		ambientVolume?: number;
 		tick?: boolean;
+		interfaceSounds?: boolean;
 		tickPitch?: number;
 	};
 	/** Into `speeedy.focus`. */
@@ -225,8 +226,12 @@ function carryAudio(
 	settings: Record<string, unknown>,
 ): CarriedSettings["audio"] {
 	const audio: CarriedSettings["audio"] = {};
-	const tick = bool(settings.clickSoundEnabled);
-	if (tick !== undefined) audio.tick = tick;
+	// 1.x had one switch for its clicks and its tick.
+	const sound = bool(settings.clickSoundEnabled);
+	if (sound !== undefined) {
+		audio.tick = sound;
+		audio.interfaceSounds = sound;
+	}
 	const pitch = number(settings.clickSoundPitch);
 	if (pitch !== undefined) audio.tickPitch = clampPitch(pitch);
 	const ambient = AMBIENT_KINDS.find((each) => each === settings.ambientNoise);
@@ -305,7 +310,12 @@ export function applyCarriedSettings(
 	const audio = saved(storage, AUDIO_PREFS_KEY);
 	const nextAudio: Record<string, unknown> = { ...audio };
 	let audioChanged = false;
-	for (const key of ["tick", "tickPitch", "ambient"] as const) {
+	for (const key of [
+		"tick",
+		"interfaceSounds",
+		"tickPitch",
+		"ambient",
+	] as const) {
 		const value = carried.audio[key];
 		if (value !== undefined && !(key in audio)) {
 			nextAudio[key] = value;

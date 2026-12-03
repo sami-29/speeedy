@@ -101,6 +101,7 @@ function startPomodoro() {
 		clock: createWallClock(),
 		lengths: () => settings,
 		storage: tabStorage(),
+		onchime: (phase) => audio().chime(phase),
 		onchange: (state) => {
 			timer = state;
 		},
@@ -142,6 +143,19 @@ let settingsOpen = $state(false);
 let settingsButton: HTMLButtonElement | undefined = $state();
 let awake = $state(false);
 let toggle: HTMLButtonElement | undefined;
+
+// The speaker button mirrors the sound's mute, which the settings can change too. The
+// status line says what a press or Shift+S did, for a reader who does not see the icon.
+let muted = $state(false);
+let muteStatus = $state("");
+
+function toggleMute() {
+	const sound = audio();
+	sound.setMuted(!sound.prefs.muted);
+	muteStatus = sound.prefs.muted
+		? m.sound_muted_status()
+		: m.sound_unmuted_status();
+}
 
 // The focus state leaves only the reading surface on screen. Pause, a tap, F or Escape
 // bring the controls back; the reader can have Play enter it, and that choice is remembered.
@@ -283,11 +297,18 @@ onMount(() => {
 		),
 	];
 	measurePlace();
+	const sound = audio();
+	muted = sound.prefs.muted;
+	stops.push(
+		sound.subscribe(() => {
+			muted = sound.prefs.muted;
+		}),
+	);
 	// Ambient noise and the tick follow this reading; a mode on the timer Clock makes no sound.
 	stops.push(
 		attachReadingSound({
 			engine,
-			audio: audio(),
+			audio: sound,
 			silent: () => mode?.clock === "timer",
 			page: window,
 		}),
@@ -454,6 +475,9 @@ function run(command: ReaderCommand) {
 		case "focus":
 			toggleFocus();
 			break;
+		case "mute":
+			toggleMute();
+			break;
 		case "help":
 			helpOpen = !helpOpen;
 			break;
@@ -542,6 +566,7 @@ const pauseView = $derived(
 </h1>
 
 <p role="status" class="sr-only">{focused ? m.reader_focus_status() : ""}</p>
+<p role="status" class="sr-only">{muteStatus}</p>
 {#if focused}
 	<span class="focus-start" tabindex="-1" bind:this={focusStart}></span>
 	<!-- Hidden until a keyboard reaches it: the one control left in focus. -->
@@ -556,6 +581,16 @@ const pauseView = $derived(
 		{m.reader_new_text()}
 	</button>
 	<div class="tools">
+		<button
+			type="button"
+			class="tool"
+			aria-label={m.reader_mute()}
+			aria-pressed={muted}
+			aria-keyshortcuts="Shift+S"
+			title={m.reader_mute()}
+			data-sound="none"
+			onclick={toggleMute}><Icon name={muted ? "muted" : "sound"} /></button
+		>
 		<button
 			type="button"
 			class="tool"

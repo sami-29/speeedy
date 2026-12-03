@@ -146,6 +146,7 @@ describe("AudioSystem: one context, started by a gesture", () => {
 describe("AudioSystem: the gesture and wake listeners", () => {
 	it("unlocks on a gesture only once sound is wanted", async () => {
 		const { system, contexts } = setup();
+		system.setTick(false);
 		const page = new EventTarget();
 		system.arm(page);
 		page.dispatchEvent(new Event("click"));
@@ -160,7 +161,6 @@ describe("AudioSystem: the gesture and wake listeners", () => {
 	it("takes a key press, a touch and a pointer release as gestures", () => {
 		for (const type of ["keydown", "touchend", "pointerup"]) {
 			const { system, contexts } = setup();
-			system.setTick(true);
 			const page = new EventTarget();
 			system.arm(page);
 			page.dispatchEvent(new Event(type));
@@ -506,6 +506,9 @@ describe("AudioSystem: device-only settings", () => {
 			ambient: "brown",
 			tick: true,
 			tickPitch: 1,
+			interfaceSounds: true,
+			soundSet: "speeedy",
+			muted: false,
 		});
 		const again = setup({ storage });
 		expect(again.system.prefs).toEqual({
@@ -517,6 +520,9 @@ describe("AudioSystem: device-only settings", () => {
 			ambient: "brown",
 			tick: true,
 			tickPitch: 1,
+			interfaceSounds: true,
+			soundSet: "speeedy",
+			muted: false,
 		});
 	});
 
@@ -527,6 +533,9 @@ describe("AudioSystem: device-only settings", () => {
 			ambient: "pink" as const,
 			tick: true,
 			tickPitch: 2,
+			interfaceSounds: false,
+			soundSet: "glass" as const,
+			muted: false,
 		};
 		system.setPrefs(set);
 		expect(system.prefs).toEqual(set);

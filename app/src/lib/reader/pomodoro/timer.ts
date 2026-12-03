@@ -40,6 +40,11 @@ export type PomodoroOptions = {
 	storage?: Pick<Storage, "getItem" | "setItem"> | undefined;
 	/** The phase, the rounds or the second on show changed. */
 	onchange?: (state: PomodoroState) => void;
+	/**
+	 * A chime is due: `break` or `long-break` as a break starts, and `focus` when its time runs
+	 * out, so a reader who looked away hears it, or when it is ended before that.
+	 */
+	onchime?: (phase: PomodoroPhase) => void;
 };
 
 export type Pomodoro = {
@@ -99,6 +104,7 @@ export function createPomodoro({
 	lengths,
 	storage,
 	onchange,
+	onchime,
 }: PomodoroOptions): Pomodoro {
 	let phase: PomodoroPhase = "focus";
 	let rounds = 0;
@@ -107,6 +113,8 @@ export function createPomodoro({
 	/** When the stretch of reading under way began. */
 	let since: number | undefined;
 	let endsAt = 0;
+	/** The focus chime of this break has sounded. */
+	let rung = false;
 	let disposed = false;
 
 	const saved = savedFrom(readJson(storage, POMODORO_KEY));
@@ -161,6 +169,12 @@ export function createPomodoro({
 		since = undefined;
 	};
 
+	const ringFocus = () => {
+		if (rung) return;
+		rung = true;
+		onchime?.("focus");
+	};
+
 	const startBreak = () => {
 		close();
 		rounds += 1;
@@ -170,13 +184,19 @@ export function createPomodoro({
 		phase = long ? "long-break" : "break";
 		const minutes = long ? pomodoroLongBreakMinutes : pomodoroBreakMinutes;
 		endsAt = clock.now() + minutes * MINUTE_MS;
+		rung = false;
 		changed();
+		onchime?.(phase);
 		engine.pause();
 	};
 
 	const tick = () => {
-		if (since !== undefined && state().remainingMs === 0) startBreak();
-		else changed();
+		if (since !== undefined && state().remainingMs === 0) {
+			startBreak();
+			return;
+		}
+		changed();
+		if (phase !== "focus" && state().remainingMs === 0) ringFocus();
 	};
 
 	const stops = [
@@ -209,6 +229,7 @@ export function createPomodoro({
 		},
 		endBreak() {
 			if (phase === "focus") return;
+			ringFocus();
 			phase = "focus";
 			doneMs = 0;
 			if (engine.playing) open();
@@ -217,6 +238,7 @@ export function createPomodoro({
 		extendBreak() {
 			if (phase === "focus") return;
 			endsAt = Math.max(endsAt, clock.now()) + EXTEND_MS;
+			rung = false;
 			changed();
 		},
 		refresh: changed,

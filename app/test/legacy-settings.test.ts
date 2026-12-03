@@ -288,11 +288,16 @@ describe("settings carried over, by group", () => {
 			}).audio,
 		).toEqual({
 			tick: true,
+			interfaceSounds: true,
 			tickPitch: 1.5,
 			ambient: "pink",
 			ambientVolume: 0.8,
 		});
-		expect(carry({ clickSoundEnabled: false }).audio).toEqual({ tick: false });
+		// 1.x had one switch for its clicks and its tick.
+		expect(carry({ clickSoundEnabled: false }).audio).toEqual({
+			tick: false,
+			interfaceSounds: false,
+		});
 		expect(carry({ ambientNoise: "static" }).audio).toEqual({});
 	});
 
@@ -390,6 +395,7 @@ describe("applying carried settings to this device", () => {
 				reader: { wpm: 450, chunkSize: 3 },
 				audio: {
 					tick: true,
+					interfaceSounds: false,
 					tickPitch: 1.5,
 					ambient: "pink",
 					ambientVolume: 0.8,
@@ -405,6 +411,7 @@ describe("applying carried settings to this device", () => {
 			volumes: { ambient: 0.8 },
 			ambient: "pink",
 			tick: true,
+			interfaceSounds: false,
 			tickPitch: 1.5,
 		});
 		expect(json(storage, "speeedy.focus")).toEqual({ onPlay: true });

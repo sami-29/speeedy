@@ -32,6 +32,7 @@ export const shortcutName = (id: ShortcutId): string =>
 		speed_big: m.shortcut_speed_big,
 		mode: m.shortcut_mode,
 		focus: m.shortcut_focus,
+		mute: m.shortcut_mute,
 		help: m.shortcut_help,
 	})[id]();
 
