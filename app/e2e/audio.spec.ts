@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { PREVIEW_BED_S } from "../src/lib/audio/system.ts";
 import { chooseTheme } from "./theme";
 
 // Headless Chromium has an AudioContext but nobody to hear it, so these tests replace it with
@@ -852,6 +853,9 @@ test.describe("Ambient Beds", () => {
 	test("every bed is off on a new device, one level in, each with a preview", async ({
 		page,
 	}) => {
+		// The page's clock is faked, so the test skips over the preview's six seconds instead of
+		// waiting them out: under a loaded run that wait pushed it past the test timeout.
+		await page.clock.install();
 		await stubAudio(page);
 		await openPaused(page);
 		await openSettings(page);
@@ -866,9 +870,11 @@ test.describe("Ambient Beds", () => {
 		await expect.poll(async () => (await stub(page)).liveLoops).toBe(1);
 		await expect(bed(page, "Pink noise")).not.toBeChecked();
 		await expect(toggle(page)).toHaveText("Play");
-		await expect
-			.poll(async () => (await stub(page)).liveLoops, { timeout: 15_000 })
-			.toBe(0);
+		// Still playing just before the preview's end, and stopped just after it.
+		await page.clock.fastForward((PREVIEW_BED_S - 0.5) * 1000);
+		expect((await stub(page)).liveLoops).toBe(1);
+		await page.clock.fastForward(1000);
+		await expect.poll(async () => (await stub(page)).liveLoops).toBe(0);
 		await preview(page, "Fire").click();
 		await expect.poll(async () => (await stub(page)).liveRecordings).toBe(1);
 	});
