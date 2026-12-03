@@ -62,5 +62,8 @@ export const SAMPLES: readonly Sample[] = [
 	),
 ];
 
+/** The document "Try the demo" opens, from the Library and from `/` alike. */
+export const DEMO_SAMPLE = SAMPLES[0] as Sample;
+
 export const sampleById = (id: string): Sample | undefined =>
 	SAMPLES.find((candidate) => candidate.id === id);

@@ -8,9 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Reading starts in the Library**: the Speeedy name inside the app opens it, and so does the reader when it has nothing open. One box takes pasted text, a file or "Try the demo", and pasting anywhere on the page fills it. Your recent texts are cards that resume in one tap, with the table a click away. On your first visit, one line offers the dyslexia-friendly font.
 - **Themes**: Speeedy is the default, with 1.x's colours, faces and motion (the page fade, the drifting dot grid and the word flash), all off under reduced motion. Editorial (experimental) and Cozy are the other two. Every screen has the same layout in all three, and the word sits in the middle of the reader.
 
 ### Added
+- **Live word demo**: the home page and the search pages show a short sample playing one word at a time, with no sound, and holding still if you ask your device for less motion. The home page also has "Try the demo", a "Continue" link to your latest text and a short "How it works" section.
 - **Your 1.x Library comes with you**: on your first visit to 2.0 on the same site, your 1.x documents, your place in each, your reader settings and a daily goal set in minutes are carried over, and a notice says so once. Stats and Streaks start fresh. The Library has no limit now: 1.x quietly removed the oldest document past 20, so some documents may already be gone. 1.x itself stays at `/classic`.
 - **Reader settings panel**: a sidebar on desktop and a sheet on phones, where every change applies at once. It holds Reading Mode, pacing, words, the paused view, the progress bar, remove-citations and sound, and your settings stay on this device.
 - **Colour tints**: peach, mint or parchment behind the reading text, with an intensity, on any theme. They are for comfort only, since the evidence that tints help reading is weak. Each theme caps the strength so the text keeps WCAG AA contrast.

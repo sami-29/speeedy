@@ -68,15 +68,6 @@ test.describe("paste to read", () => {
 		expect(seen.slice(0, 3)).toEqual(["one", "two", "three"]);
 	});
 
-	test("Start with nothing pasted asks for text and stays on the panel", async ({
-		page,
-	}) => {
-		await page.goto("/reader");
-		await page.getByRole("button", { name: "Start" }).click();
-		await expect(page.getByRole("alert")).toContainText("Paste some text");
-		await expect(page.getByTestId("word")).toHaveCount(0);
-	});
-
 	test("Space on the focused Play button plays and pauses", async ({
 		page,
 	}) => {
@@ -95,7 +86,7 @@ test.describe("drop to read", () => {
 	test("dropping a TXT opens it paused, and Play plays it", async ({
 		page,
 	}) => {
-		await page.goto("/reader");
+		await page.goto("/library");
 		const data = await page.evaluateHandle(() => {
 			const transfer = new DataTransfer();
 			transfer.items.add(
@@ -105,7 +96,7 @@ test.describe("drop to read", () => {
 			);
 			return transfer;
 		});
-		await page.getByTestId("start-panel").dispatchEvent("drop", {
+		await page.getByTestId("intake-panel").dispatchEvent("drop", {
 			dataTransfer: data,
 		});
 		await expect(page.getByTestId("word")).toHaveText("alpha");

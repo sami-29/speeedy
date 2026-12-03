@@ -24,6 +24,13 @@ const ICONS = {
 		fill: "M8 5.5v13a.6.6 0 0 0 .9.5l10.4-6.5a.6.6 0 0 0 0-1L8.9 5a.6.6 0 0 0-.9.5z",
 	},
 	pause: { fill: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" },
+	cards: {
+		stroke: ["M4 4h6v6H4z", "M14 4h6v6h-6z", "M4 14h6v6H4z", "M14 14h6v6h-6z"],
+	},
+	table: { stroke: ["M4 6h16", "M4 12h16", "M4 18h16"] },
+	file: { stroke: ["M7 3h7l4 4v14H7z", "M14 3v4h4"] },
+	edit: { stroke: ["M4 20l1-4L16 5l3 3L8 19z", "M14 7l3 3"] },
+	trash: { stroke: ["M4 7h16", "M10 7V4h4v3", "M6 7l1 13h10l1-13"] },
 	minus: { stroke: ["M6 12h12"] },
 	plus: { stroke: ["M6 12h12", "M12 6v12"] },
 } as const satisfies Record<

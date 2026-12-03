@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, type Page, test } from "@playwright/test";
+import { asTable } from "./library-view.ts";
 
 const TEXT = Array.from({ length: 200 }, (_, i) => `word${i + 1}`).join(" ");
 
@@ -32,6 +33,10 @@ async function readText(page: Page, text: string) {
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
 }
+
+test.beforeEach(async ({ page }) => {
+	await asTable(page);
+});
 
 test.describe("install", () => {
 	test("serves a manifest the browser accepts, and the page links it", async ({

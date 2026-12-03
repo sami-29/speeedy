@@ -17,7 +17,7 @@ import {
 	type TimelineClient,
 } from "./timeline-client.ts";
 
-/** What the start panel hands over: pasted text or a dropped or chosen file. */
+/** What a paste or drop box hands over: pasted text or a dropped or chosen file. */
 export type ReaderSource =
 	| { kind: "text"; text: string }
 	| { kind: "file"; file: File };
@@ -47,8 +47,14 @@ export type ParseSourceResult =
 export type ReaderLoader = {
 	/** Parse the source, then build its first Timeline. Both run in workers. */
 	open(source: ReaderSource, settings: ReaderSettings): Promise<OpenResult>;
-	/** Parse the source and stop there. The Library page keeps the Document without reading it. */
-	parse(source: ReaderSource): Promise<ParseSourceResult>;
+	/**
+	 * Parse the source and stop there. The Library page keeps the Document without reading
+	 * it. With the reader's settings, citations are taken out as `open` would.
+	 */
+	parse(
+		source: ReaderSource,
+		settings?: Pick<ReaderSettings, "removeCitations">,
+	): Promise<ParseSourceResult>;
 	/**
 	 * Build a Timeline for a stored Document. `anchor` is where the reader resumes, so the
 	 * speed ramp counts from there. Null when the build fails.
@@ -79,7 +85,7 @@ async function withoutCitations(source: ReaderSource): Promise<ReaderSource> {
 	};
 }
 
-const BUILD_FAILED = "Speeedy could not prepare that text for reading.";
+export const BUILD_FAILED = "Speeedy could not prepare that text for reading.";
 
 /**
  * Opens text in the reader without touching the main thread: the parser worker turns the
@@ -121,6 +127,12 @@ export function createReaderLoader(
 		return outcome;
 	};
 
+	/** The source as the settings ask for it. */
+	const prepared = async (
+		source: ReaderSource,
+		settings?: Pick<ReaderSettings, "removeCitations">,
+	) => (settings?.removeCitations ? await withoutCitations(source) : source);
+
 	const build = async (
 		clients: ReturnType<typeof start>,
 		document: Document,
@@ -144,10 +156,7 @@ export function createReaderLoader(
 	return {
 		async open(source, settings) {
 			const clients = start();
-			const outcome = await parse(
-				clients,
-				settings.removeCitations ? await withoutCitations(source) : source,
-			);
+			const outcome = await parse(clients, await prepared(source, settings));
 			if (!outcome.ok) return { ok: false, message: outcome.message };
 			const built = await build(
 				clients,
@@ -164,8 +173,8 @@ export function createReaderLoader(
 				language: outcome.language.code,
 			};
 		},
-		async parse(source) {
-			const outcome = await parse(start(), source);
+		async parse(source, settings) {
+			const outcome = await parse(start(), await prepared(source, settings));
 			if (!outcome.ok) return { ok: false, message: outcome.message };
 			return {
 				ok: true,
