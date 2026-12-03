@@ -258,7 +258,7 @@ test.describe("Pomodoro", () => {
 		await page.keyboard.press("Escape");
 		// Leaving the text saves the Session.
 		await button(page, "New text").click();
-		await expect(page.getByTestId("start-panel")).toBeVisible();
+		await expect(page.getByTestId("intake-panel")).toBeVisible();
 		await page.clock.runFor(1_000);
 
 		await expect.poll(() => activeMs(page)).toBeGreaterThan(0);

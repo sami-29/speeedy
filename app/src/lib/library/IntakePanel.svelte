@@ -1,20 +1,34 @@
 <script lang="ts">
+import Icon from "#lib/Icon.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import type { ReaderSource } from "#lib/reader/open.ts";
 
+// The Library's one input row: a paste box, a file picker and the demo.
 let {
 	onadd,
+	ondemo,
 	busy,
 	error,
+	notice,
+	text = $bindable(""),
 }: {
 	onadd: (source: ReaderSource) => void;
+	ondemo: () => void;
 	busy: boolean;
 	error: string;
+	/** A quiet line under the row, such as that a paste landed in the box. */
+	notice: string;
+	text?: string;
 } = $props();
 
-let text = $state("");
 let dragging = $state(false);
 let problem = $state("");
+let start = $state<HTMLButtonElement>();
+
+/** Puts the keyboard on Start, so a text pasted anywhere is one key from being read. */
+export function focusStart(): void {
+	start?.focus();
+}
 
 function onSubmit(event: SubmitEvent) {
 	event.preventDefault();
@@ -61,33 +75,95 @@ function onPick(event: Event) {
 	ondragleave={onDragLeave}
 	ondrop={onDrop}
 >
-	<form onsubmit={onSubmit} class:dragging>
-		<label for="library-text" class="label block">{m.reader_text_label()}</label>
+	<form class="row" class:dragging onsubmit={onSubmit}>
+		<label for="library-text" class="sr-only">{m.reader_text_label()}</label>
 		<textarea
 			id="library-text"
-			class="mt-s-1 block min-h-40 w-full border-2 border-ink bg-paper p-s-2 text-ink placeholder:text-ink-3"
-			placeholder={m.reader_text_placeholder()}
+			rows="2"
+			placeholder={m.library_paste_placeholder()}
 			bind:value={text}
+			oninput={() => (problem = "")}
 		></textarea>
-		{#if problem || error}
-			<p role="alert" class="label mt-s-2 text-red-ink">{problem || error}</p>
-		{/if}
-		<div class="mt-s-3 flex flex-wrap items-center gap-s-2">
-			<button type="submit" class="button-primary" disabled={busy}>{m.library_add_read()}</button>
-			<label class="segment file inline-flex items-center border-2 border-ink">
+		<div class="flex flex-wrap items-center gap-s-1">
+			<button type="submit" class="start" disabled={busy} bind:this={start}>{m.reader_start()}</button>
+			<label class="segment file inline-flex items-center gap-s-1 border-2 border-ink">
+				<Icon name="file" size={18} />
 				{m.reader_file()}
-				<input type="file" class="sr-only" accept=".txt,text/plain" onchange={onPick} />
+				<input type="file" class="sr-only" onchange={onPick} />
 			</label>
+			<button
+				type="button"
+				class="segment inline-flex items-center gap-s-1 border-2 border-ink"
+				disabled={busy}
+				onclick={ondemo}
+			>
+				<Icon name="play" size={18} />
+				{m.library_try_demo()}
+			</button>
 		</div>
-		<p class="caption mt-s-2 text-ink-2">
-			{dragging ? m.reader_drop_active() : busy ? m.library_adding() : m.reader_drop_hint()}
+		{#if problem || error}
+			<p role="alert" class="label text-red-ink">{problem || error}</p>
+		{/if}
+		<p class="caption text-ink-2" role="status">
+			{dragging ? m.reader_drop_active() : busy ? m.library_adding() : notice}
 		</p>
 	</form>
 </div>
 
 <style>
+	.row {
+		display: grid;
+		gap: var(--spacing-s-1);
+		padding: var(--spacing-s-1);
+		border: 2px solid var(--color-rule);
+		border-radius: calc(var(--radius-control) * 1.5);
+		background: var(--color-paper);
+		transition: border-color var(--motion-quick) var(--motion-ease);
+	}
+
+	.row:focus-within,
+	.row.dragging {
+		border-color: var(--color-accent-ink);
+	}
+
+	textarea {
+		width: 100%;
+		min-height: 3.5rem;
+		max-height: 12rem;
+		padding: var(--spacing-s-1);
+		border: 0;
+		background: transparent;
+		color: var(--color-ink);
+		resize: vertical;
+		field-sizing: content;
+	}
+
+	textarea::placeholder {
+		color: var(--color-ink-3);
+	}
+
 	.dragging textarea {
 		background: var(--color-paper-2);
+	}
+
+	.start {
+		min-height: 44px;
+		padding-inline: var(--spacing-s-3);
+		border-radius: var(--radius-control);
+		background: var(--color-accent);
+		color: var(--color-on-accent);
+		font-weight: 800;
+		cursor: pointer;
+	}
+
+	.start:hover:not(:disabled) {
+		background: var(--color-accent-hover);
+	}
+
+	.start:disabled {
+		background: var(--color-paper-2);
+		color: var(--color-ink-3);
+		cursor: default;
 	}
 
 	.file:focus-within {

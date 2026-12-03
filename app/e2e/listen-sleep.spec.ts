@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./motion.ts";
 
 // The sleep timer and background play of Listen. Headless Chromium has no browser voices, so
 // speechSynthesis is a stand-in that speaks on a timer. The sleep timer runs on Playwright's
@@ -96,7 +97,7 @@ const listenButton = (page: Page) =>
 async function openListen(page: Page, text: string) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
-	await page.getByRole("button", { name: "Start" }).click();
+	await page.getByRole("button", { name: "Start", exact: true }).click();
 	// The first text builds two workers, which a loaded machine takes a while over.
 	await expect(word(page)).toHaveText(/\S/, { timeout: 15_000 });
 	await listenButton(page).click();
@@ -149,7 +150,7 @@ test.describe("Listen sleep timer", () => {
 	test("end of chapter pauses at the next chapter", async ({ page }) => {
 		await stubSpeech(page, 200);
 		await page.goto("/reader");
-		await page.locator('input[type="file"]').setInputFiles({
+		await page.getByLabel("Choose a file").setInputFiles({
 			name: "chapters.md",
 			mimeType: "text/markdown",
 			buffer: Buffer.from(
@@ -222,6 +223,7 @@ test("on a small phone Listen's settings never cover the bottom bar", async ({
 	await page.setViewportSize({ width: 320, height: 568 });
 	await stubSpeech(page);
 	await openListen(page, sentences(40));
+	await settled(page);
 	// The settings keep to their own room, with at least a whole row of it, and scroll.
 	const room = await page
 		.getByTestId("listen-settings")

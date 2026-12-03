@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { asTable } from "./library-view.ts";
 
 const TITLE = "Speeedy: Free Online Speed Reader, No Account";
 const DESCRIPTION =
@@ -161,7 +162,7 @@ test.describe("paste or drop box", () => {
 		await expect(page.getByTestId("word")).toHaveText("one");
 	});
 
-	test("a file the reader cannot open gets a message there, not a crash", async ({
+	test("a file the reader cannot open ends in the Library with a message, not a crash", async ({
 		page,
 	}) => {
 		await page.goto("/");
@@ -170,13 +171,14 @@ test.describe("paste or drop box", () => {
 			mimeType: "image/png",
 			buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
 		});
-		await expect(page).toHaveURL(/\/reader$/);
+		await expect(page).toHaveURL(/\/library$/);
 		await expect(page.getByRole("alert")).toContainText("not text");
 	});
 
 	test("pasted text wins over the Library's current document, and is kept in the Library", async ({
 		page,
 	}) => {
+		await asTable(page);
 		const earlier = `Earlier note\n\n${"before ".repeat(80)}`.trim();
 		const fresh = `Fresh paste\n\n${"after ".repeat(80)}`.trim();
 		// The Library already holds a current document.

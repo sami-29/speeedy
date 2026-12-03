@@ -26,7 +26,8 @@ const rows: [string, string][] = [
 	["/#/", "/"],
 	["/#/app", "/library"],
 	["/#/profile", "/library"],
-	["/#/reader", "/reader"],
+	// Mapped to /reader, which with nothing to read goes on to the Library.
+	["/#/reader", "/library"],
 	["/#/stats", "/stats"],
 	["/#/benchmark", "/reading-speed-test"],
 	["/#/learn", "/learn"],

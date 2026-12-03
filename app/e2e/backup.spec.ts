@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { CANARY } from "@speeedy/contracts";
+import { asTable } from "./library-view.ts";
 import { settled } from "./motion.ts";
 
 // Ticket #32: the Library's backup file, downloaded from /library and restored from it on a
@@ -32,12 +33,18 @@ async function download(page: Page): Promise<{ path: string; name: string }> {
 
 async function freshProfile(browser: Browser): Promise<Page> {
 	const context = await browser.newContext();
-	return context.newPage();
+	const page = await context.newPage();
+	await asTable(page);
+	return page;
 }
 
 const status = (page: Page) => page.getByTestId("backup-status");
 const rows = (page: Page, title: string) =>
 	page.getByRole("row").filter({ hasText: title });
+
+test.beforeEach(async ({ page }) => {
+	await asTable(page);
+});
 
 test.describe("backup file", () => {
 	test("downloads one versioned JSON with the Library in it and no source address", async ({

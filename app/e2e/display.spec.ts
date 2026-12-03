@@ -20,7 +20,8 @@ async function openPaused(page: Page, text = TEXT) {
 /** From the paste box: start the text and pause on its first word. */
 async function start(page: Page, text: string) {
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text + FILLER);
-	await page.getByRole("button", { name: "Start" }).click();
+	// Exact: with texts kept, the Library's cards have Start buttons of their own.
+	await page.getByRole("button", { name: "Start", exact: true }).click();
 	await expect(word(page)).toHaveText(/\S/);
 	await expect(
 		page.getByRole("button", { name: "Play", exact: true }),

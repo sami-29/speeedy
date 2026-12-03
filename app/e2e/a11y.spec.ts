@@ -18,7 +18,6 @@ const routes = [
 	"/privacy",
 	"/terms",
 	"/privacy/events",
-	"/reader",
 	"/library",
 	"/stats",
 	"/training",
@@ -53,7 +52,7 @@ for (const theme of ["Speeedy", "Editorial (experimental)", "Cozy"] as const) {
 		test(`axe passes on ${theme} in ${appearance.toLowerCase()}`, async ({
 			page,
 		}) => {
-			await page.goto("/reader");
+			await page.goto("/library");
 			await chooseTheme(page, { theme, appearance });
 			await settled(page);
 			const results = await new AxeBuilder({ page })
@@ -65,7 +64,7 @@ for (const theme of ["Speeedy", "Editorial (experimental)", "Cozy"] as const) {
 }
 
 test("axe passes with the Theme menu open", async ({ page }) => {
-	await page.goto("/reader");
+	await page.goto("/library");
 	await page.getByRole("button", { name: "Theme", exact: true }).click();
 	await expect(page.getByRole("radio", { name: "Cozy" })).toBeVisible();
 	await settled(page);

@@ -1,0 +1,112 @@
+/* The Library's cards, 1.x's shape in the Theme's own values. The reader's documents and the
+   samples of an empty Library share them. */
+.recent-cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
+	gap: var(--spacing-s-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.recent-card {
+	display: grid;
+	grid-template-rows: 1fr auto auto;
+	gap: var(--spacing-s-2);
+	min-width: 0;
+	padding: var(--spacing-s-2);
+	border: 1px solid var(--color-rule);
+	border-radius: calc(var(--radius-control) * 1.5);
+	background: var(--color-paper);
+	transition: border-color var(--motion-quick) var(--motion-ease);
+}
+
+.recent-card:has(form) {
+	grid-template-rows: auto;
+}
+
+.recent-card:hover {
+	border-color: var(--color-accent-ink);
+}
+
+.recent-card h3 {
+	display: -webkit-box;
+	margin: 0;
+	overflow: hidden;
+	font-size: 1rem;
+	font-weight: 700;
+	line-height: 1.3;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+}
+
+.recent-meta {
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: var(--spacing-s-1);
+	margin: 4px 0 0;
+	font-size: 0.8125rem;
+	font-weight: 600;
+	color: var(--color-ink-3);
+}
+
+.recent-meta > span + span::before {
+	content: "·";
+	margin-right: var(--spacing-s-1);
+}
+
+.recent-bar {
+	height: 4px;
+	overflow: hidden;
+	border-radius: 2px;
+	background: var(--color-paper-2);
+}
+
+.recent-bar > div {
+	height: 100%;
+	background: var(--color-accent);
+}
+
+.recent-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--spacing-s-1);
+}
+
+.recent-resume {
+	min-height: 44px;
+	padding-inline: var(--spacing-s-2);
+	border-radius: var(--radius-control);
+	background: var(--color-accent);
+	color: var(--color-on-accent);
+	font-size: 0.9375rem;
+	font-weight: 750;
+	cursor: pointer;
+}
+
+.recent-resume:hover {
+	background: var(--color-accent-hover);
+}
+
+.recent-tools {
+	display: flex;
+}
+
+.recent-tool {
+	display: grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	border-radius: var(--radius-control);
+	color: var(--color-ink-3);
+	cursor: pointer;
+}
+
+.recent-tool:hover,
+.recent-tool[aria-expanded="true"] {
+	background: var(--color-paper-2);
+	color: var(--color-ink);
+}

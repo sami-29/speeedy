@@ -119,7 +119,9 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 >
 
 <header class="flex flex-wrap items-center justify-between gap-x-s-2 px-gutter py-s-2 max-[400px]:gap-x-s-1">
-	<a href={localizeHref("/")} class="wordmark inline-flex min-h-11 items-center" aria-label={m.site_name()}>
+	<!-- Inside the app, home is the Library; on a public page, the front door. -->
+	<a href={localizeHref(inApp ? "/library" : "/")} class="wordmark inline-flex min-h-11 items-center" aria-label={m.site_name()}>
+
 		<Wordmark />
 	</a>
 	<div class="flex items-center gap-s-4 max-[860px]:gap-s-2 max-[400px]:gap-s-1">
