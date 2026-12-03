@@ -52,6 +52,14 @@ let { current }: { current: boolean } = $props();
 		border-radius: 50%;
 	}
 
+	/* On the narrowest phones the header keeps one line: the face drops its margin and the
+	   outline alone keeps the 44px target. */
+	@media (max-width: 400px) {
+		.avatar {
+			margin: 0;
+		}
+	}
+
 	.avatar.blank {
 		background: var(--color-paper-2);
 	}

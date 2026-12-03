@@ -35,6 +35,27 @@ test.describe("the avatar", () => {
 		await expect(page.locator("main h1")).toBeVisible();
 	});
 
+	test("keeps the header on one line at 320px, so the theme picker drops below the Theme button", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 320, height: 640 });
+		await page.goto("/reader");
+		const wordmark = await page
+			.getByRole("link", { name: "Speeedy", exact: true })
+			.boundingBox();
+		const box = await avatar(page).boundingBox();
+		const theme = await page
+			.getByRole("button", { name: "Theme", exact: true })
+			.boundingBox();
+		if (!wordmark || !box || !theme) throw new Error("no header");
+		expect(
+			Math.abs(box.y + box.height / 2 - (wordmark.y + wordmark.height / 2)),
+		).toBeLessThan(4);
+		expect(Math.abs(theme.y - wordmark.y)).toBeLessThan(12);
+		await chooseTheme(page, { appearance: "Dark" });
+		await expect(page.locator("#theme-picker")).toBeHidden();
+	});
+
 	test("without a name or photo shows the focus mark, never an emoji or an empty circle", async ({
 		page,
 	}) => {
@@ -42,7 +63,7 @@ test.describe("the avatar", () => {
 		const link = avatar(page);
 		await expect(link.getByTestId("focus-mark")).toBeVisible();
 		await expect(link.locator("img")).toHaveCount(0);
-		expect(await link.innerText()).not.toMatch(EMOJI);
+		expect((await link.textContent()) ?? "").not.toMatch(EMOJI);
 	});
 
 	test("shows initials on the accent disc once there is a name, and the photo once there is one", async ({
@@ -126,7 +147,7 @@ test.describe("the avatar", () => {
 		});
 		await page.goto("/account");
 		await expect(page.locator("main h1")).toHaveText("Rowan Hale");
-		expect(await page.locator("main").innerText()).not.toMatch(EMOJI);
+		expect((await page.locator("main").textContent()) ?? "").not.toMatch(EMOJI);
 	});
 });
 
@@ -157,7 +178,7 @@ test.describe("the profile", () => {
 		await expect(ahead).not.toHaveAttribute("open");
 		await ahead.getByText("Still ahead").click();
 		await expect(ahead.getByRole("img", { name: /, locked$/ })).toHaveCount(17);
-		expect(await page.locator("main").innerText()).not.toMatch(EMOJI);
+		expect((await page.locator("main").textContent()) ?? "").not.toMatch(EMOJI);
 	});
 
 	test("shows only what is earned, n of 20 with each date, and the rule on a tap", async ({
