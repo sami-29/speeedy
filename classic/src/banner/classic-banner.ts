@@ -4,14 +4,23 @@ import { customElement, state } from "lit/decorators.js";
 import { X } from "lucide";
 import { icon } from "../utils/icons.js";
 import { classicTelemetry } from "./classic-telemetry.js";
+import {
+	RETIREMENT_DATE_META,
+	validRetirementDate,
+} from "./retirement-date.js";
 import "../components/ui/dialog.js";
 
 type Status = "idle" | "sending" | "sent" | "failed" | "rate_limited";
 
+const NOTICE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const retirementDateFormat = new Intl.DateTimeFormat("en", {
+	dateStyle: "long",
+	timeZone: "UTC",
+});
+
 /**
- * A strip above every page of Classic, the frozen 1.x app: it offers 2.0 and asks what 2.0 is
- * missing. The answer goes to the same endpoint, in the same event, as 2.0's own feedback form
- * (see ../utils/classic-telemetry.ts).
+ * The navigation strip on Classic's non-reading pages. Feedback goes through the same
+ * endpoint and event as 2.0's feedback form (see classic-telemetry.ts).
  */
 @customElement("classic-banner")
 export class ClassicBanner extends LitElement {
@@ -26,6 +35,7 @@ export class ClassicBanner extends LitElement {
 	private opener: HTMLElement | null = null;
 
 	private show = (event: Event): void => {
+		event.preventDefault();
 		this.opener = event.currentTarget as HTMLElement;
 		this.open = true;
 		this.message = "";
@@ -114,18 +124,30 @@ export class ClassicBanner extends LitElement {
     `;
 	}
 
+	private renderRetirementNotice() {
+		const flag = validRetirementDate(
+			document.querySelector<HTMLMetaElement>(
+				`meta[name="${RETIREMENT_DATE_META}"]`,
+			)?.content,
+		);
+		if (!flag) return nothing;
+		const retirement = Date.parse(flag);
+		const now = new Date();
+		const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+		if (retirement <= today || retirement > today + NOTICE_WINDOW_MS)
+			return nothing;
+		return html`<p>Speeedy Classic will retire on <time datetime=${flag}>${retirementDateFormat.format(retirement)}</time>.</p>`;
+	}
+
 	override render() {
 		return html`
-      <div class="border-b border-base-200/80 bg-base-200/30 px-6 py-2.5" role="region" aria-label="Speeedy Classic">
-        <div class="max-w-2xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <p class="text-sm text-ui-muted">You are in Speeedy Classic, the original app.</p>
-          <div class="flex flex-wrap items-center gap-2 shrink-0">
-            <a href="/" class="btn btn-sm btn-primary">Try Speeedy 2.0</a>
-            <button type="button" class="btn btn-sm btn-ghost border border-base-content/15" @click=${this.show}>
-              Tell us what's missing
-            </button>
-          </div>
-        </div>
+      <div class="border-b border-base-200/80 bg-base-200/30 px-4 py-1.5 text-center text-sm" role="region" aria-label="Speeedy Classic">
+        <p>
+          <a href="/" class="underline underline-offset-2">Back to Speeedy 2.0</a>
+          <span aria-hidden="true">·</span>
+          <a href="#classic-missing-title" class="underline underline-offset-2" aria-haspopup="dialog" @click=${this.show}>Tell us what's missing</a>
+        </p>
+        ${this.renderRetirementNotice()}
       </div>
       ${this.renderDialog()}
     `;

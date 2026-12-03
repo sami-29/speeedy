@@ -5,9 +5,21 @@
 // first when its build is missing or older than its sources: `pnpm -r build` has built it
 // already (the app depends on it), and a run of the app alone (the e2e run) has not.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import {
+	cpSync,
+	existsSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+	RETIREMENT_DATE_FLAG,
+	RETIREMENT_DATE_META,
+	validRetirementDate,
+} from "../../classic/src/banner/retirement-date.ts";
 import { CLASSIC_STATIC_DIRECTORY, classicNeedsBuild } from "./classic-plan.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -42,8 +54,22 @@ const sourcesChangedAt = Math.max(
 const index = join(dist, "index.html");
 const builtAt = existsSync(index) ? statSync(index).mtimeMs : undefined;
 
-if (classicNeedsBuild(builtAt, sourcesChangedAt)) {
-	console.log("classic: building (missing or older than its sources)");
+// Vite emits this with the HTML so Classic's worker precaches the matching index.
+const flag = process.env[RETIREMENT_DATE_FLAG];
+const retirementDate = validRetirementDate(flag);
+if (flag && !retirementDate) {
+	// A mistyped date would otherwise deploy without the notice.
+	console.error(
+		`classic: ${RETIREMENT_DATE_FLAG} must be a date as YYYY-MM-DD, not "${flag}"`,
+	);
+	process.exit(1);
+}
+const expectedMeta = `<meta name="${RETIREMENT_DATE_META}" content="${retirementDate}">`;
+const matchingFlag =
+	builtAt !== undefined && readFileSync(index, "utf8").includes(expectedMeta);
+
+if (classicNeedsBuild(builtAt, sourcesChangedAt) || !matchingFlag) {
+	console.log("classic: building (missing, stale or retirement flag changed)");
 	// `shell` so that pnpm's .cmd shim runs on Windows.
 	const build = spawnSync("pnpm", ["--filter", "@speeedy/classic", "build"], {
 		cwd: root,
