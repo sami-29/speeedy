@@ -2,6 +2,7 @@
 import { m } from "#lib/paraglide/messages.js";
 import type { OnDeviceState } from "#lib/voice/on-device.ts";
 import { RATE_MAX, RATE_MIN } from "./listen/prefs.ts";
+import { SLEEP_MINUTES, type SleepChoice } from "./listen/sleep.ts";
 import type { VoiceLike } from "./listen/voices.ts";
 
 let {
@@ -10,6 +11,9 @@ let {
 	rate,
 	onvoice,
 	onrate,
+	sleep = undefined,
+	sleepMinutes = null,
+	onsleep = () => {},
 	languageNote = null,
 	sentenceNote = false,
 	problem = null,
@@ -24,6 +28,11 @@ let {
 	rate: number;
 	onvoice: (uri: string | undefined) => void;
 	onrate: (direction: 1 | -1) => void;
+	/** The sleep timer's choice, where something can speak. */
+	sleep?: SleepChoice | undefined;
+	/** Whole minutes until a timed sleep timer stops the voice. */
+	sleepMinutes?: number | null;
+	onsleep?: (choice: SleepChoice) => void;
 	/** Why this voice reads this text, for a document that is not in English. */
 	languageNote?: string | null;
 	/** The voice sends no word boundaries, so a sentence is marked. */
@@ -37,6 +46,11 @@ let {
 	/** Why the on-device voice gave way to the browser's, if it did. */
 	deviceNote?: string | null;
 } = $props();
+
+const asChoice = (value: string): SleepChoice =>
+	value === "chapter"
+		? value
+		: (SLEEP_MINUTES.find((minutes) => String(minutes) === value) ?? "off");
 
 const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
 /** Offered for download until it is downloaded; while the cache is read, nothing shows. */
@@ -123,6 +137,33 @@ const share = $derived(
 			>
 		</span>
 	</div>
+	{#if sleep !== undefined}
+		<div class="row pick">
+			<label class="label" for="listen-sleep">{m.listen_sleep()}</label>
+			<select
+				id="listen-sleep"
+				class="select border-2 border-ink bg-paper text-ink"
+				value={String(sleep)}
+				aria-describedby={sleepMinutes === null ? undefined : "listen-sleep-left"}
+				onchange={(event) => onsleep(asChoice(event.currentTarget.value))}
+			>
+				<option value="off">{m.listen_sleep_off()}</option>
+				{#each SLEEP_MINUTES as minutes (minutes)}
+					<option value={String(minutes)}
+						>{minutes === 60
+							? m.listen_sleep_hour()
+							: m.listen_sleep_minutes({ minutes })}</option
+					>
+				{/each}
+				<option value="chapter">{m.listen_sleep_chapter()}</option>
+			</select>
+			{#if sleepMinutes !== null}
+				<p id="listen-sleep-left" class="caption about text-ink-2">
+					{m.listen_sleep_left({ minutes: sleepMinutes })}
+				</p>
+			{/if}
+		</div>
+	{/if}
 	<div class="notes" role="status">
 		{#if languageNote}
 			<p class="caption note text-ink-2" data-testid="listen-note">{languageNote}</p>

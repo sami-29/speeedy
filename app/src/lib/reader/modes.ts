@@ -27,6 +27,8 @@ export type ModeProps = {
 	clock: Clock;
 	/** BCP 47 tag of the text, `und` when it is not known. */
 	language?: string;
+	/** The text's title, or null when it has none (Listen names it to the device). */
+	title?: string | null;
 	/** What a mode that shows one word at a time shows while paused (RSVP). */
 	pauseView?: PauseView;
 	/** How the words look: render only, never the Timeline. */

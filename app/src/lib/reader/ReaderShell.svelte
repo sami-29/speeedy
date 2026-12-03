@@ -619,6 +619,7 @@ const pauseView = $derived(
 				{doc}
 				{autoplay}
 				{language}
+				{title}
 				{pauseView}
 				aids={settings}
 				{count}

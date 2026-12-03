@@ -42,6 +42,8 @@ export type RecordSessionsOptions = {
 	now?: () => number;
 	timeZone?: string;
 	page?: PageTargets;
+	/** Whether what plays is still read with the page hidden (see `createSessionTracker`). */
+	heardWhileHidden?: () => boolean;
 	/**
 	 * Sends `session_started` as each Session starts, with where the document came from and
 	 * the Visit's surface and `ref`. Without it no start event is sent.
@@ -64,6 +66,7 @@ export function recordSessions({
 	now,
 	timeZone,
 	page,
+	heardWhileHidden,
 	start,
 }: RecordSessionsOptions): SessionRecording {
 	let queue: Promise<void> = Promise.resolve();
@@ -113,6 +116,7 @@ export function recordSessions({
 		...(now ? { now } : {}),
 		...(timeZone ? { timeZone } : {}),
 		...(page ? { page } : {}),
+		...(heardWhileHidden ? { heardWhileHidden } : {}),
 	});
 
 	return {
