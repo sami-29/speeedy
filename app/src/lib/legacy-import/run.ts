@@ -21,14 +21,21 @@ export type RunOutcome = {
 	result?: LegacyImportResult;
 };
 
+export type RunMode = "first-load" | "rerun";
+
 /**
- * The import on a first 2.0 load: once per device, with no prompt. A finished run (found
- * or not) is remembered and never repeats, so a document deleted in 2.0 stays deleted
- * while 1.x data remains. A run that could not finish is not remembered.
+ * A completed first-load check is remembered so an ordinary page load doesn't restore
+ * documents deleted in 2.0. An explicit rerun reads the current 1.x data and the Library
+ * deduplicates it by content hash. An unfinished check can be retried.
  */
-export async function runLegacyImport(env: RunEnv): Promise<RunOutcome> {
+export async function runLegacyImport(
+	env: RunEnv,
+	mode: RunMode = "first-load",
+): Promise<RunOutcome> {
 	const before = loadLegacyState(env.storage);
-	if (before.checked) return { outcome: "skipped", state: before };
+	if (mode === "first-load" && before.checked) {
+		return { outcome: "skipped", state: before };
+	}
 	try {
 		const read = await readLegacyDatabase(env);
 		if (read.status === "unsupported") {
@@ -40,6 +47,7 @@ export async function runLegacyImport(env: RunEnv): Promise<RunOutcome> {
 			!payload ||
 			(payload.documents.length === 0 && payload.profile == null)
 		) {
+			if (before.checked) return { outcome: "absent", state: before };
 			const state = { ...before, checked: true, found: false };
 			saveLegacyState(env.storage, state);
 			return { outcome: "absent", state };
@@ -49,7 +57,7 @@ export async function runLegacyImport(env: RunEnv): Promise<RunOutcome> {
 			checked: true,
 			found: true,
 			brought: result.documents.imported + result.documents.duplicate,
-			dismissed: false,
+			dismissed: loadLegacyState(env.storage).dismissed,
 		};
 		saveLegacyState(env.storage, state);
 		return { outcome: "imported", state, result };

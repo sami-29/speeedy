@@ -1,8 +1,12 @@
 import "fake-indexeddb/auto";
 import { openDB } from "idb";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseLegacyText } from "../src/lib/legacy-import/parse.ts";
 import { runLegacyImport } from "../src/lib/legacy-import/run.ts";
+import {
+	rerunLegacyImport,
+	startLegacyImport,
+} from "../src/lib/legacy-import/start.ts";
 import {
 	dismissNotice,
 	LEGACY_STATE_KEY,
@@ -10,6 +14,7 @@ import {
 	noticeVisible,
 	saveLegacyState,
 } from "../src/lib/legacy-import/state.ts";
+import { library } from "../src/lib/library/instance.ts";
 import {
 	createLibraryStore,
 	type LibraryStore,
@@ -123,6 +128,19 @@ describe("running the import on a first load", () => {
 		db.close();
 	};
 
+	const snapshot1x = async () => {
+		const db = await openDB("speeedy-db");
+		try {
+			return {
+				version: db.version,
+				documents: await db.getAll("documents"),
+				profile: await db.getAll("profile"),
+			};
+		} finally {
+			db.close();
+		}
+	};
+
 	const env = (storage = memory()) => ({
 		storage,
 		env: {
@@ -174,19 +192,60 @@ describe("running the import on a first load", () => {
 
 	it("leaves the 1.x database exactly as it was", async () => {
 		await build1x();
-		const read = async () => {
-			const db = await openDB("speeedy-db");
-			const rows = {
-				version: db.version,
-				documents: await db.getAll("documents"),
-				profile: await db.getAll("profile"),
-			};
-			db.close();
-			return rows;
-		};
-		const before = await read();
+		const before = await snapshot1x();
 		await runLegacyImport(env().env);
-		expect(await read()).toEqual(before);
+		expect(await snapshot1x()).toEqual(before);
+	});
+
+	it("carries over texts added after the first load without duplicating content or changing 1.x data", async () => {
+		await build1x();
+		const storage = memory();
+		vi.stubGlobal("window", { localStorage: storage });
+		try {
+			await startLegacyImport();
+			const first = await library().list();
+			expect(first).toHaveLength(1);
+			dismissNotice(storage);
+
+			const db = await openDB("speeedy-db");
+			try {
+				const original = await db.get("documents", "a");
+				await db.put("documents", { ...original, id: "b", title: "Copy" });
+				await db.put("documents", {
+					...original,
+					id: "c",
+					title: "Added in Classic",
+					text: "A brand new reading document.",
+				});
+			} finally {
+				db.close();
+			}
+			const before = await snapshot1x();
+
+			const rerun = await rerunLegacyImport();
+			expect(rerun?.result?.documents).toEqual({
+				imported: 1,
+				duplicate: 2,
+				skipped: 0,
+			});
+			const repeated = await rerunLegacyImport();
+			expect(repeated?.result?.documents).toEqual({
+				imported: 0,
+				duplicate: 3,
+				skipped: 0,
+			});
+			const documents = await library().list();
+			expect(documents.map(({ title }) => title).sort()).toEqual([
+				"Added in Classic",
+				"Old one",
+			]);
+			expect(documents).toEqual(expect.arrayContaining(first));
+			expect(noticeVisible(loadLegacyState(storage))).toBe(false);
+			expect(await snapshot1x()).toEqual(before);
+		} finally {
+			library().close();
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("tries again next load when the browser cannot list databases", async () => {
