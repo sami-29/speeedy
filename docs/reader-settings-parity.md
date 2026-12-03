@@ -9,6 +9,11 @@ Each of the 45 fields in 1.x's `ReaderSettings` (`src/models/types.ts` on `main`
 - `speeedy.focus`: `app/src/lib/reader/focus.ts`
 - `speeedy.presets`: `app/src/lib/reader/presets.ts`
 
+Two more keys sit beside them on the same terms, kept on this device and never synced:
+
+- `speeedy.profile`: the profile name and photo, the "Show achievements" switch, and what was earned when the profile was last opened, so the rest shows as New (`app/src/lib/profile/prefs.ts`)
+- `speeedy.library`: whether the Library shows cards or a table, and whether its first visit has offered the dyslexia font (`app/src/lib/library/library-prefs.ts`)
+
 The running Pomodoro timer (its phase, the time read and the rounds) is in `sessionStorage` under `speeedy.pomodoro`, so it lasts as long as the tab, as in 1.x (`app/src/lib/reader/pomodoro/timer.ts`).
 
 The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
@@ -44,7 +49,7 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 27 | rewindStep | Pacing | built (#74) | "Rewind step", 1 to 50 words, default 5 as in 1.x. Used by the Words button and the J key; 2.0's sentence, paragraph and chapter rewinds (#21) stay |
 | 28 | bionicFocusPosition | Words | built (#29) | "Focus position": early, balanced or late. As in 1.x it moves the pivot letter within the word, with Bionic on or off |
 | 29 | countdownEnabled | Pacing | built (#74) | "Start countdown", RSVP only; 3, 2, 1 at 800 ms each as in 1.x, off by default |
-| 30 | clickSoundEnabled | Audio | built | "Tick on each word", in RSVP, Pacer and Ticker; default off (1.x: on) |
+| 30 | clickSoundEnabled | Audio | built | "Tick on each word", in RSVP, Pacer and Ticker; default on, as in 1.x |
 | 31 | clickSoundPitch | Audio | built | "Tick pitch", ×0.1 to ×3.0 in steps of 0.1 |
 | 32 | ambientNoise | Audio | built | white, pink or brown noise |
 | 33 | ambientVolume | Audio | built | default 30% (1.x: 50%) |
@@ -92,4 +97,6 @@ On a device's first 2.0 load, the import (`app/src/lib/legacy-import/`) reads 1.
 | `goals` | Daily Goal | Only a goal in minutes. A goal in words is dropped |
 | `speeedy:last-doc-id` | the document `/reader` opens | When none is open |
 
-Everything else in the table carries by name with the same value. Sessions, totals, Streaks, the Benchmark baseline and the profile name and avatar are not read: stats start fresh.
+The 1.x profile name and photo carry into `speeedy.profile`, unless the name is still the one 1.x gave every new profile. The emoji avatar is never read: 2.0 shows no emoji.
+
+Everything else in the table carries by name with the same value. Sessions, totals, Streaks and the Benchmark baseline are not read: stats start fresh.
