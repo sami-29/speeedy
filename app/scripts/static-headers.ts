@@ -64,6 +64,11 @@ export function staticHeaders(file: string): Plugin {
 		configureServer(server) {
 			server.middlewares.use((req, res, next) => {
 				apply(req.url, (name, value) => res.setHeader(name, value));
+				// The dev server serves workers from their source path with `?worker_file`, not
+				// from /_app/immutable/workers/, so they miss that rule and the isolated reader
+				// refuses to load them. Give them the same embedder policy.
+				if (req.url?.includes("worker_file"))
+					res.setHeader("Cross-Origin-Embedder-Policy", "credentialless");
 				next();
 			});
 		},
