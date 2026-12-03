@@ -3,32 +3,71 @@ import { m } from "#lib/paraglide/messages.js";
 import { zoneName, zoneNote, zoneRange } from "./copy.ts";
 import { SPEED_ZONES, zoneFor } from "./zones.ts";
 
-let { wpm, onpick }: { wpm: number; onpick: (wpm: number) => void } = $props();
+let {
+	wpm,
+	onpick,
+	compact = false,
+}: {
+	wpm: number;
+	onpick: (wpm: number) => void;
+	/** One row of the zone names, for the reader's bottom bar: no ranges and no note. */
+	compact?: boolean;
+} = $props();
 
 const current = $derived(zoneFor(wpm));
 </script>
 
-<div>
-	<div role="group" aria-label={m.reader_zones_label()} class="zones">
+{#if compact}
+	<div role="group" aria-label={m.reader_zones_label()} class="segment-group row">
 		{#each SPEED_ZONES as zone (zone.id)}
 			<button
 				type="button"
-				class="zone"
+				class="segment"
 				aria-pressed={current.id === zone.id}
-				onclick={() => onpick(zone.target)}
+				title={zoneRange(zone)}
+				onclick={() => onpick(zone.target)}>{zoneName(zone.id)}</button
 			>
-				<span class="swatch" aria-hidden="true"></span>
-				<span class="name">{zoneName(zone.id)}</span>
-				<span class="range">{zoneRange(zone)}</span>
-			</button>
 		{/each}
 	</div>
-	<p class="caption mt-s-1 max-w-[52ch] text-ink-2" data-testid="zone-note">
-		{zoneNote(current.id)}
-	</p>
-</div>
+{:else}
+	<div>
+		<div role="group" aria-label={m.reader_zones_label()} class="zones">
+			{#each SPEED_ZONES as zone (zone.id)}
+				<button
+					type="button"
+					class="zone"
+					aria-pressed={current.id === zone.id}
+					onclick={() => onpick(zone.target)}
+				>
+					<span class="swatch" aria-hidden="true"></span>
+					<span class="name">{zoneName(zone.id)}</span>
+					<span class="range">{zoneRange(zone)}</span>
+				</button>
+			{/each}
+		</div>
+		<p class="caption mt-s-1 max-w-[52ch] text-ink-2" data-testid="zone-note">
+			{zoneNote(current.id)}
+		</p>
+	</div>
+{/if}
 
 <style>
+	.row {
+		width: fit-content;
+	}
+
+	.row > .segment {
+		padding-inline: var(--spacing-s-2);
+		font-size: 0.875rem;
+	}
+
+	/* The narrowest phones keep the zones and the feedback link on one row. */
+	@media (max-width: 399px) {
+		.row > .segment {
+			padding-inline: var(--spacing-s-1);
+		}
+	}
+
 	.zones {
 		display: grid;
 		border-top: 2px solid var(--color-ink);

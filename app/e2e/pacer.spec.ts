@@ -37,14 +37,16 @@ const nowText = async (page: Page) =>
 	(await now(page).allTextContents()).join("");
 const word = (page: Page) => page.getByTestId("word");
 
+/** Opens the pasted text, which lands paused, and plays it in RSVP. */
 async function startPasted(page: Page, text: string = SENTENCES) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(word(page)).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
-/** Opens the HTML document in the reader and pauses it, then switches to Pacer. */
+/** Opens the HTML document in the reader, which lands paused, then switches to Pacer. */
 async function openDocument(page: Page) {
 	await page.goto("/reader");
 	await page.getByLabel("Choose a file").setInputFiles({
@@ -53,7 +55,6 @@ async function openDocument(page: Page) {
 		buffer: Buffer.from(DOCUMENT),
 	});
 	await expect(word(page)).toHaveText(/\S/);
-	await page.getByRole("button", { name: "Pause" }).click();
 	await page.getByRole("button", { name: "Pacer" }).click();
 	await expect(pane(page)).toBeVisible();
 }

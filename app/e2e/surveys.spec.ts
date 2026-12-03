@@ -150,6 +150,7 @@ test.describe("the feedback form", () => {
 			.getByRole("textbox", { name: "Text to read" })
 			.fill("word ".repeat(300));
 		await page.getByRole("button", { name: "Start" }).click();
+		await page.getByRole("button", { name: "Play", exact: true }).click();
 		await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
 		// Opening the form stops the reading.
 		const dialog = await openFeedback(page);
@@ -224,6 +225,7 @@ test.describe("micro-surveys", () => {
 			.getByRole("textbox", { name: "Text to read" })
 			.fill("word ".repeat(300));
 		await page.getByRole("button", { name: "Start" }).click();
+		await page.getByRole("button", { name: "Play", exact: true }).click();
 		await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
 		await page.waitForTimeout(600);
 		await page.getByRole("button", { name: "Pause" }).click();
@@ -269,7 +271,7 @@ test.describe("micro-surveys", () => {
 				.getByRole("textbox", { name: "Text to read" })
 				.fill("one two three four five six ".repeat(60));
 			await page.getByRole("button", { name: "Start" }).click();
-			await page.getByRole("button", { name: "Pause" }).click();
+			await expect(page.getByTestId("word")).toHaveText(/\S/);
 			await page.screenshot({ path: `${dir}/reader-paused-${width}.png` });
 			await page.getByRole("button", { name: "New text" }).click();
 		}

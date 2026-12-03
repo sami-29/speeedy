@@ -23,6 +23,11 @@ type Extras = {
 	 * paused full text, which another view owns the Engine for.
 	 */
 	still?: boolean;
+	/**
+	 * A tap on a word takes the reader there (the reader shell reads `data-seekable`). A view
+	 * that plays the Engine itself takes taps whenever it is paused.
+	 */
+	seekable?: boolean;
 };
 
 let {
@@ -35,6 +40,7 @@ let {
 	testid = "pacer",
 	below,
 	still = false,
+	seekable = false,
 }: ModeProps & Extras = $props();
 
 // The face, size and spacing the reader picked, as custom properties for the styles below.
@@ -43,6 +49,27 @@ const textVars = $derived(
 		.map(([name, value]) => `${name}: ${value}`)
 		.join("; "),
 );
+
+// Paused, a tap on a word moves the reader there; playing, a tap pauses.
+let idle = $state(true);
+$effect(() => {
+	const current = engine;
+	idle = !current.playing;
+	const stops = [
+		current.on("play", () => {
+			idle = false;
+		}),
+		current.on("pause", () => {
+			idle = true;
+		}),
+		current.on("end", () => {
+			idle = true;
+		}),
+	];
+	return () => {
+		for (const stop of stops) stop();
+	};
+});
 
 let pane: HTMLElement | undefined;
 let text: HTMLElement | undefined;
@@ -89,6 +116,7 @@ $effect(() => {
 		data-testid={testid}
 		data-surface
 		aria-label={label ?? m.reader_pacer_label()}
+		data-seekable={seekable || (!still && idle) ? "" : undefined}
 		tabindex="0"
 		bind:this={pane}
 	>
@@ -108,53 +136,53 @@ $effect(() => {
 		min-width: 0;
 	}
 
-	/* In the focus state the page takes the room app.css gives the reading surface. */
-	:global(:root[data-focus="on"]) .pane {
-		height: var(--focus-surface-height);
-	}
-
-	/* A heavy rule above and below frames the stretch of text, as the stage's track does. */
+	/* A heavy rule above and below frames the stretch of text, as the stage's track does.
+	   The gutter is kept on both sides, so the column stays centred under a scrollbar. */
 	.pane {
 		min-width: 0;
 		height: clamp(16rem, 46vh, 38rem);
 		overflow-y: auto;
 		overscroll-behavior: contain;
+		scrollbar-gutter: stable both-edges;
 		border-block: var(--rule-heavy) solid var(--color-ink);
 		padding-block: var(--spacing-s-3);
 		scroll-behavior: auto;
 	}
 
-	/* On a phone the page fits the screen (app.css), so the pane gives up height to the
-	   controls below it rather than push the page into a scroll. */
-	@media (max-width: 860px) {
-		/* The pane and the controls below it become rows of the page's column. */
-		:global(:root[data-reader]:not([data-focus="on"])) .pacer {
-			display: contents;
-		}
+	/* In the reader the page fills the reading area, playing or paused, in the focus state
+	   too, and gives up height before the bars around it do. */
+	:global(:root[data-reader]) .pacer {
+		display: flex;
+		flex-direction: column;
+		flex: 1 1 0;
+		min-height: 0;
+		row-gap: var(--spacing-s-3);
+	}
 
-		/* It starts at its usual height and gives way down to 8rem. */
-		:global(:root[data-reader]:not([data-focus="on"])) .pane {
-			flex: 0 1 clamp(16rem, 46vh, 38rem);
-			height: auto;
-			min-height: 8rem;
-			margin-top: var(--spacing-s-2);
-		}
+	:global(:root[data-reader]) .pane {
+		flex: 1 1 0;
+		height: auto;
+		min-height: 6rem;
+	}
 
-		/* The gutter the page's column gave them. */
-		:global(:root[data-reader]:not([data-focus="on"])) :is(.pane, .below) {
-			margin-inline: var(--spacing-gutter);
-		}
+	:global(:root[data-reader]) .below {
+		flex-shrink: 0;
+	}
 
-		:global(:root[data-reader]:not([data-focus="on"])) .below {
-			flex-shrink: 0;
-			margin-top: var(--spacing-s-3);
-		}
+	/* A word the reader can tap to go to. */
+	.pane[data-seekable] :global([data-state]) {
+		cursor: pointer;
+	}
+
+	.pane[data-seekable] :global([data-state]:hover) {
+		color: var(--color-accent-ink);
 	}
 
 	.text {
 		display: grid;
 		gap: var(--spacing-s-2);
 		max-width: 52ch;
+		margin-inline: auto;
 		font-family: var(--aid-font, inherit);
 		font-size: calc(clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem) * var(--aid-size, 1));
 		line-height: 1.55;

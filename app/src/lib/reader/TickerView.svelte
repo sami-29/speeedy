@@ -75,6 +75,12 @@ $effect(() => {
 		min-height: 36vh;
 	}
 
+	/* In the reader it fills the reading area, as RSVP's stage does. */
+	:global(:root[data-reader]) .stage {
+		flex: 1 1 0;
+		min-height: 5rem;
+	}
+
 	/* The reading line, where each word starts: left of centre, so more of the text ahead
 	   is on screen. */
 	.axis {

@@ -16,6 +16,7 @@ async function start(page: Page) {
 	await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
 async function pause(page: Page) {
@@ -147,19 +148,21 @@ test.describe("colour tints", () => {
 			.check();
 		await page.keyboard.press("Escape");
 
-		for (const [mode, testid] of [
-			["RSVP", "stage"],
-			["Pacer", "pacer"],
-			["Listen", "listen"],
+		// Paused, RSVP shows the running text; in focus, the word on its stage.
+		for (const [mode, pausedId, testid] of [
+			["RSVP", "paused-text", "stage"],
+			["Pacer", "pacer", "pacer"],
+			["Listen", "listen", "listen"],
 		] as const) {
 			await page
 				.getByRole("group", { name: "Reading Mode" })
 				.first()
 				.getByRole("button", { name: mode, exact: true })
 				.click();
+			const paused = page.getByTestId(pausedId);
 			const surface = page.getByTestId(testid);
-			await expect(surface).toBeVisible();
-			await expect.poll(() => alpha(surface), mode).toBeGreaterThan(0.1);
+			await expect(paused).toBeVisible();
+			await expect.poll(() => alpha(paused), mode).toBeGreaterThan(0.1);
 			// The chrome around it stays as it was.
 			expect(await alpha(main(page)), mode).toBe(0);
 			expect(await alpha(page.getByTestId("controls")), mode).toBe(0);
@@ -183,6 +186,8 @@ test.describe("colour tints", () => {
 		const panel = await settings(page);
 		await panel.getByRole("radio", { name: "Peach" }).check();
 		await panel.getByRole("radio", { name: "Full text" }).check();
+		// The panel shows the word while it is open; closing it shows the paused view.
+		await page.keyboard.press("Escape");
 		await expect(page.getByTestId("paused-text")).toBeVisible();
 		await expect
 			.poll(() => alpha(page.getByTestId("paused-text")))
@@ -203,7 +208,6 @@ test.describe("colour tints", () => {
 		await page.reload();
 		await expect(page.getByTestId("word")).toHaveText(/\S/);
 		await expect.poll(() => alpha(stage(page))).toBeCloseTo(0.16, 2);
-		await pause(page);
 		panel = await settings(page);
 		await expect(panel.getByRole("radio", { name: "Mint" })).toBeChecked();
 		await expect(panel.getByLabel(/^Intensity/)).toHaveValue("40");

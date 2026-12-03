@@ -19,6 +19,7 @@ async function start(page: Page) {
 	await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(word(page)).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
 async function pause(page: Page) {
@@ -133,8 +134,9 @@ test.describe("focus state", () => {
 		await modeButton(page, "RSVP").click();
 		await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
 
-		// A reload reopens the text and plays it, straight into focus.
+		// A reload reopens the text paused, and Play goes straight into focus.
 		await page.reload();
+		await page.getByRole("button", { name: "Play", exact: true }).click();
 		await expectFocused(page);
 		await page.keyboard.press("Escape");
 		await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -157,15 +159,16 @@ test.describe("focus state", () => {
 			});
 			await start(page);
 			await pause(page);
+			// Paused, RSVP shows the running text; in focus, the word.
 			const surfaces = [
-				["RSVP", word(page)],
-				["Pacer", page.getByTestId("pacer")],
-				["Ticker", page.getByTestId("ticker")],
-				["Listen", page.getByTestId("listen")],
+				["RSVP", page.getByTestId("paused-text"), word(page)],
+				["Pacer", page.getByTestId("pacer"), page.getByTestId("pacer")],
+				["Ticker", page.getByTestId("ticker"), page.getByTestId("ticker")],
+				["Listen", page.getByTestId("listen"), page.getByTestId("listen")],
 			] as const;
-			for (const [mode, surface] of surfaces) {
+			for (const [mode, paused, surface] of surfaces) {
 				await modeButton(page, mode).click();
-				await expect(surface).toBeVisible();
+				await expect(paused).toBeVisible();
 				await page.keyboard.press("f");
 				await expectFocused(page);
 				await expect(surface).toBeInViewport({ ratio: 1 });

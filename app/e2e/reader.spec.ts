@@ -7,10 +7,17 @@ const TEXT =
 	`one two three four five six seven eight nine ten eleven twelve ${"more ".repeat(60)}`.trim();
 const WORDS = TEXT.split(" ");
 
+/** Opens the text, which lands paused on its first word, and plays it. */
 async function start(page: Page, text: string) {
+	await open(page, text);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+}
+
+async function open(page: Page, text: string) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
+	await expect(page.getByTestId("word")).toHaveText(/\S/);
 }
 
 test.describe("paste to read", () => {
@@ -70,19 +77,24 @@ test.describe("paste to read", () => {
 		await expect(page.getByTestId("word")).toHaveCount(0);
 	});
 
-	test("Space on the focused Pause button pauses and plays", async ({
+	test("Space on the focused Play button plays and pauses", async ({
 		page,
 	}) => {
-		await start(page, TEXT);
-		await expect(page.getByTestId("word")).toHaveText(/\S/);
+		await open(page, TEXT);
+		await page.getByRole("button", { name: "Play", exact: true }).focus();
+		await page.keyboard.press("Space");
 		await expect(page.getByRole("button", { name: "Pause" })).toBeFocused();
 		await page.keyboard.press("Space");
-		await expect(page.getByRole("button", { name: "Play" })).toBeFocused();
+		await expect(
+			page.getByRole("button", { name: "Play", exact: true }),
+		).toBeFocused();
 	});
 });
 
 test.describe("drop to read", () => {
-	test("dropping a TXT opens it and plays", async ({ page }) => {
+	test("dropping a TXT opens it paused, and Play plays it", async ({
+		page,
+	}) => {
 		await page.goto("/reader");
 		const data = await page.evaluateHandle(() => {
 			const transfer = new DataTransfer();
@@ -97,6 +109,7 @@ test.describe("drop to read", () => {
 			dataTransfer: data,
 		});
 		await expect(page.getByTestId("word")).toHaveText("alpha");
+		await page.getByRole("button", { name: "Play", exact: true }).click();
 		await expect(page.getByTestId("word")).toHaveText("beta", {
 			timeout: 3000,
 		});
@@ -154,9 +167,9 @@ test.describe("the word", () => {
 			page,
 		}) => {
 			await page.setViewportSize({ width, height: 844 });
-			await start(page, "extraordinary");
+			await open(page, "extraordinarily");
 			const word = page.getByTestId("word");
-			await expect(word).toHaveText("extraordinary");
+			await expect(word).toHaveText("extraordinarily");
 			const pivot = word.locator('[data-part="pivot"]');
 			await expect(pivot).toHaveText(/^\S$/);
 			await settled(page);
@@ -169,7 +182,7 @@ test.describe("the word", () => {
 
 	test("no rule runs down the page or through the stage", async ({ page }) => {
 		await page.setViewportSize({ width: 1280, height: 800 });
-		await start(page, "extraordinarily");
+		await open(page, "extraordinarily");
 		await expect(page.getByTestId("word")).toHaveText("extraordinarily");
 		const rules = await page.evaluate(() => {
 			const main = document.querySelector("main") as HTMLElement;
@@ -224,10 +237,10 @@ test.describe("the word", () => {
 			() =>
 				new Promise<{ outside: number; inside: number }>((resolve) => {
 					const word = document.querySelector('[data-testid="word"]') as Node;
-					// The progress chart is the one other thing that moves while reading: its red
-					// mark and bars are written straight from the same frame events, too.
+					// The seek bar is the one other thing that moves while reading: its fill is
+					// written straight from the same frame events, too.
 					const chart = document.querySelector(
-						'[data-testid="progress-chart"]',
+						'[data-testid="seek-bar"]',
 					) as Node;
 					let outside = 0;
 					let inside = 0;

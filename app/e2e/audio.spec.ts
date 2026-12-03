@@ -210,10 +210,12 @@ const SENTENCES = Array.from(
 	(_, i) => `s${i + 1}a s${i + 1}b s${i + 1}c.`,
 ).join(" ");
 
+/** Opens the pasted text, which lands paused, plays it, and opens the settings. */
 async function startPasted(page: Page) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(SENTENCES);
 	await page.getByRole("button", { name: "Start" }).click();
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 	await openSettings(page);
 }
 
@@ -234,7 +236,7 @@ const ambient = (page: Page) =>
 const toggle = (page: Page) =>
 	page.getByTestId("controls").getByRole("button", { name: /^(Play|Pause)$/ });
 
-// A pasted text starts playing at once, so a test says which state it wants.
+// startPasted leaves the text playing, so a test says which state it wants.
 async function play(page: Page) {
 	if ((await toggle(page).textContent())?.trim() === "Play") {
 		await toggle(page).click();
@@ -451,8 +453,8 @@ test.describe("sound", () => {
 					height: viewport.height,
 				});
 				await startPasted(page);
-				// Paused, so the reading chrome is at full strength: while playing it fades to
-				// 35% on purpose, and axe would race the end of the text. On a phone the sheet
+				// Paused, so the reading chrome shows: while playing it is hidden on purpose,
+				// and axe would race the end of the text. On a phone the sheet
 				// covers the transport, so it closes for the pause.
 				await page.keyboard.press("Escape");
 				await page.getByRole("button", { name: "Pause", exact: true }).click();

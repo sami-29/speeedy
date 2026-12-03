@@ -114,7 +114,9 @@ test.describe("creating a Share Link", () => {
 		await page.goto("/reader");
 		await page.locator("#reader-text").fill(TEXT);
 		await page.getByRole("button", { name: "Start", exact: true }).click();
-		await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Play", exact: true }),
+		).toBeVisible();
 		await expect(page.getByText(/Shared text from a link/)).toHaveCount(0);
 	});
 

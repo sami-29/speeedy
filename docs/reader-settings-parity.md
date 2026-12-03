@@ -34,7 +34,7 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 17 | dyslexiaMode | Display | built (#29) | "Dyslexia font": OpenDyslexic with 1.x's wider spacing, described as a comfort choice. 1.x named the font but never loaded it |
 | 18 | peripheralContext | Words | built (#29) | "Peripheral context", RSVP only, off by default (1.x: on) |
 | 19 | peripheralContextCount | Words | built (#29) | "Words each side", 1 to 3, default 1 |
-| 20 | showOrpGuides | Display | built (#29) | "Guide marks", off by default (1.x: on); the red line already marks the place |
+| 20 | showOrpGuides | Display | built (#29) | "Guide marks", on by default as in 1.x: a short red tick above and below the pivot letter |
 | 21 | hidePunctuationInDisplay | Display | built (#29) | "Hide trailing punctuation"; the pauses stay |
 | 22 | paragraphPauseMultiplier | Pacing | built (#74) | "Paragraph pause", 1 to 3 in steps of 0.1, default 1.8 as in 1.x |
 | 23 | contextPauseOnClose | Pacing | built (#74) | "Pause after an aside", a switch, on by default; the extra time stays the fixed 1.15 of 1.x |
@@ -51,7 +51,7 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 34 | irlenMode | Comfort | built (#77) | "Colour tint": none, peach, mint or parchment, 1.x's three colours. Drawn beneath the text (1.x laid it over the text) |
 | 35 | irlenOpacity | Comfort | built (#77) | "Intensity", 10 to 100% in steps of 10, default 60%, of the strongest tint the theme allows at WCAG AA (1.x: an opacity, default 0.18; 60% of Speeedy's light cap is 0.24) |
 | 36 | fontWeight | Display | built (#29) | "Font weight", 300 to 800; default 600, the weight the RSVP word already had (1.x: 400) |
-| 37 | pauseView | Paused view | built | RSVP shows the word, its sentence or the full text while paused |
+| 37 | pauseView | Paused view | built | RSVP shows the word, its sentence or the running text while paused; the running text is the default (1.x: the word), and a tap on a word goes there |
 | 38 | quoteHighlightColor | Words | built (#29) | "Quote colour"; the default is the theme's Soft Ink (`ink-2`), which passes AA on every theme |
 | 39 | parenHighlightColor | Words | built (#29) | "Aside colour"; the default is the theme's Faint Ink (`ink-3`), which passes AA on every theme |
 | 40 | pomodoroReadMinutes | Pomodoro | built (#75) | `pomodoroFocusMinutes` in 2.0. "Focus", 5 to 120 minutes, default 25 as in 1.x. Counts only while reading |

@@ -28,7 +28,7 @@ const ALL_ON: DisplaySettings = {
 	pivotOffset: -12,
 	orpMark: false,
 	orpColour: "#0055aa",
-	orpGuides: true,
+	orpGuides: false,
 	hidePunctuation: true,
 	bionic: true,
 	focusPosition: "late",
@@ -80,6 +80,11 @@ describe("display settings on this device", () => {
 	it("are listed with every default", () => {
 		expect([...DISPLAY_SETTING_IDS].sort()).toEqual(Object.keys(ALL_ON).sort());
 		expect(DEFAULT_READER_SETTINGS).toMatchObject(DEFAULT_DISPLAY_SETTINGS);
+	});
+
+	it("draw 1.x's guide ticks by default, and leave its words around off", () => {
+		expect(DEFAULT_DISPLAY_SETTINGS.orpGuides).toBe(true);
+		expect(DEFAULT_DISPLAY_SETTINGS.peripheral).toBe(false);
 	});
 
 	it("come back as they were saved", () => {

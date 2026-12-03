@@ -115,6 +115,7 @@ test.describe("paste or drop box", () => {
 		await expect(page).toHaveURL(/\/reader$/);
 		await expect(page.getByTestId("word")).toHaveText(/\S/);
 		await expect(page.getByTestId("wpm")).toHaveText("250 WPM");
+		await page.getByRole("button", { name: "Play", exact: true }).click();
 		await expect(page.getByTestId("word")).toHaveText(/^(two|three|four)$/, {
 			timeout: 4000,
 		});
@@ -137,9 +138,8 @@ test.describe("paste or drop box", () => {
 			buffer: Buffer.from(TEXT),
 		});
 		await expect(page).toHaveURL(/\/reader$/);
-		// It plays at once, so the first word may already be gone; the order from the
-		// first word is held by reader.spec.ts.
-		await expect(page.getByTestId("word")).toHaveText(/^(one|two|three|four)$/);
+		// It opens paused on the first word.
+		await expect(page.getByTestId("word")).toHaveText("one");
 	});
 
 	test("dropping a file on the box opens the reader with it", async ({
@@ -157,9 +157,8 @@ test.describe("paste or drop box", () => {
 		await box.dispatchEvent("dragover", { dataTransfer: data });
 		await box.dispatchEvent("drop", { dataTransfer: data });
 		await expect(page).toHaveURL(/\/reader$/);
-		// It plays at once, so the first word may already be gone; the order from the
-		// first word is held by reader.spec.ts.
-		await expect(page.getByTestId("word")).toHaveText(/^(one|two|three|four)$/);
+		// It opens paused on the first word.
+		await expect(page.getByTestId("word")).toHaveText("one");
 	});
 
 	test("a file the reader cannot open gets a message there, not a crash", async ({
@@ -184,17 +183,17 @@ test.describe("paste or drop box", () => {
 		await page.goto("/reader");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(earlier);
 		await page.getByRole("button", { name: "Start" }).click();
-		await expect(page.getByTestId("word")).toHaveText("before");
+		// It opens paused on its first word, the title's.
+		await expect(page.getByTestId("word")).toHaveText("Earlier");
 
 		await page.goto("/");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(fresh);
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page).toHaveURL(/\/reader$/);
-		await expect(page.getByTestId("word")).toHaveText("after");
+		await expect(page.getByTestId("word")).toHaveText("Fresh");
 		await page.waitForTimeout(500);
-		await expect(page.getByTestId("word")).not.toHaveText("before");
+		await expect(page.getByTestId("word")).toHaveText("Fresh");
 
-		await page.getByRole("button", { name: "Pause" }).click();
 		await page.goto("/library");
 		await expect(
 			page.getByRole("row").filter({ hasText: "Fresh paste" }),

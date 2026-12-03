@@ -5,11 +5,13 @@ import { settled } from "./motion.ts";
 const WORDS = Array.from({ length: 400 }, (_, i) => `word${i + 1}`);
 const TEXT = WORDS.join(" ");
 
+/** Opens the pasted text, which lands paused, and plays it. */
 async function paste(page: Page, text: string) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
 const rowFor = (page: Page, title: string) =>

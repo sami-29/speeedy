@@ -270,7 +270,6 @@ test.describe("2.0 links to Classic", () => {
 			.fill("One short text to open the reader with.");
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page.getByTestId("word")).toHaveText(/\S/);
-		await page.getByRole("button", { name: "Pause", exact: true }).click();
 		await page.getByRole("button", { name: "Settings", exact: true }).click();
 
 		const panel = page.getByTestId("settings-panel");

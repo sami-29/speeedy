@@ -42,6 +42,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
 			.getByRole("textbox", { name: "Text to read" })
 			.fill(`First second ${"following ".repeat(30)}last.`);
 		await page.getByRole("button", { name: "Start", exact: true }).click();
+		await page.getByRole("button", { name: "Play", exact: true }).click();
 		await expect(page.getByTestId("word")).toHaveText("following");
 		await page.waitForTimeout(700);
 		const played = await motion();
@@ -73,6 +74,7 @@ test("Editorial has none of Speeedy's motion", async ({ page }) => {
 		.getByRole("textbox", { name: "Text to read" })
 		.fill(`First second ${"following ".repeat(30)}last.`);
 	await page.getByRole("button", { name: "Start", exact: true }).click();
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 	await expect(page.getByTestId("word")).toHaveText("following");
 	await page.waitForTimeout(700);
 	const seen = await page.evaluate(
