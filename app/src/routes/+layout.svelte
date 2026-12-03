@@ -1,17 +1,14 @@
 <script lang="ts">
 import { onMount } from "svelte";
 import "../app.css";
-import { audio } from "#lib/audio/instance.ts";
-import { attachInterfaceSounds } from "#lib/audio/interface-sounds.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
+import { headerEnd } from "#lib/header-end.svelte.ts";
 import LegacyNotice from "#lib/legacy-import/LegacyNotice.svelte";
 import { legacyNotice } from "#lib/legacy-import/notice.svelte.ts";
 import NewsletterForm from "#lib/NewsletterForm.svelte";
 import { newsletterPageFor, showsFooterForm } from "#lib/newsletter.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { deLocalizeUrl, localizeHref } from "#lib/paraglide/runtime.js";
-import Avatar from "#lib/profile/Avatar.svelte";
-import { watchAchievements } from "#lib/profile/state.svelte.ts";
 import UpdateNotice from "#lib/pwa/UpdateNotice.svelte";
 import { startUpdateWatch } from "#lib/pwa/updates.svelte.ts";
 import { startErrorCapture, trackPageview } from "#lib/telemetry.ts";
@@ -30,9 +27,6 @@ let { children } = $props();
 
 // Uncaught errors are reported by code and stack frames only, never their message.
 onMount(startErrorCapture);
-
-// Buttons, links and switches make a short sound, on every page.
-onMount(() => attachInterfaceSounds(window, audio()));
 
 // A reader who comes from 1.x: bring the Library over on the first load, then say so once.
 // A page of the app has read its saved settings already, so it reloads to pick up the new ones.
@@ -60,11 +54,6 @@ afterNavigate(({ type, from, to }) => {
 });
 
 const inApp = $derived(page.route.id?.startsWith("/(app)") ?? false);
-
-// The avatar's dot follows the Library on every app page: what is earned, and what is New.
-$effect(() => {
-	if (inApp) return watchAchievements();
-});
 
 // The path without a locale prefix or a trailing slash, as the route tables list it.
 const path = $derived(
@@ -177,7 +166,8 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 				</fieldset>
 				</div>
 			</div>
-			<Avatar current={path === "/account"} />
+			<!-- The avatar: the (app) layout puts it here, so public pages never load it. -->
+			{@render headerEnd.snippet?.()}
 		{/if}
 	</div>
 </header>
