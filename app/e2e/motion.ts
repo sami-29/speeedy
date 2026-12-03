@@ -5,6 +5,8 @@ import type { Page } from "@playwright/test";
  * (axe) or of its boxes is of the page at rest. Endless animations are left running.
  */
 export async function settled(page: Page): Promise<void> {
+	// An app route renders in the browser: until then there is no entrance to wait for.
+	await page.locator("main > *").first().waitFor({ state: "attached" });
 	await page.evaluate(async () => {
 		await Promise.all(
 			document

@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./motion.ts";
 
 type Sent = { event: string; properties: Record<string, unknown> };
 type Posted = { website?: string; events: Sent[] };
@@ -66,6 +67,7 @@ async function fill(page: Page, message: string) {
 }
 
 async function expectNoAxeViolations(page: Page) {
+	await settled(page);
 	const results = await new AxeBuilder({ page })
 		.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 		.analyze();

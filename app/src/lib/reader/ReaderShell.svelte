@@ -620,8 +620,10 @@ function onKeydown(event: KeyboardEvent) {
 		align-content: start;
 	}
 
+	/* A row of their own, so a Theme's wider face cannot move them from one row to another. */
 	.rewinds {
 		display: flex;
+		flex-basis: 100%;
 		flex-wrap: wrap;
 		gap: var(--spacing-s-1);
 	}

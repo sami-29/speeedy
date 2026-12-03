@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./motion.ts";
 import { settings } from "./settings-panel.ts";
 import { chooseTheme } from "./theme.ts";
 
@@ -459,6 +460,7 @@ for (const viewport of [
 
 		const check = async (page: Page) => {
 			await page.evaluate(() => document.fonts.ready);
+			await settled(page);
 			const results = await new AxeBuilder({ page })
 				.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 				.analyze();

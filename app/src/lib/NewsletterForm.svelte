@@ -90,7 +90,8 @@ async function submit(event: SubmitEvent) {
 	form {
 		display: grid;
 		gap: var(--spacing-s-2);
-		max-width: 56ch;
+		/* Not in `ch`: the form is as wide in every Theme's face. */
+		max-width: 36rem;
 	}
 	.fields {
 		display: flex;

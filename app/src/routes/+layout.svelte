@@ -44,8 +44,9 @@ afterNavigate((navigation) =>
 // A page fades in where the Theme gives it a `--page-enter` (app.css). <main> stays through
 // a client-side navigation, so the mark that plays it is taken off and put back.
 let main: HTMLElement;
-afterNavigate(({ from, to }) => {
-	if (!from || from.url.pathname === to?.url.pathname) return;
+afterNavigate(({ type, from, to }) => {
+	// The first load has no page to leave: <main> arrives already marked.
+	if (type === "enter" || from?.url.pathname === to?.url.pathname) return;
 	delete main.dataset.enter;
 	void main.offsetWidth;
 	main.dataset.enter = "";
@@ -176,8 +177,8 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 
 <!-- The reader carries its own way to feedback, inside the part of it that scrolls. -->
 {#if path !== "/reader"}
-	<footer class="rule-heavy mt-s-5 page-column py-s-4">
-		<div class="grid gap-s-3">
+	<footer class="page-column mt-s-5 pb-s-4">
+		<div class="rule-heavy grid gap-s-3 pt-s-4">
 			{#if showForm}
 				<NewsletterForm page={newsletterPageFor(path)} />
 				<p class="caption text-ink-3">{m.newsletter_address()}</p>

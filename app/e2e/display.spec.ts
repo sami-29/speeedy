@@ -116,6 +116,10 @@ test.describe("display settings", () => {
 	});
 
 	test("applies the face, size, weight and spacing live", async ({ page }) => {
+		// Editorial reads in a proportional face, so a monospace pick changes the size.
+		await page.addInitScript(() =>
+			localStorage.setItem("speeedy.theme", "editorial"),
+		);
 		await openPaused(page);
 		const open = await settings(page);
 		const size = Number.parseFloat(await css(word(page), "font-size"));

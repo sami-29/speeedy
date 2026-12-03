@@ -81,7 +81,8 @@ async function axe(page: Page) {
 }
 
 // A face runs a little wider or narrower than another, so a control may shift by less than its
-// own height. A change of layout moves it by far more.
+// own height from the one before it (text that wraps once more adds up down a long page). A
+// change of layout moves it by far more.
 const IN_PLACE = 40;
 
 for (const appearance of ["Light", "Dark"] as const) {
@@ -90,6 +91,8 @@ for (const appearance of ["Light", "Dark"] as const) {
 			test(`keeps every control of the ${screen.name} in place and passes axe`, async ({
 				page,
 			}) => {
+				// Two scans of a whole screen.
+				test.slow();
 				await page.setViewportSize({ width: 1440, height: 900 });
 				await screen.open(page);
 				await chooseTheme(page, { theme: "Speeedy", appearance });
@@ -101,12 +104,15 @@ for (const appearance of ["Light", "Dark"] as const) {
 				expect(after.map((control) => control.name)).toEqual(
 					before.map((control) => control.name),
 				);
-				const moved = after.filter((control, i) => {
+				const moved = after.flatMap((control, i) => {
 					const was = before[i] as (typeof before)[number];
-					return (
-						Math.abs(control.x - was.x) > IN_PLACE ||
-						Math.abs(control.y - was.y) > IN_PLACE
-					);
+					const previous = after[i - 1] ?? control;
+					const previousWas = before[i - 1] ?? was;
+					const across = control.x - was.x;
+					const down = control.y - previous.y - (was.y - previousWas.y);
+					return Math.abs(across) > IN_PLACE || Math.abs(down) > IN_PLACE
+						? [{ name: control.name, across, down }]
+						: [];
 				});
 				expect(moved).toEqual([]);
 				await axe(page);

@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./motion.ts";
 
 // Fifty sentences of ten words, each opening with a word of its own, ten to a paragraph:
 // the word the reader shows tells which sentence the Position landed on.
@@ -265,6 +266,7 @@ test.describe("the 2.0 notice", () => {
 			await page.setViewportSize(size);
 			await page.goto("/");
 			await expect(noticeOf(page)).toBeVisible();
+			await settled(page);
 			const results = await new AxeBuilder({ page }).analyze();
 			expect(results.violations).toEqual([]);
 		}

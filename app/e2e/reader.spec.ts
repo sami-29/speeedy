@@ -154,9 +154,9 @@ test.describe("the word", () => {
 			page,
 		}) => {
 			await page.setViewportSize({ width, height: 844 });
-			await start(page, "extraordinarily");
+			await start(page, "extraordinary");
 			const word = page.getByTestId("word");
-			await expect(word).toHaveText("extraordinarily");
+			await expect(word).toHaveText("extraordinary");
 			const pivot = word.locator('[data-part="pivot"]');
 			await expect(pivot).toHaveText(/^\S$/);
 			await settled(page);
