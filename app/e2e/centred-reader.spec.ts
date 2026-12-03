@@ -22,6 +22,27 @@ const seekBar = (page: Page) =>
 	page.getByRole("slider", { name: "Reading progress" });
 
 /** Paste a text and open it. It lands paused on its first word. */
+/** Clicks the middle of `target`'s second letter, inside `within`'s text. */
+async function clickWord(page: Page, within: Locator, target: string) {
+	const at = await within
+		.getByText(new RegExp(target))
+		.first()
+		.evaluate((node, find) => {
+			const range = document.createRange();
+			const textNode = [...node.childNodes].find(
+				(child) =>
+					child.nodeType === Node.TEXT_NODE &&
+					(child.textContent ?? "").includes(find),
+			) as Text;
+			const offset = (textNode.textContent ?? "").indexOf(find);
+			range.setStart(textNode, offset + 1);
+			range.setEnd(textNode, offset + 2);
+			const box = range.getBoundingClientRect();
+			return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+		}, target);
+	await page.mouse.click(at.x, at.y);
+}
+
 async function open(page: Page, text = TEXT) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
@@ -267,26 +288,25 @@ test.describe("paused", () => {
 		expect(column.width).toBeLessThan(900);
 
 		// A word further on, by its own text.
-		const target = text.getByText(/s9b/).first();
-		const at = await target.evaluate((node) => {
-			const range = document.createRange();
-			const textNode = [...node.childNodes].find(
-				(child) =>
-					child.nodeType === Node.TEXT_NODE &&
-					(child.textContent ?? "").includes("s9b"),
-			) as Text;
-			const offset = (textNode.textContent ?? "").indexOf("s9b");
-			range.setStart(textNode, offset + 1);
-			range.setEnd(textNode, offset + 2);
-			const box = range.getBoundingClientRect();
-			return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-		});
-		await page.mouse.click(at.x, at.y);
+		await clickWord(page, text, "s9b");
 		await expect(text.locator('[data-state="now"]')).toHaveText("s9b");
 		// It stays paused, and Play reads on from there.
 		await expect(playButton(page)).toBeVisible();
 		await playButton(page).click();
 		await expect(word(page)).toHaveText(/^s(9b|9c|1\d)/, { timeout: 5000 });
+	});
+
+	test("in Pacer, a tap on a word goes there too", async ({ page }) => {
+		await open(page);
+		await page
+			.getByRole("group", { name: "Reading Mode" })
+			.getByRole("button", { name: "Pacer" })
+			.click();
+		const text = page.getByTestId("pacer");
+		await expect(text).toBeVisible();
+		await clickWord(page, text, "s9b");
+		await expect(text.locator('[data-state="now"]')).toHaveText("s9b");
+		await expect(playButton(page)).toBeVisible();
 	});
 
 	test("a strip above the running text holds the Reading Mode switch and Chapters", async ({

@@ -17,11 +17,13 @@ const placeOf = (word: string): number => {
 	return (Number(match[1]) - 1) * 3 + "abc".indexOf(match[2] as string) + 1;
 };
 
+/** Opens the text, which lands paused on its first word, and plays it. */
 async function start(page: Page, text: string = SENTENCES) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
 const slider = (page: Page) =>
@@ -596,20 +598,20 @@ test.describe("keyboard", () => {
 });
 
 test.describe("dimming", () => {
-	test("controls and header drop to 35% while playing and come back on hover or focus", async ({
+	test("controls and header hide while playing and come back on hover or focus", async ({
 		page,
 	}) => {
 		await start(page);
 		const controls = page.getByTestId("controls");
 		await page.getByTestId("stage").hover();
-		await expect(controls).toHaveCSS("opacity", "0.35");
-		await expect(page.locator("header")).toHaveCSS("opacity", "0.35");
+		await expect(controls).toHaveCSS("opacity", "0");
+		await expect(page.locator("header")).toHaveCSS("opacity", "0");
 
 		await controls.getByRole("slider", { name: "Reading speed" }).hover();
 		await expect(controls).toHaveCSS("opacity", "1");
 
 		await page.getByTestId("stage").hover();
-		await expect(controls).toHaveCSS("opacity", "0.35");
+		await expect(controls).toHaveCSS("opacity", "0");
 		await page.keyboard.press("Tab");
 		await expect(controls).toHaveCSS("opacity", "1");
 	});
@@ -617,7 +619,7 @@ test.describe("dimming", () => {
 	test("controls return when the reader pauses", async ({ page }) => {
 		await start(page);
 		await page.getByTestId("stage").hover();
-		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "0.35");
+		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "0");
 		await page.keyboard.press("k");
 		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "1");
 		await expect(page.locator("header")).toHaveCSS("opacity", "1");
@@ -626,7 +628,7 @@ test.describe("dimming", () => {
 	test("a key press brings them back for a moment", async ({ page }) => {
 		await start(page);
 		await page.getByTestId("stage").hover();
-		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "0.35");
+		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "0");
 		await focusPage(page);
 		await page.keyboard.press("ArrowUp");
 		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "1");

@@ -158,7 +158,7 @@ async function openListen(page: Page) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(ENGLISH);
 	await page.getByRole("button", { name: "Start" }).click();
-	await page.getByRole("button", { name: "Pause" }).click();
+	await expect(page.getByTestId("word")).toHaveText(/\S/);
 	await page.getByRole("button", { name: /Back one paragraph/ }).click();
 	await page
 		.getByRole("group", { name: "Reading Mode" })

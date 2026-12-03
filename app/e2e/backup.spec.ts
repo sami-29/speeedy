@@ -13,6 +13,7 @@ const VIEWPORTS = [
 	{ name: "desktop", width: 1280, height: 800 },
 ];
 
+/** Opens the pasted text. It lands paused. */
 async function paste(page: Page, text: string) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
@@ -43,7 +44,6 @@ test.describe("backup file", () => {
 		page,
 	}) => {
 		await paste(page, `Backed up notes\n\n${TEXT}`);
-		await page.getByRole("button", { name: "Pause" }).click();
 		const { path, name } = await download(page);
 		expect(name).toMatch(/^speeedy-backup-\d{4}-\d{2}-\d{2}\.json$/);
 		const raw = readFileSync(path, "utf8");
@@ -68,7 +68,6 @@ test.describe("backup file", () => {
 		browser,
 	}) => {
 		await paste(page, `Carried over\n\n${TEXT}`);
-		await page.getByRole("button", { name: "Pause" }).click();
 		const { path } = await download(page);
 
 		const other = await freshProfile(browser);
@@ -92,7 +91,6 @@ test.describe("backup file", () => {
 		page,
 	}) => {
 		await paste(page, `Stays put\n\n${TEXT}`);
-		await page.getByRole("button", { name: "Pause" }).click();
 		await page.goto("/library");
 		await page.getByTestId("backup-file").setInputFiles({
 			name: "from-the-future.json",
@@ -148,7 +146,6 @@ test.describe("backup file", () => {
 			});
 		watch(page);
 		await paste(page, `Private notes\n\n${TEXT}`);
-		await page.getByRole("button", { name: "Pause" }).click();
 		const { path } = await download(page);
 		const other = await freshProfile(browser);
 		watch(other);

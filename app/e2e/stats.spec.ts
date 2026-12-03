@@ -187,6 +187,7 @@ test.describe("reading", () => {
 		await page.goto("/reader");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 		await page.getByRole("button", { name: "Start" }).click();
+		await page.getByRole("button", { name: "Play", exact: true }).click();
 		await expect(page.getByTestId("word")).not.toHaveText("word1", {
 			timeout: 4000,
 		});

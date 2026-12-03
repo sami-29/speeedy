@@ -195,14 +195,16 @@ const modeButton = (page: Page, name: string) =>
 		.getByRole("group", { name: "Reading Mode" })
 		.getByRole("button", { name });
 
+/** Opens the pasted text, which lands paused, and plays it in RSVP. */
 async function startPasted(page: Page, text: string = SENTENCES) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(word(page)).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
-/** Pasted text, paused at once, then in Listen and paused: the reader before any speech. */
+/** Pasted text, played and paused at once, then in Listen and paused: the reader before any speech. */
 async function openListen(page: Page, text: string = SENTENCES) {
 	await startPasted(page, text);
 	await page.getByRole("button", { name: "Pause" }).click();
@@ -305,7 +307,6 @@ test.describe("Listen with browser voices", () => {
 		// A new visit: the Library reopens the text and the choices are still there.
 		await page.reload();
 		await expect(word(page)).toHaveText(/\S/);
-		await page.getByRole("button", { name: "Pause" }).click();
 		await modeButton(page, "Listen").click();
 		await expect(page.getByTestId("voice-rate")).toHaveText("1.2×");
 		await expect(page.getByLabel("Voice", { exact: true })).toHaveValue(

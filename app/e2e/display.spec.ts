@@ -22,7 +22,6 @@ async function start(page: Page, text: string) {
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text + FILLER);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(word(page)).toHaveText(/\S/);
-	await page.getByRole("button", { name: "Pause", exact: true }).click();
 	await expect(
 		page.getByRole("button", { name: "Play", exact: true }),
 	).toBeVisible();
@@ -84,7 +83,7 @@ test.describe("display settings", () => {
 		await expect(spin(open, "ORP offset")).toHaveValue("0");
 		await expect(box(open, "Colour the ORP")).toBeChecked();
 		await expect(open.getByLabel("ORP colour")).toBeVisible();
-		await expect(box(open, "Guide marks")).not.toBeChecked();
+		await expect(box(open, "Guide marks")).toBeChecked();
 		await expect(box(open, "Hide trailing punctuation")).not.toBeChecked();
 		await expect(open.getByTestId("chunk")).toHaveText("1");
 		await expect(box(open, "Bionic emphasis")).not.toBeChecked();
@@ -161,7 +160,7 @@ test.describe("display settings", () => {
 		await expect.poll(() => pivotAt(page)).toBeCloseTo(0.4, 2);
 	});
 
-	test("colours the pivot with the reader's colour and draws guide marks", async ({
+	test("colours the pivot with the reader's colour, and draws guide marks until they are turned off", async ({
 		page,
 	}) => {
 		await openPaused(page);
@@ -175,7 +174,10 @@ test.describe("display settings", () => {
 		await expect.poll(() => css(pivot, "color")).not.toBe("rgb(0, 85, 170)");
 		const marks = () =>
 			pivot.evaluate((node) => getComputedStyle(node, "::before").content);
-		expect(await marks()).toBe("none");
+		// 1.x draws them by default.
+		expect(await marks()).toBe('""');
+		await box(open, "Guide marks").uncheck();
+		await expect.poll(marks).toBe("none");
 		await box(open, "Guide marks").check();
 		await expect.poll(marks).toBe('""');
 	});

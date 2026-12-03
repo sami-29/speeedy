@@ -11,6 +11,7 @@ async function start(page: Page) {
 	await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(word(page)).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
 async function pause(page: Page) {
@@ -169,9 +170,9 @@ test.describe("pacing settings in the panel", () => {
 		await open.getByRole("spinbutton", { name: "Rewind step" }).press("Enter");
 		await setCountdown(page, true);
 
+		// A reload reopens the text paused.
 		await page.reload();
 		await expect(word(page)).toHaveText(/\S/);
-		await pause(page);
 		const again = await settings(page);
 		await expect(
 			again.getByRole("spinbutton", { name: "Sentence pause" }),
