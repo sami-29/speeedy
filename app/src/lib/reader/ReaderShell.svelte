@@ -6,16 +6,8 @@ import { audio } from "#lib/audio/instance.ts";
 import { attachReadingSound } from "#lib/audio/reading-sound.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import Icon from "#lib/Icon.svelte";
-import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
-import { type Described, describe } from "#lib/profile/catalog.ts";
-import {
-	deviceTimeZone,
-	earnedBySession,
-	readHistory,
-} from "#lib/profile/history.ts";
 import { profile } from "#lib/profile/state.svelte.ts";
-import type { EndedSession } from "#lib/stats/record.ts";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
 import ChapterList from "./ChapterList.svelte";
 import {
@@ -36,15 +28,10 @@ import {
 } from "./modes.ts";
 import type { Chapter } from "./navigation.ts";
 import { pauseWhenHidden } from "./pacer/hidden.ts";
+import { followPomodoro } from "./pomodoro/follow.ts";
 import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
 import PomodoroTimer from "./pomodoro/PomodoroTimer.svelte";
-import {
-	clearPomodoro,
-	createPomodoro,
-	createWallClock,
-	type Pomodoro,
-	type PomodoroState,
-} from "./pomodoro/timer.ts";
+import { createWallClock, type PomodoroState } from "./pomodoro/timer.ts";
 import { saveReaderSettings } from "./prefs.ts";
 import type { Preset } from "./presets.ts";
 import type { Reading } from "./reading.ts";
@@ -54,6 +41,7 @@ import SessionEnd from "./SessionEnd.svelte";
 import SettingsPanel from "./SettingsPanel.svelte";
 import Shortcuts from "./Shortcuts.svelte";
 import SpeedZones from "./SpeedZones.svelte";
+import { createSessionFinish, type Finish } from "./session-finish.ts";
 import { enginePatch, type ReaderSettings } from "./settings.ts";
 import {
 	commandForKey,
@@ -100,35 +88,21 @@ const mode = $derived(readerModes.get(modeId));
 const usesWpm = $derived(mode?.settingsUsed.includes("wpm") ?? true);
 
 // The Pomodoro timer, while the reader has it on. It is kept for this tab, so a new text or
-// a refresh carries on with the same round or break.
-let pomodoro: Pomodoro | undefined;
+// a refresh carries on with the same round or break. Made before the mode view, so a break
+// in progress holds the text from the start.
 let timer = $state.raw<PomodoroState>();
 const onBreak = $derived(timer !== undefined && timer.phase !== "focus");
-
-function startPomodoro() {
-	pomodoro = createPomodoro({
-		engine: reading.engine,
-		clock: createWallClock(),
-		lengths: () => settings,
-		storage: tabStorage(),
-		onchime: (phase) => audio().chime(phase),
-		onchange: (state) => {
-			timer = state;
-		},
-	});
-	timer = pomodoro.state;
-}
-
-function stopPomodoro() {
-	pomodoro?.dispose();
-	pomodoro = undefined;
-	timer = undefined;
-}
-
-// Made before the mode view, so a break in progress holds the text from the start.
-// svelte-ignore state_referenced_locally
-if (settings.pomodoro) startPomodoro();
-onDestroy(() => pomodoro?.dispose());
+const pomodoro = followPomodoro({
+	engine: () => reading.engine,
+	clock: createWallClock,
+	settings: () => settings,
+	storage: tabStorage(),
+	onchime: (phase) => audio().chime(phase),
+	onchange: (state) => {
+		timer = state;
+	},
+});
+onDestroy(() => pomodoro.dispose());
 
 // A text opens paused, on its first word or where the reader left it, and waits for Play,
 // Space or a tap on the reading area. After a switch, the next mode plays if the last one was.
@@ -265,28 +239,16 @@ const timeLeft = $derived.by(() => {
 });
 
 // The Session-end panel: shown when a Session reaches the last word, with what it earned.
-// A Session that ends anywhere else shows nothing here; the avatar's dot says what it earned.
-let finish = $state.raw<{
-	record: EndedSession["record"];
-	unlocks: Described[];
-}>();
-
-function onSessionEnd({ record, saved }: EndedSession) {
-	if (!record.finished) return;
-	const shown = { record, unlocks: [] as Described[] };
-	finish = shown;
-	if (!profile.prefs.showAchievements) return;
-	void saved
-		.then(async (stored) => {
-			if (!stored) return;
-			const history = await readHistory(library());
-			const unlocks = earnedBySession(history, stored.id, deviceTimeZone());
-			if (finish === shown && unlocks.length > 0) {
-				finish = { record, unlocks: unlocks.map(describe) };
-			}
-		})
-		.catch(() => undefined);
-}
+let finish = $state.raw<Finish>();
+const sessionFinish = createSessionFinish(
+	{
+		showAchievements: () => profile.prefs.showAchievements,
+		unlocksFor: (id) => profile.unlocksFor(id),
+	},
+	(next) => {
+		finish = next;
+	},
+);
 
 const wordCount = $derived(
 	m.reader_word_count({
@@ -305,7 +267,7 @@ onMount(() => {
 		engine.on("play", () =>
 			untrack(() => {
 				playing = true;
-				finish = undefined;
+				sessionFinish.close();
 				countdown.cancel();
 				if (focusOnPlay) void enterFocus();
 			}),
@@ -331,7 +293,7 @@ onMount(() => {
 			}),
 		),
 	];
-	stops.push(reading.onSessionEnd(onSessionEnd));
+	stops.push(reading.onSessionEnd(sessionFinish.ended));
 	measurePlace();
 	const sound = audio();
 	muted = sound.prefs.muted;
@@ -407,16 +369,7 @@ function setSettings(change: Partial<ReaderSettings>) {
 	settings = { ...settings, ...change };
 	reading.live.change(enginePatch(change, settings));
 	saveReaderSettings(deviceStorage(), settings);
-	followPomodoroSettings();
-}
-
-/** Start, stop or update the timer after a change of settings. */
-function followPomodoroSettings() {
-	if (settings.pomodoro && !pomodoro) startPomodoro();
-	else if (!settings.pomodoro && pomodoro) {
-		stopPomodoro();
-		clearPomodoro(tabStorage());
-	} else pomodoro?.refresh();
+	pomodoro.follow();
 }
 
 function closeSettings() {
@@ -463,7 +416,7 @@ function togglePlay() {
 
 /** End the break. Reading stays paused, with the keyboard on Play. */
 async function endBreak() {
-	pomodoro?.endBreak();
+	pomodoro.endBreak();
 	await tick();
 	toggle?.focus();
 }
@@ -703,7 +656,7 @@ const pauseView = $derived(
 			record={finish.record}
 			unlocks={finish.unlocks}
 			onclose={() => {
-				finish = undefined;
+				sessionFinish.close();
 				toggle?.focus();
 			}}
 		/>
@@ -779,7 +732,7 @@ const pauseView = $derived(
 		{timer}
 		rounds={settings.pomodoroRounds}
 		onresume={resumeReading}
-		onextend={() => pomodoro?.extendBreak()}
+		onextend={() => pomodoro.extendBreak()}
 		onclose={endBreak}
 	/>
 {/if}
