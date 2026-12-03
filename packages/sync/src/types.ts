@@ -52,6 +52,8 @@ export type SyncSession = {
 	activeMs: number;
 	wordsRead: number;
 	wpm: number;
+	/** Playback reached the document's last word. Once any copy says so, it stays so. */
+	finished?: true;
 	/**
 	 * Set by the Library on a Session recorded while its document was kept on this device
 	 * only. Such a Session never leaves the device, whatever later happens to the document.

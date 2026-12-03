@@ -59,6 +59,7 @@ function exportedSession(session: StoredSession): BackupSession {
 		wordsRead: session.wordsRead,
 		wpm: session.wpm,
 	};
+	if (session.finished) out.finished = true;
 	if (session.localOnly) out.localOnly = true;
 	return out;
 }

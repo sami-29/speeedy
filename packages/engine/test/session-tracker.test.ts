@@ -132,6 +132,58 @@ describe("Session tracker counts", () => {
 		expect(saved[0]?.wordsRead).toBe(4);
 	});
 
+	it("saves a finished Session as soon as playback reaches the last word", () => {
+		const { engine, advance, tracker, saved } = setup({
+			text: "one two three",
+		});
+		engine.play();
+		advance(590);
+		expect(saved).toEqual([]);
+		advance(10);
+		expect(saved).toHaveLength(1);
+		expect(saved[0]).toMatchObject({ finished: true, wordsRead: 3 });
+		tracker.flush();
+		expect(saved).toHaveLength(1);
+	});
+
+	it("marks only the Session that reached the last word", () => {
+		const { engine, advance, tracker, saved, window } = setup({
+			text: "one two three",
+		});
+		engine.play();
+		advance(250);
+		window.dispatchEvent(new Event("pagehide"));
+		advance(350);
+		engine.play();
+		advance(250);
+		engine.pause();
+		tracker.flush();
+		expect(saved.map((each) => each.finished)).toEqual([
+			undefined,
+			true,
+			undefined,
+		]);
+		expect(saved[0]).not.toHaveProperty("finished");
+		expect(saved[2]).not.toHaveProperty("finished");
+	});
+
+	it("does not carry an end reached while hidden into the next Session", () => {
+		const { engine, advance, hide, show, tracker, saved } = setup({
+			text: "one two three",
+		});
+		engine.play();
+		advance(250);
+		hide();
+		advance(1_000);
+		show();
+		engine.play();
+		advance(250);
+		engine.pause();
+		tracker.flush();
+		expect(saved).toHaveLength(2);
+		for (const each of saved) expect(each).not.toHaveProperty("finished");
+	});
+
 	it("keeps counting up to the end of the Timeline", () => {
 		const { engine, advance, tracker, saved } = setup({
 			text: "one two three",

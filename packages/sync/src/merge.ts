@@ -93,9 +93,16 @@ export function mergeDocument(a: SyncDocument, b: SyncDocument): SyncDocument {
 	};
 }
 
-/** A Session only grows: the copy with more active time wins. */
+/**
+ * A Session only grows: the copy with more active time wins. One that any copy says reached
+ * the last word stays finished, whichever copy wins.
+ */
 export function mergeSession(a: SyncSession, b: SyncSession): SyncSession {
-	return laterBy(a, b, (each) => each.activeMs);
+	// The flag is set aside while the copies are compared, so it never sways which one wins.
+	const { finished: first, ...x } = a;
+	const { finished: second, ...y } = b;
+	const grown: SyncSession = laterBy(x, y, (each) => each.activeMs);
+	return first || second ? { ...grown, finished: true } : grown;
 }
 
 const byId = <T extends { id: string }>(records: Iterable<T>): T[] =>

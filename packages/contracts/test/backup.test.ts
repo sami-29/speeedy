@@ -135,6 +135,16 @@ describe("a valid file", () => {
 		const local = session({ localOnly: true });
 		expect(validateBackup(file({ sessions: [local] })).ok).toBe(true);
 	});
+
+	it("carries a finished Session's flag, and adds none to a Session without it", () => {
+		const done = session({ finished: true });
+		const older = session({ id: "s-2" });
+		const read = validateBackup(file({ sessions: [done, older] }));
+		expect(read).toMatchObject({ ok: true });
+		if (!read.ok) return;
+		expect(read.backup.sessions[0]).toMatchObject({ finished: true });
+		expect(read.backup.sessions[1]).not.toHaveProperty("finished");
+	});
 });
 
 describe("the version", () => {
@@ -400,6 +410,8 @@ describe("Sessions, Training results, goals and settings", () => {
 			{ wpm: 1e9 },
 			{ localOnly: false },
 			{ localOnly: "true" },
+			{ finished: false },
+			{ finished: "true" },
 		];
 		for (const overrides of cases) {
 			expect(

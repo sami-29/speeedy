@@ -383,6 +383,7 @@ function isSession(value: unknown): value is StoredSession {
 		isCount(value.wordsRead) &&
 		isCount(value.wpm) &&
 		(value.documentId === null || typeof value.documentId === "string") &&
+		(value.finished === undefined || value.finished === true) &&
 		(value.localOnly === undefined || value.localOnly === true)
 	);
 }
