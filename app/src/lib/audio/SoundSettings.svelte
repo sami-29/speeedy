@@ -9,6 +9,7 @@ import {
 	MAX_TICK_PITCH,
 	MIN_TICK_PITCH,
 } from "./prefs.ts";
+import { SOUND_SET_IDS, type SoundSetId } from "./sets.ts";
 
 let {
 	silent,
@@ -36,6 +37,24 @@ const kindName = (kind: AmbientKind) =>
 		pink: m.sound_ambient_pink(),
 		brown: m.sound_ambient_brown(),
 	})[kind];
+
+const setName = (set: SoundSetId) =>
+	({
+		speeedy: m.sound_set_speeedy,
+		softpop: m.sound_set_softpop,
+		woodblock: m.sound_set_woodblock,
+		typewriter: m.sound_set_typewriter,
+		glass: m.sound_set_glass,
+	})[set]();
+
+const setNote = (set: SoundSetId) =>
+	({
+		speeedy: m.sound_set_speeedy_note,
+		softpop: m.sound_set_softpop_note,
+		woodblock: m.sound_set_woodblock_note,
+		typewriter: m.sound_set_typewriter_note,
+		glass: m.sound_set_glass_note,
+	})[set]();
 
 function nudge(bus: BusName, direction: 1 | -1) {
 	system.setVolume(bus, prefs.volumes[bus] + direction * VOLUME_STEP);
@@ -68,7 +87,43 @@ const percent = (bus: BusName) =>
 	</div>
 {/snippet}
 
+{#snippet toggle(id: string, label: string, note: string, on: boolean, set: (on: boolean) => void)}
+	<div class="row">
+		<label class="check label" for={id}>{label}</label>
+		<input
+			{id}
+			type="checkbox"
+			checked={on}
+			aria-describedby="{id}-note"
+			onchange={(event) => set(event.currentTarget.checked)}
+		/>
+		<p id="{id}-note" class="caption note text-ink-2">{note}</p>
+	</div>
+{/snippet}
+
 <div role="group" aria-label={m.sound_label()} class="settings" data-testid="sound-settings">
+	{@render toggle("sound-mute", m.sound_mute(), m.sound_mute_note(), prefs.muted, (on) =>
+		system.setMuted(on),
+	)}
+	{@render toggle(
+		"sound-interface",
+		m.sound_interface(),
+		m.sound_interface_note(),
+		prefs.interfaceSounds,
+		(on) => system.setInterfaceSounds(on),
+	)}
+	{#if silent}
+		{@render toggle("sound-tick", m.sound_tick(), m.sound_tick_note(), prefs.tick, (on) =>
+			system.setTick(on),
+		)}
+	{/if}
+	{@render volume(
+		"cue",
+		"cue-volume",
+		m.sound_cue_volume(),
+		m.sound_cue_quieter(),
+		m.sound_cue_louder(),
+	)}
 	<div class="row">
 		<label class="label" for="sound-ambient">{m.sound_ambient()}</label>
 		<select
@@ -82,35 +137,53 @@ const percent = (bus: BusName) =>
 			{/each}
 		</select>
 	</div>
-	{#if prefs.ambient !== "none"}
+	{@render volume(
+		"ambient",
+		"ambient-volume",
+		m.sound_ambient_volume(),
+		m.sound_ambient_quieter(),
+		m.sound_ambient_louder(),
+	)}
+	{#if !silent}
 		{@render volume(
-			"ambient",
-			"ambient-volume",
-			m.sound_ambient_volume(),
-			m.sound_ambient_quieter(),
-			m.sound_ambient_louder(),
+			"voice",
+			"voice-volume",
+			m.sound_voice_volume(),
+			m.sound_voice_quieter(),
+			m.sound_voice_louder(),
 		)}
 	{/if}
-	{#if silent}
-		<div class="row">
-			<label class="check label" for="sound-tick">{m.sound_tick()}</label>
-			<input
-				id="sound-tick"
-				type="checkbox"
-				checked={prefs.tick}
-				aria-describedby="sound-tick-note"
-				onchange={(event) => system.setTick(event.currentTarget.checked)}
-			/>
-			<p id="sound-tick-note" class="caption note text-ink-2">{m.sound_tick_note()}</p>
-		</div>
-		{#if prefs.tick}
-			{@render volume(
-				"cue",
-				"tick-volume",
-				m.sound_tick_volume(),
-				m.sound_tick_quieter(),
-				m.sound_tick_louder(),
-			)}
+
+	<!-- The choices a new reader never has to make sit one level in. -->
+	<details class="more">
+		<summary class="label">{m.sound_more()}</summary>
+		<fieldset class="sets">
+			<legend class="label">{m.sound_set()}</legend>
+			{#each SOUND_SET_IDS as set (set)}
+				<div class="row">
+					<label class="check label set">
+						<input
+							type="radio"
+							name="sound-set"
+							value={set}
+							checked={prefs.soundSet === set}
+							aria-describedby="sound-set-{set}-note"
+							onchange={() => system.setSoundSet(set)}
+						/>
+						{setName(set)}
+					</label>
+					<button
+						type="button"
+						class="segment border-2 border-ink"
+						aria-label={m.sound_preview_label({ name: setName(set) })}
+						data-sound="none"
+						onclick={() => system.preview(set)}>{m.sound_preview()}</button
+					>
+					<p id="sound-set-{set}-note" class="caption note text-ink-2">{setNote(set)}</p>
+				</div>
+			{/each}
+		</fieldset>
+		{#if silent}
 			<div class="row">
 				<span id="tick-pitch-label" class="label">{m.sound_tick_pitch()}</span>
 				<span class="steps">
@@ -134,15 +207,7 @@ const percent = (bus: BusName) =>
 				</span>
 			</div>
 		{/if}
-	{:else}
-		{@render volume(
-			"voice",
-			"voice-volume",
-			m.sound_voice_volume(),
-			m.sound_voice_quieter(),
-			m.sound_voice_louder(),
-		)}
-	{/if}
+	</details>
 </div>
 
 <style>
@@ -186,14 +251,65 @@ const percent = (bus: BusName) =>
 		cursor: pointer;
 	}
 
-	input[type="checkbox"] {
+	input[type="checkbox"],
+	input[type="radio"] {
 		width: 24px;
 		height: 24px;
+		margin: 0;
+		accent-color: var(--color-ink);
 	}
 
 	.note {
 		grid-column: 1 / -1;
 		margin: 0;
 		max-width: 52ch;
+	}
+
+	.more > summary {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--spacing-s-2);
+		min-height: 52px;
+		border-bottom: 2px solid var(--color-ink);
+		cursor: pointer;
+		list-style: none;
+	}
+
+	.more > summary::-webkit-details-marker {
+		display: none;
+	}
+
+	/* A plus that turns to a minus: drawn, so no marker glyph is borrowed from the system. */
+	.more > summary::after {
+		content: "";
+		width: 14px;
+		height: 14px;
+		flex: none;
+		background:
+			linear-gradient(currentColor 0 0) center / 14px 2px no-repeat,
+			linear-gradient(currentColor 0 0) center / 2px 14px no-repeat;
+	}
+
+	.more[open] > summary::after {
+		background: linear-gradient(currentColor 0 0) center / 14px 2px no-repeat;
+	}
+
+	.sets {
+		margin: 0;
+		padding: 0;
+		border: 0;
+		min-width: 0;
+	}
+
+	.sets > legend {
+		padding: var(--spacing-s-2) 0 0;
+	}
+
+	.set {
+		display: flex;
+		align-items: center;
+		gap: var(--spacing-s-1);
+		min-height: 44px;
 	}
 </style>

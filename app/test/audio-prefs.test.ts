@@ -12,10 +12,14 @@ import {
 import { memoryStorage } from "./fake-audio.ts";
 
 describe("audio preferences", () => {
-	it("start with no ambient noise, no tick, and a quiet noise bed", () => {
+	it("start with the sounds on, Speeedy's Set, no ambient noise and a quiet noise bed", () => {
 		expect(loadAudioPrefs(memoryStorage())).toEqual(DEFAULT_AUDIO_PREFS);
 		expect(DEFAULT_AUDIO_PREFS.ambient).toBe("none");
-		expect(DEFAULT_AUDIO_PREFS.tick).toBe(false);
+		expect(DEFAULT_AUDIO_PREFS.tick).toBe(true);
+		expect(DEFAULT_AUDIO_PREFS.interfaceSounds).toBe(true);
+		expect(DEFAULT_AUDIO_PREFS.soundSet).toBe("speeedy");
+		expect(DEFAULT_AUDIO_PREFS.muted).toBe(false);
+		expect(DEFAULT_AUDIO_PREFS.volumes.cue).toBe(0.5);
 		expect(DEFAULT_AUDIO_PREFS.volumes.voice).toBe(1);
 		expect(DEFAULT_AUDIO_PREFS.volumes.ambient).toBeLessThan(0.5);
 	});
@@ -25,19 +29,25 @@ describe("audio preferences", () => {
 		const prefs = {
 			volumes: { voice: 0.7, ambient: 0.2, cue: 0.9 },
 			ambient: "pink" as const,
-			tick: true,
+			tick: false,
 			tickPitch: 1.7,
+			interfaceSounds: false,
+			soundSet: "glass" as const,
+			muted: true,
 		};
 		saveAudioPrefs(storage, prefs);
 		expect(loadAudioPrefs(storage)).toEqual(prefs);
 	});
 
-	it("keep only ids, numbers and a switch: no text", () => {
+	it("keep only ids, numbers and switches: no text", () => {
 		const storage = memoryStorage();
 		saveAudioPrefs(storage, DEFAULT_AUDIO_PREFS);
 		const saved = JSON.parse(storage.data.get(AUDIO_PREFS_KEY) ?? "{}");
 		expect(Object.keys(saved).sort()).toEqual([
 			"ambient",
+			"interfaceSounds",
+			"muted",
+			"soundSet",
 			"tick",
 			"tickPitch",
 			"volumes",
@@ -58,6 +68,9 @@ describe("audio preferences", () => {
 				ambient: "rain",
 				tick: "yes",
 				tickPitch: "high",
+				interfaceSounds: "no",
+				soundSet: "kazoo",
+				muted: "yes",
 			}),
 		});
 		expect(loadAudioPrefs(odd)).toEqual({
@@ -67,8 +80,11 @@ describe("audio preferences", () => {
 				cue: 0,
 			},
 			ambient: "none",
-			tick: false,
+			tick: true,
 			tickPitch: 1,
+			interfaceSounds: true,
+			soundSet: "speeedy",
+			muted: false,
 		});
 	});
 
@@ -113,6 +129,9 @@ describe("audio preferences", () => {
 			"volumes",
 			"ambient",
 			"tick",
+			"interfaceSounds",
+			"soundSet",
+			"muted",
 			"ambientVolume",
 			"voiceVolume",
 		]) {

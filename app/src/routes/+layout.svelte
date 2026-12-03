@@ -1,6 +1,8 @@
 <script lang="ts">
 import { onMount } from "svelte";
 import "../app.css";
+import { audio } from "#lib/audio/instance.ts";
+import { attachInterfaceSounds } from "#lib/audio/interface-sounds.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import LegacyNotice from "#lib/legacy-import/LegacyNotice.svelte";
 import { legacyNotice } from "#lib/legacy-import/notice.svelte.ts";
@@ -26,6 +28,9 @@ let { children } = $props();
 
 // Uncaught errors are reported by code and stack frames only, never their message.
 onMount(startErrorCapture);
+
+// Buttons, links and switches make a short sound, on every page.
+onMount(() => attachInterfaceSounds(window, audio()));
 
 // A reader who comes from 1.x: bring the Library over on the first load, then say so once.
 // A page of the app has read its saved settings already, so it reloads to pick up the new ones.

@@ -150,7 +150,11 @@ test.describe("the settings panel", () => {
 		await panel(page)
 			.getByRole("combobox", { name: "Ambient noise" })
 			.selectOption({ label: "Brown noise" });
-		await panel(page).getByLabel("Tick on each word").check();
+		await panel(page)
+			.getByRole("checkbox", { name: "Interface sounds" })
+			.uncheck();
+		await panel(page).getByText("Sound Set and tick pitch").click();
+		await panel(page).getByRole("radio", { name: "Glass" }).check();
 		await panel(page).getByRole("button", { name: "Higher tick" }).click();
 		const pitch = await panel(page).getByTestId("tick-pitch").textContent();
 
@@ -174,6 +178,13 @@ test.describe("the settings panel", () => {
 			panel(page).getByRole("combobox", { name: "Ambient noise" }),
 		).toHaveValue("brown");
 		await expect(panel(page).getByLabel("Tick on each word")).toBeChecked();
+		await expect(
+			panel(page).getByRole("checkbox", { name: "Interface sounds" }),
+		).not.toBeChecked();
+		await panel(page).getByText("Sound Set and tick pitch").click();
+		await expect(
+			panel(page).getByRole("radio", { name: "Glass" }),
+		).toBeChecked();
 		await expect(panel(page).getByTestId("tick-pitch")).toHaveText(pitch ?? "");
 		await expect(panel(page).getByTestId("tick-pitch")).not.toHaveText(/1\.0/);
 	});
@@ -320,7 +331,6 @@ test.describe("presets", () => {
 		await start(page);
 		await pause(page);
 		await openSettings(page);
-		await panel(page).getByLabel("Tick on each word").check();
 		await panel(page)
 			.getByRole("textbox", { name: "Preset name" })
 			.fill("Tick");

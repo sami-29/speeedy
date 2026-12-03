@@ -9,6 +9,7 @@ export type ReaderCommand =
 	| { kind: "speed"; delta: number }
 	| { kind: "mode"; step: 1 | -1 }
 	| { kind: "focus" }
+	| { kind: "mute" }
 	| { kind: "help" };
 
 /** The part of the event target that decides whether a key is ours. */
@@ -55,6 +56,7 @@ export function commandForKey(event: KeyInput): ReaderCommand | undefined {
 	if (key === "j" || key === "J") return { kind: "back-words" };
 	if (key === "f" || key === "F") return { kind: "focus" };
 	if (key === "?") return { kind: "help" };
+	if (shiftKey && (key === "s" || key === "S")) return { kind: "mute" };
 
 	if (ARROWS.has(key) && event.target?.role === "slider") return undefined;
 	switch (key) {
@@ -79,6 +81,7 @@ export type ShortcutId =
 	| "speed_big"
 	| "mode"
 	| "focus"
+	| "mute"
 	| "help";
 
 /** The shortcuts the list shows, in order. The reader supplies the wording. */
@@ -92,6 +95,7 @@ export const SHORTCUTS: readonly { id: ShortcutId; keys: string[] }[] = [
 	{ id: "speed_big", keys: ["Shift", "↑", "↓"] },
 	{ id: "mode", keys: ["M"] },
 	{ id: "focus", keys: ["F"] },
+	{ id: "mute", keys: ["Shift", "S"] },
 	{ id: "help", keys: ["?"] },
 ];
 
