@@ -154,8 +154,8 @@
 /* A Theme is values only: colours, type, surface and motion. Every theme keeps the same
    names and swaps their values, so no component and no rule branches on the theme, and
    every screen is built once. The root carries `data-theme` (speeedy, editorial, cozy) and
-   `data-scheme` (light, dark); public pages carry neither and stay Editorial in light.
-   Editorial is the base above. test/theme-contrast.test.ts reads these blocks and holds
+   `data-scheme` (light, dark) on every page, public or in the app. Editorial is the base
+   above. test/theme-contrast.test.ts reads these blocks and holds
    each one to WCAG AA. */
 
 /* Editorial in dark. */
@@ -183,8 +183,8 @@
 
 /* Speeedy, the default: 1.x refined. Cool slate grounds, the indigo primary, a red pivot,
    Inter for the interface and JetBrains Mono for the word, rounded controls, and 1.x's
-   motion: the drifting dot grid, the page's fade in and the word's flash. A part of an
-   Editorial page can wear it too (`.speeedy-look`, below): the public pages' live word. */
+   motion: the drifting dot grid, the page's fade in and the word's flash. A part of a page
+   in another Theme can wear it too (`.speeedy-look`, below): the public pages' live word. */
 .speeedy-look,
 :root[data-theme="speeedy"] {
 	--color-paper: #f3f3f8;
@@ -222,6 +222,7 @@
 	--link-color: var(--color-accent-ink);
 }
 
+:root[data-scheme="dark"] .speeedy-look,
 :root[data-theme="speeedy"][data-scheme="dark"] {
 	--color-paper: #1a2027;
 	--color-paper-2: #252c35;
@@ -237,17 +238,27 @@
 	--color-accent-hover: #4a47e0;
 }
 
-/* The Speeedy look as a box on a public page, which stays Editorial in light around it: the
-   light values above, on the dot grid, which holds still. */
+/* The Speeedy look as a box on a public page, whatever Theme is around it: Speeedy's values
+   in the page's light or dark, on the dot grid, which holds still. */
 .speeedy-look {
 	--color-accent-ink: var(--color-accent);
-	/* The page around it is square, and so is the box. */
-	--radius-control: 0;
-	--radius-card: 0;
+	/* The box keeps the corners of the page around it. */
+	--radius-control: inherit;
+	--radius-card: inherit;
 	background: var(--texture), var(--color-paper);
 	background-size: 28px 28px;
 	color: var(--color-ink);
 	font-family: var(--font-sans);
+}
+
+/* In the dark the box mixes ink into its accent text, as every dark Theme does. */
+:root[data-scheme="dark"] .speeedy-look {
+	--color-accent-ink: color-mix(
+		in srgb,
+		var(--color-accent) 70%,
+		var(--color-ink)
+	);
+	color-scheme: dark;
 }
 
 /* Cozy: tea bowl glaze. Celadon by day, tenmoku by night, iron rust (amber in the dark) for

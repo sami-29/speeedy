@@ -197,11 +197,13 @@ describe("the pre-paint script in app.html", () => {
 		});
 	}
 
-	it("leaves public pages on Editorial in light", () => {
+	it("applies the saved Theme on public pages too", () => {
 		const saved = { "speeedy.theme": "cozy", "speeedy.appearance": "dark" };
-		expect(run("/", saved, true)).toEqual({});
-		expect(run("/learn/what-is-rsvp", saved, true)).toEqual({});
-		expect(run("/readers", saved, true)).toEqual({});
+		const cozyDark = { theme: "cozy", scheme: "dark" };
+		expect(run("/", saved, false)).toEqual(cozyDark);
+		expect(run("/learn/what-is-rsvp", saved, false)).toEqual(cozyDark);
+		expect(run("/privacy", saved, false)).toEqual(cozyDark);
+		expect(run("/", {}, true)).toEqual({ theme: "speeedy", scheme: "dark" });
 	});
 
 	it("survives blocked storage", () => {

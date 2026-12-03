@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="%paraglide.lang%">
+<html lang="%paraglide.lang%" data-theme="speeedy">
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -13,24 +13,20 @@
 		<link rel="apple-touch-icon" href="%sveltekit.assets%/apple-touch-icon.png" />
 		<link rel="manifest" href="/manifest.webmanifest" />
 		<link rel="preload" href="%sveltekit.assets%/fonts/archivo-wdth.woff2" as="font" type="font/woff2" crossorigin />
-		<!-- Applies the theme and light or dark before first paint on app routes. The landing
-		     and other public pages are always Editorial in light. This repeats readChoice and
-		     resolveScheme from src/lib/theme.ts (test/theme.test.ts runs both); hooks.server.ts
-		     writes theme.ts's table of old theme names over the marker. Keep the route list in
-		     step with src/lib/routes.ts. -->
+		<!-- Applies the theme and light or dark before first paint, on every page; without it
+		     the page is Speeedy in light. This repeats readChoice and resolveScheme from
+		     src/lib/theme.ts (test/theme.test.ts runs both); hooks.server.ts writes theme.ts's
+		     table of old theme names over the marker. -->
 		<script>
 			try {
-				const app = /^(\/[a-z]{2})?\/(reader|library|stats|training|s|account)(\/|$)/;
-				if (app.test(location.pathname)) {
-					const legacy = /*speeedy-legacy-themes*/{};
-					const t = localStorage.getItem("speeedy.theme");
-					const old = t !== null && Object.hasOwn(legacy, t) ? legacy[t] : undefined;
-					let a = localStorage.getItem("speeedy.appearance");
-					if (a !== "system" && a !== "light" && a !== "dark") a = (old && old.appearance) || "system";
-					const d = document.documentElement.dataset;
-					d.theme = old ? old.family : t === "speeedy" || t === "editorial" || t === "cozy" ? t : "speeedy";
-					d.scheme = a === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : a;
-				}
+				const legacy = /*speeedy-legacy-themes*/{};
+				const t = localStorage.getItem("speeedy.theme");
+				const old = t !== null && Object.hasOwn(legacy, t) ? legacy[t] : undefined;
+				let a = localStorage.getItem("speeedy.appearance");
+				if (a !== "system" && a !== "light" && a !== "dark") a = (old && old.appearance) || "system";
+				const d = document.documentElement.dataset;
+				d.theme = old ? old.family : t === "speeedy" || t === "editorial" || t === "cozy" ? t : "speeedy";
+				d.scheme = a === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : a;
 			} catch {}
 		</script>
 		%sveltekit.head%

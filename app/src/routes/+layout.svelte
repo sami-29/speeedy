@@ -62,16 +62,14 @@ const path = $derived(
 // Not on a reading surface, and not where the page carries the full block itself.
 const showForm = $derived(showsFooterForm(path));
 
-// App routes follow the saved theme and, unless the reader chose, the system's light or
-// dark; public pages are always Editorial in light. Switching only changes two attributes on
-// the root, so nothing reloads and the reader keeps its place.
+// Every page, public or in the app, follows the saved Theme and, unless the reader chose, the
+// system's light or dark. Switching only changes two attributes on the root, so nothing
+// reloads and the reader keeps its place.
 $effect(() => {
-	const family = inApp ? theme.family : "editorial";
-	const scheme = inApp ? theme.scheme : "light";
-	applyTheme(document.documentElement, family, scheme);
+	applyTheme(document.documentElement, theme.family, theme.scheme);
 	document
 		.querySelector('meta[name="theme-color"]')
-		?.setAttribute("content", THEME_COLORS[family][scheme]);
+		?.setAttribute("content", THEME_COLORS[theme.family][theme.scheme]);
 });
 
 const nav = $derived([

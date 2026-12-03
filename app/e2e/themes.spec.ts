@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { settled } from "./motion.ts";
 import { settings } from "./settings-panel.ts";
-import { chooseTheme } from "./theme.ts";
+import { chooseTheme, type Family } from "./theme.ts";
 
 // A Theme changes colours, type, surface and motion values, never the structure: every screen
 // is built once and works the same in every Theme.
@@ -41,33 +41,44 @@ const SCREENS: { name: string; open: (page: Page) => Promise<void> }[] = [
 	})),
 ];
 
-/** Every control on screen, in page order, with the centre of its box. */
-async function controls(page: Page) {
+/**
+ * Every control on screen, in page order, with the centre of its box. With `prose` false, a
+ * link inside running text is left out: it moves as each Theme's face wraps the line.
+ */
+async function controls(page: Page, { prose = true } = {}) {
 	await page.evaluate(() => document.fonts.ready);
 	await settled(page);
-	return page.evaluate(() =>
-		[
-			...document.querySelectorAll<HTMLElement>(
-				'a[href], button, input, select, textarea, summary, [role="slider"]',
-			),
-		]
-			.filter(
-				(el) =>
-					el.checkVisibility({ visibilityProperty: true }) &&
-					!el.closest("[popover]"),
-			)
-			.map((el) => {
-				const box = el.getBoundingClientRect();
-				return {
-					name: [
-						el.tagName,
-						el.getAttribute("aria-label") ?? el.id,
-						el.textContent?.trim().slice(0, 40),
-					].join(" | "),
-					x: box.x + box.width / 2,
-					y: box.y + box.height / 2,
-				};
-			}),
+	return page.evaluate(
+		(prose) =>
+			[
+				...document.querySelectorAll<HTMLElement>(
+					'a[href], button, input, select, textarea, summary, [role="slider"]',
+				),
+			]
+				.filter(
+					(el) =>
+						el.checkVisibility({ visibilityProperty: true }) &&
+						!el.closest("[popover]") &&
+						(prose || !el.matches(":is(p, li, dd, td) a")),
+				)
+				.map((el) => {
+					const box = el.getBoundingClientRect();
+					const region = el.closest("form, section, nav, header, footer, main");
+					return {
+						// The block it is in, so a gap that holds running text can be told apart.
+						region: region
+							? `${region.tagName} ${[...document.querySelectorAll(region.tagName)].indexOf(region)}`
+							: "",
+						name: [
+							el.tagName,
+							el.getAttribute("aria-label") ?? el.id,
+							el.textContent?.trim().slice(0, 40),
+						].join(" | "),
+						x: box.x + box.width / 2,
+						y: box.y + box.height / 2,
+					};
+				}),
+		prose,
 	);
 }
 
@@ -116,6 +127,52 @@ for (const appearance of ["Light", "Dark"] as const) {
 				expect(moved).toEqual([]);
 				await axe(page);
 			});
+		}
+	});
+}
+
+// Public pages have no Theme menu: they wear the saved Theme, and keep one structure in each.
+for (const path of ["/", "/reading-speed-test", "/learn", "/privacy"]) {
+	test(`keeps every control of ${path} in place in every Theme`, async ({
+		page,
+	}) => {
+		test.slow();
+		await page.setViewportSize({ width: 1440, height: 900 });
+		const look = async (family: Family) => {
+			await page.evaluate((theme) => {
+				localStorage.setItem("speeedy.theme", theme);
+			}, family);
+			await page.reload();
+			expect(
+				await page.evaluate(() => document.documentElement.dataset.theme),
+			).toBe(family);
+			return controls(page, { prose: false });
+		};
+		// The live word demo shows a new word on its own: hold it still to measure.
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		await page.goto(path);
+		const before = await look("speeedy");
+		for (const family of ["editorial", "cozy"] as const) {
+			const after = await look(family);
+			expect(after.map((control) => control.name)).toEqual(
+				before.map((control) => control.name),
+			);
+			const moved = after.flatMap((control, i) => {
+				const was = before[i] as (typeof before)[number];
+				const previous = after[i - 1] ?? control;
+				const previousWas = before[i - 1] ?? was;
+				const across = control.x - was.x;
+				// Running text between two blocks is as tall as the Theme's face sets it, so the
+				// gap is held only between controls of one block.
+				const down =
+					control.region === previous.region
+						? control.y - previous.y - (was.y - previousWas.y)
+						: 0;
+				return Math.abs(across) > IN_PLACE || Math.abs(down) > IN_PLACE
+					? [{ family, name: control.name, across, down }]
+					: [];
+			});
+			expect(moved).toEqual([]);
 		}
 	});
 }

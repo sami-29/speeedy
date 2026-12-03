@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { chooseTheme } from "./theme.ts";
+import { chooseTheme, saveTheme } from "./theme.ts";
 
 const appRoutes = [
 	"/reader",
@@ -20,7 +20,10 @@ test.describe("landing /", () => {
 		expect(html).not.toMatch(/name="robots"[^>]*noindex/);
 	});
 
-	test("carries the Swiss Reading Poster tokens", async ({ page }) => {
+	test("carries the Swiss Reading Poster tokens in Editorial", async ({
+		page,
+	}) => {
+		await saveTheme(page, "editorial", "light");
 		await page.goto("/");
 		// Tailwind minifies hex values (#111111 becomes #111), so resolve each token to rgb.
 		const tokens = await page.evaluate(() => {
@@ -47,7 +50,10 @@ test.describe("landing /", () => {
 		expect(tokens.bodyColor).toBe("rgb(17, 17, 17)");
 	});
 
-	test("has no radii and no shadows on any element", async ({ page }) => {
+	test("has no radii and no shadows on any element in Editorial", async ({
+		page,
+	}) => {
+		await saveTheme(page, "editorial", "light");
 		await page.goto("/");
 		const offenders = await page.evaluate(() =>
 			[...document.querySelectorAll("body *")]
@@ -65,6 +71,7 @@ test.describe("landing /", () => {
 	}) => {
 		const requests: string[] = [];
 		page.on("request", (r) => requests.push(r.url()));
+		await saveTheme(page, "editorial", "light");
 		await page.goto("/");
 		await page.evaluate(() => document.fonts.ready);
 		expect(await page.evaluate(() => document.fonts.check("1em Archivo"))).toBe(
@@ -102,23 +109,48 @@ test.describe("landing /", () => {
 		expect(still).toBe("none");
 	});
 
-	test("stays Editorial in light whatever is saved or the system says", async ({
+	// Story 6: each Theme follows the system's light or dark until the reader picks one, and
+	// the front door wears the reader's Theme like every other page.
+	const ground = (page: Page) =>
+		page.evaluate(() => ({
+			theme: document.documentElement.dataset.theme,
+			scheme: document.documentElement.dataset.scheme,
+			ground: getComputedStyle(document.documentElement).backgroundColor,
+			bar: document
+				.querySelector('meta[name="theme-color"]')
+				?.getAttribute("content"),
+		}));
+
+	test("is Speeedy by default, in the system's light or dark", async ({
 		page,
 	}) => {
 		await page.emulateMedia({ colorScheme: "dark" });
-		await page.addInitScript(() => {
-			localStorage.setItem("speeedy.theme", "cozy");
-			localStorage.setItem("speeedy.appearance", "dark");
-		});
 		await page.goto("/");
-		expect(
-			await page.evaluate(() => document.documentElement.dataset.scheme),
-		).not.toBe("dark");
-		expect(
-			await page.evaluate(
-				() => getComputedStyle(document.body).backgroundColor,
-			),
-		).toBe("rgb(239, 241, 241)");
+		await expect(page.locator("main h1")).toBeVisible();
+		expect(await ground(page)).toEqual({
+			theme: "speeedy",
+			scheme: "dark",
+			ground: "rgb(26, 32, 39)",
+			bar: "#1a2027",
+		});
+		await page.emulateMedia({ colorScheme: "light" });
+		await expect.poll(async () => (await ground(page)).scheme).toBe("light");
+		expect((await ground(page)).ground).toBe("rgb(243, 243, 248)");
+	});
+
+	test("follows the Theme and appearance the reader saved", async ({
+		page,
+	}) => {
+		await page.emulateMedia({ colorScheme: "light" });
+		await saveTheme(page, "cozy", "dark");
+		await page.goto("/");
+		await expect(page.locator("main h1")).toBeVisible();
+		expect(await ground(page)).toEqual({
+			theme: "cozy",
+			scheme: "dark",
+			ground: "rgb(28, 23, 20)",
+			bar: "#1c1714",
+		});
 	});
 
 	test("fits at 390px with no horizontal scroll", async ({ page }) => {
