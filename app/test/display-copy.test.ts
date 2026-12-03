@@ -35,7 +35,7 @@ describe("the display aids' copy", () => {
 	});
 });
 
-// The colours quotes and asides take until the reader picks their own. Paper has one hue, so
+// The colours quotes and asides take until the reader picks their own. Editorial has one hue, so
 // the defaults are weights of the theme's ink, not hues of their own; their contrast is held
 // by `theme-contrast.test.ts` (ink-2, ink-3) and `tint-contrast.test.ts` (every tint).
 describe("the quote and aside colours", () => {

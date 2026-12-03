@@ -8,16 +8,16 @@
 	--tint-max: 0.33;
 }
 
-/* Paper in dark. */
+/* Editorial in dark. */
 :root[data-scheme="dark"] {
 	--tint-max: 0.12;
 }
 
-:root[data-theme="classic"] {
+:root[data-theme="speeedy"] {
 	--tint-max: 0.4;
 }
 
-:root[data-theme="classic"][data-scheme="dark"] {
+:root[data-theme="speeedy"][data-scheme="dark"] {
 	--tint-max: 0.075;
 }
 
@@ -64,10 +64,4 @@
 
 :root[data-tint][data-focus="on"] main {
 	background-color: var(--tint-ground);
-}
-
-/* From 861px the page draws the reading axis, beneath the stage, so a tinted stage would
-   colour it. The stage draws its own axis over the tint, on the same line. */
-:root[data-tint]:not([data-focus="on"]) [data-surface] > [data-axis] {
-	display: block;
 }

@@ -33,8 +33,8 @@ let {
 
 <Seo {title} {description} {path} />
 
-<section class="poster pt-s-6 pb-s-5">
-	<h1 class="headline poster-head enter">{headline}</h1>
+<section class="page-column pt-s-5 pb-s-5">
+	<h1 class="headline enter">{headline}</h1>
 	<div>
 		<p class="lead max-w-[34ch]">{lead}</p>
 		<div class="mt-s-4 max-w-[40rem]">

@@ -5,8 +5,7 @@ import { applyUpdate, updates } from "./updates.svelte.ts";
 
 <div role="status">
 	{#if updates.ready}
-		<div class="poster pt-s-3">
-			<span class="poster-head"></span>
+		<div class="page-column pt-s-3">
 			<p class="label flex flex-wrap items-center gap-s-2">
 				{m.pwa_update_ready()}
 				<button type="button" class="segment border-2 border-ink" onclick={applyUpdate}>

@@ -109,7 +109,7 @@ describe("design tokens", () => {
 
 	it("switches themes with data-theme and data-scheme and respects reduced motion", () => {
 		assert.match(css(), /:root\[data-scheme="dark"\]/);
-		for (const theme of ["classic", "cozy"]) {
+		for (const theme of ["speeedy", "cozy"]) {
 			assert.ok(css().includes(`:root[data-theme="${theme}"] {`), theme);
 			assert.ok(
 				css().includes(`:root[data-theme="${theme}"][data-scheme="dark"] {`),
@@ -135,7 +135,7 @@ describe("design tokens", () => {
 		);
 	});
 
-	it("self-hosts the Classic and Cozy faces with their licences", () => {
+	it("self-hosts the Speeedy and Cozy faces with their licences", () => {
 		for (const face of [
 			"inter",
 			"jetbrains-mono",

@@ -20,28 +20,32 @@ describe("readChoice", () => {
 	});
 
 	it("reads each saved family and appearance", () => {
-		expect(readChoice("classic", "light")).toEqual({
-			family: "classic",
+		expect(readChoice("speeedy", "light")).toEqual({
+			family: "speeedy",
 			appearance: "light",
 		});
 		expect(readChoice("cozy", "dark")).toEqual({
 			family: "cozy",
 			appearance: "dark",
 		});
-		expect(readChoice("paper", "system")).toEqual({
-			family: "paper",
+		expect(readChoice("editorial", "system")).toEqual({
+			family: "editorial",
 			appearance: "system",
 		});
 	});
 
-	it("reads the old Night choice as Paper in dark", () => {
+	it("starts on Speeedy", () => {
+		expect(DEFAULT_FAMILY).toBe("speeedy");
+	});
+
+	it("reads the old Night choice as Editorial in dark", () => {
 		expect(readChoice("night", null)).toEqual({
-			family: "paper",
+			family: "editorial",
 			appearance: "dark",
 		});
 		// A later appearance choice wins over the old Night value.
 		expect(readChoice("night", "light")).toEqual({
-			family: "paper",
+			family: "editorial",
 			appearance: "light",
 		});
 	});
@@ -68,17 +72,18 @@ describe("applyTheme", () => {
 		const root = { dataset: {} as Record<string, string | undefined> };
 		applyTheme(root, "cozy", "dark");
 		expect(root.dataset).toEqual({ theme: "cozy", scheme: "dark" });
-		applyTheme(root, "paper", "light");
-		expect(root.dataset).toEqual({ theme: "paper", scheme: "light" });
+		applyTheme(root, "editorial", "light");
+		expect(root.dataset).toEqual({ theme: "editorial", scheme: "light" });
 	});
 
 	it("has a browser bar colour for every family and scheme", () => {
-		for (const family of ["paper", "classic", "cozy"] as const) {
+		for (const family of ["speeedy", "editorial", "cozy"] as const) {
 			for (const scheme of ["light", "dark"] as const) {
 				expect(THEME_COLORS[family][scheme]).toMatch(/^#[0-9a-f]{6}$/);
 			}
 		}
-		expect(THEME_COLORS.paper.light).toBe("#eff1f1");
+		expect(THEME_COLORS.speeedy.light).toBe("#f3f3f8");
+		expect(THEME_COLORS.editorial.light).toBe("#eff1f1");
 	});
 
 	it("stores the choice locally under two keys", () => {
@@ -122,8 +127,8 @@ describe("the pre-paint script in app.html", () => {
 		[undefined, undefined, true],
 		["night", undefined, false],
 		["night", "light", true],
-		["classic", undefined, true],
-		["classic", "dark", false],
+		["speeedy", undefined, true],
+		["editorial", "dark", false],
 		["cozy", "light", true],
 		["cozy", "system", true],
 		["sepia", "dim", true],
@@ -144,7 +149,7 @@ describe("the pre-paint script in app.html", () => {
 		});
 	}
 
-	it("leaves public pages on Paper in light", () => {
+	it("leaves public pages on Editorial in light", () => {
 		const saved = { "speeedy.theme": "cozy", "speeedy.appearance": "dark" };
 		expect(run("/", saved, true)).toEqual({});
 		expect(run("/learn/what-is-rsvp", saved, true)).toEqual({});

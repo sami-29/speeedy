@@ -41,6 +41,16 @@ afterNavigate((navigation) =>
 	trackPageview(navigation.to?.url.pathname ?? window.location.pathname),
 );
 
+// A page fades in where the Theme gives it a `--page-enter` (app.css). <main> stays through
+// a client-side navigation, so the mark that plays it is taken off and put back.
+let main: HTMLElement;
+afterNavigate(({ from, to }) => {
+	if (!from || from.url.pathname === to?.url.pathname) return;
+	delete main.dataset.enter;
+	void main.offsetWidth;
+	main.dataset.enter = "";
+});
+
 const inApp = $derived(page.route.id?.startsWith("/(app)") ?? false);
 
 // The path without a locale prefix or a trailing slash, as the route tables list it.
@@ -51,10 +61,10 @@ const path = $derived(
 const showForm = $derived(showsFooterForm(path));
 
 // App routes follow the saved theme and, unless the reader chose, the system's light or
-// dark; public pages are always Paper in light. Switching only changes two attributes on the
-// root, so nothing reloads and the reader keeps its place.
+// dark; public pages are always Editorial in light. Switching only changes two attributes on
+// the root, so nothing reloads and the reader keeps its place.
 $effect(() => {
-	const family = inApp ? theme.family : "paper";
+	const family = inApp ? theme.family : "editorial";
 	const scheme = inApp ? theme.scheme : "light";
 	applyTheme(document.documentElement, family, scheme);
 	document
@@ -78,8 +88,8 @@ function current(href: string): "page" | "true" | undefined {
 }
 
 const families = $derived<{ id: ThemeFamily; label: string }[]>([
-	{ id: "paper", label: m.theme_paper() },
-	{ id: "classic", label: m.theme_classic() },
+	{ id: "speeedy", label: m.theme_speeedy() },
+	{ id: "editorial", label: m.theme_editorial() },
 	{ id: "cozy", label: m.theme_cozy() },
 ]);
 
@@ -158,7 +168,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 
 <LegacyNotice />
 
-<main id="main" class="poster-axis pb-s-6">
+<main id="main" class="pb-s-6" data-enter bind:this={main}>
 	{@render children()}
 </main>
 
@@ -166,8 +176,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 
 <!-- The reader carries its own way to feedback, inside the part of it that scrolls. -->
 {#if path !== "/reader"}
-	<footer class="rule-heavy mt-s-5 poster px-gutter py-s-4">
-		<div class="poster-head"></div>
+	<footer class="rule-heavy mt-s-5 page-column py-s-4">
 		<div class="grid gap-s-3">
 			{#if showForm}
 				<NewsletterForm page={newsletterPageFor(path)} />

@@ -22,7 +22,7 @@ describe("web app manifest", () => {
 		expect(manifest.display).toBe("standalone");
 	});
 
-	it("uses the Paper colours, as the page's theme-color does", () => {
+	it("uses the Editorial colours, as the page's theme-color does", () => {
 		const html = readFileSync(join(root, "src/app.html"), "utf8");
 		const themeColor = /name="theme-color" content="(#[0-9a-f]{6})"/.exec(
 			html,

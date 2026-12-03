@@ -514,13 +514,11 @@ function onKeydown(event: KeyboardEvent) {
 	{/await}
 {/if}
 
-<section class="poster chrome controls pt-s-3" data-testid="controls" data-dim={dimmed} data-chrome data-scroll>
+<section class="page-column chrome controls pt-s-3" data-testid="controls" data-dim={dimmed} data-chrome data-scroll>
 	{#if usesWpm}
-		<div class="poster-head">
-			<WpmSlider wpm={settings.wpm} onchange={setWpm} />
-		</div>
+		<WpmSlider wpm={settings.wpm} onchange={setWpm} />
 	{/if}
-	<div class="stack" class:alone={!usesWpm}>
+	<div class="stack">
 		<!-- Hidden, not removed: the chart keeps recording the speed while it is off. -->
 		<div class="progress" hidden={!settings.showProgress}>
 			<ProgressChart engine={reading.engine} {doc} {chapters} recordSpeed={usesWpm} />
@@ -622,13 +620,6 @@ function onKeydown(event: KeyboardEvent) {
 		align-content: start;
 	}
 
-	/* Without the speed numeral the controls take the content column on their own. */
-	@media (min-width: 861px) {
-		.stack.alone {
-			grid-column: 2;
-		}
-	}
-
 	.rewinds {
 		display: flex;
 		flex-wrap: wrap;
@@ -644,6 +635,14 @@ function onKeydown(event: KeyboardEvent) {
 
 	.controls {
 		padding-bottom: var(--spacing-s-4);
+	}
+
+	/* The speed sits beside the other controls where there is room, so both are on screen. */
+	@media (min-width: 861px) {
+		.controls:has(> :nth-child(2)) {
+			grid-template-columns: auto minmax(0, 1fr);
+			column-gap: var(--spacing-s-4);
+		}
 	}
 
 	.progress[hidden] {

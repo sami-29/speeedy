@@ -11,7 +11,7 @@ import {
 } from "./theme.ts";
 
 // The reader's theme and appearance, kept in localStorage (no cookie), and the system's
-// light or dark setting, followed live. Public pages ignore all of it and stay Paper in
+// light or dark setting, followed live. Public pages ignore all of it and stay Editorial in
 // light; the root layout decides where it applies.
 class ThemeState {
 	family = $state<ThemeFamily>(DEFAULT_FAMILY);

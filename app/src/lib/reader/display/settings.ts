@@ -17,7 +17,7 @@ export type DisplaySettings = {
 	fontWeight: number;
 	/** Extra space between letters, in em. */
 	letterSpacing: number;
-	/** How far the pivot letter and its line sit from the axis, in % of the stage's width. */
+	/** How far the pivot letter sits from the centre line, in % of the stage's width. */
 	pivotOffset: number;
 	/** Colour the ORP. */
 	orpMark: boolean;
@@ -187,7 +187,7 @@ export function displaySettingsFrom(
 	return settings;
 }
 
-/** A monospace face runs wide: the word is set this much smaller, as in the Classic theme. */
+/** A monospace face runs wide: the word is set this much smaller, as in the Speeedy Theme. */
 const MONO_SCALE = "0.86";
 
 /** 1.x's spacing with the dyslexia font: at least this much more between letters. */

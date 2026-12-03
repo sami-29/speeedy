@@ -1,7 +1,7 @@
 /* The reading faces a reader can pick, self-hosted from Fontsource (SIL OFL 1.1, see
    static/fonts/reading/OFL-*.txt). A face is fetched when it is first used, and the
    service worker keeps it from then on (`src/lib/pwa/precache.ts`). JetBrains Mono is
-   declared in app.css, for the Classic theme. */
+   declared in app.css, for the Speeedy Theme. */
 
 @font-face {
 	font-family: "Fira Mono";
@@ -181,7 +181,7 @@
 }
 
 /* The colours quotes and asides take until the reader picks their own: two weights of the
-   theme's ink, so the aids add no hue to a theme (Paper has one). Quotes are Soft Ink and
+   theme's ink, so the aids add no hue to a theme (Editorial has one). Quotes are Soft Ink and
    asides Faint Ink, each AA on its theme's paper (`test/theme-contrast.test.ts`) and on every
    tint (`test/tint-contrast.test.ts`). */
 :root {

@@ -224,8 +224,8 @@ const languageChoices = (doc: DocumentMeta): string[] =>
 	<title>{m.nav_library()} - {m.site_name()}</title>
 </svelte:head>
 
-<div class="poster pt-s-6">
-	<h1 class="headline poster-head">{m.app_library_title()}</h1>
+<div class="page-column pt-s-4">
+	<h1 class="headline">{m.app_library_title()}</h1>
 	{#if asking}
 		{@const page = asking.page}
 		<section
@@ -257,7 +257,7 @@ const languageChoices = (doc: DocumentMeta): string[] =>
 	<IntakePanel onadd={add} {busy} {error} />
 	<SurveyCard />
 
-	<h2 class="title poster-head">{m.library_table_label()}</h2>
+	<h2 class="title">{m.library_table_label()}</h2>
 	<div>
 		{#key statsVersion}
 			<LibraryLine />

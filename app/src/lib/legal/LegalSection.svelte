@@ -8,9 +8,8 @@ let { id, title, children }: { id: string; title: string; children: Snippet } =
 	$props();
 </script>
 
-<div class="rule-heavy mx-gutter"></div>
-<section {id} class="poster pt-s-4 pb-s-4 scroll-mt-s-2">
-	<h2 class="title poster-head">{title}</h2>
+<section {id} class="page-column pb-s-4 scroll-mt-s-2">
+	<h2 class="title rule-heavy pt-s-4">{title}</h2>
 	<div class="body space-y-s-2">
 		{@render children()}
 	</div>

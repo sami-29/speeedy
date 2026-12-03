@@ -6,7 +6,7 @@ import { onSessionSaved } from "#lib/stats/saved.ts";
 import { SURVEY_COPY } from "./copy.ts";
 import { surveys } from "./instance.ts";
 
-// One question on a quiet screen. It is a row of the page's poster, never a popup, and it
+// One question on a quiet screen. It is a part of the page, never a popup, and it
 // is only mounted where no text is being read.
 
 const uid = $props.id();
@@ -43,7 +43,7 @@ async function answer(value: string) {
 
 {#if copy}
 	<section class="survey" data-testid="survey" aria-labelledby="{uid}-question">
-		<h2 class="title poster-head" id="{uid}-question">{copy.question()}</h2>
+		<h2 class="title" id="{uid}-question">{copy.question()}</h2>
 		<div class="rule-heavy pt-s-2">
 			<div role="group" aria-labelledby="{uid}-question" class="flex flex-wrap gap-s-1">
 				{#each copy.choices as choice (choice.value)}
@@ -68,19 +68,9 @@ async function answer(value: string) {
 {/if}
 
 <style>
-	/* A row of the poster it sits in: question against the axis, answers after it. */
 	.survey {
 		display: grid;
-		grid-column: 1 / -1;
-		grid-template-columns: subgrid;
 		row-gap: var(--spacing-s-2);
-	}
-
-	/* The thanks has no question beside it, so it keeps to the content column by itself. */
-	@media (min-width: 861px) {
-		.thanks {
-			grid-column: 2;
-		}
 	}
 
 	.quiet {

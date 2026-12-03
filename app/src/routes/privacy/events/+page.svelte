@@ -16,8 +16,8 @@ const columns = [
 
 <Seo title={m.events_title()} description={m.events_description()} path="/privacy/events" />
 
-<section class="poster pt-s-6 pb-s-5">
-	<h1 class="headline poster-head enter">{m.events_headline()}</h1>
+<section class="page-column pt-s-5 pb-s-5">
+	<h1 class="headline enter">{m.events_headline()}</h1>
 	<div class="space-y-s-3">
 		{#each list.intro as paragraph, index (index)}
 			<p class="lead max-w-[34ch]">{paragraph}</p>
@@ -31,9 +31,8 @@ const columns = [
 </section>
 
 {#each list.events as event (event.name)}
-	<div class="rule-heavy mx-gutter"></div>
-	<section class="poster pt-s-4 pb-s-4" data-event={event.name}>
-		<h2 class="title poster-head [overflow-wrap:anywhere]">{event.name}</h2>
+	<section class="page-column pb-s-4" data-event={event.name}>
+		<h2 class="title rule-heavy pt-s-4 [overflow-wrap:anywhere]">{event.name}</h2>
 		<div class="space-y-s-2">
 			{#each event.paragraphs as paragraph, index (index)}
 				<p class="max-w-[60ch]">

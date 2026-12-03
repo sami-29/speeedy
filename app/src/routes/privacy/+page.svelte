@@ -47,8 +47,8 @@ const playRows = PLAY_ROWS.map((id) => ({
 
 <Seo title={m.privacy_title()} description={m.privacy_description()} path="/privacy" />
 
-<section class="poster pt-s-6 pb-s-5">
-	<h1 class="headline poster-head enter">{m.privacy_headline()}</h1>
+<section class="page-column pt-s-5 pb-s-5">
+	<h1 class="headline enter">{m.privacy_headline()}</h1>
 	<div class="space-y-s-3">
 		<p class="lead max-w-[34ch]">{m.privacy_lead()}</p>
 		<LegalStatus />

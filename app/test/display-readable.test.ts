@@ -16,7 +16,7 @@ describe("readableColour", () => {
 		expect(readableColour("#116611", "#eff1f1", TEXT_CONTRAST)).toBe("#116611");
 	});
 
-	it("drops a pick that is almost the ground (1:1 on Paper light)", () => {
+	it("drops a pick that is almost the ground (1:1 on Editorial light)", () => {
 		expect(readableColour("#eff1f1", "#eff1f1", TEXT_CONTRAST)).toBe("");
 	});
 

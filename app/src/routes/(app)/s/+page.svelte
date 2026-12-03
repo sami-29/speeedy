@@ -62,8 +62,8 @@ $effect(() => {
 	<meta name="referrer" content="no-referrer" />
 </svelte:head>
 
-<section class="poster pt-s-6" aria-labelledby="share-title">
-	<h1 id="share-title" class="headline poster-head">{m.share_title()}</h1>
+<section class="page-column pt-s-4" aria-labelledby="share-title">
+	<h1 id="share-title" class="headline">{m.share_title()}</h1>
 	<div>
 		{#if status === "opening"}
 			<p class="lead" aria-live="polite">{m.share_opening()}</p>
