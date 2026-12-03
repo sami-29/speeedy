@@ -28,6 +28,12 @@ let { children } = $props();
 // Uncaught errors are reported by code and stack frames only, never their message.
 onMount(startErrorCapture);
 
+// The page answers now: a prerendered page shows its forms and buttons before they work.
+// Mounted last, after the page's own handlers; the e2e suite waits on it before acting.
+onMount(() => {
+	document.documentElement.dataset.hydrated = "";
+});
+
 // A reader who comes from 1.x: bring the Library over on the first load, then say so once.
 // A page of the app has read its saved settings already, so it reloads to pick up the new ones.
 onMount(() => {

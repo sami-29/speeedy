@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { openHydrated } from "./hydrated.ts";
 import { asTable } from "./library-view.ts";
 
 const TITLE = "Speeedy: Free Online Speed Reader, No Account";
@@ -89,7 +90,7 @@ test.describe("front door: prerendered HTML", () => {
 	test("links the comparison page under its route (the page itself is ticket 63)", async ({
 		page,
 	}) => {
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await expect(
 			page.getByRole("link", {
 				name: "A free, open-source alternative to Spreeder",
@@ -110,7 +111,7 @@ test.describe("front door: prerendered HTML", () => {
 
 test.describe("paste or drop box", () => {
 	test("paste, Start opens the reader and reads the text", async ({ page }) => {
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page).toHaveURL(/\/reader$/);
@@ -125,14 +126,14 @@ test.describe("paste or drop box", () => {
 	test("Start with nothing pasted says so and stays on the page", async ({
 		page,
 	}) => {
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page.getByRole("alert")).toHaveText("Paste some text first.");
 		await expect(page).toHaveURL(/\/$/);
 	});
 
 	test("choosing a file opens the reader with it", async ({ page }) => {
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await page.locator('input[type="file"]').setInputFiles({
 			name: "note.txt",
 			mimeType: "text/plain",
@@ -146,7 +147,7 @@ test.describe("paste or drop box", () => {
 	test("dropping a file on the box opens the reader with it", async ({
 		page,
 	}) => {
-		await page.goto("/");
+		await openHydrated(page, "/");
 		const box = page.getByTestId("paste-box");
 		const data = await page.evaluateHandle((text) => {
 			const transfer = new DataTransfer();
@@ -165,7 +166,7 @@ test.describe("paste or drop box", () => {
 	test("a file the reader cannot open ends in the Library with a message, not a crash", async ({
 		page,
 	}) => {
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await page.locator('input[type="file"]').setInputFiles({
 			name: "picture.png",
 			mimeType: "image/png",
@@ -182,13 +183,13 @@ test.describe("paste or drop box", () => {
 		const earlier = `Earlier note\n\n${"before ".repeat(80)}`.trim();
 		const fresh = `Fresh paste\n\n${"after ".repeat(80)}`.trim();
 		// The Library already holds a current document.
-		await page.goto("/reader");
+		await openHydrated(page, "/reader");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(earlier);
 		await page.getByRole("button", { name: "Start" }).click();
 		// It opens paused on its first word, the title's.
 		await expect(page.getByTestId("word")).toHaveText("Earlier");
 
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(fresh);
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page).toHaveURL(/\/reader$/);
@@ -196,7 +197,7 @@ test.describe("paste or drop box", () => {
 		await page.waitForTimeout(500);
 		await expect(page.getByTestId("word")).toHaveText("Fresh");
 
-		await page.goto("/library");
+		await openHydrated(page, "/library");
 		await expect(
 			page.getByRole("row").filter({ hasText: "Fresh paste" }),
 		).toHaveCount(1);
@@ -209,7 +210,7 @@ test.describe("paste or drop box", () => {
 		const secret = "kumquat-marmalade-zebra";
 		const urls: string[] = [];
 		page.on("request", (r) => urls.push(`${r.url()} ${r.postData() ?? ""}`));
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(secret);
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page).toHaveURL(/\/reader$/);
