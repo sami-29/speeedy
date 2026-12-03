@@ -6,6 +6,7 @@ import {
 	clampVolume,
 } from "../audio/prefs.ts";
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
+import { nameFrom, PROFILE_PREFS_KEY, photoFrom } from "../profile/prefs.ts";
 import { FOCUS_PREFS_KEY } from "../reader/focus.ts";
 import { READER_PREFS_KEY, readerSettingsFrom } from "../reader/prefs.ts";
 import type { ReaderSettings } from "../reader/settings.ts";
@@ -86,6 +87,8 @@ export type CarriedSettings = {
 	focusOnPlay?: boolean;
 	/** Into `speeedy.appearance`. */
 	appearance?: Appearance;
+	/** Into `speeedy.profile`: the 1.x name and photo. Never the emoji avatar. */
+	identity?: { name?: string; photo?: string };
 };
 
 export type CarriedProfile = {
@@ -241,10 +244,26 @@ function carryAudio(
 	return audio;
 }
 
+/** 1.x named every new profile this; it was never the reader's choice. */
+const LEGACY_DEFAULT_NAME = "Reader";
+
+/** The 1.x name and photo. The emoji avatar is never read: 2.0 shows no emoji. */
+function carryIdentity(
+	profile: Record<string, unknown>,
+): CarriedSettings["identity"] {
+	const identity: NonNullable<CarriedSettings["identity"]> = {};
+	const name = nameFrom(profile.displayName);
+	if (name && name !== LEGACY_DEFAULT_NAME) identity.name = name;
+	const photo = photoFrom(profile.avatarImage);
+	if (photo) identity.photo = photo;
+	return Object.keys(identity).length > 0 ? identity : undefined;
+}
+
 /**
  * What a 1.x profile carries into 2.0: every reader setting that has a 2.0 equivalent
- * (`CARRIED_FIELDS`, held to 2.0's ranges) and a goal set in minutes. Stats, Streaks, the
- * name and the avatar are not read at all, so they start fresh.
+ * (`CARRIED_FIELDS`, held to 2.0's ranges), the name and the photo, and a goal set in
+ * minutes. Stats and Streaks are not read at all: they are worked out afresh from the
+ * Sessions. The emoji avatar is left behind.
  */
 export function carryLegacyProfile(profile: unknown): CarriedProfile {
 	const empty: CarriedProfile = {
@@ -261,6 +280,8 @@ export function carryLegacyProfile(profile: unknown): CarriedProfile {
 	if (focus !== undefined) carried.focusOnPlay = focus;
 	const theme = APPEARANCES.find((each) => each === settings.theme);
 	if (theme) carried.appearance = theme;
+	const identity = carryIdentity(profile);
+	if (identity) carried.identity = identity;
 
 	let dailyGoalMinutes: number | undefined;
 	const goals = profile.goals;
@@ -346,6 +367,19 @@ export function applyCarriedSettings(
 			}
 		} catch {
 			// Storage out of reach: the settings simply do not carry.
+		}
+	}
+	if (carried.identity) {
+		const profile = saved(storage, PROFILE_PREFS_KEY);
+		const next = { ...profile };
+		if (carried.identity.name && !nameFrom(profile.name)) {
+			next.name = carried.identity.name;
+		}
+		if (carried.identity.photo && !photoFrom(profile.photo)) {
+			next.photo = carried.identity.photo;
+		}
+		if (next.name !== profile.name || next.photo !== profile.photo) {
+			write(PROFILE_PREFS_KEY, next);
 		}
 	}
 	return wrote;

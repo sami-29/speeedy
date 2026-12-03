@@ -509,6 +509,9 @@ describe("AudioSystem: device-only settings", () => {
 			interfaceSounds: true,
 			soundSet: "speeedy",
 			muted: false,
+			unlockChime: "fifth",
+			sweepTick: false,
+			chimeOnUnlock: true,
 		});
 		const again = setup({ storage });
 		expect(again.system.prefs).toEqual({
@@ -523,6 +526,9 @@ describe("AudioSystem: device-only settings", () => {
 			interfaceSounds: true,
 			soundSet: "speeedy",
 			muted: false,
+			unlockChime: "fifth",
+			sweepTick: false,
+			chimeOnUnlock: true,
 		});
 	});
 
@@ -536,6 +542,9 @@ describe("AudioSystem: device-only settings", () => {
 			interfaceSounds: false,
 			soundSet: "glass" as const,
 			muted: false,
+			unlockChime: "three" as const,
+			sweepTick: true,
+			chimeOnUnlock: false,
 		};
 		system.setPrefs(set);
 		expect(system.prefs).toEqual(set);

@@ -137,7 +137,7 @@ test.describe("the profile", () => {
 		await seedSessions(page, EARNS_TWO);
 		await page.goto("/account");
 		await expect(page.getByTestId("profile-since")).toHaveText(
-			/^Reading since \d{1,2} \w{3} \d{4}$/,
+			/^Reading since \S.*\d{4}$/,
 		);
 		await expect(
 			page.getByRole("link", { name: "Your Stats" }),

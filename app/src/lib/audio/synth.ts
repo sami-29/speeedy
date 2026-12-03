@@ -7,6 +7,8 @@ import type { AudioContextLike, AudioNodeLike, BufferLike } from "./system.ts";
  */
 const TRIM = 2;
 const ATTACK_S = 0.002;
+/** A note peaks this long after it starts: its attack. */
+export const PEAK_S = ATTACK_S;
 const FALL_S = 0.01;
 const TAIL_S = 0.02;
 /** As low as an exponential ramp can go: it cannot reach 0. */

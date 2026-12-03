@@ -195,7 +195,7 @@ test.describe("the unlock chime in Sound settings", () => {
 		await recordNotes(page);
 		await open(page, SHORT);
 		const panel = await settings(page);
-		await panel.getByText("Sound Set, tick pitch and unlock chime").click();
+		await panel.getByText("Achievement unlock").click();
 		const chimes = panel.getByRole("group", { name: "Unlock chime" });
 		await expect(chimes.getByRole("radio", { name: "Fifth" })).toBeChecked();
 		for (const name of ["Small bell", "Three up", "Set blips"]) {

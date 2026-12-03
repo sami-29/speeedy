@@ -1,6 +1,5 @@
 <script lang="ts">
-import AppShell from "#lib/AppShell.svelte";
-import { m } from "#lib/paraglide/messages.js";
+import ProfilePage from "#lib/profile/ProfilePage.svelte";
 </script>
 
-<AppShell title={m.app_account_title()} name={m.nav_account()} />
+<ProfilePage />

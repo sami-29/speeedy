@@ -10,6 +10,8 @@ import NewsletterForm from "#lib/NewsletterForm.svelte";
 import { newsletterPageFor, showsFooterForm } from "#lib/newsletter.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { deLocalizeUrl, localizeHref } from "#lib/paraglide/runtime.js";
+import Avatar from "#lib/profile/Avatar.svelte";
+import { watchAchievements } from "#lib/profile/state.svelte.ts";
 import UpdateNotice from "#lib/pwa/UpdateNotice.svelte";
 import { startUpdateWatch } from "#lib/pwa/updates.svelte.ts";
 import { startErrorCapture, trackPageview } from "#lib/telemetry.ts";
@@ -58,6 +60,11 @@ afterNavigate(({ type, from, to }) => {
 });
 
 const inApp = $derived(page.route.id?.startsWith("/(app)") ?? false);
+
+// The avatar's dot follows the Library on every app page: what is earned, and what is New.
+$effect(() => {
+	if (inApp) return watchAchievements();
+});
 
 // The path without a locale prefix or a trailing slash, as the route tables list it.
 const path = $derived(
@@ -168,6 +175,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 				</fieldset>
 				</div>
 			</div>
+			<Avatar current={path === "/account"} />
 		{/if}
 	</div>
 </header>

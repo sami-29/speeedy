@@ -1,5 +1,10 @@
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
-import { SOUND_SET_IDS, type SoundSetId } from "./sets.ts";
+import {
+	SOUND_SET_IDS,
+	type SoundSetId,
+	UNLOCK_CHIME_IDS,
+	type UnlockChimeId,
+} from "./sets.ts";
 
 /** The three buses every sound goes through. */
 export type BusName = "voice" | "ambient" | "cue";
@@ -26,6 +31,12 @@ export type AudioPrefs = {
 	soundSet: SoundSetId;
 	/** Silence the cue and ambient buses. A Listen voice plays on. */
 	muted: boolean;
+	/** The chime an achievement unlocks with. */
+	unlockChime: UnlockChimeId;
+	/** "Tick the sweep": the unlock's 23 ticks sound too, rising, in the Sound Set. */
+	sweepTick: boolean;
+	/** "Chime on unlock". It also needs Interface Sounds on and mute off. */
+	chimeOnUnlock: boolean;
 };
 
 export const AUDIO_PREFS_KEY = "speeedy.audio";
@@ -38,6 +49,9 @@ export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
 	interfaceSounds: true,
 	soundSet: "speeedy",
 	muted: false,
+	unlockChime: "fifth",
+	sweepTick: false,
+	chimeOnUnlock: true,
 };
 
 export const MIN_TICK_PITCH = 0.1;
@@ -96,6 +110,11 @@ export function audioPrefsFrom(value: unknown): AudioPrefs {
 			SOUND_SET_IDS.find((set) => set === value.soundSet) ??
 			DEFAULT_AUDIO_PREFS.soundSet,
 		muted: flag(value.muted, DEFAULT_AUDIO_PREFS.muted),
+		unlockChime:
+			UNLOCK_CHIME_IDS.find((chime) => chime === value.unlockChime) ??
+			DEFAULT_AUDIO_PREFS.unlockChime,
+		sweepTick: flag(value.sweepTick, DEFAULT_AUDIO_PREFS.sweepTick),
+		chimeOnUnlock: flag(value.chimeOnUnlock, DEFAULT_AUDIO_PREFS.chimeOnUnlock),
 	};
 }
 
@@ -119,5 +138,8 @@ export function saveAudioPrefs(
 		interfaceSounds: prefs.interfaceSounds,
 		soundSet: prefs.soundSet,
 		muted: prefs.muted,
+		unlockChime: prefs.unlockChime,
+		sweepTick: prefs.sweepTick,
+		chimeOnUnlock: prefs.chimeOnUnlock,
 	});
 }

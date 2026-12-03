@@ -104,3 +104,59 @@ export const CHIMES: Record<ChimeId, readonly number[]> = {
 };
 export const CHIME_NOTE = note("sine", 0.5, 0.08);
 export const CHIME_GAP_S = 0.18;
+
+/** The chimes an achievement can unlock with. Fifth is the default. */
+export const UNLOCK_CHIME_IDS = ["fifth", "bell", "three", "blips"] as const;
+export type UnlockChimeId = (typeof UNLOCK_CHIME_IDS)[number];
+
+/**
+ * The unlock's beats, in seconds from its start: the Dial's 23 ticks light clockwise over
+ * the sweep, and the disc's one overshoot peaks on the hero beat, where the chime lands.
+ */
+export const UNLOCK_SWEEP_S = 0.44;
+export const UNLOCK_HERO_S = 0.55;
+/** The ticks round a Dial after the pivot. */
+export const UNLOCK_TICKS = 23;
+
+/** One struck sine of a chime: `at` is from the hero beat, so the main hit is at 0. */
+export type ChimeStrike = {
+	hz: number;
+	seconds: number;
+	gain: number;
+	at: number;
+};
+
+const strike = (
+	hz: number,
+	seconds: number,
+	gain: number,
+	at = 0,
+): ChimeStrike => ({ hz, seconds, gain, at });
+
+/** The chimes made of plain sines, as tuned in the Sound lab. Set blips are the Set's own. */
+export const UNLOCK_CHIMES: Record<
+	Exclude<UnlockChimeId, "blips">,
+	readonly ChimeStrike[]
+> = {
+	// Two sines a fifth apart.
+	fifth: [strike(880, 0.6, 0.07), strike(1318.5, 0.6, 0.06, 0.07)],
+	// One struck note with inharmonic partials and a longer ring.
+	bell: [
+		strike(1046.5, 1.2, 0.07),
+		strike(1046.5 * 2.76, 0.5, 0.025),
+		strike(1046.5 * 5.4, 0.18, 0.012),
+	],
+	// A quick rising arpeggio, its last note on the beat.
+	three: [
+		strike(659.25, 0.18, 0.05, -0.09),
+		strike(880, 0.18, 0.05, -0.045),
+		strike(1318.5, 0.7, 0.07),
+	],
+};
+
+/** Set blips: two of the Set's blips a fifth apart, louder than a tick. */
+export const UNLOCK_BLIPS = { hz: [880, 1318.5], gapSeconds: 0.07, gain: 1.6 };
+
+/** The sweep's ticks rise from the first pitch to the second, quieter than a Word Tick. */
+export const SWEEP_HZ = [660, 880] as const;
+export const SWEEP_GAIN = 0.45;
