@@ -489,7 +489,7 @@ for (const viewport of [
 			await check(page);
 		});
 
-		test("in Paper dark", async ({ page }) => {
+		test("in dark", async ({ page }) => {
 			await openBook(page);
 			await chooseTheme(page, { appearance: "Dark" });
 			await page.getByRole("button", { name: "Chapters", exact: true }).click();

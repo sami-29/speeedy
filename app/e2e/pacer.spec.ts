@@ -566,7 +566,7 @@ test.describe("accessibility and fit", () => {
 		});
 	}
 
-	test("axe passes on Pacer in Paper dark while playing", async ({ page }) => {
+	test("axe passes on Pacer in dark while playing", async ({ page }) => {
 		await openDocument(page);
 		await chooseTheme(page, { appearance: "Dark" });
 		await expect(page.locator("html")).toHaveAttribute("data-scheme", "dark");
@@ -578,11 +578,14 @@ test.describe("accessibility and fit", () => {
 		expect(results.violations).toEqual([]);
 	});
 
-	test("Paper dark turns the faint words and the highlight to its own values", async ({
+	test("Editorial dark turns the faint words and the highlight to its own values", async ({
 		page,
 	}) => {
 		await openDocument(page);
-		await chooseTheme(page, { appearance: "Dark" });
+		await chooseTheme(page, {
+			theme: "Editorial (experimental)",
+			appearance: "Dark",
+		});
 		await page.getByRole("slider", { name: "Reading progress" }).focus();
 		await page.keyboard.press("End");
 		const read = pane(page).locator('[data-state="read"]').first();

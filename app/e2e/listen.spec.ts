@@ -528,9 +528,7 @@ test.describe("accessibility and fit", () => {
 		});
 	}
 
-	test("axe passes on Listen in Paper dark while it plays", async ({
-		page,
-	}) => {
+	test("axe passes on Listen in dark while it plays", async ({ page }) => {
 		await stubSpeech(page, { boundaries: false, msPerWord: 800 });
 		await openListen(page);
 		await chooseTheme(page, { appearance: "Dark" });

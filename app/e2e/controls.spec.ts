@@ -44,7 +44,7 @@ const rebuiltAfter = async (page: Page, before: number) => {
 /** A flash's text, and the text the reader sees once CSS has collapsed whitespace. */
 type Flash = { text: string; shown: string };
 
-/** Where a flash sat: the ORP letter's offset from the axis, and the edges of its text. */
+/** Where a flash sat: the ORP letter's offset from the centre line, and the edges of its text. */
 type Placement = {
 	offset: number;
 	left: number;
@@ -83,7 +83,7 @@ async function placements(
 			range.selectNodeContents(word);
 			const ink = range.getBoundingClientRect();
 			seen[word.textContent ?? ""] = {
-				offset: box.x + box.width / 2 - (area.x + area.width * 0.35 + 1.5),
+				offset: box.x + box.width / 2 - (area.x + area.width / 2),
 				left: ink.left,
 				right: ink.right,
 				stageLeft: area.left,
@@ -406,7 +406,7 @@ test.describe("settings", () => {
 
 	// The space shown for #23 widens the after part. At 390px that made "a workplace." wider
 	// than its column, and the grid moved the ORP letter left to fit it.
-	test("a flash of several words keeps its ORP letter on the axis at 390px", async ({
+	test("a flash of several words keeps its ORP letter on the centre line at 390px", async ({
 		page,
 	}) => {
 		const seen = await placements(page, "a workplace. a book. ", [
@@ -420,8 +420,8 @@ test.describe("settings", () => {
 		}
 	});
 
-	// Centring a chunk on the axis must not push its end past the stage edge, where it is cut off.
-	test("a flash of several words too long for the axis stays whole at 390px", async ({
+	// Centring a chunk on the line must not push its end past the stage edge, where it is cut off.
+	test("a flash of several words too long for its side stays whole at 390px", async ({
 		page,
 	}) => {
 		const chunk = "underestimated responsibilities.";
@@ -684,7 +684,7 @@ for (const viewport of [
 			await check(page);
 		});
 
-		test("in Paper dark", async ({ page }) => {
+		test("in dark", async ({ page }) => {
 			await start(page);
 			await pause(page);
 			await chooseTheme(page, { appearance: "Dark" });
@@ -708,15 +708,15 @@ test.describe("themes", () => {
 		await page.evaluate(() => {
 			(window as unknown as { stayed: boolean }).stayed = true;
 		});
-		const html = page.locator("html");
-		for (const [theme, appearance] of [
-			["Classic", "Dark"],
-			["Cozy", "Light"],
-			["Cozy", "Dark"],
-			["Paper", "Match system"],
+		// Each choice shows in the page's ground.
+		for (const [theme, appearance, ground] of [
+			["Editorial (experimental)", "Dark", "rgb(17, 19, 20)"],
+			["Cozy", "Light", "rgb(220, 230, 222)"],
+			["Cozy", "Dark", "rgb(28, 23, 20)"],
+			["Speeedy", "Match system", "rgb(243, 243, 248)"],
 		] as const) {
 			await chooseTheme(page, { theme, appearance });
-			await expect(html).toHaveAttribute("data-theme", theme.toLowerCase());
+			await expect(page.locator("html")).toHaveCSS("background-color", ground);
 			await expect(progress).toHaveAttribute("aria-valuenow", before ?? "");
 			await expect(page.getByTestId("word")).toHaveText(word ?? "");
 		}

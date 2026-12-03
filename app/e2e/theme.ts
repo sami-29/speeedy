@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test";
 export async function chooseTheme(
 	page: Page,
 	choice: {
-		theme?: "Paper" | "Classic" | "Cozy";
+		theme?: "Speeedy" | "Editorial (experimental)" | "Cozy";
 		appearance?: "Match system" | "Light" | "Dark";
 	},
 ): Promise<void> {

@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { settled } from "./motion.ts";
 import { chooseTheme } from "./theme.ts";
 
 const routes = [
@@ -38,6 +39,7 @@ for (const viewport of viewports) {
 			});
 			await page.goto(route);
 			await page.evaluate(() => document.fonts.ready);
+			await settled(page);
 			const results = await new AxeBuilder({ page })
 				.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 				.analyze();
@@ -46,13 +48,14 @@ for (const viewport of viewports) {
 	}
 }
 
-for (const theme of ["Paper", "Classic", "Cozy"] as const) {
+for (const theme of ["Speeedy", "Editorial (experimental)", "Cozy"] as const) {
 	for (const appearance of ["Light", "Dark"] as const) {
 		test(`axe passes on ${theme} in ${appearance.toLowerCase()}`, async ({
 			page,
 		}) => {
 			await page.goto("/reader");
 			await chooseTheme(page, { theme, appearance });
+			await settled(page);
 			const results = await new AxeBuilder({ page })
 				.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 				.analyze();
@@ -65,6 +68,7 @@ test("axe passes with the Theme menu open", async ({ page }) => {
 	await page.goto("/reader");
 	await page.getByRole("button", { name: "Theme", exact: true }).click();
 	await expect(page.getByRole("radio", { name: "Cozy" })).toBeVisible();
+	await settled(page);
 	const results = await new AxeBuilder({ page })
 		.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 		.analyze();
