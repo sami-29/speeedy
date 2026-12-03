@@ -855,7 +855,7 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 		unlockChime(inSeconds = 0) {
 			if (!prefs.chimeOnUnlock || !prefs.interfaceSounds) return;
 			// A time already past, or not a number, starts now.
-			const delay = inSeconds > 0 ? inSeconds : 0;
+			const delay = Math.max(0, inSeconds || 0);
 			cue((current, now) =>
 				playUnlock(current, prefs.unlockChime, now + delay),
 			);

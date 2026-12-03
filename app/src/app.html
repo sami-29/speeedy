@@ -23,7 +23,7 @@
 				const t = localStorage.getItem("speeedy.theme");
 				const old = t !== null && Object.hasOwn(legacy, t) ? legacy[t] : undefined;
 				let a = localStorage.getItem("speeedy.appearance");
-				if (a !== "system" && a !== "light" && a !== "dark") a = (old && old.appearance) || "system";
+				if (a !== "system" && a !== "light" && a !== "dark") a = old?.appearance || "system";
 				const d = document.documentElement.dataset;
 				d.theme = old ? old.family : t === "speeedy" || t === "editorial" || t === "cozy" ? t : "speeedy";
 				d.scheme = a === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : a;

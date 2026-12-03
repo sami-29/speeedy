@@ -222,6 +222,19 @@
 	--link-color: var(--color-accent-ink);
 }
 
+/* The Speeedy look as a box on a public page, whatever Theme is around it: Speeedy's values
+   in the page's light or dark, on the dot grid, which holds still. */
+.speeedy-look {
+	--color-accent-ink: var(--color-accent);
+	/* The box keeps the corners of the page around it. */
+	--radius-control: inherit;
+	--radius-card: inherit;
+	background: var(--texture), var(--color-paper);
+	background-size: 28px 28px;
+	color: var(--color-ink);
+	font-family: var(--font-sans);
+}
+
 :root[data-scheme="dark"] .speeedy-look,
 :root[data-theme="speeedy"][data-scheme="dark"] {
 	--color-paper: #1a2027;
@@ -236,19 +249,6 @@
 	--color-accent: #605dff;
 	--color-on-accent: #ffffff;
 	--color-accent-hover: #4a47e0;
-}
-
-/* The Speeedy look as a box on a public page, whatever Theme is around it: Speeedy's values
-   in the page's light or dark, on the dot grid, which holds still. */
-.speeedy-look {
-	--color-accent-ink: var(--color-accent);
-	/* The box keeps the corners of the page around it. */
-	--radius-control: inherit;
-	--radius-card: inherit;
-	background: var(--texture), var(--color-paper);
-	background-size: 28px 28px;
-	color: var(--color-ink);
-	font-family: var(--font-sans);
 }
 
 /* In the dark the box mixes ink into its accent text, as every dark Theme does. */
