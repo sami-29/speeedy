@@ -19,6 +19,12 @@ const SEARCH_PAGES = [
 	"/spreeder-alternative",
 ];
 
+// /reading-speed-test has no paste box: it holds the Benchmark, and nothing may move beside
+// a timed read.
+const PASTE_PAGES = SEARCH_PAGES.filter(
+	(path) => path !== "/reading-speed-test",
+);
+
 const word = (page: Page) => page.getByTestId("word");
 const demo = (page: Page) => page.getByTestId("live-demo");
 const demoWord = (page: Page) => demo(page).getByTestId("demo-word");
@@ -185,7 +191,9 @@ test.describe("the input row", () => {
 		await keep(page, `Water [1] boils. ${TEXT}`);
 		await page.goto("/library");
 		await page.getByRole("button", { name: "Table", exact: true }).click();
-		await expect(page.getByRole("cell", { name: /Water boils/ })).toBeVisible();
+		await expect(
+			page.getByRole("row").filter({ hasText: "Water boils." }),
+		).toHaveCount(1);
 	});
 
 	test("a file dropped on the row opens it", async ({ page }) => {
@@ -511,7 +519,7 @@ test.describe("the live word demo", () => {
 		expect(live.y).toBeLessThan(box.y + box.height);
 	});
 
-	for (const path of SEARCH_PAGES) {
+	for (const path of PASTE_PAGES) {
 		test(`${path} shows it above the paste box, which stays on a phone's first screen`, async ({
 			page,
 		}) => {

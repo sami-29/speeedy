@@ -181,7 +181,9 @@
 
 /* Speeedy, the default: 1.x refined. Cool slate grounds, the indigo primary, a red pivot,
    Inter for the interface and JetBrains Mono for the word, rounded controls, and 1.x's
-   motion: the drifting dot grid, the page's fade in and the word's flash. */
+   motion: the drifting dot grid, the page's fade in and the word's flash. A part of an
+   Editorial page can wear it too (`.speeedy-look`, below): the public pages' live word. */
+.speeedy-look,
 :root[data-theme="speeedy"] {
 	--color-paper: #f3f3f8;
 	--color-paper-2: #dddde6;
@@ -230,6 +232,17 @@
 	--color-accent: #605dff;
 	--color-on-accent: #ffffff;
 	--color-accent-hover: #4a47e0;
+}
+
+/* The Speeedy look as a box on a public page, which stays Editorial in light around it: the
+   light values above, on the dot grid, which holds still. */
+.speeedy-look {
+	--color-accent-ink: var(--color-accent);
+	background: var(--texture), var(--color-paper);
+	background-size: 28px 28px;
+	border-radius: var(--radius-control);
+	color: var(--color-ink);
+	font-family: var(--font-sans);
 }
 
 /* Cozy: tea bowl glaze. Celadon by day, tenmoku by night, iron rust (amber in the dark) for
