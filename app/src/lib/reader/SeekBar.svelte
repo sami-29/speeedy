@@ -210,7 +210,8 @@ const starts = $derived(
 		display: none;
 		position: absolute;
 		top: 50%;
-		left: var(--read, 0%);
+		/* Kept whole on screen at either end, so it never makes the page scroll sideways. */
+		left: clamp(7px, var(--read, 0%), calc(100% - 7px));
 		width: 14px;
 		height: 14px;
 		margin: -7px 0 0 -7px;

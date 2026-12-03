@@ -651,6 +651,8 @@ header,
 	flex: 1;
 	min-height: 0;
 	padding-bottom: 0;
+	/* The reader's bars lay out by the room they have: the settings sidebar takes some. */
+	container: reader / inline-size;
 }
 
 :root[data-reader] main > * {

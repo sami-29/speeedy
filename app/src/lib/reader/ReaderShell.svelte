@@ -809,8 +809,9 @@ const pauseView = $derived(
 	}
 
 	/* The bottom bar. On a phone: the transport, then the speed beside the place in the text,
-	   then the Speed Zones. From a tablet on, the transport sits between the speed and the
-	   place. It is the same size playing or paused, so it never moves. */
+	   then the Speed Zones. With a tablet's room or more, the transport sits between the speed
+	   and the place. The room is the reader's, less the settings sidebar when it is open. It
+	   is the same size playing or paused, so it never moves. */
 	.controls {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
@@ -823,7 +824,7 @@ const pauseView = $derived(
 		padding-block: var(--spacing-s-2) max(var(--spacing-s-2), env(safe-area-inset-bottom));
 	}
 
-	@media (min-width: 861px) {
+	@container reader (min-width: 861px) {
 		.controls {
 			grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 			grid-template-areas:
@@ -943,7 +944,7 @@ const pauseView = $derived(
 		grid-area: 2 / 3;
 	}
 
-	@media (min-width: 1200px) {
+	@container reader (min-width: 1200px) {
 		.transport {
 			grid-template-columns: auto auto 3.5rem auto auto;
 			grid-template-rows: auto;
