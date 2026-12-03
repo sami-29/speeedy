@@ -638,11 +638,13 @@ const pauseView = $derived(
 		<button
 			type="button"
 			class="play"
-			aria-label={playing ? m.reader_pause() : count !== null ? m.reader_countdown_cancel() : m.reader_play()}
 			bind:this={toggle}
 			onclick={togglePlay}
 		>
 			<Icon name={playing || count !== null ? "pause" : "play"} size={26} />
+			<span class="sr-only"
+				>{playing ? m.reader_pause() : count !== null ? m.reader_countdown_cancel() : m.reader_play()}</span
+			>
 		</button>
 		<div role="group" aria-label={m.reader_rewind_label()} class="rewinds">
 			<button

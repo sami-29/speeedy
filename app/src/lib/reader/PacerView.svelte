@@ -23,7 +23,10 @@ type Extras = {
 	 * paused full text, which another view owns the Engine for.
 	 */
 	still?: boolean;
-	/** A tap on a word takes the reader there (the reader shell reads `data-seekable`). */
+	/**
+	 * A tap on a word takes the reader there (the reader shell reads `data-seekable`). A view
+	 * that plays the Engine itself takes taps whenever it is paused.
+	 */
 	seekable?: boolean;
 };
 
@@ -46,6 +49,27 @@ const textVars = $derived(
 		.map(([name, value]) => `${name}: ${value}`)
 		.join("; "),
 );
+
+// Paused, a tap on a word moves the reader there; playing, a tap pauses.
+let idle = $state(true);
+$effect(() => {
+	const current = engine;
+	idle = !current.playing;
+	const stops = [
+		current.on("play", () => {
+			idle = false;
+		}),
+		current.on("pause", () => {
+			idle = true;
+		}),
+		current.on("end", () => {
+			idle = true;
+		}),
+	];
+	return () => {
+		for (const stop of stops) stop();
+	};
+});
 
 let pane: HTMLElement | undefined;
 let text: HTMLElement | undefined;
@@ -92,7 +116,7 @@ $effect(() => {
 		data-testid={testid}
 		data-surface
 		aria-label={label ?? m.reader_pacer_label()}
-		data-seekable={seekable ? "" : undefined}
+		data-seekable={seekable || (!still && idle) ? "" : undefined}
 		tabindex="0"
 		bind:this={pane}
 	>
