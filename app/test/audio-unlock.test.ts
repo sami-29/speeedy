@@ -82,6 +82,25 @@ describe("AudioSystem: the unlock chime", () => {
 		});
 	}
 
+	it("starts later when the caller gives a start time, keeping the peak on its hero beat", async () => {
+		const { system, context } = await running();
+		system.unlockChime(0.5);
+		expect(context.oscillators.map((each) => note(each).peaksAt)).toEqual([
+			Number((UNLOCK_HERO_S + 0.5).toFixed(4)),
+			Number((UNLOCK_HERO_S + 0.57).toFixed(4)),
+		]);
+	});
+
+	it("starts now for a start time already past or not a number", async () => {
+		for (const start of [-1, Number.NaN]) {
+			const { system, context } = await running();
+			system.unlockChime(start);
+			expect(note(context.oscillators[0] as FakeOscillator).peaksAt).toBe(
+				UNLOCK_HERO_S,
+			);
+		}
+	});
+
 	it("plays Set blips in the active Sound Set's timbre", async () => {
 		const { system, context } = await running();
 		system.setSoundSet("woodblock");

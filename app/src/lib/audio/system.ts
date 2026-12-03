@@ -231,11 +231,12 @@ export interface AudioSystem {
 	/** The chime for a Pomodoro phase that is starting. */
 	chime(chime: ChimeId): void;
 	/**
-	 * The sound of an achievement unlocking, starting now: the sweep's ticks if "Tick the
-	 * sweep" is on, then the chosen chime with its peak on the hero beat. Silent unless
-	 * "Chime on unlock" and Interface Sounds are on, and silent while muted.
+	 * The sound of an achievement unlocking: the sweep's ticks if "Tick the sweep" is on,
+	 * then the chosen chime with its peak on the hero beat. It starts `inSeconds` from now
+	 * (now by default), so a caller can schedule it ahead of the motion it scores. Silent
+	 * unless "Chime on unlock" and Interface Sounds are on, and silent while muted.
 	 */
-	unlockChime(): void;
+	unlockChime(inSeconds?: number): void;
 	/** Hear an unlock chime without choosing it. Only mute silences it. */
 	previewUnlock(chime: UnlockChimeId): void;
 	setUnlockChime(chime: UnlockChimeId): void;
@@ -851,9 +852,13 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 				});
 			});
 		},
-		unlockChime() {
+		unlockChime(inSeconds = 0) {
 			if (!prefs.chimeOnUnlock || !prefs.interfaceSounds) return;
-			cue((current, now) => playUnlock(current, prefs.unlockChime, now));
+			// A time already past, or not a number, starts now.
+			const delay = inSeconds > 0 ? inSeconds : 0;
+			cue((current, now) =>
+				playUnlock(current, prefs.unlockChime, now + delay),
+			);
 		},
 		previewUnlock(chime) {
 			if (!UNLOCK_CHIME_IDS.includes(chime)) return;
