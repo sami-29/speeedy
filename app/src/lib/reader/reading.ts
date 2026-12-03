@@ -16,6 +16,7 @@ import type { DocumentSource } from "#lib/library/store.ts";
 import { recordSessions } from "#lib/stats/record.ts";
 import { visitContext } from "#lib/visit.ts";
 import { createLiveTimeline, type LiveTimeline } from "./live-timeline.ts";
+import { pausesWhenHidden } from "./modes.ts";
 import { engineSettings, type ReaderSettings } from "./settings.ts";
 import type { TimelineClient } from "./timeline-client.ts";
 
@@ -101,6 +102,7 @@ export function startReading({
 		settings: engineSettings(settings),
 		chapters,
 	});
+	let kind: ClockKind = "timer";
 	// Every Reading Mode is read through this Engine, so every one records its Sessions.
 	// Active time is real time whichever Clock paces the Cursor, so the timer measures it.
 	const recording = recordSessions({
@@ -108,6 +110,8 @@ export function startReading({
 		clock: timer,
 		store: library(),
 		documentId,
+		// A mode that plays on with the page hidden is heard there.
+		heardWhileHidden: () => !pausesWhenHidden({ clock: kind }),
 		...(source ? { start: { source, visit: visitContext } } : {}),
 	});
 	if (startAt) engine.seek(startAt);
@@ -151,10 +155,13 @@ export function startReading({
 		engine,
 		live,
 		clocks,
-		useClock(kind) {
-			const next = clocks[kind];
-			if (!next) throw new Error(`There is no ${kind} Clock for this reading.`);
+		useClock(wanted) {
+			const next = clocks[wanted];
+			if (!next) {
+				throw new Error(`There is no ${wanted} Clock for this reading.`);
+			}
 			clock.use(next);
+			kind = wanted;
 			return next;
 		},
 		dispose() {

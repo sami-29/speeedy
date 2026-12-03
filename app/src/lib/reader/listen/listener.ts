@@ -93,6 +93,12 @@ const inFrame = (frame: Frame, position: Position): boolean =>
 	position.offset >= frame.position.offset &&
 	position.offset < frame.end.offset;
 
+/** Whether a highlight marks any of a Frame's text. */
+const marks = (highlight: Highlight, frame: Frame): boolean =>
+	highlight.block === frame.position.block &&
+	highlight.from < frame.end.offset &&
+	highlight.to > frame.position.offset;
+
 /** The sentence being said: where its text sits in its block. */
 type Utterance = {
 	token: number;
@@ -421,6 +427,12 @@ export function createListener(options: ListenerOptions): Listener {
 		engine.on("pause", () => {
 			if (disposed) return;
 			silence();
+			// The Engine can stop just as the Cursor leaves what is marked (the sleep timer at a
+			// chapter's end): mark where it stopped.
+			const frame = engine.frame;
+			if (frame && highlight && !marks(highlight, frame)) {
+				setHighlight(sentenceHighlight(engine.index));
+			}
 			if (status === "speaking") setStatus("idle");
 		}),
 		engine.on("end", () => {

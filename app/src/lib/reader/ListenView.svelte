@@ -1,6 +1,10 @@
 <script lang="ts">
 import { baseLanguage, listenLanguage } from "@speeedy/contracts";
-import { createAudioClock, type SpeechClock } from "@speeedy/engine";
+import {
+	createAudioClock,
+	findChapters,
+	type SpeechClock,
+} from "@speeedy/engine";
 import { onDestroy, untrack } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
 import { gainFor } from "#lib/audio/system.ts";
@@ -29,6 +33,10 @@ import ListenControls from "./ListenControls.svelte";
 import { browserSpeech } from "./listen/browser.ts";
 import { createListener, type Listener } from "./listen/listener.ts";
 import {
+	attachMediaSession,
+	browserMediaDevice,
+} from "./listen/media-session.ts";
+import {
 	type ListenPrefs,
 	loadPrefs,
 	savePrefs,
@@ -36,6 +44,12 @@ import {
 	withRate,
 	withVoice,
 } from "./listen/prefs.ts";
+import {
+	createSleepTimer,
+	createVoiceFade,
+	type SleepChoice,
+	type SleepTimer,
+} from "./listen/sleep.ts";
 import { routeSpeaker, type Speaker } from "./listen/speaker.ts";
 import { pickVoice, type VoiceLike } from "./listen/voices.ts";
 import type { ModeProps } from "./modes.ts";
@@ -48,6 +62,7 @@ let {
 	autoplay = true,
 	clock,
 	language,
+	title,
 	aids,
 }: ModeProps = $props();
 
@@ -66,6 +81,11 @@ let voices = $state.raw<readonly VoiceLike[]>([]);
 let status = $state<"idle" | "speaking" | "blocked" | "failed">("idle");
 let wordSync = $state<"unknown" | "word" | "sentence">("unknown");
 let listener: Listener | undefined;
+let sleep: SleepTimer | undefined;
+let sleepChoice = $state<SleepChoice>("off");
+let sleepMinutes = $state<number | null>(null);
+// The voices that make their own audio play through this, so the sleep timer can fade them.
+const voiceFade = createVoiceFade(audio());
 
 // Built-in sample documents ship with pre-generated Server Voice audio and Word Timings,
 // free for everyone without touching Voice Hours or calling any Worker voice route.
@@ -194,7 +214,7 @@ function speakerFor(
 ) {
 	const fallback = browser ?? unavailableSpeaker;
 	if (!device && !sample) return fallback;
-	const sound = audio();
+	const sound = voiceFade.audio;
 	const clock = createAudioClock(() => sound.context);
 	let own: Speaker | undefined;
 	const sampleSpeakers = new Map<string, Speaker>();
@@ -271,6 +291,24 @@ function follow(view: PacerDom, pane: HTMLElement) {
 	});
 	listener = made;
 
+	const timer = createSleepTimer({
+		engine: current,
+		chapters: findChapters(untrack(() => doc)),
+		fade: voiceFade,
+	});
+	sleep = timer;
+	const stopTimer = timer.subscribe(() => {
+		sleepChoice = timer.choice;
+		sleepMinutes = timer.minutesLeft;
+	});
+	// Listen plays on with the page hidden, where the browser lets it: the device shows it.
+	const stopMedia = attachMediaSession({
+		engine: current,
+		title: untrack(() => title) ?? m.reader_reading(),
+		artist: m.site_name(),
+		device: browserMediaDevice(),
+	});
+
 	let shown: unknown;
 	const show = () => {
 		status = made.status;
@@ -297,6 +335,12 @@ function follow(view: PacerDom, pane: HTMLElement) {
 	return () => {
 		stopStart();
 		stopListening();
+		stopMedia();
+		stopTimer();
+		timer.dispose();
+		sleep = undefined;
+		sleepChoice = "off";
+		sleepMinutes = null;
 		made.dispose();
 		listener = undefined;
 		delete pane.dataset.granularity;
@@ -345,6 +389,9 @@ function changeRate(direction: 1 | -1) {
 			rate={prefs.rate}
 			onvoice={chooseVoice}
 			onrate={changeRate}
+			sleep={canSpeak ? sleepChoice : undefined}
+			{sleepMinutes}
+			onsleep={(choice) => sleep?.set(choice)}
 			{languageNote}
 			sentenceNote={wordSync === "sentence"}
 			{problem}
