@@ -1,8 +1,14 @@
 import type { AudioTimeSource } from "@speeedy/engine";
+import {
+	BED_IDS,
+	type BedId,
+	isRecordedBed,
+	RECORDINGS,
+	type RecordedBedId,
+	type Recording,
+} from "./beds.ts";
 import { fillNoise, type NoiseKind } from "./noise.ts";
 import {
-	AMBIENT_KINDS,
-	type AmbientKind,
 	type AudioPrefs,
 	audioPrefsFrom,
 	BUSES,
@@ -29,6 +35,7 @@ import {
 	TICK_HZ,
 	TWO_NOTE,
 } from "./sets.ts";
+import { fillStandIn, STAND_INS, type StandInLayer } from "./stand-ins.ts";
 import { scheduleNote } from "./synth.ts";
 
 /** The slice of the Web Audio API the AudioSystem uses. A fake stands in for it in tests. */
@@ -66,6 +73,8 @@ export interface BufferLike {
 export interface BufferSourceLike extends AudioNodeLike {
 	buffer: BufferLike | null;
 	loop: boolean;
+	loopStart?: number;
+	loopEnd?: number;
 	readonly playbackRate?: AudioParamLike;
 	onended?: (() => void) | null;
 	start(time?: number, offset?: number, duration?: number): void;
@@ -120,6 +129,11 @@ const VOLUME_TC = 0.02;
 /** Seconds of noise generated once per kind and looped. */
 const NOISE_SECONDS = 6;
 
+/** How long a recorded bed's stand-in takes to give way to the recording. */
+export const CROSSFADE_S = 1.5;
+/** How long a bed's preview plays, counted afresh when its recording arrives. */
+export const PREVIEW_BED_S = 6;
+
 /** Between the three notes of a Sound Set's preview. */
 const PREVIEW_GAP_S = 0.14;
 const PREVIEW: readonly Punctuation[] = ["word", "clause", "sentence"];
@@ -144,6 +158,8 @@ export type AudioSystemOptions = {
 	 * context. Where the browser cannot say, the answer is yes.
 	 */
 	hasUserActivation?: () => boolean;
+	/** Gets a recorded bed's file. Without it every recorded bed stays on its stand-in. */
+	fetchRecording?: ((url: string) => Promise<ArrayBuffer>) | undefined;
 };
 
 /**
@@ -165,14 +181,18 @@ export interface AudioSystem {
 	 */
 	unlock(): Promise<boolean>;
 	/**
-	 * Listen on the page for the gestures that unlock sound once reading wants it (an ambient
-	 * choice or the tick, and no mute), and for the page coming back (focus, pageshow,
+	 * Listen on the page for the gestures that unlock sound once reading wants it (an Ambient
+	 * Bed or the tick, and no mute), and for the page coming back (focus, pageshow,
 	 * visibility), which restarts a context the system stopped. Returns a function that stops
 	 * listening.
 	 */
 	arm(target: EventTargetLike): () => void;
 	setVolume(bus: BusName, volume: number): void;
-	setAmbient(kind: AmbientKind): void;
+	/** Turn one Ambient Bed on or off. A recording is fetched as its bed is turned on. */
+	setBed(bed: BedId, on: boolean): void;
+	/** Hear a bed for a few seconds without turning it on. Call it from the press. */
+	previewBed(bed: BedId): void;
+	stopPreview(): void;
 	/** The Word Tick's switch. */
 	setTick(on: boolean): void;
 	/** The tick's pitch, as a multiple of its note. */
@@ -183,7 +203,7 @@ export interface AudioSystem {
 	setMuted(on: boolean): void;
 	/** Every preference at once, as a preset applies them. Mute stays as the reader left it. */
 	setPrefs(next: AudioPrefs): void;
-	/** The reader is reading: the ambient noise plays while this is true. */
+	/** The reader is reading: the Ambient Beds that are on play while this is true. */
 	setReading(reading: boolean): void;
 	/** A voice is speaking: the ambient bed ducks under it. */
 	setVoiceActive(active: boolean): void;
@@ -207,7 +227,8 @@ export interface AudioSystem {
 	dispose(): void;
 }
 
-type Bed = { kind: NoiseKind; source: BufferSourceLike; fade: GainNodeLike };
+/** A bed that is playing: the fade that brings it in and out, and every source under it. */
+type Bed = { fade: GainNodeLike; sources: BufferSourceLike[] };
 
 type Graph = {
 	context: AudioContextLike;
@@ -216,7 +237,10 @@ type Graph = {
 	/** The ambient bed's ducking gain, before its bus. */
 	duck: GainNodeLike;
 	noise: Map<NoiseKind, BufferLike>;
-	bed: Bed | undefined;
+	standIns: Map<StandInLayer, BufferLike>;
+	/** The recordings decoded for this context. */
+	recordings: Map<RecordedBedId, BufferLike>;
+	beds: Map<BedId, Bed>;
 	onState: () => void;
 };
 
@@ -249,7 +273,8 @@ const defaultActivation = (): boolean => {
  * The one owner of the page's AudioContext. Voice, ambient noise and cues are three buses
  * into one master, each with its own volume; the ambient bus also runs through a ducking
  * gain that drops under any voice, always. Nothing is made until a gesture unlocks the
- * context, and nothing touches the network: the noise is generated here, once per kind.
+ * context. The noise is generated here, once per kind; the only thing fetched is a recorded
+ * bed's file, through `fetchRecording`, once the reader turns that bed on.
  *
  * Browser voices (Web Speech) cannot be routed through Web Audio, so a voice tells the
  * system when it is speaking (`setVoiceActive`) and ducking follows that. A voice that
@@ -262,6 +287,9 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 	let reading = false;
 	let voiceActive = false;
 	let disposed = false;
+	let previewing: BedId | undefined;
+	let previewTimer: ReturnType<typeof setTimeout> | undefined;
+	const downloads = new Map<RecordedBedId, Promise<ArrayBuffer>>();
 	const subscribers = new Set<() => void>();
 	const disarms = new Set<() => void>();
 
@@ -270,7 +298,7 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 	};
 
 	/** Whether reading has any sound to make. */
-	const wanted = () => !prefs.muted && (prefs.ambient !== "none" || prefs.tick);
+	const wanted = () => !prefs.muted && (prefs.beds.length > 0 || prefs.tick);
 	const cuesSilent = () => prefs.muted || prefs.volumes.cue === 0;
 	const busGain = (bus: BusName) =>
 		prefs.muted && bus !== "voice" ? 0 : gainFor(prefs.volumes[bus]);
@@ -303,7 +331,9 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 			buses,
 			duck,
 			noise: new Map(),
-			bed: undefined,
+			standIns: new Map(),
+			recordings: new Map(),
+			beds: new Map(),
 			onState: () => {
 				// A closed context cannot be started again: the next unlock makes a new one.
 				if (context.state === "closed") dropGraph(made);
@@ -367,45 +397,185 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 		return buffer;
 	}
 
-	function fadeOut(current: Graph, bed: Bed, immediately = false) {
-		const now = current.context.currentTime;
-		const { fade, source } = bed;
-		fade.gain.cancelScheduledValues(now);
-		fade.gain.setValueAtTime(fade.gain.value, now);
-		fade.gain.linearRampToValueAtTime(0, now + FADE_OUT_S);
-		try {
-			source.stop(immediately ? now : now + FADE_OUT_S + 0.05);
-		} catch {
-			// Already stopped.
-		}
-		source.onended = () => {
-			source.disconnect();
-			fade.disconnect();
-		};
+	function layerBuffer(current: Graph, layer: StandInLayer): BufferLike {
+		const cached = current.standIns.get(layer);
+		if (cached) return cached;
+		const { context } = current;
+		const buffer = context.createBuffer(
+			1,
+			Math.round(context.sampleRate * layer.seconds),
+			context.sampleRate,
+		);
+		fillStandIn(layer.source, buffer.getChannelData(0), context.sampleRate);
+		current.standIns.set(layer, buffer);
+		return buffer;
 	}
 
+	/** A recorded bed's file, asked for once: a failure is forgotten, so it is asked again. */
+	function download(bed: RecordedBedId): Promise<ArrayBuffer> {
+		let pending = downloads.get(bed);
+		if (!pending) {
+			pending =
+				options.fetchRecording?.(RECORDINGS[bed].url) ??
+				Promise.reject(new Error("Nothing fetches recordings here."));
+			downloads.set(bed, pending);
+			pending.catch(() => downloads.delete(bed));
+		}
+		return pending;
+	}
+
+	async function decode(
+		current: Graph,
+		bed: RecordedBedId,
+	): Promise<BufferLike> {
+		const bytes = await download(bed);
+		// Decoding takes the bytes for itself, so it is given a copy.
+		const buffer = await current.context.decodeAudioData?.(bytes.slice(0));
+		if (!buffer) throw new Error("This browser cannot decode the recording.");
+		current.recordings.set(bed, buffer);
+		return buffer;
+	}
+
+	/** Move a gain in a straight line from one level to another, starting now. */
+	function ramp(
+		current: Graph,
+		node: GainNodeLike,
+		from: number,
+		to: number,
+		seconds: number,
+	) {
+		const now = current.context.currentTime;
+		node.gain.cancelScheduledValues(now);
+		node.gain.setValueAtTime(from, now);
+		node.gain.linearRampToValueAtTime(to, now + seconds);
+	}
+
+	/** Start a looping source under a bed. A recording loops between its loop points. */
+	function loop(
+		current: Graph,
+		bed: Bed,
+		buffer: BufferLike,
+		into: AudioNodeLike,
+		recording?: Recording,
+	) {
+		const source = current.context.createBufferSource();
+		source.buffer = buffer;
+		source.loop = true;
+		if (recording) {
+			source.loopStart = recording.loopStart;
+			source.loopEnd = recording.loopStart + recording.loopSeconds;
+		}
+		source.connect(into);
+		source.start(current.context.currentTime, recording?.loopStart);
+		bed.sources.push(source);
+	}
+
+	/**
+	 * Play a recorded bed's synthesized stand-in, and crossfade to the recording when it has
+	 * arrived. If it never does, the stand-in plays on.
+	 */
+	function playStandIn(current: Graph, id: RecordedBedId, bed: Bed) {
+		const { context } = current;
+		const { level, layers } = STAND_INS[id];
+		const standIn = context.createGain();
+		standIn.gain.value = level;
+		standIn.connect(bed.fade);
+		for (const layer of layers) {
+			const gain = context.createGain();
+			gain.gain.value = layer.gain;
+			gain.connect(standIn);
+			let into: AudioNodeLike = gain;
+			if (layer.filter) {
+				const filter = context.createBiquadFilter();
+				filter.type = layer.filter.type;
+				filter.frequency.value = layer.filter.hz;
+				filter.Q.value = layer.filter.q;
+				filter.connect(gain);
+				into = filter;
+			}
+			loop(current, bed, layerBuffer(current, layer), into);
+		}
+		const synthesized = [...bed.sources];
+		decode(current, id)
+			.then((buffer) => {
+				// Switched off, or on another context, while it was on its way.
+				if (graph !== current || current.beds.get(id) !== bed) return;
+				const incoming = context.createGain();
+				ramp(current, incoming, 0, 1, CROSSFADE_S);
+				incoming.connect(bed.fade);
+				loop(current, bed, buffer, incoming, RECORDINGS[id]);
+				ramp(current, standIn, level, 0, CROSSFADE_S);
+				for (const source of synthesized) {
+					source.stop(context.currentTime + CROSSFADE_S + 0.05);
+				}
+				if (previewing === id) holdPreview();
+			})
+			// Offline, refused or undecodable: ask afresh the next time the bed starts.
+			.catch(() => downloads.delete(id));
+	}
+
+	function startBed(current: Graph, id: BedId): Bed {
+		const fade = current.context.createGain();
+		ramp(current, fade, 0, 1, FADE_IN_S);
+		fade.connect(current.duck);
+		const bed: Bed = { fade, sources: [] };
+		if (!isRecordedBed(id)) {
+			loop(current, bed, noiseBuffer(current, id), fade);
+			return bed;
+		}
+		const decoded = current.recordings.get(id);
+		if (decoded) loop(current, bed, decoded, fade, RECORDINGS[id]);
+		else playStandIn(current, id, bed);
+		return bed;
+	}
+
+	function stopBed(current: Graph, bed: Bed, immediately = false) {
+		const now = current.context.currentTime;
+		ramp(current, bed.fade, bed.fade.gain.value, 0, FADE_OUT_S);
+		for (const source of bed.sources) {
+			try {
+				source.stop(immediately ? now : now + FADE_OUT_S + 0.05);
+			} catch {
+				// Already stopped.
+			}
+			source.onended = () => source.disconnect();
+		}
+		// The newest source is the last to end.
+		const last = bed.sources.at(-1);
+		if (last) {
+			last.onended = () => {
+				last.disconnect();
+				bed.fade.disconnect();
+			};
+		}
+	}
+
+	/** Start and stop beds until the ones playing are the ones that should be. */
 	function syncAmbient() {
 		const current = graph;
 		if (!current) return;
-		const wantedKind: NoiseKind | undefined =
-			reading && prefs.ambient !== "none" ? prefs.ambient : undefined;
-		if (current.bed?.kind === wantedKind) return;
-		if (current.bed) {
-			fadeOut(current, current.bed);
-			current.bed = undefined;
+		const audible = new Set<BedId>(reading ? prefs.beds : []);
+		if (previewing) audible.add(previewing);
+		for (const [id, bed] of current.beds) {
+			if (audible.has(id)) continue;
+			stopBed(current, bed);
+			current.beds.delete(id);
 		}
-		if (!wantedKind) return;
-		const now = current.context.currentTime;
-		const source = current.context.createBufferSource();
-		source.buffer = noiseBuffer(current, wantedKind);
-		source.loop = true;
-		const fade = current.context.createGain();
-		fade.gain.setValueAtTime(0, now);
-		fade.gain.linearRampToValueAtTime(1, now + FADE_IN_S);
-		source.connect(fade);
-		fade.connect(current.duck);
-		source.start(now);
-		current.bed = { kind: wantedKind, source, fade };
+		for (const id of audible) {
+			if (!current.beds.has(id)) current.beds.set(id, startBed(current, id));
+		}
+	}
+
+	function holdPreview() {
+		clearTimeout(previewTimer);
+		previewTimer = setTimeout(endPreview, PREVIEW_BED_S * 1000);
+	}
+
+	function endPreview() {
+		clearTimeout(previewTimer);
+		if (!previewing) return;
+		previewing = undefined;
+		syncAmbient();
 	}
 
 	/** Take the buses to where the preferences now put them. */
@@ -463,9 +633,17 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 	}
 
 	function change(next: AudioPrefs) {
+		const before = prefs.beds;
 		prefs = next;
 		saveAudioPrefs(options.storage, prefs);
 		notify();
+		// A recording is fetched as its bed is turned on, so it is kept even when the
+		// reading comes later, and offline.
+		for (const bed of next.beds) {
+			if (isRecordedBed(bed) && !before.includes(bed)) {
+				download(bed).catch(() => {});
+			}
+		}
 	}
 
 	return {
@@ -507,12 +685,25 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 			change({ ...prefs, volumes: { ...prefs.volumes, [bus]: next } });
 			applyLevels();
 		},
-		setAmbient(kind) {
-			if (!AMBIENT_KINDS.includes(kind) || kind === prefs.ambient) return;
-			change({ ...prefs, ambient: kind });
+		setBed(bed, on) {
+			if (!BED_IDS.includes(bed) || prefs.beds.includes(bed) === on) return;
+			const beds = BED_IDS.filter((each) =>
+				each === bed ? on : prefs.beds.includes(each),
+			);
+			change({ ...prefs, beds });
 			kickoff();
 			syncAmbient();
 		},
+		previewBed(bed) {
+			if (prefs.muted || prefs.volumes.ambient === 0) return;
+			const current = ensureGraph();
+			if (!current) return;
+			void start(current);
+			previewing = bed;
+			holdPreview();
+			syncAmbient();
+		},
+		stopPreview: endPreview,
 		setTick(on) {
 			if (on === prefs.tick) return;
 			change({ ...prefs, tick: on });
@@ -544,6 +735,8 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 			syncAmbient();
 		},
 		setReading(next) {
+			// Once reading starts, only the beds that are on play.
+			if (next) endPreview();
 			reading = next;
 			kickoff();
 			syncAmbient();
@@ -598,11 +791,12 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 		dispose() {
 			if (disposed) return;
 			disposed = true;
+			clearTimeout(previewTimer);
 			for (const disarm of [...disarms]) disarm();
 			const current = graph;
 			if (current) {
-				if (current.bed) fadeOut(current, current.bed, true);
-				current.bed = undefined;
+				for (const bed of current.beds.values()) stopBed(current, bed, true);
+				current.beds.clear();
 				dropGraph(current);
 				void current.context.close().catch(() => {});
 			}

@@ -1,4 +1,5 @@
 import { deviceStorage } from "../device-storage.ts";
+import { createRecordingFetcher } from "./recordings.ts";
 import {
 	type AudioContextLike,
 	type AudioSystem,
@@ -25,6 +26,10 @@ export function audio(): AudioSystem {
 	instance ??= createAudioSystem({
 		createContext: browserContext,
 		storage: deviceStorage(),
+		fetchRecording: createRecordingFetcher({
+			fetch: (url) => fetch(url),
+			caches: globalThis.caches,
+		}),
 	});
 	return instance;
 }

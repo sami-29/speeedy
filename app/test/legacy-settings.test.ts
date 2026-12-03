@@ -290,9 +290,10 @@ describe("settings carried over, by group", () => {
 			tick: true,
 			interfaceSounds: true,
 			tickPitch: 1.5,
-			ambient: "pink",
+			beds: ["pink"],
 			ambientVolume: 0.8,
 		});
+		expect(carry({ ambientNoise: "none" }).audio).toEqual({ beds: [] });
 		// 1.x had one switch for its clicks and its tick.
 		expect(carry({ clickSoundEnabled: false }).audio).toEqual({
 			tick: false,
@@ -397,7 +398,7 @@ describe("applying carried settings to this device", () => {
 					tick: true,
 					interfaceSounds: false,
 					tickPitch: 1.5,
-					ambient: "pink",
+					beds: ["pink"],
 					ambientVolume: 0.8,
 				},
 				focusOnPlay: true,
@@ -409,13 +410,21 @@ describe("applying carried settings to this device", () => {
 		expect(json(storage, "speeedy.reader")).toEqual({ wpm: 450, chunkSize: 3 });
 		expect(json(storage, "speeedy.audio")).toEqual({
 			volumes: { ambient: 0.8 },
-			ambient: "pink",
+			beds: ["pink"],
 			tick: true,
 			interfaceSounds: false,
 			tickPitch: 1.5,
 		});
 		expect(json(storage, "speeedy.focus")).toEqual({ onPlay: true });
 		expect(storage.map.get("speeedy.appearance")).toBe("dark");
+	});
+
+	it("leaves a bed chosen in 2.0 alone, however it was saved", () => {
+		for (const chosen of [{ beds: ["rain"] }, { ambient: "white" }]) {
+			const storage = memory({ "speeedy.audio": JSON.stringify(chosen) });
+			applyCarriedSettings({ reader: {}, audio: { beds: ["brown"] } }, storage);
+			expect(json(storage, "speeedy.audio")).toEqual(chosen);
+		}
 	});
 
 	it("keeps what the reader already chose in 2.0", () => {
@@ -428,7 +437,7 @@ describe("applying carried settings to this device", () => {
 		applyCarriedSettings(
 			{
 				reader: { wpm: 450, chunkSize: 3 },
-				audio: { tick: true, ambient: "brown" },
+				audio: { tick: true, beds: ["brown"] },
 				focusOnPlay: true,
 				appearance: "dark",
 			},
@@ -437,7 +446,7 @@ describe("applying carried settings to this device", () => {
 		expect(json(storage, "speeedy.reader")).toEqual({ wpm: 300, chunkSize: 3 });
 		expect(json(storage, "speeedy.audio")).toEqual({
 			tick: false,
-			ambient: "brown",
+			beds: ["brown"],
 		});
 		expect(json(storage, "speeedy.focus")).toEqual({ onPlay: false });
 		expect(storage.map.get("speeedy.appearance")).toBe("light");

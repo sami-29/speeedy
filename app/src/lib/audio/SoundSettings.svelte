@@ -1,14 +1,9 @@
 <script lang="ts">
 import { onMount } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { BED_IDS, type BedId, RECORDED_BEDS, RECORDINGS } from "./beds.ts";
 import { audio } from "./instance.ts";
-import {
-	AMBIENT_KINDS,
-	type AmbientKind,
-	type BusName,
-	MAX_TICK_PITCH,
-	MIN_TICK_PITCH,
-} from "./prefs.ts";
+import { type BusName, MAX_TICK_PITCH, MIN_TICK_PITCH } from "./prefs.ts";
 import { SOUND_SET_IDS, type SoundSetId } from "./sets.ts";
 
 let {
@@ -22,21 +17,27 @@ const system = audio();
 let prefs = $state(system.prefs);
 onMount(() => {
 	prefs = system.prefs;
-	return system.subscribe(() => {
+	const unsubscribe = system.subscribe(() => {
 		prefs = system.prefs;
 	});
+	return () => {
+		unsubscribe();
+		system.stopPreview();
+	};
 });
 
 const VOLUME_STEP = 0.1;
 const PITCH_STEP = 0.1;
 
-const kindName = (kind: AmbientKind) =>
+const bedName = (bed: BedId) =>
 	({
-		none: m.sound_ambient_none(),
-		white: m.sound_ambient_white(),
-		pink: m.sound_ambient_pink(),
-		brown: m.sound_ambient_brown(),
-	})[kind];
+		white: m.sound_ambient_white,
+		pink: m.sound_ambient_pink,
+		brown: m.sound_ambient_brown,
+		rain: m.sound_ambient_rain,
+		cafe: m.sound_ambient_cafe,
+		fire: m.sound_ambient_fire,
+	})[bed]();
 
 const setName = (set: SoundSetId) =>
 	({
@@ -124,19 +125,6 @@ const percent = (bus: BusName) =>
 		m.sound_cue_quieter(),
 		m.sound_cue_louder(),
 	)}
-	<div class="row">
-		<label class="label" for="sound-ambient">{m.sound_ambient()}</label>
-		<select
-			id="sound-ambient"
-			class="select border-2 border-ink bg-paper text-ink"
-			value={prefs.ambient}
-			onchange={(event) => system.setAmbient(event.currentTarget.value as AmbientKind)}
-		>
-			{#each AMBIENT_KINDS as kind (kind)}
-				<option value={kind}>{kindName(kind)}</option>
-			{/each}
-		</select>
-	</div>
 	{@render volume(
 		"ambient",
 		"ambient-volume",
@@ -183,6 +171,46 @@ const percent = (bus: BusName) =>
 				</div>
 			{/each}
 		</fieldset>
+		<fieldset class="sets">
+			<legend class="label">{m.sound_beds()}</legend>
+			<p id="sound-beds-note" class="caption note text-ink-2">{m.sound_beds_note()}</p>
+			{#each BED_IDS as bed (bed)}
+				<div class="row">
+					<label class="check label set">
+						<input
+							type="checkbox"
+							checked={prefs.beds.includes(bed)}
+							aria-describedby="sound-beds-note"
+							onchange={(event) => system.setBed(bed, event.currentTarget.checked)}
+						/>
+						{bedName(bed)}
+					</label>
+					<button
+						type="button"
+						class="segment border-2 border-ink"
+						aria-label={m.sound_preview_label({ name: bedName(bed) })}
+						data-sound="none"
+						onclick={() => system.previewBed(bed)}>{m.sound_preview()}</button
+					>
+				</div>
+			{/each}
+			<div class="caption credits text-ink-2" data-testid="bed-credits">
+				<p>{m.sound_credits()}</p>
+				<ul>
+					{#each RECORDED_BEDS as bed (bed)}
+						{@const { title, author, freesound } = RECORDINGS[bed].credit}
+						<li>
+							{m.sound_credit({ bed: bedName(bed), title, author })} (<a
+								class="underline"
+								href="https://freesound.org/s/{freesound}/"
+								target="_blank"
+								rel="noopener noreferrer">freesound.org/s/{freesound}</a
+							>)
+						</li>
+					{/each}
+				</ul>
+			</div>
+		</fieldset>
 		{#if silent}
 			<div class="row">
 				<span id="tick-pitch-label" class="label">{m.sound_tick_pitch()}</span>
@@ -224,13 +252,6 @@ const percent = (bus: BusName) =>
 		min-height: 52px;
 		padding-block: var(--spacing-s-1);
 		border-bottom: 2px solid var(--color-ink);
-	}
-
-	.select {
-		min-height: 44px;
-		max-width: 100%;
-		padding: var(--spacing-s-1);
-		font-weight: 650;
 	}
 
 	.steps {
@@ -304,6 +325,32 @@ const percent = (bus: BusName) =>
 
 	.sets > legend {
 		padding: var(--spacing-s-2) 0 0;
+	}
+
+	.sets > .note {
+		padding-block: var(--spacing-s-1);
+		border-bottom: 2px solid var(--color-ink);
+	}
+
+	.credits {
+		padding-block: var(--spacing-s-2);
+		border-bottom: 2px solid var(--color-ink);
+		overflow-wrap: anywhere;
+	}
+
+	.credits p,
+	.credits ul {
+		margin: 0;
+		max-width: 52ch;
+	}
+
+	.credits ul {
+		padding: 0;
+		list-style: none;
+	}
+
+	.credits li {
+		margin-top: var(--spacing-s-1);
 	}
 
 	.set {

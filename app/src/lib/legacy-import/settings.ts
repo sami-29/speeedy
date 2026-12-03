@@ -1,10 +1,5 @@
-import {
-	AMBIENT_KINDS,
-	type AmbientKind,
-	AUDIO_PREFS_KEY,
-	clampPitch,
-	clampVolume,
-} from "../audio/prefs.ts";
+import { BED_IDS, type BedId } from "../audio/beds.ts";
+import { AUDIO_PREFS_KEY, clampPitch, clampVolume } from "../audio/prefs.ts";
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
 import { FOCUS_PREFS_KEY } from "../reader/focus.ts";
 import { READER_PREFS_KEY, readerSettingsFrom } from "../reader/prefs.ts";
@@ -76,7 +71,7 @@ export type CarriedSettings = {
 	reader: Partial<ReaderSettings>;
 	/** Into `speeedy.audio`. */
 	audio: {
-		ambient?: AmbientKind;
+		beds?: BedId[];
 		ambientVolume?: number;
 		tick?: boolean;
 		interfaceSounds?: boolean;
@@ -234,8 +229,10 @@ function carryAudio(
 	}
 	const pitch = number(settings.clickSoundPitch);
 	if (pitch !== undefined) audio.tickPitch = clampPitch(pitch);
-	const ambient = AMBIENT_KINDS.find((each) => each === settings.ambientNoise);
-	if (ambient) audio.ambient = ambient;
+	// 1.x played one noise colour at a time, or none.
+	const bed = BED_IDS.find((each) => each === settings.ambientNoise);
+	if (bed) audio.beds = [bed];
+	else if (settings.ambientNoise === "none") audio.beds = [];
 	const volume = number(settings.ambientVolume);
 	if (volume !== undefined) audio.ambientVolume = clampVolume(volume);
 	return audio;
@@ -310,17 +307,17 @@ export function applyCarriedSettings(
 	const audio = saved(storage, AUDIO_PREFS_KEY);
 	const nextAudio: Record<string, unknown> = { ...audio };
 	let audioChanged = false;
-	for (const key of [
-		"tick",
-		"interfaceSounds",
-		"tickPitch",
-		"ambient",
-	] as const) {
+	for (const key of ["tick", "interfaceSounds", "tickPitch"] as const) {
 		const value = carried.audio[key];
 		if (value !== undefined && !(key in audio)) {
 			nextAudio[key] = value;
 			audioChanged = true;
 		}
+	}
+	// A bed chosen in 2.0 may still be saved the older way, one under `ambient`.
+	if (carried.audio.beds && !("beds" in audio) && !("ambient" in audio)) {
+		nextAudio.beds = carried.audio.beds;
+		audioChanged = true;
 	}
 	if (carried.audio.ambientVolume !== undefined) {
 		const volumes = isRecord(audio.volumes) ? audio.volumes : {};

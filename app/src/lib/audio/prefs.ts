@@ -1,21 +1,20 @@
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
+import { BED_IDS, type BedId } from "./beds.ts";
 import { SOUND_SET_IDS, type SoundSetId } from "./sets.ts";
 
 /** The three buses every sound goes through. */
 export type BusName = "voice" | "ambient" | "cue";
 
-export const AMBIENT_KINDS = ["none", "white", "pink", "brown"] as const;
-export type AmbientKind = (typeof AMBIENT_KINDS)[number];
-
 /**
- * What the reader chose for sound on this device: a volume for each bus, the ambient noise,
+ * What the reader chose for sound on this device: a volume for each bus, the Ambient Beds,
  * the Sound Set, the two sound switches and mute. Ids, numbers and switches, never text.
  * Device-only: none of it is a synced setting, so it never leaves the device.
  */
 export type AudioPrefs = {
 	/** Each from 0 (silent) to 1 (full). */
 	volumes: Record<BusName, number>;
-	ambient: AmbientKind;
+	/** The Ambient Beds that are on, layered, in the order of `BED_IDS`. */
+	beds: BedId[];
 	/** The Word Tick: a short sound on each word shown, in the modes with no sound of their own. */
 	tick: boolean;
 	/** The tick's pitch, as a multiple of its note: 0.1 to 3, to a tenth. */
@@ -32,7 +31,7 @@ export const AUDIO_PREFS_KEY = "speeedy.audio";
 
 export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
 	volumes: { voice: 1, ambient: 0.3, cue: 0.5 },
-	ambient: "none",
+	beds: [],
 	tick: true,
 	tickPitch: 1,
 	interfaceSounds: true,
@@ -63,12 +62,21 @@ export const BUSES: readonly BusName[] = ["voice", "ambient", "cue"];
 const flag = (value: unknown, fallback: boolean): boolean =>
 	typeof value === "boolean" ? value : fallback;
 
+/** The beds saved. Before they could be layered one was, as `ambient`: it carries over. */
+function bedsFrom(value: Record<string, unknown>): BedId[] {
+	const saved: unknown[] = Array.isArray(value.beds)
+		? value.beds
+		: [value.ambient];
+	return BED_IDS.filter((bed) => saved.includes(bed));
+}
+
 /** A full set of preferences from anything: what is sound is kept, the rest is the default. */
 export function audioPrefsFrom(value: unknown): AudioPrefs {
 	if (!isRecord(value)) {
 		return {
 			...DEFAULT_AUDIO_PREFS,
 			volumes: { ...DEFAULT_AUDIO_PREFS.volumes },
+			beds: [],
 		};
 	}
 	const saved = isRecord(value.volumes) ? value.volumes : {};
@@ -79,10 +87,9 @@ export function audioPrefsFrom(value: unknown): AudioPrefs {
 			volumes[bus] = clampVolume(level, volumes[bus]);
 		}
 	}
-	const ambient = AMBIENT_KINDS.find((kind) => kind === value.ambient);
 	return {
 		volumes,
-		ambient: ambient ?? "none",
+		beds: bedsFrom(value),
 		tick: flag(value.tick, DEFAULT_AUDIO_PREFS.tick),
 		tickPitch:
 			typeof value.tickPitch === "number"
@@ -113,7 +120,7 @@ export function saveAudioPrefs(
 ): void {
 	writeJson(storage, AUDIO_PREFS_KEY, {
 		volumes: prefs.volumes,
-		ambient: prefs.ambient,
+		beds: prefs.beds,
 		tick: prefs.tick,
 		tickPitch: prefs.tickPitch,
 		interfaceSounds: prefs.interfaceSounds,

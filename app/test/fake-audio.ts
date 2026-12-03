@@ -113,6 +113,8 @@ export class FakeBuffer {
 export class FakeSource extends FakeNode {
 	buffer: FakeBuffer | null = null;
 	loop = false;
+	loopStart = 0;
+	loopEnd = 0;
 	playbackRate = new FakeParam(1);
 	startedAt: number | undefined;
 	startOffset: number | undefined;

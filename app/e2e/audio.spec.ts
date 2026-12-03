@@ -11,6 +11,10 @@ type Stub = {
 	sources: number;
 	loopingSources: number;
 	stoppedSources: number;
+	/** The loops still playing: started and not told to stop. */
+	liveLoops: number;
+	/** Of those, the ones playing a downloaded recording. */
+	liveRecordings: number;
 	oscillators: number;
 	/** The pitch of every note, rounded, in the order they started. */
 	notes: number[];
@@ -27,7 +31,12 @@ async function stubAudio(page: Page, options: { blocked?: boolean } = {}) {
 		const record = {
 			contexts: [] as unknown[],
 			resumes: 0,
-			sources: [] as { loop: boolean; stopped: boolean; to: unknown }[],
+			sources: [] as {
+				loop: boolean;
+				stopped: boolean;
+				recorded: boolean;
+				to: unknown;
+			}[],
 			oscillators: 0,
 			notes: [] as number[],
 			closed: 0,
@@ -76,9 +85,16 @@ async function stubAudio(page: Page, options: { blocked?: boolean } = {}) {
 		class Source extends Node {
 			buffer: unknown = null;
 			loop = false;
-			entry = { loop: false, stopped: false, to: null as unknown };
+			entry = {
+				loop: false,
+				stopped: false,
+				recorded: false,
+				to: null as unknown,
+			};
 			start() {
 				this.entry.loop = this.loop;
+				this.entry.recorded =
+					(this.buffer as { recorded?: boolean } | null)?.recorded === true;
 				this.entry.to = this;
 				record.sources.push(this.entry);
 			}
@@ -128,6 +144,14 @@ async function stubAudio(page: Page, options: { blocked?: boolean } = {}) {
 			}
 			createBuffer(_c: number, length: number) {
 				return { getChannelData: () => new Float32Array(length) };
+			}
+			async decodeAudioData(bytes: ArrayBuffer) {
+				if (bytes.byteLength === 0) throw new Error("nothing to decode");
+				return {
+					recorded: true,
+					duration: 100,
+					getChannelData: () => new Float32Array(0),
+				};
 			}
 			async resume() {
 				record.resumes += 1;
@@ -200,7 +224,12 @@ const stub = (page: Page): Promise<Stub> =>
 		type Rec = {
 			contexts: { state: string; setState(s: string): void }[];
 			resumes: number;
-			sources: { loop: boolean; stopped: boolean; to: unknown }[];
+			sources: {
+				loop: boolean;
+				stopped: boolean;
+				recorded: boolean;
+				to: unknown;
+			}[];
 			oscillators: number;
 			notes: number[];
 			closed: number;
@@ -216,6 +245,9 @@ const stub = (page: Page): Promise<Stub> =>
 			sources: record.sources.length,
 			loopingSources: record.sources.filter((s) => s.loop).length,
 			stoppedSources: record.sources.filter((s) => s.stopped).length,
+			liveLoops: record.sources.filter((s) => s.loop && !s.stopped).length,
+			liveRecordings: record.sources.filter((s) => s.recorded && !s.stopped)
+				.length,
 			oscillators: record.oscillators,
 			notes: [...record.notes],
 			state: record.contexts[0]?.state ?? "none",
@@ -251,8 +283,6 @@ const modeButton = (page: Page, name: string) =>
 		.getByRole("group", { name: "Reading Mode" })
 		.first()
 		.getByRole("button", { name });
-const ambient = (page: Page) =>
-	page.getByLabel("Ambient noise", { exact: true });
 const toggle = (page: Page) =>
 	page.getByTestId("controls").getByRole("button", { name: /^(Play|Pause)$/ });
 
@@ -278,7 +308,7 @@ const check = (page: Page, name: string) =>
 const speaker = (page: Page) =>
 	page.getByTestId("reader-bar").getByRole("button", { name: "Mute sounds" });
 const disclosure = (page: Page) =>
-	sounds(page).getByText("Sound Set and tick pitch");
+	sounds(page).getByText("Sound Set, Ambient Beds and tick pitch");
 const preview = (page: Page, set: string) =>
 	sounds(page).getByRole("button", { name: `Preview ${set}`, exact: true });
 
@@ -287,6 +317,22 @@ async function openLevel(page: Page) {
 	const pitch = sounds(page).getByRole("group", { name: "Sound Set" });
 	if (!(await pitch.isVisible())) await disclosure(page).click();
 	await expect(pitch).toBeVisible();
+}
+
+const BED_NAMES = [
+	"White noise",
+	"Pink noise",
+	"Brown noise",
+	"Rain",
+	"Café",
+	"Fire",
+];
+const bed = (page: Page, name: string) => check(page, name);
+
+/** Turns an Ambient Bed on, in the level inside the open sound settings. */
+async function turnOn(page: Page, name: string) {
+	await openLevel(page);
+	await bed(page, name).check();
 }
 
 /** The paused reader with no settings open, over a pasted text. */
@@ -554,7 +600,7 @@ test.describe("sound", () => {
 		await stubAudio(page);
 		await startPasted(page);
 		await pause(page);
-		await ambient(page).selectOption("pink");
+		await turnOn(page, "Pink noise");
 		expect((await stub(page)).loopingSources).toBe(0);
 		await play(page);
 		await expect.poll(async () => (await stub(page)).loopingSources).toBe(1);
@@ -577,7 +623,7 @@ test.describe("sound", () => {
 		await stubAudio(page);
 		await stubVoice(page);
 		await startPasted(page);
-		await ambient(page).selectOption("brown");
+		await turnOn(page, "Brown noise");
 		await modeButton(page, "Listen").click();
 		await expect(page.getByTestId("listen")).toBeVisible();
 		await play(page);
@@ -593,7 +639,7 @@ test.describe("sound", () => {
 		await stubAudio(page);
 		await startPasted(page);
 		await pause(page);
-		await ambient(page).selectOption("white");
+		await turnOn(page, "White noise");
 		await play(page);
 		await expect.poll(async () => (await stub(page)).loopingSources).toBe(1);
 		await page.waitForTimeout(200);
@@ -628,7 +674,8 @@ test.describe("sound", () => {
 		await expect(page.getByTestId("listen")).toBeVisible();
 		await expect(page.getByLabel("Tick on each word")).toHaveCount(0);
 		await expect(page.getByTestId("voice-volume")).toBeVisible();
-		await expect(ambient(page)).toBeVisible();
+		await openLevel(page);
+		await expect(bed(page, "Rain")).toBeVisible();
 	});
 
 	test("keeps the sound settings on this device and never sends them", async ({
@@ -638,7 +685,7 @@ test.describe("sound", () => {
 		const requests: string[] = [];
 		page.on("request", (request) => requests.push(request.url()));
 		await startPasted(page);
-		await ambient(page).selectOption("white");
+		await turnOn(page, "White noise");
 		for (let i = 0; i < 3; i++) {
 			await page.getByRole("button", { name: "Louder ambient noise" }).click();
 		}
@@ -648,14 +695,15 @@ test.describe("sound", () => {
 			localStorage.getItem("speeedy.audio"),
 		);
 		expect(JSON.parse(saved ?? "{}")).toMatchObject({
-			ambient: "white",
+			beds: ["white"],
 			tick: true,
 			volumes: { ambient: 0.6 },
 		});
 		await page.reload();
 		// The reader comes back with the text it had.
 		await openSettings(page);
-		await expect(ambient(page)).toHaveValue("white");
+		await openLevel(page);
+		await expect(bed(page, "White noise")).toBeChecked();
 		await expect(page.getByLabel("Tick on each word")).toBeChecked();
 		await pause(page);
 		await play(page);
@@ -677,7 +725,7 @@ test.describe("sound", () => {
 		await stubAudio(page, { blocked: true });
 		await startPasted(page);
 		await pause(page);
-		await ambient(page).selectOption("pink");
+		await turnOn(page, "Pink noise");
 		await play(page);
 		await expect
 			.poll(async () => (await stub(page)).resumes)
@@ -697,7 +745,7 @@ test.describe("sound", () => {
 	}) => {
 		await stubAudio(page);
 		await startPasted(page);
-		await ambient(page).selectOption("pink");
+		await turnOn(page, "Pink noise");
 		await play(page);
 		await expect.poll(async () => (await stub(page)).state).toBe("running");
 		const before = (await stub(page)).resumes;
@@ -717,7 +765,7 @@ test.describe("sound", () => {
 	test("leaving the reader fades the noise out", async ({ page }) => {
 		await stubAudio(page);
 		await startPasted(page);
-		await ambient(page).selectOption("pink");
+		await turnOn(page, "Pink noise");
 		await expect.poll(async () => (await stub(page)).fade).toBe(1);
 		await page.getByRole("button", { name: "New text" }).click();
 		await expect.poll(async () => (await stub(page)).fade).toBe(0);
@@ -762,4 +810,153 @@ test.describe("sound", () => {
 			});
 		}
 	}
+});
+
+test.describe("Ambient Beds", () => {
+	// The recordings are watched and cut off at the network, which a service worker would hide.
+	test.use({ serviceWorkers: "block" });
+
+	/** Every request for a bed's recording, as the page makes them. */
+	function recordingRequests(page: Page) {
+		const urls: string[] = [];
+		page.on("request", (request) => {
+			if (/\/audio\/beds\//.test(request.url())) urls.push(request.url());
+		});
+		return urls;
+	}
+
+	test("every bed is off on a new device, one level in, each with a preview", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		await openPaused(page);
+		await openSettings(page);
+		await expect(bed(page, "Rain")).toBeHidden();
+		await openLevel(page);
+		for (const name of BED_NAMES) {
+			await expect(bed(page, name)).not.toBeChecked();
+			await expect(preview(page, name)).toBeVisible();
+		}
+		// A preview plays the bed while the text stays paused, and leaves it off.
+		await preview(page, "Pink noise").click();
+		await expect.poll(async () => (await stub(page)).liveLoops).toBe(1);
+		await expect(bed(page, "Pink noise")).not.toBeChecked();
+		await expect(toggle(page)).toHaveText("Play");
+		await expect
+			.poll(async () => (await stub(page)).liveLoops, { timeout: 15_000 })
+			.toBe(0);
+		await preview(page, "Fire").click();
+		await expect.poll(async () => (await stub(page)).liveRecordings).toBe(1);
+	});
+
+	test("beds layer, and each switches off on its own", async ({ page }) => {
+		await stubAudio(page);
+		await openPaused(page);
+		await openSettings(page);
+		await turnOn(page, "Pink noise");
+		await turnOn(page, "Brown noise");
+		await page.keyboard.press("Escape");
+		await play(page);
+		await expect.poll(async () => (await stub(page)).liveLoops).toBe(2);
+		await openSettings(page);
+		await openLevel(page);
+		await bed(page, "Pink noise").uncheck();
+		await expect.poll(async () => (await stub(page)).liveLoops).toBe(1);
+		await expect(bed(page, "Brown noise")).toBeChecked();
+	});
+
+	test("a single bed saved before beds could be layered carries over", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		await page.addInitScript(() => {
+			if (localStorage.getItem("speeedy.audio") === null) {
+				localStorage.setItem(
+					"speeedy.audio",
+					JSON.stringify({ ambient: "brown" }),
+				);
+			}
+		});
+		await openPaused(page);
+		await openSettings(page);
+		await openLevel(page);
+		await expect(bed(page, "Brown noise")).toBeChecked();
+		await expect(bed(page, "Pink noise")).not.toBeChecked();
+		await page.keyboard.press("Escape");
+		await play(page);
+		await expect.poll(async () => (await stub(page)).liveLoops).toBe(1);
+	});
+
+	test("a recording comes from Speeedy's own origin, only once turned on, and is kept", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		const requests = recordingRequests(page);
+		await openPaused(page);
+		await openSettings(page);
+		await openLevel(page);
+		await turnOn(page, "Pink noise");
+		expect(requests).toEqual([]);
+		await turnOn(page, "Rain");
+		const origin = new URL(page.url()).origin;
+		await expect
+			.poll(() => requests)
+			.toEqual([`${origin}/audio/beds/rain.m4a`]);
+		await page.keyboard.press("Escape");
+		await play(page);
+		await expect.poll(async () => (await stub(page)).liveRecordings).toBe(1);
+
+		// With the network cut off from the file, the kept copy plays.
+		await page.route("**/audio/beds/**", (route) => route.abort());
+		await page.reload();
+		await openSettings(page);
+		await openLevel(page);
+		await expect(bed(page, "Rain")).toBeChecked();
+		await page.keyboard.press("Escape");
+		await play(page);
+		await expect.poll(async () => (await stub(page)).liveRecordings).toBe(1);
+		expect(requests).toHaveLength(1);
+	});
+
+	test("when the download fails, the synthesized stand-in keeps playing", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		await page.route("**/audio/beds/**", (route) => route.abort());
+		const requests = recordingRequests(page);
+		await openPaused(page);
+		await openSettings(page);
+		await turnOn(page, "Café");
+		await page.keyboard.press("Escape");
+		await play(page);
+		await expect
+			.poll(async () => (await stub(page)).liveLoops)
+			.toBeGreaterThan(0);
+		await expect.poll(() => requests.length).toBeGreaterThan(0);
+		await page.waitForTimeout(500);
+		const seen = await stub(page);
+		expect(seen.liveLoops).toBeGreaterThan(0);
+		expect(seen.liveRecordings).toBe(0);
+	});
+
+	test("Sound settings credit the three recordings and their authors", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		await openPaused(page);
+		await openSettings(page);
+		await openLevel(page);
+		const credits = sounds(page).getByTestId("bed-credits");
+		await expect(credits).toBeVisible();
+		for (const [title, author, id] of [
+			["Rain from Indoors - Perfect loop", "samesamesame", "242889"],
+			["Ambience-cafe001", "samyi", "382314"],
+			["Crackling Flames (loop)", "NickTayloe", "813328"],
+		]) {
+			await expect(credits).toContainText(`“${title}” by ${author}`);
+			await expect(
+				credits.getByRole("link", { name: `freesound.org/s/${id}` }),
+			).toHaveAttribute("href", `https://freesound.org/s/${id}/`);
+		}
+	});
 });
