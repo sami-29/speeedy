@@ -116,7 +116,7 @@ function onPick(event: Event) {
 		gap: var(--spacing-s-1);
 		padding: var(--spacing-s-1);
 		border: 2px solid var(--color-rule);
-		border-radius: calc(var(--radius-control) * 1.5);
+		border-radius: var(--radius-card);
 		background: var(--color-paper);
 		transition: border-color var(--motion-quick) var(--motion-ease);
 	}

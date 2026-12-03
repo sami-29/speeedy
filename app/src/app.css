@@ -124,6 +124,8 @@
    no texture, none of 1.x's motion, and no foot band under the progress chart. */
 :root {
 	--radius-control: 0px;
+	/* A card or panel that holds a group of controls: a Recent card, the intake panel. */
+	--radius-card: 0px;
 	--motion-quick: 160ms;
 	--motion-enter: 900ms;
 	--motion-ease: var(--ease-out);
@@ -203,6 +205,7 @@
 	--font-word: "JetBrains Mono", ui-monospace, monospace;
 	--word-scale: 0.86;
 	--radius-control: 0.5rem;
+	--radius-card: 0.75rem;
 	--motion-quick: 200ms;
 	--motion-enter: 500ms;
 	--motion-ease: cubic-bezier(0.4, 0, 0.2, 1);
@@ -240,6 +243,7 @@
 	--color-accent-ink: var(--color-accent);
 	/* The page around it is square, and so is the box. */
 	--radius-control: 0;
+	--radius-card: 0;
 	background: var(--texture), var(--color-paper);
 	background-size: 28px 28px;
 	color: var(--color-ink);
@@ -267,6 +271,7 @@
 	--font-word:
 		"Atkinson Hyperlegible Next", ui-sans-serif, system-ui, sans-serif;
 	--radius-control: 10px;
+	--radius-card: 15px;
 	--motion-quick: 400ms;
 	--motion-enter: 700ms;
 	--motion-ease: cubic-bezier(0.25, 1, 0.5, 1);
