@@ -15,10 +15,10 @@ export type LibraryPrefs = {
 	dyslexiaOffered: boolean;
 };
 
-type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
+type PrefsStorage = Pick<Storage, "getItem" | "setItem">;
 
 export function loadLibraryPrefs(
-	storage: Pick<Storage, "getItem"> | undefined,
+	storage: Pick<PrefsStorage, "getItem"> | undefined,
 ): LibraryPrefs {
 	const stored = readJson(storage, LIBRARY_PREFS_KEY);
 	const value = isRecord(stored) ? stored : {};
@@ -28,7 +28,7 @@ export function loadLibraryPrefs(
 	};
 }
 
-function save(storage: Storage | undefined, patch: Partial<LibraryPrefs>) {
+function save(storage: PrefsStorage | undefined, patch: Partial<LibraryPrefs>) {
 	writeJson(storage, LIBRARY_PREFS_KEY, {
 		...loadLibraryPrefs(storage),
 		...patch,
@@ -36,7 +36,7 @@ function save(storage: Storage | undefined, patch: Partial<LibraryPrefs>) {
 }
 
 export function saveLibraryView(
-	storage: Storage | undefined,
+	storage: PrefsStorage | undefined,
 	view: LibraryView,
 ): void {
 	save(storage, { view });
@@ -47,7 +47,7 @@ export function saveLibraryView(
  * is empty and the font is off. Asking spends the first visit, whatever the answer.
  */
 export function takeDyslexiaOffer(
-	storage: Storage | undefined,
+	storage: PrefsStorage | undefined,
 	{ empty }: { empty: boolean },
 ): boolean {
 	// Where nothing can be saved, the line could not be shown just once.
@@ -61,7 +61,7 @@ export function takeDyslexiaOffer(
 }
 
 /** Switch the reading text to the dyslexia-friendly font. It is a reader setting. */
-export function turnOnDyslexiaFont(storage: Storage | undefined): void {
+export function turnOnDyslexiaFont(storage: PrefsStorage | undefined): void {
 	saveReaderSettings(storage, {
 		...loadReaderSettings(storage),
 		dyslexiaFont: true,

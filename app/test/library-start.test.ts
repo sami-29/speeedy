@@ -1,18 +1,18 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
 import {
-	cardAction,
-	latestDocument,
-	wordCount,
-} from "../src/lib/library/recent.ts";
-import { DEMO_SAMPLE, SAMPLES } from "../src/lib/library/samples.ts";
-import {
 	LIBRARY_PREFS_KEY,
 	loadLibraryPrefs,
 	saveLibraryView,
 	takeDyslexiaOffer,
 	turnOnDyslexiaFont,
-} from "../src/lib/library/start-prefs.ts";
+} from "../src/lib/library/library-prefs.ts";
+import {
+	cardAction,
+	latestDocument,
+	wordCount,
+} from "../src/lib/library/recent.ts";
+import { DEMO_SAMPLE, SAMPLES } from "../src/lib/library/samples.ts";
 import {
 	createLibraryStore,
 	LIBRARY_DB_NAME,

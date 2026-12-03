@@ -11,16 +11,16 @@ import BackupPanel from "#lib/library/BackupPanel.svelte";
 import DocumentEditForm from "#lib/library/DocumentEditForm.svelte";
 import IntakePanel from "#lib/library/IntakePanel.svelte";
 import { library, recoverPositions } from "#lib/library/instance.ts";
-import RecentCards from "#lib/library/RecentCards.svelte";
-import { wordCount } from "#lib/library/recent.ts";
-import SampleCards from "#lib/library/SampleCards.svelte";
 import {
 	type LibraryView,
 	loadLibraryPrefs,
 	saveLibraryView,
 	takeDyslexiaOffer,
 	turnOnDyslexiaFont,
-} from "#lib/library/start-prefs.ts";
+} from "#lib/library/library-prefs.ts";
+import RecentCards from "#lib/library/RecentCards.svelte";
+import { wordCount } from "#lib/library/recent.ts";
+import SampleCards from "#lib/library/SampleCards.svelte";
 import type {
 	AddDocumentInput,
 	DocumentMeta,
