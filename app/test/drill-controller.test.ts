@@ -1,10 +1,13 @@
 import type { Engine } from "@speeedy/engine";
 import { createManualClock } from "@speeedy/engine";
 import { describe, expect, it, vi } from "vitest";
+import type { TrainingResult } from "../src/lib/library/store.ts";
+import { buildAchievements } from "../src/lib/stats/achievements.ts";
 import { createDrill } from "../src/lib/training/drills/controller.ts";
 import type { DrillKind } from "../src/lib/training/drills/pacing.ts";
 import type { Passage } from "../src/lib/training/drills/passages.ts";
 import { DEFAULT_TRAINING_SETTINGS } from "../src/lib/training/drills/settings.ts";
+import { saveDrillResult } from "../src/lib/training/trend.ts";
 
 /** Plain four-letter words: no punctuation, so no pause changes a Frame's time. */
 const words = (n: number) => Array.from({ length: n }, () => "word").join(" ");
@@ -230,5 +233,77 @@ describe("a run left or repeated", () => {
 			questions: [],
 			result: null,
 		});
+	});
+});
+
+// Ten drills counts every non-Benchmark Training result, so a result must be written only
+// when a drill is finished. PacedDrill.svelte saves in its submit(), and only what the
+// drill's own submit() returns; this runs the same steps against a store that keeps them.
+describe("what Ten drills counts", () => {
+	const keeping = () => {
+		const results: TrainingResult[] = [];
+		return {
+			results,
+			async addTrainingResult(result: {
+				kind: string;
+				scores: Record<string, number>;
+			}) {
+				const stored = { id: `r${results.length}`, completedAt: 1, ...result };
+				results.push(stored);
+				return stored;
+			},
+		};
+	};
+	const submitAndSave = async (
+		run: ReturnType<typeof setup>["run"],
+		store: ReturnType<typeof keeping>,
+	) => {
+		const result = run.submit();
+		if (result) await saveDrillResult(store, result);
+	};
+	const drillsCounted = (results: TrainingResult[]) =>
+		buildAchievements({
+			sessions: [],
+			trainingResults: results,
+			documents: [],
+			goalChanges: [],
+			timeZone: "UTC",
+		}).find((each) => each.id === "ten-drills")?.sofar?.have;
+
+	it("writes nothing for a drill left, stopped part way or never answered", async () => {
+		const store = keeping();
+		for (const drill of ["sprints", "chunk-width"] as const) {
+			// Left while the words play.
+			const left = setup(drill);
+			left.run.start(settings);
+			const engine = engineOf(left.run);
+			engine.play();
+			left.clock.advance(engine.timeline.totalMs / 2);
+			await submitAndSave(left.run, store);
+			left.run.stop();
+			await submitAndSave(left.run, store);
+
+			// Read to the end, but the questions not all answered.
+			const unanswered = setup(drill);
+			unanswered.run.start(settings);
+			playThrough(unanswered.clock, engineOf(unanswered.run));
+			unanswered.run.answer(0, 0);
+			await submitAndSave(unanswered.run, store);
+		}
+		expect(store.results).toEqual([]);
+		expect(drillsCounted(store.results)).toBe(0);
+	});
+
+	it("writes one result, and counts one drill, for a drill finished", async () => {
+		const store = keeping();
+		const { clock, run } = setup("sprints");
+		run.start(settings);
+		playThrough(clock, engineOf(run));
+		answerAll(run);
+		await submitAndSave(run, store);
+		// Submitting again does not count it twice.
+		await submitAndSave(run, store);
+		expect(store.results).toHaveLength(1);
+		expect(drillsCounted(store.results)).toBe(1);
 	});
 });
