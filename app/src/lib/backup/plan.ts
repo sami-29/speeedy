@@ -146,6 +146,7 @@ export function planRestore(
 			wordsRead: each.wordsRead,
 			wpm: each.wpm,
 		};
+		if (each.finished) incoming.finished = true;
 		if (each.localOnly) incoming.localOnly = true;
 		const mine = held.get(each.id);
 		if (mine === undefined) {

@@ -66,6 +66,8 @@ export type BackupSession = {
 	activeMs: number;
 	wordsRead: number;
 	wpm: number;
+	/** Playback reached the document's last word. */
+	finished?: true;
 	/** Recorded while its document was kept on this device only. */
 	localOnly?: true;
 };
@@ -365,6 +367,7 @@ function readSession(value: unknown, at: string): BackupSession {
 			"activeMs",
 			"wordsRead",
 			"wpm",
+			"finished",
 			"localOnly",
 		])
 	) {
@@ -402,6 +405,10 @@ function readSession(value: unknown, at: string): BackupSession {
 		wordsRead: value.wordsRead as number,
 		wpm: value.wpm,
 	};
+	if (value.finished !== undefined) {
+		if (value.finished !== true) return fail(`${at}.finished`);
+		out.finished = true;
+	}
 	if (value.localOnly !== undefined) {
 		if (value.localOnly !== true) return fail(`${at}.localOnly`);
 		out.localOnly = true;

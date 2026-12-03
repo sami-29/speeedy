@@ -36,11 +36,14 @@ beforeEach(() => {
 afterEach(() => store.close());
 
 /** An Engine on a manual clock at 300 wpm (200 ms a Frame), recording into `into`. */
-function setup(into: Parameters<typeof recordSessions>[0]["store"] = store) {
+function setup(
+	into: Parameters<typeof recordSessions>[0]["store"] = store,
+	document: Document = DOCUMENT,
+) {
 	const clock = createManualClock();
 	const engine = createEngine({
 		clock,
-		timeline: buildTimeline(DOCUMENT, {
+		timeline: buildTimeline(document, {
 			wpm: 300,
 			sentencePauseMultiplier: 0,
 			paragraphPauseMultiplier: 1,
@@ -95,6 +98,40 @@ describe("recording Sessions", () => {
 		await recording.idle();
 		expect(await store.sessions()).toEqual([]);
 		expect(tracked).toEqual([]);
+	});
+
+	it("saves each playback that reaches the end, including two readings of a single word", async () => {
+		const singleWord: Document = {
+			version: 1,
+			blocks: [{ kind: "paragraph", text: "hello", spans: [] }],
+		};
+		const { engine, clock, recording } = setup(store, singleWord);
+		for (let playback = 0; playback < 2; playback++) {
+			engine.play();
+			clock.advance(200);
+		}
+		await recording.idle();
+		const all = await store.sessions();
+		expect(all).toHaveLength(2);
+		expect(all[0]?.id).not.toBe(all[1]?.id);
+		expect(all).toMatchObject([
+			{ documentId: "doc-1", finished: true, wordsRead: 1 },
+			{ documentId: "doc-1", finished: true, wordsRead: 1 },
+		]);
+		recording.end();
+		await recording.idle();
+		expect(await store.sessions()).toEqual(all);
+	});
+
+	it("does not mark a Session finished when it seeks to the last word while paused", async () => {
+		const { engine, recording, read } = setup();
+		read(1);
+		engine.seek({ block: 0, offset: WORDS.length });
+		recording.end();
+		await recording.idle();
+		const all = await store.sessions();
+		expect(all).toHaveLength(1);
+		expect(all[0]).not.toHaveProperty("finished");
 	});
 
 	it("stops recording after end()", async () => {

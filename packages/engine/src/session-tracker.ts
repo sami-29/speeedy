@@ -14,6 +14,8 @@ export type SessionRecord = {
 	wordsRead: number;
 	/** Words per minute over the active time, rounded. 0 when there was none. */
 	wpm: number;
+	/** Set when playback reached the document's last word, which also ends the Session. */
+	finished?: true;
 };
 
 /** The two browser objects the tracker listens on. Tests pass fakes. */
@@ -60,7 +62,8 @@ function browserPage(): PageTargets | undefined {
  * Counts a reader's Sessions from an Engine's Reading Events. Only time spent playing
  * counts, and only Frames that were shown: a seek moves the Cursor without counting the
  * words it jumps over. A Session belongs to the local date it started on. It is saved on
- * `flush()`, on `pagehide` and when the page becomes hidden.
+ * `flush()`, on `pagehide`, when the page becomes hidden, and when playback reaches the
+ * last word, which marks it `finished`.
  */
 export function createSessionTracker({
 	engine,
@@ -93,7 +96,7 @@ export function createSessionTracker({
 		segmentStart = undefined;
 	};
 
-	const flush = () => {
+	const endSession = (reached: Pick<SessionRecord, "finished">) => {
 		closeSegment();
 		if (startedAt !== undefined && (activeMs > 0 || wordsRead > 0)) {
 			save({
@@ -102,12 +105,22 @@ export function createSessionTracker({
 				activeMs,
 				wordsRead,
 				wpm: activeMs > 0 ? Math.round((wordsRead / activeMs) * 60_000) : 0,
+				...reached,
 			});
 		}
 		startedAt = undefined;
 		activeMs = 0;
 		wordsRead = 0;
 		if (engine.playing) openSegment();
+	};
+
+	// Takes no argument: it is also the `pagehide` listener.
+	const flush = () => endSession({});
+
+	const onEnd = () => {
+		endSession({ finished: true });
+		// Playing again is a new reading: its first Frame counts, even when it is this one.
+		lastShown = undefined;
 	};
 
 	const onVisibilityChange = () => {
@@ -123,7 +136,7 @@ export function createSessionTracker({
 	const unsubscribe = [
 		engine.on("play", openSegment),
 		engine.on("pause", closeSegment),
-		engine.on("end", closeSegment),
+		engine.on("end", onEnd),
 		engine.on("seek", () => {
 			lastShown = undefined;
 		}),

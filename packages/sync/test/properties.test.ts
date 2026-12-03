@@ -74,8 +74,15 @@ const sessionCopy = (ids: readonly string[]) =>
 			activeMs: fc.integer({ min: 0, max: 3 }),
 			wordsRead: fc.integer({ min: 0, max: 3 }),
 			wpm: fc.constantFrom(200, 300),
+			finished: fc.boolean(),
 		})
-		.map((fields): SyncSession => ({ date: "2026-11-01", ...fields }));
+		.map(
+			({ finished, ...fields }): SyncSession => ({
+				date: "2026-11-01",
+				...fields,
+				...(finished ? { finished } : {}),
+			}),
+		);
 
 const sessionList = fc.uniqueArray(sessionCopy(["a", "b", "c", "d"]), {
 	selector: (each) => each.id,
@@ -165,6 +172,19 @@ describe("Session union loses nothing", () => {
 					expect(merged.get(each.id)).toBeGreaterThanOrEqual(each.activeMs);
 				}
 				expect(merged.size).toBe(new Set([...a, ...b].map((s) => s.id)).size);
+			}),
+			RUNS,
+		);
+	});
+
+	it("keeps a Session finished once any copy says it was", () => {
+		fc.assert(
+			fc.property(sessionList, sessionList, (a, b) => {
+				const finished = (list: readonly SyncSession[]) =>
+					list.filter((each) => each.finished).map((each) => each.id);
+				expect(finished(mergeSessions(a, b))).toEqual(
+					[...new Set([...finished(a), ...finished(b)])].sort(),
+				);
 			}),
 			RUNS,
 		);

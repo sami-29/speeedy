@@ -24,6 +24,7 @@ import {
 	LIBRARY_DB_NAME,
 	type LibraryStore,
 } from "../src/lib/library/store.ts";
+import { buildAchievements } from "../src/lib/stats/achievements.ts";
 
 const SECRET_URL = "https://private.example/inbox?token=sekrit-4471";
 
@@ -228,6 +229,82 @@ describe("export", () => {
 });
 
 describe("round trip", () => {
+	it("carries finished Sessions, preserves older records, and gives the same achievements", async () => {
+		const before = device("before");
+		const after = device("after");
+		const { alpha } = await populate(before);
+		const completion = { finished: true } as const;
+		const first = await before.addSession({
+			...session({ startedAt: 1_700_000_300_000 }),
+			...completion,
+			documentId: alpha.id,
+		});
+		const second = await before.addSession({
+			...session({ startedAt: 1_700_000_400_000 }),
+			...completion,
+			documentId: alpha.id,
+		});
+		const partial = await before.addSession({
+			...session({ startedAt: 1_700_000_500_000 }),
+			documentId: alpha.id,
+		});
+		const achievements = async (store: LibraryStore) =>
+			buildAchievements({
+				sessions: await store.sessions(),
+				trainingResults: await store.trainingResults(),
+				documents: await store.list(),
+				goalChanges: await store.dailyGoalChanges(),
+				timeZone: "Asia/Kathmandu",
+			});
+		const text = await textOf(before);
+		expect((await restoreBackup(after, text)).ok).toBe(true);
+		const restored = await after.sessions();
+		expect(restored[0]).not.toHaveProperty("finished");
+		expect(restored.find((each) => each.id === first.id)).toMatchObject(
+			completion,
+		);
+		expect(restored.find((each) => each.id === second.id)).toMatchObject(
+			completion,
+		);
+		expect(restored.find((each) => each.id === partial.id)).not.toHaveProperty(
+			"finished",
+		);
+		const states = await achievements(after);
+		expect(states).toEqual(await achievements(before));
+		expect(states.find((each) => each.id === "finished-1")?.earnedAt).toBe(
+			first.startedAt,
+		);
+		expect(states.find((each) => each.id === "second-reading")?.earnedAt).toBe(
+			second.startedAt,
+		);
+	});
+
+	it("keeps completion when an imported copy of the same Session has more active time", async () => {
+		const store = device("device");
+		const completion = { finished: true } as const;
+		const saved = await store.addSession({
+			...session({ activeMs: 30_000 }),
+			...completion,
+			documentId: null,
+		});
+		const file = await parsed(store);
+		file.sessions = file.sessions.map(
+			({ id, documentId, date, startedAt, wordsRead, wpm }) => ({
+				id,
+				documentId,
+				date,
+				startedAt,
+				activeMs: 60_000,
+				wordsRead,
+				wpm,
+			}),
+		);
+		expect((await restoreBackup(store, JSON.stringify(file))).ok).toBe(true);
+		expect(await store.sessions()).toMatchObject([
+			{ id: saved.id, activeMs: 60_000, finished: true },
+		]);
+	});
+
 	it("export, wipe, restore gives the same Library", async () => {
 		const name = `${LIBRARY_DB_NAME}-backup-wipe-${++counter}`;
 		const before = openAs(name, "a");
