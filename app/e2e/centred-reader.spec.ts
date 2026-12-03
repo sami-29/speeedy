@@ -46,8 +46,11 @@ async function clickWord(page: Page, within: Locator, target: string) {
 async function open(page: Page, text = TEXT) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
-	await page.getByRole("button", { name: "Start" }).click();
+	await page.getByRole("button", { name: "Start", exact: true }).click();
 	await expect(word(page)).toHaveText(/\S/);
+	// The reader arrives from the Library with the Theme's page entrance: boxes are measured
+	// once it is at rest.
+	await settled(page);
 }
 
 /** Play, and wait until a later word is on screen. */
