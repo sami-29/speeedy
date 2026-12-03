@@ -100,6 +100,44 @@ test.describe("Speeedy Classic at /classic/", () => {
 		await expect(page).not.toHaveURL(/classic/);
 	});
 
+	test("shows two plain text links in the strip", async ({ page }) => {
+		await page.goto("/classic/");
+		const strip = banner(page);
+		await expect(strip).toHaveText(
+			"Back to Speeedy 2.0 · Tell us what's missing",
+		);
+		await expect(strip.getByRole("link")).toHaveText([
+			"Back to Speeedy 2.0",
+			"Tell us what's missing",
+		]);
+		await expect(strip.locator(".btn")).toHaveCount(0);
+	});
+
+	test("keeps the strip and feedback out of the 1.x reader", async ({
+		page,
+	}) => {
+		await captureEvents(page);
+		await page.goto("/classic/");
+		await expect(banner(page)).toBeVisible();
+		const text = Buffer.from("These are the words in a shared reading text.");
+		const readerHash = `/read/${text.toString("base64url")}`;
+		await page.evaluate((hash) => {
+			location.hash = hash;
+		}, readerHash);
+		await expect(page.locator("rsvp-reader")).toBeVisible();
+		await expect(banner(page)).toHaveCount(0);
+		await expect(
+			page.getByRole("link", { name: "Back to Speeedy 2.0" }),
+		).toHaveCount(0);
+		await expect(
+			page.getByRole("heading", { name: "What is missing from 2.0?" }),
+		).toHaveCount(0);
+		await page.evaluate(() => {
+			location.hash = "";
+		});
+		await expect(banner(page)).toBeVisible();
+	});
+
 	test("opens a survey from 'Tell us what's missing' and sends it through /api/e", async ({
 		page,
 	}) => {
