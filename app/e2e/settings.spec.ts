@@ -148,12 +148,12 @@ test.describe("the settings panel", () => {
 			.getByRole("checkbox", { name: "Remove citations" })
 			.check();
 		await panel(page)
-			.getByRole("combobox", { name: "Ambient noise" })
-			.selectOption({ label: "Brown noise" });
-		await panel(page)
 			.getByRole("checkbox", { name: "Interface sounds" })
 			.uncheck();
-		await panel(page).getByText("Sound Set and tick pitch").click();
+		await panel(page)
+			.getByText("Sound Set, Ambient Beds and tick pitch")
+			.click();
+		await panel(page).getByRole("checkbox", { name: "Brown noise" }).check();
 		await panel(page).getByRole("radio", { name: "Glass" }).check();
 		await panel(page).getByRole("button", { name: "Higher tick" }).click();
 		const pitch = await panel(page).getByTestId("tick-pitch").textContent();
@@ -174,14 +174,16 @@ test.describe("the settings panel", () => {
 			panel(page).getByRole("checkbox", { name: "Remove citations" }),
 		).toBeChecked();
 		await expect(page.getByTestId("seek-bar")).toBeHidden();
-		await expect(
-			panel(page).getByRole("combobox", { name: "Ambient noise" }),
-		).toHaveValue("brown");
 		await expect(panel(page).getByLabel("Tick on each word")).toBeChecked();
 		await expect(
 			panel(page).getByRole("checkbox", { name: "Interface sounds" }),
 		).not.toBeChecked();
-		await panel(page).getByText("Sound Set and tick pitch").click();
+		await panel(page)
+			.getByText("Sound Set, Ambient Beds and tick pitch")
+			.click();
+		await expect(
+			panel(page).getByRole("checkbox", { name: "Brown noise" }),
+		).toBeChecked();
 		await expect(
 			panel(page).getByRole("radio", { name: "Glass" }),
 		).toBeChecked();
