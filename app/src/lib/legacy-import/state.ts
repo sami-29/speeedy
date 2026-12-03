@@ -4,7 +4,7 @@ import { isRecord, readJson, writeJson } from "../device-storage.ts";
 export const LEGACY_STATE_KEY = "speeedy.legacy";
 
 export type LegacyState = {
-	/** The import ran to its end, or found nothing to run. It never runs again. */
+	/** The first-load check finished, so normal page loads skip the import. */
 	checked: boolean;
 	/** 1.x data was found, so the notice has something to say. */
 	found: boolean;

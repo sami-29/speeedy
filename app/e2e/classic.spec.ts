@@ -92,7 +92,9 @@ test.describe("Speeedy Classic at /classic/", () => {
 	}) => {
 		await captureEvents(page);
 		await page.goto("/classic/");
-		const link = banner(page).getByRole("link", { name: "Try Speeedy 2.0" });
+		const link = banner(page).getByRole("link", {
+			name: "Back to Speeedy 2.0",
+		});
 		await expect(link).toBeVisible();
 		await expect(link).toHaveAttribute("href", "/");
 		await link.click();
@@ -103,6 +105,7 @@ test.describe("Speeedy Classic at /classic/", () => {
 	test("shows two plain text links in the strip", async ({ page }) => {
 		await page.goto("/classic/");
 		const strip = banner(page);
+		// The whole strip: with no retirement flag set, nothing else shows in it.
 		await expect(strip).toHaveText(
 			"Back to Speeedy 2.0 · Tell us what's missing",
 		);
@@ -143,9 +146,10 @@ test.describe("Speeedy Classic at /classic/", () => {
 	}) => {
 		const sent = await captureEvents(page);
 		await page.goto("/classic/");
-		await banner(page)
-			.getByRole("button", { name: "Tell us what's missing" })
-			.click();
+		const feedbackLink = banner(page).getByRole("link", {
+			name: "Tell us what's missing",
+		});
+		await feedbackLink.press("Enter");
 
 		await expect(page.getByRole("dialog")).toBeVisible();
 		const dialog = survey(page);
@@ -171,6 +175,10 @@ test.describe("Speeedy Classic at /classic/", () => {
 			p.events.some((e) => e.event === "feedback_sent"),
 		);
 		expect(post).toMatchObject({ website: "" });
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(feedbackLink).toBeFocused();
+		await expect(page).toHaveURL(/\/classic\/$/);
 	});
 
 	test("keeps the message and says so when the Worker is not there", async ({
@@ -179,7 +187,7 @@ test.describe("Speeedy Classic at /classic/", () => {
 		await page.route("**/api/e", (route) => route.abort());
 		await page.goto("/classic/");
 		await banner(page)
-			.getByRole("button", { name: "Tell us what's missing" })
+			.getByRole("link", { name: "Tell us what's missing" })
 			.click();
 		const dialog = survey(page);
 		const box = dialog.getByRole("textbox", {
