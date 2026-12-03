@@ -764,7 +764,8 @@ const pauseView = $derived(
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--spacing-s-1) var(--spacing-s-2);
-		padding-block: var(--spacing-s-1);
+		/* Room under the tools: the seek bar's thin line needs 24px clear around its middle. */
+		padding-block: var(--spacing-s-1) 12px;
 	}
 
 	.new {
@@ -780,10 +781,25 @@ const pauseView = $derived(
 		gap: var(--spacing-s-1);
 	}
 
-	/* The narrowest phones keep the tools on the same row as New text. */
-	@media (max-width: 359px) {
+	/* Phones keep the tools on the same row as New text: edge to edge, and on the narrowest
+	   the way out is its words alone. */
+	@media (max-width: 399px) {
 		.tools {
 			gap: 0;
+		}
+	}
+
+	@media (max-width: 359px) {
+		.bar {
+			column-gap: var(--spacing-s-1);
+		}
+
+		.new {
+			padding-inline: var(--spacing-s-1);
+		}
+
+		.new :global(.icon) {
+			display: none;
 		}
 	}
 

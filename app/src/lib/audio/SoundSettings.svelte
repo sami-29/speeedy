@@ -251,9 +251,12 @@ const percent = (bus: BusName) =>
 		cursor: pointer;
 	}
 
-	input[type="checkbox"] {
+	input[type="checkbox"],
+	input[type="radio"] {
 		width: 24px;
 		height: 24px;
+		margin: 0;
+		accent-color: var(--color-ink);
 	}
 
 	.note {
@@ -300,9 +303,7 @@ const percent = (bus: BusName) =>
 	}
 
 	.sets > legend {
-		float: left;
-		width: 100%;
-		padding-block: var(--spacing-s-2) 0;
+		padding: var(--spacing-s-2) 0 0;
 	}
 
 	.set {

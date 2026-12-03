@@ -282,6 +282,13 @@ const disclosure = (page: Page) =>
 const preview = (page: Page, set: string) =>
 	sounds(page).getByRole("button", { name: `Preview ${set}`, exact: true });
 
+/** Opens the level inside the sound settings, if it is not open already. */
+async function openLevel(page: Page) {
+	const pitch = sounds(page).getByRole("group", { name: "Sound Set" });
+	if (!(await pitch.isVisible())) await disclosure(page).click();
+	await expect(pitch).toBeVisible();
+}
+
 /** The paused reader with no settings open, over a pasted text. */
 async function openPaused(page: Page) {
 	await page.goto("/reader");
@@ -432,18 +439,18 @@ test.describe("sound", () => {
 		await stubAudio(page);
 		await openPaused(page);
 		await openSettings(page);
-		await disclosure(page).click();
+		await openLevel(page);
 		await sounds(page).getByRole("radio", { name: "Woodblock" }).check();
 		await page.keyboard.press("Escape");
 		await chooseTheme(page, { theme: "Editorial (experimental)" });
 		await openSettings(page);
-		await disclosure(page).click();
+		await openLevel(page);
 		await expect(
 			sounds(page).getByRole("radio", { name: "Woodblock" }),
 		).toBeChecked();
 		await page.reload();
 		await openSettings(page);
-		await disclosure(page).click();
+		await openLevel(page);
 		await expect(
 			sounds(page).getByRole("radio", { name: "Woodblock" }),
 		).toBeChecked();
@@ -548,7 +555,7 @@ test.describe("sound", () => {
 		await startPasted(page);
 		await pause(page);
 		await ambient(page).selectOption("pink");
-		expect((await stub(page)).contexts).toBe(0);
+		expect((await stub(page)).loopingSources).toBe(0);
 		await play(page);
 		await expect.poll(async () => (await stub(page)).loopingSources).toBe(1);
 		let seen = await stub(page);
