@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { chooseTheme } from "./theme";
 
 // Headless Chromium has an AudioContext but nobody to hear it, so these tests replace it with
 // a stand-in that records what the page builds and asks of it. How it sounds is a manual check.
@@ -11,6 +12,8 @@ type Stub = {
 	loopingSources: number;
 	stoppedSources: number;
 	oscillators: number;
+	/** The pitch of every note, rounded, in the order they started. */
+	notes: number[];
 	state: string;
 	/** Where the ambient bed's fade and duck gains are heading. */
 	fade: number | null;
@@ -26,6 +29,7 @@ async function stubAudio(page: Page, options: { blocked?: boolean } = {}) {
 			resumes: 0,
 			sources: [] as { loop: boolean; stopped: boolean; to: unknown }[],
 			oscillators: 0,
+			notes: [] as number[],
 			closed: 0,
 			blocked: given.blocked,
 		};
@@ -43,6 +47,10 @@ async function stubAudio(page: Page, options: { blocked?: boolean } = {}) {
 				return this;
 			}
 			linearRampToValueAtTime(v: number) {
+				this.target = v;
+				return this;
+			}
+			exponentialRampToValueAtTime(v: number) {
 				this.target = v;
 				return this;
 			}
@@ -83,6 +91,7 @@ async function stubAudio(page: Page, options: { blocked?: boolean } = {}) {
 			frequency = new Param(440);
 			start() {
 				record.oscillators += 1;
+				record.notes.push(Math.round(this.frequency.value));
 			}
 			stop() {}
 		}
@@ -109,6 +118,13 @@ async function stubAudio(page: Page, options: { blocked?: boolean } = {}) {
 			}
 			createOscillator() {
 				return new Oscillator();
+			}
+			createBiquadFilter() {
+				return Object.assign(new Node(), {
+					type: "lowpass",
+					frequency: new Param(350),
+					Q: new Param(1),
+				});
 			}
 			createBuffer(_c: number, length: number) {
 				return { getChannelData: () => new Float32Array(length) };
@@ -168,6 +184,8 @@ async function stubVoice(page: Page) {
 				addEventListener() {},
 				removeEventListener() {},
 				speak(utterance: Utterance) {
+					const w = window as unknown as { __spoken?: number };
+					w.__spoken = (w.__spoken ?? 0) + 1;
 					setTimeout(() => utterance.onstart?.({}), 5);
 				},
 				cancel() {},
@@ -184,6 +202,7 @@ const stub = (page: Page): Promise<Stub> =>
 			resumes: number;
 			sources: { loop: boolean; stopped: boolean; to: unknown }[];
 			oscillators: number;
+			notes: number[];
 			closed: number;
 		};
 		const record = (window as unknown as { __audio: Rec }).__audio;
@@ -198,6 +217,7 @@ const stub = (page: Page): Promise<Stub> =>
 			loopingSources: record.sources.filter((s) => s.loop).length,
 			stoppedSources: record.sources.filter((s) => s.stopped).length,
 			oscillators: record.oscillators,
+			notes: [...record.notes],
 			state: record.contexts[0]?.state ?? "none",
 			fade: fade ? fade.gain.target : null,
 			duck: duck ? duck.gain.target : null,
@@ -222,7 +242,7 @@ async function startPasted(page: Page) {
 /** The sound settings live in the settings panel. */
 async function openSettings(page: Page) {
 	await page.getByRole("button", { name: "Settings", exact: true }).click();
-	await page.getByRole("group", { name: "Sound" }).waitFor();
+	await page.getByRole("group", { name: "Sound", exact: true }).waitFor();
 }
 
 // The bar's switch; the panel repeats it below.
@@ -250,16 +270,275 @@ async function pause(page: Page) {
 	await expect(toggle(page)).toHaveText("Play");
 }
 
+const panel = (page: Page) => page.getByTestId("settings-panel");
+const sounds = (page: Page) =>
+	panel(page).getByRole("group", { name: "Sound", exact: true });
+const check = (page: Page, name: string) =>
+	sounds(page).getByRole("checkbox", { name, exact: true });
+const speaker = (page: Page) =>
+	page.getByTestId("reader-bar").getByRole("button", { name: "Mute sounds" });
+const disclosure = (page: Page) =>
+	sounds(page).getByText("Sound Set and tick pitch");
+const preview = (page: Page, set: string) =>
+	sounds(page).getByRole("button", { name: `Preview ${set}`, exact: true });
+
+/** The paused reader with no settings open, over a pasted text. */
+async function openPaused(page: Page) {
+	await page.goto("/reader");
+	await page.getByRole("textbox", { name: "Text to read" }).fill(SENTENCES);
+	await page.getByRole("button", { name: "Start" }).click();
+	await expect(toggle(page)).toHaveText("Play");
+}
+
+/** How many notes start while `act` runs and for a moment after. */
+async function notesDuring(page: Page, act: () => Promise<unknown>) {
+	const before = (await stub(page)).oscillators;
+	await act();
+	await page.waitForTimeout(300);
+	return (await stub(page)).notes.slice(before);
+}
+
 test.describe("sound", () => {
-	test("makes no audio context for a reader who asked for no sound", async ({
+	test("makes no audio context until the reader touches something", async ({
 		page,
 	}) => {
 		await stubAudio(page);
-		await startPasted(page);
-		await pause(page);
+		await page.goto("/library");
+		await page.waitForTimeout(300);
+		expect((await stub(page)).contexts).toBe(0);
+	});
+
+	test("makes no audio context for a reader who muted", async ({ page }) => {
+		await stubAudio(page);
+		await page.addInitScript(() => {
+			localStorage.setItem("speeedy.audio", JSON.stringify({ muted: true }));
+		});
+		await openPaused(page);
 		await play(page);
 		await page.waitForTimeout(300);
 		expect((await stub(page)).contexts).toBe(0);
+	});
+
+	test("a new reader hears the buttons and a tick on every word, with nothing to set up", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		await openPaused(page);
+		await play(page);
+		// A sentence end ticks lower than the words before it.
+		await expect
+			.poll(async () => (await stub(page)).notes)
+			.toEqual(expect.arrayContaining([880, 660]));
+		await pause(page);
+		const press = await notesDuring(page, () =>
+			page.getByRole("button", { name: "Settings", exact: true }).click(),
+		);
+		expect(press).toEqual([880]);
+		expect((await stub(page)).contexts).toBe(1);
+	});
+
+	test("a button, a link and a switch each sound, on any page", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		await page.goto("/library");
+		const button = await notesDuring(page, () =>
+			page.getByRole("button", { name: "Theme", exact: true }).click(),
+		);
+		expect(button).toEqual([880]);
+		const choice = await notesDuring(page, () =>
+			page.getByRole("radio", { name: "Cozy", exact: true }).check(),
+		);
+		expect(choice).toEqual([880, 1100]);
+		await page.keyboard.press("Escape");
+		const link = await notesDuring(page, () =>
+			page.getByRole("link", { name: "Training", exact: true }).click(),
+		);
+		expect(link).toEqual([660]);
+	});
+
+	test("Interface Sounds and the Word Tick each have a switch, and each works alone", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		await openPaused(page);
+		await openSettings(page);
+		await expect(check(page, "Interface sounds")).toBeChecked();
+		await expect(check(page, "Tick on each word")).toBeChecked();
+		await check(page, "Interface sounds").uncheck();
+		await page.keyboard.press("Escape");
+		const silentPlay = await notesDuring(page, () => play(page));
+		// The ticks, and no press of the Play button's own.
+		expect(silentPlay.length).toBeGreaterThan(0);
+		await pause(page);
+		expect(
+			await notesDuring(page, () =>
+				page.getByRole("button", { name: "Settings", exact: true }).click(),
+			),
+		).toEqual([]);
+		await check(page, "Interface sounds").check();
+		await check(page, "Tick on each word").uncheck();
+		await page.keyboard.press("Escape");
+		// One press of Play, and no ticks.
+		expect(await notesDuring(page, () => play(page))).toEqual([880]);
+	});
+
+	test("Sound settings show the switches, volumes and mute, with the Sound Sets one level in", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		await openPaused(page);
+		await openSettings(page);
+		for (const name of [
+			"Mute all sounds",
+			"Interface sounds",
+			"Tick on each word",
+		]) {
+			await expect(check(page, name)).toBeVisible();
+		}
+		await expect(sounds(page).getByTestId("cue-volume")).toHaveText("50%");
+		await expect(sounds(page).getByTestId("ambient-volume")).toHaveText("30%");
+		const glass = sounds(page).getByRole("radio", { name: "Glass" });
+		await expect(glass).toBeHidden();
+		await expect(sounds(page).getByTestId("tick-pitch")).toBeHidden();
+		await disclosure(page).click();
+		await expect(sounds(page).getByTestId("tick-pitch")).toBeVisible();
+		await expect(
+			sounds(page).getByRole("radio", { name: "Speeedy" }),
+		).toBeChecked();
+		for (const set of [
+			"Speeedy",
+			"Soft pop",
+			"Woodblock",
+			"Typewriter",
+			"Glass",
+		]) {
+			await expect(preview(page, set)).toBeVisible();
+		}
+		// A preview plays the Set, and the choice stays where it was.
+		const heard = await notesDuring(page, () => preview(page, "Glass").click());
+		expect(heard).toEqual([1848, 1638, 1386]);
+		await expect(
+			sounds(page).getByRole("radio", { name: "Speeedy" }),
+		).toBeChecked();
+		await glass.check();
+		const press = await notesDuring(page, () =>
+			page.getByRole("button", { name: "Close settings" }).click(),
+		);
+		expect(press).toEqual([1848]);
+	});
+
+	test("keeps the Sound Set when the Theme changes", async ({ page }) => {
+		await stubAudio(page);
+		await openPaused(page);
+		await openSettings(page);
+		await disclosure(page).click();
+		await sounds(page).getByRole("radio", { name: "Woodblock" }).check();
+		await page.keyboard.press("Escape");
+		await chooseTheme(page, { theme: "Editorial (experimental)" });
+		await openSettings(page);
+		await disclosure(page).click();
+		await expect(
+			sounds(page).getByRole("radio", { name: "Woodblock" }),
+		).toBeChecked();
+		await page.reload();
+		await openSettings(page);
+		await disclosure(page).click();
+		await expect(
+			sounds(page).getByRole("radio", { name: "Woodblock" }),
+		).toBeChecked();
+	});
+
+	test("the speaker button mutes every sound, and brings them back", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		await openPaused(page);
+		await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+		await speaker(page).click();
+		await expect(speaker(page)).toHaveAttribute("aria-pressed", "true");
+		await openSettings(page);
+		await expect(check(page, "Mute all sounds")).toBeChecked();
+		expect(
+			await notesDuring(page, async () => {
+				await page.keyboard.press("Escape");
+				await play(page);
+				await page.waitForTimeout(500);
+			}),
+		).toEqual([]);
+		await pause(page);
+		await speaker(page).click();
+		await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+		expect((await notesDuring(page, () => play(page))).length).toBeGreaterThan(
+			0,
+		);
+	});
+
+	test("Shift+S mutes and unmutes, and is listed with the shortcuts", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		await openPaused(page);
+		await page.keyboard.press("Shift+S");
+		await expect(speaker(page)).toHaveAttribute("aria-pressed", "true");
+		await expect(
+			page.getByRole("status").filter({ hasText: "muted" }),
+		).toHaveText("Sounds muted");
+		await page.keyboard.press("Shift+S");
+		await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
+		await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+		await expect(
+			page.getByRole("list", { name: "Keyboard shortcuts" }),
+		).toContainText("Mute or unmute the sounds");
+	});
+
+	test("mute leaves a Listen voice playing", async ({ page }) => {
+		await stubAudio(page);
+		await stubVoice(page);
+		await openPaused(page);
+		await modeButton(page, "Listen").click();
+		await expect(page.getByTestId("listen")).toBeVisible();
+		await speaker(page).click();
+		await play(page);
+		await page.waitForTimeout(300);
+		await expect(toggle(page)).toHaveText("Pause");
+		expect(
+			await page.evaluate(
+				() => (window as unknown as { __spoken: number }).__spoken,
+			),
+		).toBeGreaterThan(0);
+	});
+
+	test("Pomodoro chimes as the break starts and as it runs out", async ({
+		page,
+	}) => {
+		await stubAudio(page);
+		await page.clock.install();
+		await page.goto("/reader");
+		await page
+			.getByRole("textbox", { name: "Text to read" })
+			.fill(Array.from({ length: 4_000 }, (_, i) => `w${i}`).join(" "));
+		await page.getByRole("button", { name: "Start" }).click();
+		await openSettings(page);
+		await panel(page).getByRole("checkbox", { name: "Pomodoro timer" }).check();
+		const focus = panel(page).getByRole("spinbutton", { name: /^Focus/ });
+		await focus.fill("5");
+		await focus.press("Enter");
+		const rest = panel(page).getByRole("spinbutton", { name: /^Break/ });
+		await rest.fill("1");
+		await rest.press("Enter");
+		await check(page, "Tick on each word").uncheck();
+		await page.getByRole("button", { name: "Close settings" }).click();
+		await play(page);
+		await page.clock.fastForward("05:01");
+		await expect(page.getByTestId("pomodoro-break")).toBeVisible();
+		await expect
+			.poll(async () => (await stub(page)).notes.join(" "))
+			.toContain("784 659 523");
+		await page.clock.fastForward("01:01");
+		await expect
+			.poll(async () => (await stub(page)).notes.join(" "))
+			.toContain("523 659 784");
 	});
 
 	test("ambient noise plays while reading, in one context, and fades on pause", async ({
@@ -314,13 +593,12 @@ test.describe("sound", () => {
 		expect((await stub(page)).duck).toBe(1);
 	});
 
-	test("ticks on each word in a silent mode when asked, and stops on pause", async ({
+	test("ticks on each word in a silent mode, and stops on pause", async ({
 		page,
 	}) => {
 		await stubAudio(page);
 		await startPasted(page);
 		await pause(page);
-		await page.getByLabel("Tick on each word").check();
 		await play(page);
 		await expect
 			.poll(async () => (await stub(page)).oscillators)
@@ -460,7 +738,8 @@ test.describe("sound", () => {
 				await page.getByRole("button", { name: "Pause", exact: true }).click();
 				await modeButton(page, mode).click();
 				await openSettings(page);
-				const group = page.getByRole("group", { name: "Sound" });
+				const group = page.getByRole("group", { name: "Sound", exact: true });
+				await disclosure(page).click();
 				await group.scrollIntoViewIfNeeded();
 				await expect(group).toBeVisible();
 				const overflow = await page.evaluate(
