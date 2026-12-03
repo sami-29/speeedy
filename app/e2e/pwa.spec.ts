@@ -207,13 +207,15 @@ test.describe("offline", () => {
 		await installed(page);
 		await context.setOffline(true);
 		await page.goto("/reader");
-		await page.locator('input[type="file"]').setInputFiles({
+		await page.getByLabel("Choose a file").setInputFiles({
 			name: "paper.pdf",
 			mimeType: "application/pdf",
 			buffer: Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"),
 		});
 		await expect(page.getByRole("alert")).toBeVisible();
-		await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Start", exact: true }),
+		).toBeVisible();
 	});
 });
 

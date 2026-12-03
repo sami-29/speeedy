@@ -238,9 +238,10 @@
    light values above, on the dot grid, which holds still. */
 .speeedy-look {
 	--color-accent-ink: var(--color-accent);
+	/* The page around it is square, and so is the box. */
+	--radius-control: 0;
 	background: var(--texture), var(--color-paper);
 	background-size: 28px 28px;
-	border-radius: var(--radius-control);
 	color: var(--color-ink);
 	font-family: var(--font-sans);
 }

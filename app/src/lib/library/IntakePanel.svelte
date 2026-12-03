@@ -89,7 +89,7 @@ function onPick(event: Event) {
 			<label class="segment file inline-flex items-center gap-s-1 border-2 border-ink">
 				<Icon name="file" size={18} />
 				{m.reader_file()}
-				<input type="file" class="sr-only" accept=".txt,text/plain" onchange={onPick} />
+				<input type="file" class="sr-only" onchange={onPick} />
 			</label>
 			<button
 				type="button"

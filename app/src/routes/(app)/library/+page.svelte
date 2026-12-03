@@ -308,6 +308,9 @@ async function undo() {
 		<IosInstallHint />
 	</div>
 	<SurveyCard />
+	{#key statsVersion}
+		<LibraryLine />
+	{/key}
 
 	<div class="flex flex-wrap items-center justify-between gap-s-2">
 		<h2 class="title">{m.library_recent_title()}</h2>
@@ -329,9 +332,6 @@ async function undo() {
 		</div>
 	</div>
 	<div>
-		{#key statsVersion}
-			<LibraryLine />
-		{/key}
 		<div role="status">
 			{#if pending}
 				<p class="label mb-s-2 flex flex-wrap items-center gap-s-2">
