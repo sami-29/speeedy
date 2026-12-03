@@ -127,6 +127,11 @@ test.describe("the Session-end panel", () => {
 	test("an achievement earned in a Session that ends early plays no unlock: it raises the dot and New", async ({
 		page,
 	}) => {
+		// Night owl and Early bird read the clock: at midday this Session earns First thousand
+		// alone, whenever the suite runs. Time still flows from there.
+		const noon = new Date();
+		noon.setHours(12, 0, 0, 0);
+		await page.clock.install({ time: noon });
 		// 995 words read before: a few more earn First thousand.
 		await seedSessions(page, [{ wordsRead: 995, wpm: 200, activeMs: 298_500 }]);
 		await page.goto("/account");
