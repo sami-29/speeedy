@@ -134,15 +134,15 @@ test.describe("the word", () => {
 	// A long word is set smaller until it fits its side of the line, so its pivot letter stays
 	// on the centre line and no letter is cut off, in every Theme's face.
 	for (const theme of ["speeedy", "editorial", "cozy"]) {
-		test(`a long word keeps its pivot on the centre line and stays whole at 390px in ${theme}`, async ({
-			page,
-		}) => {
-			await page.addInitScript(
-				(id) => localStorage.setItem("speeedy.theme", id),
-				theme,
-			);
-			await page.setViewportSize({ width: 390, height: 844 });
-			for (const long of ["extraordinarily", "internationalization."]) {
+		for (const long of ["extraordinarily", "internationalization."]) {
+			test(`"${long}" keeps its pivot on the centre line and stays whole at 390px in ${theme}`, async ({
+				page,
+			}) => {
+				await page.addInitScript(
+					(id) => localStorage.setItem("speeedy.theme", id),
+					theme,
+				);
+				await page.setViewportSize({ width: 390, height: 844 });
 				await open(page, `${long} ${TEXT}`);
 				await expect(word(page)).toHaveText(long);
 				await page.evaluate(() => document.fonts.ready);
@@ -162,8 +162,8 @@ test.describe("the word", () => {
 				expect(Math.abs(seen.centre - 195), long).toBeLessThanOrEqual(2);
 				expect(seen.left, long).toBeGreaterThanOrEqual(0);
 				expect(seen.right, long).toBeLessThanOrEqual(390);
-			}
-		});
+			});
+		}
 	}
 });
 
@@ -343,8 +343,9 @@ test.describe("paused", () => {
 		expect(
 			Number(await seekBar(page).getAttribute("aria-valuenow")),
 		).toBeLessThanOrEqual(52);
-		// Half of 150 sentences.
-		await expect(word(page)).toHaveText(/^s7[3-8][abc]/);
+		// Half the text's characters: sentences 1 to 9 are shorter than the rest, and 100
+		// on longer, so the middle falls around sentence 81.
+		await expect(word(page)).toHaveText(/^s(79|8[0-3])[abc]/);
 
 		await seekBar(page).focus();
 		await page.keyboard.press("Home");

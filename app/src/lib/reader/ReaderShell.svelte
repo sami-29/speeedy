@@ -5,6 +5,7 @@ import { onDestroy, onMount, tick, untrack } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
 import { attachReadingSound } from "#lib/audio/reading-sound.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
+import Icon from "#lib/Icon.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
 import ChapterList from "./ChapterList.svelte";
@@ -25,7 +26,6 @@ import {
 	readerModes,
 } from "./modes.ts";
 import type { Chapter } from "./navigation.ts";
-import ProgressChart from "./ProgressChart.svelte";
 import { pauseWhenHidden } from "./pacer/hidden.ts";
 import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
 import PomodoroTimer from "./pomodoro/PomodoroTimer.svelte";
@@ -39,8 +39,11 @@ import {
 import { saveReaderSettings } from "./prefs.ts";
 import type { Preset } from "./presets.ts";
 import type { Reading } from "./reading.ts";
+import { type Remaining, remaining } from "./remaining.ts";
+import SeekBar from "./SeekBar.svelte";
 import SettingsPanel from "./SettingsPanel.svelte";
 import Shortcuts from "./Shortcuts.svelte";
+import SpeedZones from "./SpeedZones.svelte";
 import { enginePatch, type ReaderSettings } from "./settings.ts";
 import {
 	commandForKey,
@@ -49,6 +52,7 @@ import {
 	type ReaderCommand,
 	WORD_REWIND,
 } from "./shortcuts.ts";
+import { positionAt } from "./tap.ts";
 import { applyTint } from "./tint/apply.ts";
 import WpmSlider from "./WpmSlider.svelte";
 import { clampWpm } from "./wpm.ts";
@@ -65,7 +69,7 @@ let {
 	onNewText,
 }: {
 	reading: Reading;
-	/** The text being read, for the progress bar. */
+	/** The text being read, for the seek bar and the paused text. */
 	doc: Document;
 	/** Its chapters, from the headings. */
 	chapters: readonly Chapter[];
@@ -110,15 +114,14 @@ function stopPomodoro() {
 	timer = undefined;
 }
 
-// Made before the mode view, which plays as it mounts unless a break holds it.
+// Made before the mode view, so a break in progress holds the text from the start.
 // svelte-ignore state_referenced_locally
 if (settings.pomodoro) startPomodoro();
 onDestroy(() => pomodoro?.dispose());
 
-// A shared text waits for Play, and so does a text opened during a break. After a switch,
-// the next mode plays if the last one was.
-// svelte-ignore state_referenced_locally
-let autoplay = $state(source !== "share" && !onBreak);
+// A text opens paused, on its first word or where the reader left it, and waits for Play,
+// Space or a tap on the reading area. After a switch, the next mode plays if the last one was.
+let autoplay = $state(false);
 
 // Only RSVP counts in: the count takes the place of its word.
 const usesCountdown = $derived(
@@ -145,6 +148,8 @@ let toggle: HTMLButtonElement | undefined;
 let focused = $state(false);
 let focusOnPlay = $state(false);
 let focusStart = $state<HTMLElement>();
+// Set when a tap brought the controls back from the focus state: that tap does nothing else.
+let tapLeftFocus = false;
 
 async function enterFocus() {
 	if (focused) return;
@@ -190,9 +195,11 @@ function setFocusOnPlay(on: boolean) {
 	saveFocusOnPlay(deviceStorage(), on);
 }
 
-// The chrome dims while reading and comes back for a moment after any key or touch. Hover
-// and keyboard focus bring it back too (see the styles).
-const dimmed = $derived(playing && !awake);
+// While a word plays, or the start countdown runs, the reading is all there is on screen:
+// the chrome steps out, and comes back for a moment after any key or touch, and under the
+// pointer or the keyboard's focus (app.css). Pausing brings it all back.
+const running = $derived(playing || count !== null);
+const quiet = $derived(running && !awake);
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
 const WAKE_MS = 2500;
 
@@ -203,6 +210,42 @@ function wake() {
 		awake = false;
 	}, WAKE_MS);
 }
+
+// Where the reader is, in words, and how long the rest takes. It shows while paused, so it
+// is worked out when the reader stops or moves, never while the words play.
+let place = $state.raw<Remaining>({ word: 0, words: 0, ms: 0 });
+// The speed `place.ms` is in, so a change of speed while paused shows at once.
+let placeWpm = $state(0);
+
+function measurePlace() {
+	const engine = reading.engine;
+	placeWpm = settings.wpm;
+	place = remaining(
+		engine.timeline,
+		engine.index,
+		engine.timelineWpm,
+		settings.wpm,
+	);
+}
+
+const timeLeft = $derived.by(() => {
+	// A voice sets the pace in Listen: there is no speed to work the time out from.
+	if (!usesWpm || placeWpm === 0) return "";
+	const seconds = Math.max(
+		0,
+		Math.round((place.ms * placeWpm) / settings.wpm / 1000),
+	);
+	return seconds >= 60
+		? m.reader_time_left_minutes({ minutes: Math.round(seconds / 60) })
+		: m.reader_time_left_seconds({ seconds });
+});
+
+const wordCount = $derived(
+	m.reader_word_count({
+		word: place.word.toLocaleString(),
+		words: place.words.toLocaleString(),
+	}),
+);
 
 onMount(() => {
 	const engine = reading.engine;
@@ -221,16 +264,25 @@ onMount(() => {
 		engine.on("pause", () =>
 			untrack(() => {
 				playing = false;
+				measurePlace();
 				void leaveFocus();
 			}),
 		),
 		engine.on("end", () =>
 			untrack(() => {
 				playing = false;
+				measurePlace();
 				void leaveFocus();
 			}),
 		),
+		// A seek while paused moves the place on screen; while playing it is not shown.
+		engine.on("seek", () =>
+			untrack(() => {
+				if (!engine.playing) measurePlace();
+			}),
+		),
 	];
+	measurePlace();
 	// Ambient noise and the tick follow this reading; a mode on the timer Clock makes no sound.
 	stops.push(
 		attachReadingSound({
@@ -248,10 +300,11 @@ onMount(() => {
 	};
 });
 
-// The header sits outside this component; the page stylesheet dims it from this mark.
+// The header sits outside this component; the page stylesheet hides it, and the chrome
+// here, from this mark.
 $effect(() => {
 	const root = document.documentElement;
-	if (dimmed) root.dataset.reading = "playing";
+	if (quiet) root.dataset.reading = "playing";
 	else delete root.dataset.reading;
 	return () => {
 		delete root.dataset.reading;
@@ -267,8 +320,7 @@ $effect(() => {
 	};
 });
 
-// The header and footer sit outside this component; the page stylesheet hides them from
-// this mark.
+// The header sits outside this component; the page stylesheet hides it from this mark.
 $effect(() => {
 	const root = document.documentElement;
 	if (focused) root.dataset.focus = "on";
@@ -443,15 +495,47 @@ function onKeydown(event: KeyboardEvent) {
 	event.preventDefault();
 	run(command);
 }
+
+function onPointerDown() {
+	wake();
+	tapLeftFocus = focused;
+	void leaveFocus("pointer");
+}
+
+/** What a press on these does is their own business, not the reading area's. */
+const OWN_PRESS =
+	"button, a, input, select, textarea, label, summary, [role='slider'], [data-chrome]";
+
+/**
+ * A tap on the reading area plays or pauses. On the paused text, a tap on a word goes there
+ * instead and stays paused, so the reader can find their place before reading on.
+ */
+function onReadingTap(event: MouseEvent) {
+	if (tapLeftFocus) {
+		tapLeftFocus = false;
+		return;
+	}
+	if (onBreak || !(event.target instanceof Element)) return;
+	if (event.target.closest(OWN_PRESS)) return;
+	// Selecting words is not a tap.
+	if (!window.getSelection()?.isCollapsed) return;
+	const text = event.target.closest("[data-seekable]");
+	if (text && !reading.engine.playing) {
+		const at = positionAt(document, text, event.clientX, event.clientY);
+		if (at) reading.engine.seek(at);
+		return;
+	}
+	togglePlay();
+}
+
+// What a paused RSVP shows. The focus state is the word alone, and so is the time the
+// settings are open, so a change to how the word looks can be seen as it is made.
+const pauseView = $derived(
+	focused || settingsOpen ? "focus" : settings.pauseView,
+);
 </script>
 
-<svelte:window
-	onkeydown={onKeydown}
-	onpointerdown={() => {
-		wake();
-		void leaveFocus("pointer");
-	}}
-/>
+<svelte:window onkeydown={onKeydown} onpointerdown={onPointerDown} />
 
 <h1 class="sr-only" data-testid="reader-source" data-source={source}>
 	{title ?? m.reader_reading()}
@@ -466,23 +550,46 @@ function onKeydown(event: KeyboardEvent) {
 	>
 {/if}
 
-<div class="bar chrome px-gutter pt-s-2" data-dim={dimmed} data-chrome>
-	<button type="button" class="segment border-2 border-ink" onclick={onNewText}>
+<div class="bar px-gutter" data-chrome data-testid="reader-bar">
+	<button type="button" class="segment border-2 border-ink new" onclick={onNewText}>
+		<Icon name="back" size={18} />
 		{m.reader_new_text()}
 	</button>
+	<div class="tools">
+		<button
+			type="button"
+			class="tool"
+			aria-label={m.reader_focus()}
+			aria-keyshortcuts="F"
+			title={m.reader_focus()}
+			onclick={enterFocus}><Icon name="focus" /></button
+		>
+		<Shortcuts bind:open={helpOpen} />
+		<button
+			type="button"
+			class="tool"
+			aria-label={m.reader_settings_open()}
+			title={m.reader_settings_open()}
+			aria-expanded={settingsOpen}
+			aria-controls="reader-settings"
+			bind:this={settingsButton}
+			onclick={() => (settingsOpen ? closeSettings() : (settingsOpen = true))}
+			><Icon name="settings" /></button
+		>
+	</div>
 	{#if source === "share"}
-		<!-- Anyone can craft a Share Link, so its text is marked as not ours and waits for Play. -->
-		<p class="caption w-full text-ink-2" data-testid="shared-notice">{m.reader_shared_notice()}</p>
+		<!-- Anyone can craft a Share Link, so its text is marked as not ours. -->
+		<p class="caption shared text-ink-2" data-testid="shared-notice">{m.reader_shared_notice()}</p>
 	{/if}
-	<button
-		type="button"
-		class="segment border-2 border-ink"
-		aria-expanded={settingsOpen}
-		aria-controls="reader-settings"
-		bind:this={settingsButton}
-		onclick={() => (settingsOpen ? closeSettings() : (settingsOpen = true))}
-		>{m.reader_settings_open()}</button
-	>
+</div>
+
+{#if settings.showProgress}
+	<div class="seek" data-chrome>
+		<SeekBar engine={reading.engine} {doc} {chapters} />
+	</div>
+{/if}
+
+<div class="strip px-gutter" data-chrome data-testid="reader-strip">
 	<div role="group" aria-label={m.reader_mode_label()} class="segment-group modes">
 		{#each modes as entry (entry.id)}
 			<button
@@ -493,78 +600,91 @@ function onKeydown(event: KeyboardEvent) {
 			>
 		{/each}
 	</div>
+	{#if chapters.length > 0}
+		<ChapterList engine={reading.engine} {chapters} />
+	{/if}
 </div>
 
 {#if timer?.phase === "focus" && settings.pomodoroShowTimer}
 	<PomodoroTimer remainingMs={timer.remainingMs} />
 {/if}
 
-{#if mode}
-	{#await mode.view() then view}
-		<view.default
-			engine={reading.engine}
-			{doc}
-			{autoplay}
-			{language}
-			pauseView={settings.pauseView}
-			aids={settings}
-			{count}
-			clock={reading.clocks[mode.clock] ?? reading.useClock(mode.clock)}
-		/>
-	{/await}
-{/if}
-
-<section class="page-column chrome controls pt-s-3" data-testid="controls" data-dim={dimmed} data-chrome data-scroll>
-	{#if usesWpm}
-		<WpmSlider wpm={settings.wpm} onchange={setWpm} />
+<!-- Space and K play and pause from the keyboard; this is the same for a tap. -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="reading" data-reading-area onclick={onReadingTap}>
+	{#if mode}
+		{#await mode.view() then view}
+			<view.default
+				engine={reading.engine}
+				{doc}
+				{autoplay}
+				{language}
+				{pauseView}
+				aids={settings}
+				{count}
+				clock={reading.clocks[mode.clock] ?? reading.useClock(mode.clock)}
+			/>
+		{/await}
 	{/if}
-	<div class="stack">
-		<!-- Hidden, not removed: the chart keeps recording the speed while it is off. -->
-		<div class="progress" hidden={!settings.showProgress}>
-			<ProgressChart engine={reading.engine} {doc} {chapters} recordSpeed={usesWpm} />
-		</div>
-		<div class="transport">
-			<button type="button" class="button-primary" bind:this={toggle} onclick={togglePlay}>
-				{playing ? m.reader_pause() : count !== null ? m.reader_countdown_cancel() : m.reader_play()}
-			</button>
-			<div role="group" aria-label={m.reader_rewind_label()} class="rewinds">
-				<button
-					type="button"
-					class="segment border-2 border-ink"
-					aria-label={backWordsName(settings.rewindStep)}
-					aria-keyshortcuts={WORD_REWIND.keyshortcuts}
-					onclick={rewindWords}
-				>
-					<span aria-hidden="true">←</span>
-					{rewindWordsName(settings.rewindStep)}
-				</button>
-				{#each REWINDS as entry (entry.unit)}
-					<button
-						type="button"
-						class="segment border-2 border-ink"
-						aria-label={shortcutName(entry.shortcut)}
-						aria-keyshortcuts={entry.keyshortcuts}
-						disabled={entry.unit === "chapter" && chapters.length === 0}
-						onclick={() => rewind(entry.unit)}
-					>
-						<span aria-hidden="true">←</span>
-						{rewindName(entry.unit)}
-					</button>
-				{/each}
-			</div>
-			{#if chapters.length > 0}
-				<ChapterList engine={reading.engine} {chapters} />
-			{/if}
+</div>
+
+<section class="controls px-gutter" data-testid="controls" data-chrome>
+	<div class="speed">
+		{#if usesWpm}
+			<WpmSlider wpm={settings.wpm} onchange={setWpm} />
+		{/if}
+	</div>
+	<div class="transport">
+		<button
+			type="button"
+			class="play"
+			aria-label={playing ? m.reader_pause() : count !== null ? m.reader_countdown_cancel() : m.reader_play()}
+			bind:this={toggle}
+			onclick={togglePlay}
+		>
+			<Icon name={playing || count !== null ? "pause" : "play"} size={26} />
+		</button>
+		<div role="group" aria-label={m.reader_rewind_label()} class="rewinds">
 			<button
 				type="button"
 				class="segment border-2 border-ink"
-				aria-keyshortcuts="F"
-				onclick={enterFocus}>{m.reader_focus()}</button
+				aria-label={backWordsName(settings.rewindStep)}
+				aria-keyshortcuts={WORD_REWIND.keyshortcuts}
+				onclick={rewindWords}
 			>
-			<Shortcuts bind:open={helpOpen} />
+				<span aria-hidden="true">←</span>
+				{rewindWordsName(settings.rewindStep)}
+			</button>
+			{#each REWINDS as entry (entry.unit)}
+				<button
+					type="button"
+					class="segment border-2 border-ink"
+					aria-label={shortcutName(entry.shortcut)}
+					aria-keyshortcuts={entry.keyshortcuts}
+					disabled={entry.unit === "chapter" && chapters.length === 0}
+					onclick={() => rewind(entry.unit)}
+				>
+					<span aria-hidden="true">←</span>
+					{rewindName(entry.unit)}
+				</button>
+			{/each}
 		</div>
+	</div>
+	<!-- Paused only, in place: the bar keeps its size while the words play. -->
+	<div class="place" data-held={running ? "" : undefined}>
+		{#if timeLeft}
+			<span data-testid="time-left">{timeLeft}</span>
+		{/if}
+		<span data-testid="word-count">{wordCount}</span>
+	</div>
+	<div class="zones" data-held={running ? "" : undefined}>
+		{#if usesWpm}
+			<SpeedZones wpm={settings.wpm} onpick={setWpm} compact />
+		{/if}
+	</div>
+	<div class="more">
 		{#if failed}
-			<p role="status" class="label text-red-ink">{m.reader_rebuild_failed()}</p>
+			<p role="status" class="caption text-red-ink">{m.reader_rebuild_failed()}</p>
 		{/if}
 		<FeedbackButton onopen={stopForFeedback} />
 	</div>
@@ -599,12 +719,84 @@ function onKeydown(event: KeyboardEvent) {
 </div>
 
 <style>
+	/* The top bar: a way out to a new text, then the tools. */
 	.bar {
+		position: relative;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--spacing-s-2);
+		gap: var(--spacing-s-1) var(--spacing-s-2);
+		padding-block: var(--spacing-s-1);
+	}
+
+	.new {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--spacing-s-1);
+	}
+
+	.tools {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: var(--spacing-s-1);
+	}
+
+	/* The narrowest phones keep the tools on the same row as New text. */
+	@media (max-width: 359px) {
+		.tools {
+			gap: 0;
+		}
+	}
+
+	.shared {
+		flex-basis: 100%;
+		margin: 0;
+	}
+
+	/* A square button with one of Speeedy's icons, named for the screen reader. */
+	.tool,
+	.tools :global(.tool) {
+		display: inline-grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		border-radius: var(--radius-control);
+		color: var(--color-ink-2);
+		cursor: pointer;
+		transition: background-color var(--motion-quick) var(--motion-ease);
+	}
+
+	.tool:hover,
+	.tools :global(.tool:hover) {
+		background: var(--color-paper-2);
+		color: var(--color-ink);
+	}
+
+	.tool[aria-expanded="true"],
+	.tools :global(.tool[aria-expanded="true"]) {
+		background: var(--color-pressed);
+		color: var(--color-on-pressed);
+	}
+
+	/* The seek bar runs edge to edge. */
+	.seek {
+		width: 100%;
+	}
+
+	/* The strip: the Reading Mode and Chapters, centred over the text. */
+	.strip {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: var(--spacing-s-1) var(--spacing-s-2);
+		padding-block: var(--spacing-s-1);
+	}
+
+	.strip > :global(.list) {
+		flex-basis: 100%;
 	}
 
 	/* Four modes do not fit the narrowest phones at the usual padding. */
@@ -614,41 +806,174 @@ function onKeydown(event: KeyboardEvent) {
 		}
 	}
 
-	.stack {
-		display: grid;
-		gap: var(--spacing-s-3);
-		align-content: start;
-	}
-
-	/* A row of their own, so a Theme's wider face cannot move them from one row to another. */
-	.rewinds {
-		display: flex;
-		flex-basis: 100%;
-		flex-wrap: wrap;
-		gap: var(--spacing-s-1);
-	}
-
-	.transport {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--spacing-s-2);
-	}
-
+	/* The bottom bar. On a phone: the transport, then the speed beside the place in the text,
+	   then the Speed Zones. From a tablet on, the transport sits between the speed and the
+	   place. It is the same size playing or paused, so it never moves. */
 	.controls {
-		padding-bottom: var(--spacing-s-4);
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-areas:
+			"transport transport"
+			"speed place"
+			"zones more";
+		align-items: center;
+		gap: var(--spacing-s-1) var(--spacing-s-2);
+		padding-block: var(--spacing-s-2) max(var(--spacing-s-2), env(safe-area-inset-bottom));
 	}
 
-	/* The speed sits beside the other controls where there is room, so both are on screen. */
 	@media (min-width: 861px) {
-		.controls:has(> :nth-child(2)) {
-			grid-template-columns: auto minmax(0, 1fr);
+		.controls {
+			grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+			grid-template-areas:
+				"speed transport place"
+				"zones transport more";
 			column-gap: var(--spacing-s-4);
 		}
 	}
 
-	.progress[hidden] {
-		display: none;
+	.speed {
+		grid-area: speed;
+		min-width: 0;
+	}
+
+	.zones {
+		grid-area: zones;
+		min-width: 0;
+	}
+
+	.place {
+		grid-area: place;
+		display: grid;
+		justify-items: end;
+		font-size: 0.8125rem;
+		font-weight: 600;
+		line-height: 1.4;
+		color: var(--color-ink-2);
+		font-feature-settings: "tnum";
+		white-space: nowrap;
+	}
+
+	.more {
+		grid-area: more;
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--spacing-s-2);
+	}
+
+	/* Shown only while paused, in their place: the bar keeps its size while the words play. */
+	[data-held] {
+		visibility: hidden;
+	}
+
+	/* Play in the middle, two rewinds either side of it: in one row where there is room,
+	   and stacked in two on a narrower screen. The rewinds are one group for the screen
+	   reader; a subgrid lets its buttons sit on both sides of Play. */
+	.transport {
+		grid-area: transport;
+		display: grid;
+		grid-template-columns: auto 3.5rem auto;
+		grid-template-rows: auto auto;
+		justify-content: center;
+		align-items: center;
+		gap: var(--spacing-s-1) var(--spacing-s-2);
+	}
+
+	.play {
+		grid-column: 2;
+		grid-row: 1 / 3;
+		display: grid;
+		place-items: center;
+		width: 3.5rem;
+		height: 3.5rem;
+		border-radius: 50%;
+		background: var(--color-accent);
+		color: var(--color-on-accent);
+		cursor: pointer;
+		transition: background-color var(--motion-quick) var(--motion-ease);
+	}
+
+	.play:hover {
+		background: var(--color-accent-hover);
+	}
+
+	.rewinds {
+		grid-column: 1 / -1;
+		grid-row: 1 / -1;
+		display: grid;
+		grid-template-columns: subgrid;
+		grid-template-rows: subgrid;
+		pointer-events: none;
+	}
+
+	.rewinds > button {
+		pointer-events: auto;
+		min-height: 2.25rem;
+		padding: 0 var(--spacing-s-2);
+		font-size: 0.875rem;
+		white-space: nowrap;
+	}
+
+	/* The narrowest phones: the two columns of rewinds and Play fit 320px. */
+	@media (max-width: 359px) {
+		.transport {
+			column-gap: var(--spacing-s-1);
+		}
+
+		.rewinds > button {
+			padding-inline: var(--spacing-s-1);
+		}
+	}
+
+	.rewinds > :nth-child(1) {
+		grid-area: 1 / 1;
+	}
+
+	.rewinds > :nth-child(2) {
+		grid-area: 2 / 1;
+	}
+
+	.rewinds > :nth-child(3) {
+		grid-area: 1 / 3;
+	}
+
+	.rewinds > :nth-child(4) {
+		grid-area: 2 / 3;
+	}
+
+	@media (min-width: 1200px) {
+		.transport {
+			grid-template-columns: auto auto 3.5rem auto auto;
+			grid-template-rows: auto;
+		}
+
+		.play {
+			grid-column: 3;
+			grid-row: 1;
+		}
+
+		.rewinds > :nth-child(1) {
+			grid-area: 1 / 1;
+		}
+
+		.rewinds > :nth-child(2) {
+			grid-area: 1 / 2;
+		}
+
+		.rewinds > :nth-child(3) {
+			grid-area: 1 / 4;
+		}
+
+		.rewinds > :nth-child(4) {
+			grid-area: 1 / 5;
+		}
+	}
+
+	/* The reading area takes the room the bars leave; app.css sizes it. */
+	.reading {
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
 	}
 
 	.focus-start {
@@ -673,16 +998,5 @@ function onKeydown(event: KeyboardEvent) {
 		white-space: nowrap;
 		padding: 0;
 		border: 0;
-	}
-
-	/* Reading chrome drops to 35% while a Session runs and returns on hover, on keyboard
-	   focus and for a moment after any key or touch. Reduced motion removes the fade
-	   (the stylesheet's reduced-motion rule shortens every transition). */
-	.chrome {
-		transition: opacity var(--motion-quick) var(--motion-ease);
-	}
-
-	.chrome[data-dim="true"]:not(:hover):not(:has(:focus-visible)) {
-		opacity: 0.35;
 	}
 </style>

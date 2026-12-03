@@ -2,6 +2,7 @@
 import type { Frame } from "@speeedy/engine";
 import { untrack } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { fitScale } from "./display/fit.ts";
 import {
 	MARK_CONTRAST,
 	readableColour,
@@ -30,9 +31,9 @@ let {
 	aids = DEFAULT_DISPLAY_SETTINGS,
 }: ModeProps = $props();
 
-// Paused, the reader can see the word's sentence or the whole text in place of the word.
-// svelte-ignore state_referenced_locally
-let paused = $state(!autoplay);
+// Paused, the reader can see the word's sentence or the running text in place of the word.
+// A text that has not been played yet shows its word: the paused views open on a pause.
+let paused = $state(false);
 let sentence = $state.raw<PausedSentence | null>(null);
 // The start countdown shows its number where the word will be: nothing else is on the stage.
 const counting = $derived(count !== null);
@@ -80,6 +81,7 @@ const stageStyle = $derived.by(() => {
 
 // The word is written straight into these nodes from the engine's frame events.
 // Nothing about the word is reactive state, so playing never re-renders the component.
+let stage: HTMLElement | undefined;
 let word: HTMLElement | undefined;
 let before: HTMLElement | undefined;
 let pivot: HTMLElement | undefined;
@@ -88,6 +90,10 @@ let after: HTMLElement | undefined;
 let wordsBefore = $state<HTMLElement>();
 let wordsAfter = $state<HTMLElement>();
 let words = "";
+// The size a long word is set at so it fits its side of the line, 1 for most words.
+let scale = 1;
+/** Room kept clear at the screen's edge, in px. */
+const EDGE = 8;
 
 /** Put a flash's stretches into a node: plain text, with the bold ones in `<b>`. */
 function fill(node: HTMLElement | undefined, segments: readonly Segment[]) {
@@ -100,6 +106,32 @@ function fill(node: HTMLElement | undefined, segments: readonly Segment[]) {
 			return bold;
 		}),
 	);
+}
+
+/**
+ * Set the word smaller when a part of it is too long for its side, so the pivot letter
+ * stays on the line and no letter runs off the screen. It is measured as drawn, so a face,
+ * a size or a screen of any width fits. Nothing to measure while the stage is hidden.
+ */
+function fit() {
+	if (!stage || !word || !before || !pivot || !after) return;
+	const width = stage.clientWidth;
+	if (width === 0) return;
+	const at = width * (0.5 + aids.pivotOffset / 100);
+	const next = fitScale({
+		half: Math.min(at, width - at),
+		pad: EDGE,
+		stage: width,
+		chunk: word.hasAttribute("data-chunk"),
+		scale,
+		before: before.getBoundingClientRect().width,
+		pivot: pivot.getBoundingClientRect().width,
+		after: after.getBoundingClientRect().width,
+	});
+	if (next === scale) return;
+	scale = next;
+	if (next === 1) word.style.removeProperty("--fit");
+	else word.style.setProperty("--fit", String(next));
 }
 
 /**
@@ -133,14 +165,32 @@ const show = (frame: Frame) =>
 			word.style.setProperty("--words", next);
 			word.toggleAttribute("data-chunk", frame.words > 1);
 		}
+		fit();
 	});
 
 // A change of settings, or the rows around the word arriving, redraws the Frame on screen.
+// So does the word coming back from under a paused view: it could not be measured there.
 $effect(() => {
-	void [aids, wordsBefore, wordsAfter];
+	void [aids, wordsBefore, wordsAfter, full];
 	untrack(() => {
 		if (engine.frame) show(engine.frame);
 	});
+});
+
+// A new width of screen, or the reading face arriving, changes what fits.
+$effect(() => {
+	if (!stage) return;
+	const refit = () => untrack(fit);
+	const observer = new ResizeObserver(refit);
+	observer.observe(stage);
+	let live = true;
+	void document.fonts?.ready.then(() => {
+		if (live) refit();
+	});
+	return () => {
+		live = false;
+		observer.disconnect();
+	};
 });
 
 /** Marks the word with the other of two names, so a Theme that flashes words flashes it. */
@@ -203,6 +253,7 @@ $effect(() => {
 	aria-label={m.reader_stage_label()}
 	hidden={full}
 	style={stageStyle}
+	bind:this={stage}
 >
 	<div class="track">
 		{#if around}
@@ -235,6 +286,7 @@ $effect(() => {
 		{engine}
 		{doc}
 		still
+		seekable
 		autoplay={false}
 		{clock}
 		{aids}
@@ -251,6 +303,7 @@ $effect(() => {
 		display: flex;
 		align-items: center;
 		min-height: 36vh;
+		flex: 1 1 0;
 		overflow-x: clip;
 		container-type: inline-size;
 		/* Where the pivot letter is, and the box centred on it that stays on the stage: a word
@@ -259,6 +312,12 @@ $effect(() => {
 		--at: calc(50cqi + var(--offset, 0cqi));
 		--half: min(var(--at), calc(100cqi - var(--at)));
 		--start: calc(var(--at) - var(--half));
+	}
+
+	/* In the reader the stage fills the reading area and gives up height before the bars
+	   around it do, down to room for the word and a word above and below it. */
+	:global(:root[data-reader]) .stage {
+		min-height: 7rem;
 	}
 
 	.track {
@@ -280,9 +339,10 @@ $effect(() => {
 		margin: 0 0 0 var(--start);
 		font-family: var(--aid-font, var(--font-word));
 		/* A theme's word face can run wider than Archivo; --word-scale evens it out. */
+		/* --fit sets a word too long for its side smaller (fit() above). */
 		font-size: calc(
 			clamp(2.25rem, 1rem + 5.5vw, 5.5rem) * var(--word-scale, 1) *
-				var(--aid-size, 1) / (1 + (var(--words, 1) - 1) * 0.45)
+				var(--aid-size, 1) * var(--fit, 1) / (1 + (var(--words, 1) - 1) * 0.45)
 		);
 		font-weight: var(--aid-weight, 600);
 		font-variation-settings: "wdth" 100;
@@ -381,24 +441,24 @@ $effect(() => {
 		color: inherit;
 	}
 
-	/* Guide marks: a short stroke above and below the letter, in ink or in the reader's
-	   pivot colour. */
+	/* Guide marks, as in 1.x: a short red tick above the letter and one below it, in the
+	   reader's pivot colour if they picked one. Neither touches the letter. */
 	.word[data-guides] .pivot::before,
 	.word[data-guides] .pivot::after {
 		content: "";
 		position: absolute;
-		left: calc(50% - var(--aid-spacing, 0em) / 2 - 1.5px);
-		width: 3px;
-		height: 0.3em;
-		background: var(--aid-pivot, var(--color-ink));
+		left: calc(50% - var(--aid-spacing, 0em) / 2 - 1px);
+		width: 2px;
+		height: 0.28em;
+		background: var(--aid-pivot, var(--color-red));
 	}
 
 	.word[data-guides] .pivot::before {
-		bottom: 100%;
+		bottom: calc(100% + 0.06em);
 	}
 
 	.word[data-guides] .pivot::after {
-		top: 100%;
+		top: calc(100% + 0.06em);
 	}
 
 	/* The words around: those read end at the pivot line from the left, above; those to come

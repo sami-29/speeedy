@@ -78,7 +78,7 @@ export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
 	pivotOffset: 0,
 	orpMark: true,
 	orpColour: "",
-	orpGuides: false,
+	orpGuides: true,
 	hidePunctuation: false,
 	bionic: false,
 	focusPosition: "balanced",

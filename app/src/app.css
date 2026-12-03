@@ -621,47 +621,31 @@ main[data-enter] {
 	}
 }
 
-/* While the reader plays, the header drops to 35% like the rest of the reading chrome.
-   The reader sets `data-reading` on the root; hover and keyboard focus bring it back. */
-header {
+/* While a word plays, the header and the reader's chrome step out: only the reading is on
+   screen. The reader sets `data-reading` on the root (ReaderShell), and takes it off for a
+   moment after a key or a touch. The pointer or the keyboard's focus brings a bar back
+   while it is on it. Everything keeps its place, so nothing moves when it comes back. */
+header,
+:root[data-reader] [data-chrome] {
 	transition: opacity var(--motion-quick) var(--motion-ease);
 }
 
-:root[data-reading="playing"] header:not(:hover):not(:has(:focus-visible)) {
-	opacity: 0.35;
+:root[data-reading="playing"]
+	:is(header, [data-chrome]):not(:hover):not(:has(:focus-visible)) {
+	opacity: 0;
 }
 
-/* The focus state: only the reading surface is left, filling the screen without a scroll.
-   The reader sets `data-focus` on the root (ReaderShell). Anything that is not the reading
-   surface carries `data-chrome` so this hides it; a surface that sizes itself to the screen
-   uses --focus-surface-height (PacerView). */
-:root[data-focus="on"] {
-	--focus-surface-height: calc(100dvh - var(--spacing-s-5));
-}
-
-:root[data-focus="on"] :is(header, footer, [data-chrome]) {
-	display: none;
-}
-
-:root[data-focus="on"] main {
-	display: grid;
-	align-content: center;
-	height: 100dvh;
-	padding-block: 0;
-	overflow: hidden;
-}
-
-/* Out of the focus state the reader fits the screen as well. The header, the bar and the
-   reading surface keep their place, and the controls, marked `data-scroll`, scroll in the
-   room left below them. The reader sets `data-reader` on the root (ReaderShell). */
-:root[data-reader]:not([data-focus="on"]) body {
+/* The reader fits the screen: the header and the bars keep their size and the reading area
+   between them takes the rest, playing, paused or in the focus state. Nothing scrolls the
+   page. The reader sets `data-reader` on the root (ReaderShell). */
+:root[data-reader] body {
 	display: flex;
 	flex-direction: column;
 	height: 100dvh;
 	overflow: hidden;
 }
 
-:root[data-reader]:not([data-focus="on"]) main {
+:root[data-reader] main {
 	display: flex;
 	flex-direction: column;
 	flex: 1;
@@ -669,16 +653,19 @@ header {
 	padding-bottom: 0;
 }
 
-:root[data-reader]:not([data-focus="on"]) main > * {
+:root[data-reader] main > * {
 	flex-shrink: 0;
 }
 
-:root[data-reader]:not([data-focus="on"]) main > [data-scroll] {
-	/* The controls give way faster than the reading surface. */
-	flex-shrink: 3;
-	min-height: 7rem;
-	overflow-y: auto;
-	overscroll-behavior: contain;
+:root[data-reader] main > [data-reading-area] {
+	flex: 1 1 0;
+	min-height: 0;
+}
+
+/* The focus state: the reading area alone. Anything that is not the reading surface
+   carries `data-chrome` so this hides it. The reader sets `data-focus` on the root. */
+:root[data-focus="on"] :is(header, footer, [data-chrome]) {
+	display: none;
 }
 
 /* Reduced motion has to beat every utility and component rule, hence !important. */

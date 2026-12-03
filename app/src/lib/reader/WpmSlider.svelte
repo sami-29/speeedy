@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from "#lib/Icon.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { zoneName } from "./copy.ts";
 import {
@@ -54,9 +55,16 @@ function endDrag(event: PointerEvent) {
 </script>
 
 <div class="wpm">
+	<button
+		type="button"
+		class="stepper"
+		aria-label={m.reader_slower()}
+		disabled={wpm <= WPM_MIN}
+		onclick={() => onchange(stepWpm(wpm, -WPM_STEP))}><Icon name="minus" size={16} /></button
+	>
 	<div class="readout" data-testid="wpm">
 		<span
-			class="numeral value"
+			class="value"
 			class:dragging
 			role="slider"
 			tabindex="0"
@@ -71,53 +79,41 @@ function endDrag(event: PointerEvent) {
 			onpointerup={endDrag}
 			onpointercancel={endDrag}>{wpm}</span
 		>
-		<span class="unit label">{m.reader_wpm_unit()}</span>
+		<span class="unit">{m.reader_wpm_unit()}</span>
 	</div>
-	<div class="steps">
-		<button
-			type="button"
-			class="stepper"
-			aria-label={m.reader_slower()}
-			disabled={wpm <= WPM_MIN}
-			onclick={() => onchange(stepWpm(wpm, -WPM_STEP))}>−</button
-		>
-		<button
-			type="button"
-			class="stepper"
-			aria-label={m.reader_faster()}
-			disabled={wpm >= WPM_MAX}
-			onclick={() => onchange(stepWpm(wpm, WPM_STEP))}>+</button
-		>
-	</div>
+	<button
+		type="button"
+		class="stepper"
+		aria-label={m.reader_faster()}
+		disabled={wpm >= WPM_MAX}
+		onclick={() => onchange(stepWpm(wpm, WPM_STEP))}><Icon name="plus" size={16} /></button
+	>
 </div>
 
 <style>
-	/* The steppers sit under the numeral, so four digits at the top speed take no room from
-	   them. */
+	/* The speed in the bottom bar, between its two steps, at the size of the controls. */
 	.wpm {
-		display: grid;
-		align-content: start;
+		display: flex;
+		align-items: center;
 		gap: var(--spacing-s-1);
-		justify-items: start;
 		min-width: 0;
 	}
 
 	.readout {
 		display: flex;
 		align-items: baseline;
-		gap: var(--spacing-s-1);
-		min-width: 0;
+		gap: 0.25em;
+		min-width: 5.5rem;
+		justify-content: center;
+		font-weight: 600;
+		white-space: nowrap;
 	}
 
-	.steps {
-		display: flex;
-		gap: var(--spacing-s-1);
-	}
-
-	/* The numeral is the control: drag it sideways, or use the arrow keys. Vertical
-	   panning stays with the page so a touch can still scroll. */
+	/* The number is the control: drag it sideways, or use the arrow keys. Vertical panning
+	   stays with the page so a touch can still scroll. */
 	.value {
-		font-size: clamp(4.5rem, 2.5rem + 5vw, 9rem);
+		font-size: 1.125rem;
+		font-feature-settings: "tnum";
 		cursor: ew-resize;
 		touch-action: pan-y;
 		user-select: none;
@@ -129,6 +125,7 @@ function endDrag(event: PointerEvent) {
 	}
 
 	.unit {
-		white-space: nowrap;
+		font-size: 0.8125rem;
+		color: var(--color-ink-2);
 	}
 </style>

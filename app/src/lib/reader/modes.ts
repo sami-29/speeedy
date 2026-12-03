@@ -18,7 +18,7 @@ export type ModeProps = {
 	engine: Engine;
 	/** The text being read, for the modes that show it (Pacer). Ticker shows the Frames. */
 	doc: Document;
-	/** Start playing at once. False shows the first word and waits for Play (shared text). */
+	/** Start playing at once: after a switch of mode mid-read. A text opens with it false. */
 	autoplay?: boolean;
 	/**
 	 * The Clock this mode declared. The Engine runs on it while the mode is open; a mode on

@@ -1,0 +1,84 @@
+<script lang="ts" module>
+/**
+ * Speeedy's own icons, drawn for it on a 24-unit grid with a 2px stroke (no icon set). Each
+ * is a few plain strokes; the two transport marks are filled so they read at a glance.
+ */
+const ICONS = {
+	back: { stroke: ["M19 12H5", "M11 18l-6-6 6-6"] },
+	help: {
+		stroke: [
+			"M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.8-.9 1.5v.7",
+			"M12 17h.01",
+		],
+		circle: [12, 12, 9],
+	},
+	settings: {
+		stroke: ["M4 7h9", "M17 7h3", "M4 17h3", "M11 17h9"],
+		rings: [
+			[15, 7, 2],
+			[9, 17, 2],
+		],
+	},
+	focus: { stroke: ["M4 9V4h5", "M15 4h5v5", "M20 15v5h-5", "M9 20H4v-5"] },
+	play: {
+		fill: "M8 5.5v13a.6.6 0 0 0 .9.5l10.4-6.5a.6.6 0 0 0 0-1L8.9 5a.6.6 0 0 0-.9.5z",
+	},
+	pause: { fill: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" },
+	minus: { stroke: ["M6 12h12"] },
+	plus: { stroke: ["M6 12h12", "M12 6v12"] },
+} as const satisfies Record<
+	string,
+	{
+		stroke?: readonly string[];
+		fill?: string;
+		circle?: readonly [number, number, number];
+		rings?: readonly (readonly [number, number, number])[];
+	}
+>;
+
+export type IconName = keyof typeof ICONS;
+</script>
+
+<script lang="ts">
+let { name, size = 20 }: { name: IconName; size?: number } = $props();
+
+const icon = $derived(ICONS[name]);
+</script>
+
+<svg
+	class="icon"
+	width={size}
+	height={size}
+	viewBox="0 0 24 24"
+	fill="none"
+	stroke="currentColor"
+	stroke-width="2"
+	stroke-linecap="round"
+	stroke-linejoin="round"
+	aria-hidden="true"
+	focusable="false"
+>
+	{#if "circle" in icon}
+		<circle cx={icon.circle[0]} cy={icon.circle[1]} r={icon.circle[2]} />
+	{/if}
+	{#if "rings" in icon}
+		{#each icon.rings as [cx, cy, r], i (i)}
+			<circle {cx} {cy} {r} />
+		{/each}
+	{/if}
+	{#if "stroke" in icon}
+		{#each icon.stroke as d, i (i)}
+			<path {d} />
+		{/each}
+	{/if}
+	{#if "fill" in icon}
+		<path d={icon.fill} fill="currentColor" stroke="none" />
+	{/if}
+</svg>
+
+<style>
+	.icon {
+		flex: none;
+		display: block;
+	}
+</style>

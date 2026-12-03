@@ -42,7 +42,7 @@ export type ReaderSettings = DisplaySettings &
 		rewindStep: number;
 		/** Count 3, 2, 1 before RSVP starts. */
 		countdown: boolean;
-		/** What a paused RSVP shows: the word, its sentence, or the whole text. */
+		/** What a paused RSVP shows: the word, its sentence, or the running text (the default). */
 		pauseView: PauseView;
 		/** The progress bar under the reading surface. */
 		showProgress: boolean;
@@ -69,7 +69,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
 	rampLength: 30,
 	rewindStep: 5,
 	countdown: false,
-	pauseView: "focus",
+	pauseView: "fulltext",
 	showProgress: true,
 	removeCitations: false,
 	...DEFAULT_TINT_SETTINGS,
