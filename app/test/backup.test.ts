@@ -15,6 +15,7 @@ import {
 	CANARY,
 	type Document,
 } from "@speeedy/contracts";
+import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createBackup } from "../src/lib/backup/create.ts";
 import { restoreBackup, restoreBackupFile } from "../src/lib/backup/restore.ts";
@@ -229,6 +230,91 @@ describe("export", () => {
 });
 
 describe("round trip", () => {
+	it("gives the same achievements after a restore, for any history", async () => {
+		// The amendment: achievements are computed from history "so that they are right after
+		// a backup restore". The expected value is the source device's own result.
+		const tag = fc.constantFrom("en", "en-GB", "eng", "fr", "de", "und");
+		const history = fc.record({
+			documents: fc.array(
+				fc.record({ language: tag, override: fc.option(tag, { nil: null }) }),
+				{ minLength: 1, maxLength: 4 },
+			),
+			sessions: fc.array(
+				fc.record({
+					document: fc.integer({ min: -1, max: 3 }),
+					startedAt: fc.integer({ min: 0, max: 10 * 86_400_000 }),
+					day: fc.integer({ min: 0, max: 6 }),
+					activeMs: fc.oneof(
+						fc.constantFrom(59_999, 60_000, 3_599_999.5, 3_600_000),
+						fc.integer({ min: 0, max: 4_000_000 }),
+					),
+					wordsRead: fc.integer({ min: 0, max: 1_500 }),
+					wpm: fc.integer({ min: 0, max: 900 }),
+					finished: fc.boolean(),
+				}),
+				{ maxLength: 14 },
+			),
+			drills: fc.array(
+				fc.record({
+					kind: fc.constantFrom("benchmark", "sprints", "chunk-width"),
+					at: fc.integer({ min: 1, max: 50 }),
+				}),
+				{ maxLength: 12 },
+			),
+		});
+		const achievements = async (store: LibraryStore) =>
+			buildAchievements({
+				sessions: await store.sessions(),
+				trainingResults: await store.trainingResults(),
+				documents: await store.list(),
+				goalChanges: await store.dailyGoalChanges(),
+				timeZone: "Asia/Kathmandu",
+			});
+		await fc.assert(
+			fc.asyncProperty(history, async ({ documents, sessions, drills }) => {
+				const before = device("prop-before");
+				const after = device("prop-after");
+				const ids: string[] = [];
+				for (const [index, each] of documents.entries()) {
+					const added = await before.addDocument({
+						document: doc(`text number ${index} for the round trip`),
+						title: `Text ${index}`,
+						language: each.language,
+					});
+					if (each.override !== null) {
+						await before.setLanguageOverride(added.meta.id, each.override);
+					}
+					ids.push(added.meta.id);
+				}
+				for (const each of sessions) {
+					await before.addSession({
+						documentId: ids[each.document] ?? null,
+						date: `2026-11-0${each.day + 1}`,
+						startedAt: 1_700_000_000_000 + each.startedAt,
+						activeMs: each.activeMs,
+						wordsRead: each.wordsRead,
+						wpm: each.wpm,
+						...(each.finished ? { finished: true as const } : {}),
+					});
+				}
+				for (const each of drills) {
+					clock = each.at;
+					await before.addTrainingResult({ kind: each.kind, scores: {} });
+				}
+				const expected = await achievements(before);
+				const text = await textOf(before);
+				expect((await restoreBackup(after, text)).ok).toBe(true);
+				expect(await achievements(after)).toEqual(expected);
+				// A second restore of the same file, and one onto the source, change nothing.
+				expect((await restoreBackup(after, text)).ok).toBe(true);
+				expect(await achievements(after)).toEqual(expected);
+				expect((await restoreBackup(before, text)).ok).toBe(true);
+				expect(await achievements(before)).toEqual(expected);
+			}),
+			{ numRuns: 25 },
+		);
+	}, 60_000);
+
 	it("carries finished Sessions, preserves older records, and gives the same achievements", async () => {
 		const before = device("before");
 		const after = device("after");

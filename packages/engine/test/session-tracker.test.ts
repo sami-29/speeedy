@@ -170,6 +170,40 @@ describe("Session tracker counts", () => {
 		expect(saved[2]).not.toHaveProperty("finished");
 	});
 
+	it("records a replay to the end as a second finished Session of its own", () => {
+		// The amendment: a Session that reaches the document's last word records that it
+		// finished. Second reading needs two such Sessions, so a replay must be a new one.
+		// 200 ms per Frame: three words end 600 ms after play.
+		const { engine, advance, tracker, saved } = setup({
+			text: "one two three",
+		});
+		engine.play();
+		advance(600);
+		engine.play();
+		advance(600);
+		tracker.flush();
+		expect(saved).toHaveLength(2);
+		expect(saved).toMatchObject([
+			{ finished: true, wordsRead: 3, activeMs: 600 },
+			{ finished: true, wordsRead: 3, activeMs: 600 },
+		]);
+		expect(saved[1]?.startedAt).toBeGreaterThan(saved[0]?.startedAt ?? 0);
+	});
+
+	it("leaves a Session that stops one word short unfinished", () => {
+		// Frames at 0, 200 and 400 ms; pausing at 390 ms has shown two of three words.
+		const { engine, advance, tracker, saved } = setup({
+			text: "one two three",
+		});
+		engine.play();
+		advance(390);
+		engine.pause();
+		tracker.flush();
+		expect(saved).toHaveLength(1);
+		expect(saved[0]).not.toHaveProperty("finished");
+		expect(saved[0]?.wordsRead).toBe(2);
+	});
+
 	it("does not carry an end reached while hidden into the next Session", () => {
 		const { engine, advance, hide, show, tracker, saved } = setup({
 			text: "one two three",

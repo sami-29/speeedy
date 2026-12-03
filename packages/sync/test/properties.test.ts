@@ -191,6 +191,54 @@ describe("Session union loses nothing", () => {
 	});
 });
 
+describe("the finished flag never sways a Session merge", () => {
+	// The amendment: the flag "rides on Sync but changes no merge rule"; owner default 11:
+	// the flag is kept from either copy, and which copy wins is unchanged.
+	const strip = ({ finished: _, ...rest }: SyncSession) => rest;
+
+	it("picks the same winner as it would with the flag left off both copies", () => {
+		fc.assert(
+			fc.property(sessionCopy(["s"]), sessionCopy(["s"]), (a, b) => {
+				expect(strip(mergeSession(a, b))).toEqual(
+					mergeSession(strip(a), strip(b)),
+				);
+			}),
+			RUNS,
+		);
+	});
+
+	it("is finished exactly when either copy is, and never holds a false or empty flag", () => {
+		fc.assert(
+			fc.property(sessionCopy(["s"]), sessionCopy(["s"]), (a, b) => {
+				const merged = mergeSession(a, b);
+				const either = a.finished === true || b.finished === true;
+				expect(Object.hasOwn(merged, "finished")).toBe(either);
+				if (either) expect(merged.finished).toBe(true);
+			}),
+			RUNS,
+		);
+	});
+
+	it("keeps a local-only Session local-only when a finished copy merges in", () => {
+		const local: SyncSession = {
+			id: "s",
+			documentId: null,
+			date: "2026-11-01",
+			startedAt: 0,
+			activeMs: 90,
+			wordsRead: 3,
+			wpm: 2,
+			localOnly: true,
+		};
+		const { localOnly: _, ...shared } = local;
+		const finished: SyncSession = { ...shared, activeMs: 30, finished: true };
+		expect(mergeSession(local, finished)).toEqual({
+			...local,
+			finished: true,
+		});
+	});
+});
+
 describe("insert-once records", () => {
 	it("keep every record already kept and add the rest", () => {
 		fc.assert(
