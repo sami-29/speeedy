@@ -1,5 +1,12 @@
+import { normalizeLanguageTag as contractsNormalize } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
-import { detectLanguage, parse, parseText } from "../src/index";
+import {
+	detectLanguage,
+	normalizeLanguageTag,
+	parse,
+	parseText,
+} from "../src/index";
+import { normalizeLanguageTag as subpathNormalize } from "../src/language";
 import { expectSuccess, utf8 } from "./helpers";
 
 const samples: Record<string, string> = {
@@ -114,5 +121,12 @@ describe("language through parse", () => {
 			await parse(utf8(samples.es ?? ""), "a.txt", { language: "not a tag!" }),
 		);
 		expect(result.language.code).toBe("es");
+	});
+});
+
+describe("normalizeLanguageTag", () => {
+	it("is the contracts normaliser, so stored languages and parsed ones agree", () => {
+		expect(normalizeLanguageTag).toBe(contractsNormalize);
+		expect(subpathNormalize).toBe(contractsNormalize);
 	});
 });

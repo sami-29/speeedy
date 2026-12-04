@@ -3,8 +3,8 @@
  * on any device and after any restore. Nothing here is stored.
  */
 
+import { normalizeLanguageTag } from "@speeedy/contracts";
 import { type GoalChange, streaks } from "@speeedy/engine";
-import { normalizeLanguageTag } from "@speeedy/parsers/language";
 import {
 	type DocumentMeta,
 	effectiveLanguage,

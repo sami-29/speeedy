@@ -15,11 +15,11 @@ import {
 	type Document,
 	isPosition,
 	isSessionLanguage,
+	normalizeLanguageTag,
 	type Position,
 	validateDocument,
 } from "@speeedy/contracts";
 import type { SessionRecord } from "@speeedy/engine";
-import { normalizeLanguageTag } from "@speeedy/parsers/language";
 import { pickLatest } from "@speeedy/sync";
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 

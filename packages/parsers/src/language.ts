@@ -1,3 +1,4 @@
+import { normalizeLanguageTag } from "@speeedy/contracts";
 import type { DetectedLanguage } from "./types";
 
 /**
@@ -7,22 +8,9 @@ import type { DetectedLanguage } from "./types";
  */
 
 const SAMPLE_UNITS = 20_000;
-const MAX_TAG_LENGTH = 35;
 
-/** The primary language subtag of a valid BCP 47 tag, or null. `und` is not a language. */
-export function normalizeLanguageTag(tag: unknown): string | null {
-	if (typeof tag !== "string") return null;
-	const trimmed = tag.trim();
-	if (trimmed.length === 0 || trimmed.length > MAX_TAG_LENGTH) return null;
-	try {
-		const canonical = Intl.getCanonicalLocales(trimmed)[0];
-		const primary = canonical?.split("-")[0]?.toLowerCase();
-		if (!primary || primary === "und" || primary.length > 3) return null;
-		return primary;
-	} catch {
-		return null;
-	}
-}
+/** One normaliser for parsed and stored languages; it lives in contracts. */
+export { normalizeLanguageTag };
 
 const count = (text: string, pattern: RegExp): number =>
 	text.match(pattern)?.length ?? 0;
