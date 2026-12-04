@@ -1,10 +1,16 @@
 import type { NewsletterPage } from "@speeedy/contracts";
 
 /**
- * Routes that put a reader in front of text. The newsletter form never appears on them, as
- * a footer or as anything else.
+ * The reading surfaces: routes that put a reader in front of text, and the Library, where
+ * reading starts (ADR 0001 counts it as one). The newsletter form never appears on them,
+ * as a footer or as anything else.
  */
-export const READING_ROUTES = ["/reader", "/training", "/s"] as const;
+export const READING_ROUTES = [
+	"/reader",
+	"/library",
+	"/training",
+	"/s",
+] as const;
 
 /**
  * Pages that carry the full signup block themselves, so the layout leaves its compact
@@ -25,7 +31,6 @@ export const showsFooterForm = (pathname: string): boolean =>
 export function newsletterPageFor(pathname: string): NewsletterPage {
 	if (pathname === "/") return "home";
 	for (const page of [
-		"library",
 		"stats",
 		"account",
 		"support",
