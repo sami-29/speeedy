@@ -12,6 +12,7 @@
  */
 
 import { type Document, validateDocument } from "./document";
+import { isSessionLanguage } from "./language.ts";
 import type { Position } from "./position";
 
 export const BACKUP_FORMAT = "speeedy-backup";
@@ -70,6 +71,8 @@ export type BackupSession = {
 	finished?: true;
 	/** Recorded while its document was kept on this device only. */
 	localOnly?: true;
+	/** The primary language its document was read in (`en`, never `und`); see `isSessionLanguage`. */
+	language?: string;
 };
 
 export type BackupTrainingResult = {
@@ -369,6 +372,7 @@ function readSession(value: unknown, at: string): BackupSession {
 			"wpm",
 			"finished",
 			"localOnly",
+			"language",
 		])
 	) {
 		return fail(`${at} has a field this version does not know`);
@@ -412,6 +416,10 @@ function readSession(value: unknown, at: string): BackupSession {
 	if (value.localOnly !== undefined) {
 		if (value.localOnly !== true) return fail(`${at}.localOnly`);
 		out.localOnly = true;
+	}
+	if (value.language !== undefined) {
+		if (!isSessionLanguage(value.language)) return fail(`${at}.language`);
+		out.language = value.language;
 	}
 	return out;
 }

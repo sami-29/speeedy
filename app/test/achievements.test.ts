@@ -280,6 +280,87 @@ describe("achievements", () => {
 		);
 	});
 
+	it("keeps Two languages and its date when a document leaves the Library", () => {
+		const french = session({ documentId: "roman", language: "fr" });
+		const english = session({ documentId: "essay", language: "en" });
+		const documents = [document("roman", "fr"), document("essay", "en")];
+		const kept = achievement("two-languages", [french, english], { documents });
+		earned(kept, english.startedAt);
+		for (const left of [[documents[0]], [documents[1]], []]) {
+			expect(
+				achievement("two-languages", [french, english], { documents: left }),
+			).toEqual(kept);
+		}
+	});
+
+	it("reads a kept document's language now, whatever its Sessions recorded", () => {
+		// An English book detected as German, read once, then corrected to English.
+		const misread = session({ documentId: "book", language: "de" });
+		const english = session({ documentId: "essay", language: "en" });
+		const corrected = [document("book", "de", "en"), document("essay", "en")];
+		locked(
+			achievement("two-languages", [misread, english], {
+				documents: corrected,
+			}),
+			1,
+			2,
+		);
+		// Marking it und takes its Sessions out of the count.
+		locked(
+			achievement("two-languages", [misread, english], {
+				documents: [document("book", "de", "und"), document("essay", "en")],
+			}),
+			1,
+			2,
+		);
+		// Two documents both misread as English, corrected to two languages: no rereading.
+		const first = session({ documentId: "roman", language: "en" });
+		const second = session({ documentId: "novela", language: "en" });
+		earned(
+			achievement("two-languages", [first, second], {
+				documents: [
+					document("roman", "en", "fr"),
+					document("novela", "en", "es"),
+				],
+			}),
+			second.startedAt,
+		);
+	});
+
+	it("reads a deleted document's Sessions by the language they recorded", () => {
+		const french = session({ documentId: "gone", language: "fr" });
+		const english = session({ documentId: "essay", language: "en" });
+		earned(
+			achievement("two-languages", [french, english], {
+				documents: [document("essay", "en")],
+			}),
+			english.startedAt,
+		);
+		locked(
+			achievement("two-languages", [french, session({ documentId: "gone" })], {
+				documents: [],
+			}),
+			1,
+			2,
+		);
+	});
+
+	it("counts an older Session with no recorded language by its document, while it is kept", () => {
+		const recorded = session({ documentId: "roman", language: "fr" });
+		const older = session({ documentId: "essay" });
+		earned(
+			achievement("two-languages", [recorded, older], {
+				documents: [document("essay", "en-GB")],
+			}),
+			older.startedAt,
+		);
+		locked(
+			achievement("two-languages", [recorded, older], { documents: [] }),
+			1,
+			2,
+		);
+	});
+
 	it("earns Ten drills at the tenth completed non-Benchmark Training result", () => {
 		const drill = (completedAt: number, kind = "sprints"): TrainingResult => ({
 			id: `drill-${completedAt}`,

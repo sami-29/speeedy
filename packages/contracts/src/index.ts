@@ -7,6 +7,7 @@ export * from "./error-privacy.ts";
 export * from "./errors.ts";
 export * from "./events.ts";
 export * from "./flags.ts";
+export * from "./language.ts";
 export * from "./launcher.ts";
 export * from "./listen.ts";
 export * from "./newsletter.ts";

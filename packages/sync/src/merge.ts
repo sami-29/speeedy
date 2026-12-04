@@ -95,14 +95,26 @@ export function mergeDocument(a: SyncDocument, b: SyncDocument): SyncDocument {
 
 /**
  * A Session only grows: the copy with more active time wins. One that any copy says reached
- * the last word stays finished, whichever copy wins.
+ * the last word stays finished, whichever copy wins. Its language is kept from either copy;
+ * when the two disagree, the alphabetically later one is kept, as a document's detected
+ * language is, so the merge stays symmetric.
  */
 export function mergeSession(a: SyncSession, b: SyncSession): SyncSession {
-	// The flag is set aside while the copies are compared, so it never sways which one wins.
-	const { finished: first, ...x } = a;
-	const { finished: second, ...y } = b;
+	// Both are set aside while the copies are compared, so neither sways which one wins.
+	const { finished: finishedA, language: languageA, ...x } = a;
+	const { finished: finishedB, language: languageB, ...y } = b;
 	const grown: SyncSession = laterBy(x, y, (each) => each.activeMs);
-	return first || second ? { ...grown, finished: true } : grown;
+	const language =
+		languageA === undefined
+			? languageB
+			: languageB === undefined
+				? languageA
+				: larger(languageA, languageB);
+	return {
+		...grown,
+		...(finishedA || finishedB ? { finished: true as const } : {}),
+		...(language === undefined ? {} : { language }),
+	};
 }
 
 const byId = <T extends { id: string }>(records: Iterable<T>): T[] =>

@@ -145,6 +145,16 @@ describe("a valid file", () => {
 		expect(read.backup.sessions[0]).toMatchObject({ finished: true });
 		expect(read.backup.sessions[1]).not.toHaveProperty("finished");
 	});
+
+	it("carries the language a Session was read in, and adds none to a Session without it", () => {
+		const french = session({ language: "fr" });
+		const older = session({ id: "s-2" });
+		const read = validateBackup(file({ sessions: [french, older] }));
+		expect(read).toMatchObject({ ok: true });
+		if (!read.ok) return;
+		expect(read.backup.sessions[0]).toMatchObject({ language: "fr" });
+		expect(read.backup.sessions[1]).not.toHaveProperty("language");
+	});
 });
 
 describe("the version", () => {
@@ -412,6 +422,17 @@ describe("Sessions, Training results, goals and settings", () => {
 			{ localOnly: "true" },
 			{ finished: false },
 			{ finished: "true" },
+			// A Session's language is a primary language subtag as the Library stores it:
+			// lowercase and canonical, and never `und` (ISO 639-2 "Undetermined").
+			{ language: "und" },
+			{ language: "" },
+			{ language: "EN" },
+			{ language: "en-GB" },
+			{ language: "english" },
+			{ language: "iw" },
+			{ language: "fre" },
+			{ language: null },
+			{ language: 12 },
 		];
 		for (const overrides of cases) {
 			expect(

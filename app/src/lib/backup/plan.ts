@@ -148,6 +148,7 @@ export function planRestore(
 		};
 		if (each.finished) incoming.finished = true;
 		if (each.localOnly) incoming.localOnly = true;
+		if (each.language !== undefined) incoming.language = each.language;
 		const mine = held.get(each.id);
 		if (mine === undefined) {
 			sessions.push(incoming);

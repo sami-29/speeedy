@@ -1,3 +1,4 @@
+import { isSessionLanguage } from "@speeedy/contracts";
 import { SyncError } from "./errors.ts";
 import type { Push } from "./types.ts";
 
@@ -52,7 +53,8 @@ const isSession = (each: unknown) =>
 	isCount(each.activeMs) &&
 	isCount(each.wordsRead) &&
 	isCount(each.wpm) &&
-	(each.finished === undefined || each.finished === true);
+	(each.finished === undefined || each.finished === true) &&
+	(each.language === undefined || isSessionLanguage(each.language));
 
 const isSetting = (entry: unknown) =>
 	isRecord(entry) && isCount(entry.changedAt);

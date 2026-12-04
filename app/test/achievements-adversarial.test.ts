@@ -182,12 +182,17 @@ function referenceModel(
 			PRIMARY[each.languageOverride ?? each.language] ?? null,
 		]),
 	);
+	// Two languages after local ticket 91: a Session on a document still in the Library is
+	// read in that document's language now (the reader's choice first, und counts none). Once
+	// the document is gone, the Session's recorded language stands in for it.
+	const languageRead = (each: StoredSession) =>
+		each.documentId !== null && languageOf.has(each.documentId)
+			? languageOf.get(each.documentId)
+			: (each.language ?? null);
 	const languages = (records: readonly StoredSession[]) =>
 		new Set(
 			records
-				.map((each) =>
-					each.documentId === null ? null : languageOf.get(each.documentId),
-				)
+				.map(languageRead)
 				.filter((each) => each !== null && each !== undefined),
 		).size;
 
@@ -257,15 +262,19 @@ const sessionFields = fc.record({
 	),
 	documentId: fc.constantFrom<string | null>(null, ...DOC_IDS),
 	finished: fc.boolean(),
+	// As the Library records it: a primary language, or none (an older Session, und, or text
+	// that is not kept). It need not match the document's language now.
+	language: fc.constantFrom(undefined, "en", "fr", "de"),
 });
 
 const sessionsArb = fc.array(sessionFields, { maxLength: 30 }).map((list) =>
 	list.map(
-		({ day, finished, ...fields }, index): StoredSession => ({
+		({ day, finished, language, ...fields }, index): StoredSession => ({
 			id: `s${String(index).padStart(2, "0")}`,
 			date: dateOfDay(BASE_DAY + day),
 			...fields,
 			...(finished ? { finished: true as const } : {}),
+			...(language === undefined ? {} : { language }),
 		}),
 	),
 );
@@ -414,6 +423,56 @@ describe("achievements always follow the amendment's table", () => {
 							expect(later.earnedAt).toBeLessThanOrEqual(earlier.earnedAt);
 						}
 					}
+				},
+			),
+			RUNS,
+		);
+	});
+
+	it("never take back Two languages or move its date when documents leave the Library", () => {
+		// Local ticket 91's acceptance criterion, for every Session, with or without a recorded
+		// language. Deleting a document stamps its language now onto each of its Sessions (none
+		// for und), as the Library does, and then it leaves.
+		fc.assert(
+			fc.property(
+				historyArb,
+				fc.subarray([...DOC_IDS]),
+				({ sessions, drills, documents, offset }, removed) => {
+					const gone = new Map<string, string | null>(
+						documents
+							.filter((each) => (removed as string[]).includes(each.id))
+							.map((each) => [
+								each.id,
+								PRIMARY[each.languageOverride ?? each.language] ?? null,
+							]),
+					);
+					const stamped = sessions.map((each): StoredSession => {
+						if (each.documentId === null || !gone.has(each.documentId)) {
+							return each;
+						}
+						const { language: _recorded, ...rest } = each;
+						const language = gone.get(each.documentId);
+						return language ? { ...rest, language } : rest;
+					});
+					const twoLanguages = (
+						history: readonly StoredSession[],
+						kept: History["documents"],
+					) =>
+						find(
+							build({
+								sessions: history,
+								trainingResults: drills,
+								documents: kept,
+								timeZone: etcZone(offset),
+							}),
+							"two-languages",
+						);
+					expect(
+						twoLanguages(
+							stamped,
+							documents.filter((each) => !gone.has(each.id)),
+						),
+					).toEqual(twoLanguages(sessions, documents));
 				},
 			),
 			RUNS,
