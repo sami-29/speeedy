@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Training drills**: speed sprints and chunk-width practice on built-in passages, each followed by questions, with an optional warm-up ramp. Each drill keeps its own chart and table of results, and the Training page shows the latest one.
 
 ### Fixed
+- **Two languages stays earned when you delete a text** — deleting a document no longer takes back Two languages or changes the date you earned it, on this device or after a backup restore. Changing a text's language while it is still in your Library counts at once. ([#46](https://github.com/sami-29/speeedy/pull/46))
 - **Joined words with 2+ words per flash** — the space next to the highlighted letter no longer disappears, so "a book" no longer shows as "abook". ([#23](https://github.com/sami-29/speeedy/issues/23))
 - **Multi-word flashes on narrow screens** — a flash of several words now keeps its highlighted letter on the centre line. A flash too long for that moves left so it stays whole, as long as it fits the screen at all. ([#23](https://github.com/sami-29/speeedy/issues/23))
 
