@@ -51,6 +51,16 @@ beforeEach(() => {
 	clock = 1_000_000;
 });
 
+/** The achievements a store's Library gives, read in `timeZone` (UTC unless named). */
+const achievementsOf = async (store: LibraryStore, timeZone = "UTC") =>
+	buildAchievements({
+		sessions: await store.sessions(),
+		trainingResults: await store.trainingResults(),
+		documents: await store.list(),
+		goalChanges: await store.dailyGoalChanges(),
+		timeZone,
+	});
+
 afterEach(() => {
 	for (const each of stores.splice(0)) each.close();
 });
@@ -262,14 +272,6 @@ describe("round trip", () => {
 				{ maxLength: 12 },
 			),
 		});
-		const achievements = async (store: LibraryStore) =>
-			buildAchievements({
-				sessions: await store.sessions(),
-				trainingResults: await store.trainingResults(),
-				documents: await store.list(),
-				goalChanges: await store.dailyGoalChanges(),
-				timeZone: "Asia/Kathmandu",
-			});
 		await fc.assert(
 			fc.asyncProperty(history, async ({ documents, sessions, drills }) => {
 				const before = device("prop-before");
@@ -301,15 +303,17 @@ describe("round trip", () => {
 					clock = each.at;
 					await before.addTrainingResult({ kind: each.kind, scores: {} });
 				}
-				const expected = await achievements(before);
+				const expected = await achievementsOf(before, "Asia/Kathmandu");
 				const text = await textOf(before);
 				expect((await restoreBackup(after, text)).ok).toBe(true);
-				expect(await achievements(after)).toEqual(expected);
+				expect(await achievementsOf(after, "Asia/Kathmandu")).toEqual(expected);
 				// A second restore of the same file, and one onto the source, change nothing.
 				expect((await restoreBackup(after, text)).ok).toBe(true);
-				expect(await achievements(after)).toEqual(expected);
+				expect(await achievementsOf(after, "Asia/Kathmandu")).toEqual(expected);
 				expect((await restoreBackup(before, text)).ok).toBe(true);
-				expect(await achievements(before)).toEqual(expected);
+				expect(await achievementsOf(before, "Asia/Kathmandu")).toEqual(
+					expected,
+				);
 			}),
 			{ numRuns: 25 },
 		);
@@ -334,14 +338,6 @@ describe("round trip", () => {
 			...session({ startedAt: 1_700_000_500_000 }),
 			documentId: alpha.id,
 		});
-		const achievements = async (store: LibraryStore) =>
-			buildAchievements({
-				sessions: await store.sessions(),
-				trainingResults: await store.trainingResults(),
-				documents: await store.list(),
-				goalChanges: await store.dailyGoalChanges(),
-				timeZone: "Asia/Kathmandu",
-			});
 		const text = await textOf(before);
 		expect((await restoreBackup(after, text)).ok).toBe(true);
 		const restored = await after.sessions();
@@ -355,8 +351,8 @@ describe("round trip", () => {
 		expect(restored.find((each) => each.id === partial.id)).not.toHaveProperty(
 			"finished",
 		);
-		const states = await achievements(after);
-		expect(states).toEqual(await achievements(before));
+		const states = await achievementsOf(after, "Asia/Kathmandu");
+		expect(states).toEqual(await achievementsOf(before, "Asia/Kathmandu"));
 		expect(states.find((each) => each.id === "finished-1")?.earnedAt).toBe(
 			first.startedAt,
 		);
@@ -395,14 +391,6 @@ describe("round trip", () => {
 		const before = device("before");
 		const after = device("after");
 		const { alpha, beta } = await populate(before);
-		const achievements = async (store: LibraryStore) =>
-			buildAchievements({
-				sessions: await store.sessions(),
-				trainingResults: await store.trainingResults(),
-				documents: await store.list(),
-				goalChanges: await store.dailyGoalChanges(),
-				timeZone: "UTC",
-			});
 		const languages = async (store: LibraryStore) =>
 			(await store.sessions()).map(({ documentId, language }) => ({
 				documentId,
@@ -414,18 +402,20 @@ describe("round trip", () => {
 			{ documentId: beta.id, language: "fr" },
 			{ documentId: null, language: undefined },
 		]);
-		const earned = await achievements(before);
+		const earned = await achievementsOf(before);
 		const two = earned.find((each) => each.id === "two-languages");
 		expect(two).toMatchObject({ progress: 1, earnedAt: 1_700_000_100_000 });
 
 		expect((await restoreBackup(after, await textOf(before))).ok).toBe(true);
-		expect(await achievements(after)).toEqual(earned);
+		expect(await achievementsOf(after)).toEqual(earned);
 		for (const store of [before, after]) {
 			for (const each of await store.list()) {
 				await store.deleteDocument(each.id);
 			}
 			expect(
-				(await achievements(store)).find((each) => each.id === "two-languages"),
+				(await achievementsOf(store)).find(
+					(each) => each.id === "two-languages",
+				),
 			).toEqual(two);
 		}
 	});
