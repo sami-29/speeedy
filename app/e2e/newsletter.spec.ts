@@ -21,7 +21,7 @@ async function fakeWorker(page: Page, status = 200) {
 const form = (page: Page) => page.getByRole("form", { name: "Newsletter" });
 
 test.describe("where the form appears", () => {
-	for (const route of ["/", "/library", "/stats", "/account"]) {
+	for (const route of ["/", "/stats", "/account"]) {
 		test(`${route} has one compact form in the footer`, async ({ page }) => {
 			await openHydrated(page, route);
 			await expect(form(page)).toHaveCount(1);
@@ -29,15 +29,36 @@ test.describe("where the form appears", () => {
 		});
 	}
 
-	for (const route of ["/reader", "/training", "/s"]) {
+	const noForm = async (page: Page) => {
+		await expect(form(page)).toHaveCount(0);
+		await expect(page.getByLabel("Email address")).toHaveCount(0);
+	};
+
+	for (const route of ["/library", "/training", "/s"]) {
 		test(`${route}, a reading surface, has no form`, async ({ page }) => {
 			await openHydrated(page, route);
-			await expect(page.getByRole("form", { name: "Newsletter" })).toHaveCount(
-				0,
-			);
-			await expect(page.getByLabel("Email address")).toHaveCount(0);
+			await noForm(page);
 		});
 	}
+
+	test("/reader, a reading surface, has no form", async ({ page }) => {
+		await openHydrated(page, "/library");
+		await page.getByRole("textbox", { name: "Text to read" }).fill("One two.");
+		await page.getByRole("button", { name: "Start", exact: true }).click();
+		await expect(page.getByTestId("word")).toHaveText(/\S/);
+		await expect(page).toHaveURL(/\/reader$/);
+		await noForm(page);
+	});
+
+	test("an empty /reader lands in the Library, with no form there either", async ({
+		page,
+	}) => {
+		await page.goto("/reader");
+		// Wait for the redirect: before it, /reader passes without the Library being seen.
+		await expect(page).toHaveURL(/\/library$/);
+		await expect(page.getByTestId("library-empty")).toBeVisible();
+		await noForm(page);
+	});
 
 	test("is never a popup, a dialog or a modal", async ({ page }) => {
 		await openHydrated(page, "/");
@@ -91,7 +112,7 @@ test.describe("the form", () => {
 
 	test("sends building: true when the box is ticked", async ({ page }) => {
 		const bodies = await fakeWorker(page);
-		await openHydrated(page, "/library");
+		await openHydrated(page, "/stats");
 
 		await form(page).getByLabel("Email address").fill(EMAIL);
 		await form(page)
@@ -101,7 +122,7 @@ test.describe("the form", () => {
 
 		await expect(form(page).getByRole("status")).toBeVisible();
 		expect(bodies).toEqual([
-			{ email: EMAIL, building: true, page: "library", website: "" },
+			{ email: EMAIL, building: true, page: "stats", website: "" },
 		]);
 	});
 
