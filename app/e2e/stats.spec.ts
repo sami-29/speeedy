@@ -67,6 +67,35 @@ async function seed(page: Page) {
 	});
 }
 
+/**
+ * Waits until the Library holds the choice about its progress line. A page load right after
+ * the click, sooner than any reader's hand, ends the page before IndexedDB has committed.
+ */
+const lineChoiceSaved = (page: Page, hidden: boolean) =>
+	expect
+		.poll(() =>
+			page.evaluate(
+				() =>
+					new Promise<unknown>((resolve, reject) => {
+						const open = indexedDB.open("speeedy-library");
+						open.onerror = () => reject(open.error);
+						open.onsuccess = () => {
+							const db = open.result;
+							const read = db
+								.transaction("settings")
+								.objectStore("settings")
+								.get("libraryLineHidden");
+							read.onerror = () => reject(read.error);
+							read.onsuccess = () => {
+								db.close();
+								resolve(read.result?.value);
+							};
+						};
+					}),
+			),
+		)
+		.toBe(hidden);
+
 test.describe("the Library line", () => {
 	test("shows today's minutes, the goal and the Streak", async ({ page }) => {
 		await seed(page);
@@ -90,6 +119,7 @@ test.describe("the Library line", () => {
 		await page.goto("/library");
 		await page.getByRole("button", { name: "Hide progress line" }).click();
 		await expect(page.getByTestId("library-line")).toHaveCount(0);
+		await lineChoiceSaved(page, true);
 		await page.reload();
 		await expect(page.getByTestId("library-empty")).toBeVisible();
 		await expect(page.getByTestId("library-line")).toHaveCount(0);
@@ -100,6 +130,7 @@ test.describe("the Library line", () => {
 		});
 		await expect(toggle).not.toBeChecked();
 		await toggle.check();
+		await lineChoiceSaved(page, false);
 		await page.goto("/library");
 		await expect(page.getByTestId("library-line")).toBeVisible();
 	});
