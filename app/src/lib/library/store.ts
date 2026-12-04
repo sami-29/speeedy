@@ -832,12 +832,14 @@ export function createLibraryStore(
 				documentId === null
 					? undefined
 					: await tx.objectStore("documents").get(documentId);
-			// Read while kept on this device only: the Session stays here for good.
-			if (isMeta(meta) && meta.deviceOnly) stored.localOnly = true;
-			// The language it was read in stays with it, whatever later happens to the document.
 			delete stored.language;
-			const language = isMeta(meta) ? languageReadIn(meta) : null;
-			if (language !== null) stored.language = language;
+			if (isMeta(meta)) {
+				// Read while kept on this device only: the Session stays here for good.
+				if (meta.deviceOnly) stored.localOnly = true;
+				// The language it is read in, recorded again if the document is deleted.
+				const language = languageReadIn(meta);
+				if (language !== null) stored.language = language;
+			}
 			await tx.objectStore("sessions").put(stored);
 			await tx.done;
 			return stored;
