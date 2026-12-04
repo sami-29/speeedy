@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import type { Document } from "@speeedy/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	createLibraryStore,
@@ -40,6 +41,11 @@ describe("storing Sessions", () => {
 			{ documentId: 7 },
 			{ finished: false },
 			{ finished: "yes" },
+			{ language: "und" },
+			{ language: "EN" },
+			{ language: "en-GB" },
+			{ language: "" },
+			{ language: 12 },
 		];
 		for (const change of bad) {
 			await expect(
@@ -90,6 +96,67 @@ describe("storing Sessions", () => {
 			"startedAt",
 			"wordsRead",
 			"wpm",
+		]);
+	});
+});
+
+describe("the language a Session was read in", () => {
+	const text = (words: string): Document => ({
+		version: 1,
+		blocks: [{ kind: "paragraph", text: words, spans: [] }],
+	});
+	const keep = async (words: string, language: string) =>
+		(
+			await store.addDocument({
+				document: text(words),
+				title: words,
+				language,
+			})
+		).meta;
+
+	it("records the document's language as one primary language", async () => {
+		const british = await keep("colour", "en-GB");
+		const bibliographic = await keep("bonjour", "fre");
+		const saved = await store.addSession({ ...base, documentId: british.id });
+		const french = await store.addSession({
+			...base,
+			startedAt: 2_000,
+			documentId: bibliographic.id,
+		});
+		expect(saved.language).toBe("en");
+		expect(french.language).toBe("fr");
+		expect(await store.sessions()).toMatchObject([
+			{ id: saved.id, language: "en" },
+			{ id: french.id, language: "fr" },
+		]);
+	});
+
+	it("takes the reader's choice over the detected language", async () => {
+		const meta = await keep("hallo", "en");
+		await store.setLanguageOverride(meta.id, "de-AT");
+		const saved = await store.addSession({ ...base, documentId: meta.id });
+		expect(saved.language).toBe("de");
+	});
+
+	it("records no language for und, a choice of und, or text that is not kept", async () => {
+		const unknown = await keep("???", "und");
+		const marked = await keep("bonjour", "fr");
+		await store.setLanguageOverride(marked.id, "und");
+		for (const documentId of [unknown.id, marked.id, null, "deleted"]) {
+			const saved = await store.addSession({ ...base, documentId });
+			expect(saved).not.toHaveProperty("language");
+		}
+		for (const each of await store.sessions()) {
+			expect(each).not.toHaveProperty("language");
+		}
+	});
+
+	it("keeps the language once the document has left the Library", async () => {
+		const meta = await keep("bonjour", "fr");
+		const saved = await store.addSession({ ...base, documentId: meta.id });
+		await store.deleteDocument(meta.id);
+		expect(await store.sessions()).toMatchObject([
+			{ id: saved.id, language: "fr" },
 		]);
 	});
 });

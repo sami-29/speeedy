@@ -14,10 +14,12 @@ import {
 	clampPosition,
 	type Document,
 	isPosition,
+	isSessionLanguage,
 	type Position,
 	validateDocument,
 } from "@speeedy/contracts";
 import type { SessionRecord } from "@speeedy/engine";
+import { normalizeLanguageTag } from "@speeedy/parsers/language";
 import { pickLatest } from "@speeedy/sync";
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 
@@ -88,6 +90,11 @@ export type StoredSession = SessionRecord & {
 	documentId: string | null;
 	/** Recorded while its document was kept on this device only: Sync never sends it. */
 	localOnly?: true;
+	/**
+	 * The language its document was read in when it was saved, as one primary language
+	 * (`en` for `en-GB`), the reader's choice first. None for `und` or text that is not kept.
+	 */
+	language?: string;
 };
 
 export type TrainingResult = {
@@ -384,7 +391,8 @@ function isSession(value: unknown): value is StoredSession {
 		isCount(value.wpm) &&
 		(value.documentId === null || typeof value.documentId === "string") &&
 		(value.finished === undefined || value.finished === true) &&
-		(value.localOnly === undefined || value.localOnly === true)
+		(value.localOnly === undefined || value.localOnly === true) &&
+		(value.language === undefined || isSessionLanguage(value.language))
 	);
 }
 
@@ -798,6 +806,12 @@ export function createLibraryStore(
 					: await tx.objectStore("documents").get(documentId);
 			// Read while kept on this device only: the Session stays here for good.
 			if (isMeta(meta) && meta.deviceOnly) stored.localOnly = true;
+			// The language it was read in stays with it, whatever later happens to the document.
+			delete stored.language;
+			const language = isMeta(meta)
+				? normalizeLanguageTag(effectiveLanguage(meta))
+				: null;
+			if (language !== null) stored.language = language;
 			await tx.objectStore("sessions").put(stored);
 			await tx.done;
 			return stored;

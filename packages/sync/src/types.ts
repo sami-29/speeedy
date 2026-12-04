@@ -59,6 +59,11 @@ export type SyncSession = {
 	 * only. Such a Session never leaves the device, whatever later happens to the document.
 	 */
 	localOnly?: true;
+	/**
+	 * The primary language its document was read in (`en`), never `und`. When copies
+	 * disagree the merge keeps the alphabetically later one; it never sways which copy wins.
+	 */
+	language?: string;
 };
 
 export type SettingEntry = { value: unknown; changedAt: number };

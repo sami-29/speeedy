@@ -61,6 +61,7 @@ function exportedSession(session: StoredSession): BackupSession {
 	};
 	if (session.finished) out.finished = true;
 	if (session.localOnly) out.localOnly = true;
+	if (session.language !== undefined) out.language = session.language;
 	return out;
 }
 

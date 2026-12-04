@@ -27,7 +27,10 @@ export type AchievementState = {
 export type AchievementHistory = {
 	sessions: readonly StoredSession[];
 	trainingResults: readonly TrainingResult[];
-	/** The documents still in the Library: only their languages are read. */
+	/**
+	 * The documents still in the Library: only their languages are read, and only for a
+	 * Session saved before Sessions recorded their language.
+	 */
 	documents: readonly Pick<
 		DocumentMeta,
 		"id" | "language" | "languageOverride"
@@ -194,12 +197,15 @@ export function buildAchievements({
 			normalizeLanguageTag(effectiveLanguage(each)),
 		]),
 	);
+	// A Session keeps the language it was read in, so a document that has left the Library
+	// takes nothing back. An older Session without one is read by its document, if kept.
 	const languagesRead = new Set<string>();
 	const languages = climb(ordered, began, (session) => {
 		const language =
-			session.documentId === null
+			session.language ??
+			(session.documentId === null
 				? undefined
-				: languageOf.get(session.documentId);
+				: languageOf.get(session.documentId));
 		if (language) languagesRead.add(language);
 		return languagesRead.size;
 	});

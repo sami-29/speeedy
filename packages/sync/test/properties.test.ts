@@ -28,6 +28,7 @@ import {
 	type Synced,
 	server,
 	serverDoc,
+	session,
 	syncFields,
 	writesOf,
 } from "./fixtures.ts";
@@ -75,12 +76,14 @@ const sessionCopy = (ids: readonly string[]) =>
 			wordsRead: fc.integer({ min: 0, max: 3 }),
 			wpm: fc.constantFrom(200, 300),
 			finished: fc.boolean(),
+			language: fc.constantFrom(undefined, "en", "fr", "de"),
 		})
 		.map(
-			({ finished, ...fields }): SyncSession => ({
+			({ finished, language, ...fields }): SyncSession => ({
 				date: "2026-11-01",
 				...fields,
 				...(finished ? { finished } : {}),
+				...(language === undefined ? {} : { language }),
 			}),
 		);
 
@@ -236,6 +239,50 @@ describe("the finished flag never sways a Session merge", () => {
 			...local,
 			finished: true,
 		});
+	});
+});
+
+describe("a Session's language never sways a Session merge", () => {
+	// The Two languages deletion fix: a Session records the language it was read in. It
+	// rides on Sync like `finished` and changes no merge rule.
+	const strip = ({ language: _, ...rest }: SyncSession) => rest;
+
+	it("picks the same winner as it would with the language left off both copies", () => {
+		fc.assert(
+			fc.property(sessionCopy(["s"]), sessionCopy(["s"]), (a, b) => {
+				expect(strip(mergeSession(a, b))).toEqual(
+					mergeSession(strip(a), strip(b)),
+				);
+			}),
+			RUNS,
+		);
+	});
+
+	it("keeps the one copy's language when the other has none", () => {
+		const read = session("s", { activeMs: 10, language: "fr" });
+		const older = session("s", { activeMs: 90 });
+		expect(mergeSession(read, older)).toEqual({ ...older, language: "fr" });
+		expect(mergeSession(older, read)).toEqual({ ...older, language: "fr" });
+	});
+
+	it("keeps the alphabetically later language when the copies differ, whichever wins", () => {
+		// `de` < `fr`: the merge keeps `fr`, the tie-break a document's detected language uses.
+		const german = session("s", { activeMs: 90, language: "de" });
+		const french = session("s", { activeMs: 10, language: "fr" });
+		expect(mergeSession(german, french)).toEqual({ ...german, language: "fr" });
+		expect(mergeSession(french, german)).toEqual({ ...german, language: "fr" });
+	});
+
+	it("has a language exactly when either copy has one, and never an empty one", () => {
+		fc.assert(
+			fc.property(sessionCopy(["s"]), sessionCopy(["s"]), (a, b) => {
+				const merged = mergeSession(a, b);
+				const either = a.language !== undefined || b.language !== undefined;
+				expect(Object.hasOwn(merged, "language")).toBe(either);
+				if (either) expect([a.language, b.language]).toContain(merged.language);
+			}),
+			RUNS,
+		);
 	});
 });
 

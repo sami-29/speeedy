@@ -70,6 +70,8 @@ export type BackupSession = {
 	finished?: true;
 	/** Recorded while its document was kept on this device only. */
 	localOnly?: true;
+	/** The primary language its document was read in (`en`, never `und`); see `isSessionLanguage`. */
+	language?: string;
 };
 
 export type BackupTrainingResult = {
@@ -190,6 +192,21 @@ const isDate = (value: unknown): value is string => {
 
 const isLanguage = (value: unknown): value is string =>
 	typeof value === "string" && value.length <= 35 && LANGUAGE_TAG.test(value);
+
+/**
+ * The language a stored Session records: one primary language subtag, lowercase and
+ * canonical (`en`, never `en-GB`, `EN`, `eng` or `iw`), and never `und`. It is what the
+ * Library's language normaliser gives for a document, so equal languages compare equal.
+ */
+export function isSessionLanguage(value: unknown): value is string {
+	if (typeof value !== "string" || !/^[a-z]{2,3}$/.test(value)) return false;
+	if (value === "und") return false;
+	try {
+		return Intl.getCanonicalLocales(value)[0] === value;
+	} catch {
+		return false;
+	}
+}
 
 const hasOnlyKeys = (record: Fields, allowed: readonly string[]): boolean =>
 	Object.keys(record).every((key) => allowed.includes(key));
@@ -369,6 +386,7 @@ function readSession(value: unknown, at: string): BackupSession {
 			"wpm",
 			"finished",
 			"localOnly",
+			"language",
 		])
 	) {
 		return fail(`${at} has a field this version does not know`);
@@ -412,6 +430,10 @@ function readSession(value: unknown, at: string): BackupSession {
 	if (value.localOnly !== undefined) {
 		if (value.localOnly !== true) return fail(`${at}.localOnly`);
 		out.localOnly = true;
+	}
+	if (value.language !== undefined) {
+		if (!isSessionLanguage(value.language)) return fail(`${at}.language`);
+		out.language = value.language;
 	}
 	return out;
 }

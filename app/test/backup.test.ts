@@ -391,6 +391,74 @@ describe("round trip", () => {
 		]);
 	});
 
+	it("carries each Session's language, so Two languages outlives the round trip and a delete", async () => {
+		const before = device("before");
+		const after = device("after");
+		const { alpha, beta } = await populate(before);
+		const achievements = async (store: LibraryStore) =>
+			buildAchievements({
+				sessions: await store.sessions(),
+				trainingResults: await store.trainingResults(),
+				documents: await store.list(),
+				goalChanges: await store.dailyGoalChanges(),
+				timeZone: "UTC",
+			});
+		const languages = async (store: LibraryStore) =>
+			(await store.sessions()).map(({ documentId, language }) => ({
+				documentId,
+				language,
+			}));
+		// Alpha is read in the reader's choice, German; Beta was detected as French.
+		expect(await languages(before)).toEqual([
+			{ documentId: alpha.id, language: "de" },
+			{ documentId: beta.id, language: "fr" },
+			{ documentId: null, language: undefined },
+		]);
+		const earned = await achievements(before);
+		const two = earned.find((each) => each.id === "two-languages");
+		expect(two).toMatchObject({ progress: 1, earnedAt: 1_700_000_100_000 });
+
+		expect((await restoreBackup(after, await textOf(before))).ok).toBe(true);
+		expect(await achievements(after)).toEqual(earned);
+		for (const store of [before, after]) {
+			for (const each of await store.list()) {
+				await store.deleteDocument(each.id);
+			}
+			expect(
+				(await achievements(store)).find((each) => each.id === "two-languages"),
+			).toEqual(two);
+		}
+	});
+
+	it("keeps a Session's language when an imported copy without it has more active time", async () => {
+		const store = device("device");
+		const { meta } = await store.addDocument({
+			document: doc("bonjour tout le monde"),
+			title: "Roman",
+			language: "fr-CA",
+		});
+		const saved = await store.addSession({
+			...session({ activeMs: 30_000 }),
+			documentId: meta.id,
+		});
+		const file = await parsed(store);
+		file.sessions = file.sessions.map(
+			({ id, documentId, date, startedAt, wordsRead, wpm }) => ({
+				id,
+				documentId,
+				date,
+				startedAt,
+				activeMs: 60_000,
+				wordsRead,
+				wpm,
+			}),
+		);
+		expect((await restoreBackup(store, JSON.stringify(file))).ok).toBe(true);
+		expect(await store.sessions()).toMatchObject([
+			{ id: saved.id, activeMs: 60_000, language: "fr" },
+		]);
+	});
+
 	it("export, wipe, restore gives the same Library", async () => {
 		const name = `${LIBRARY_DB_NAME}-backup-wipe-${++counter}`;
 		const before = openAs(name, "a");

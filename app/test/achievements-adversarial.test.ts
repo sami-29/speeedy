@@ -182,12 +182,16 @@ function referenceModel(
 			PRIMARY[each.languageOverride ?? each.language] ?? null,
 		]),
 	);
+	// The Two languages deletion fix (local ticket 91): a Session records the language it
+	// was read in, so a document leaving the Library takes nothing back. Only a Session saved
+	// before the field existed is read through its document, while the document is kept.
+	const languageRead = (each: StoredSession) =>
+		each.language ??
+		(each.documentId === null ? null : languageOf.get(each.documentId));
 	const languages = (records: readonly StoredSession[]) =>
 		new Set(
 			records
-				.map((each) =>
-					each.documentId === null ? null : languageOf.get(each.documentId),
-				)
+				.map(languageRead)
 				.filter((each) => each !== null && each !== undefined),
 		).size;
 
@@ -257,15 +261,19 @@ const sessionFields = fc.record({
 	),
 	documentId: fc.constantFrom<string | null>(null, ...DOC_IDS),
 	finished: fc.boolean(),
+	// As the Library records it: a primary language, or none (an older Session, und, or text
+	// that is not kept). It need not match the document's language now.
+	language: fc.constantFrom(undefined, "en", "fr", "de"),
 });
 
 const sessionsArb = fc.array(sessionFields, { maxLength: 30 }).map((list) =>
 	list.map(
-		({ day, finished, ...fields }, index): StoredSession => ({
+		({ day, finished, language, ...fields }, index): StoredSession => ({
 			id: `s${String(index).padStart(2, "0")}`,
 			date: dateOfDay(BASE_DAY + day),
 			...fields,
 			...(finished ? { finished: true as const } : {}),
+			...(language === undefined ? {} : { language }),
 		}),
 	),
 );
@@ -414,6 +422,39 @@ describe("achievements always follow the amendment's table", () => {
 							expect(later.earnedAt).toBeLessThanOrEqual(earlier.earnedAt);
 						}
 					}
+				},
+			),
+			RUNS,
+		);
+	});
+
+	it("never take back Two languages or move its date when documents leave the Library", () => {
+		// Local ticket 91's acceptance criterion, for Sessions that recorded their language.
+		fc.assert(
+			fc.property(
+				historyArb,
+				fc.subarray([...DOC_IDS]),
+				({ sessions, drills, documents, offset }, removed) => {
+					const recorded = sessions.filter(
+						(each) => each.language !== undefined,
+					);
+					const twoLanguages = (kept: History["documents"]) =>
+						find(
+							build({
+								sessions: recorded,
+								trainingResults: drills,
+								documents: kept,
+								timeZone: etcZone(offset),
+							}),
+							"two-languages",
+						);
+					expect(
+						twoLanguages(
+							documents.filter(
+								(each) => !(removed as string[]).includes(each.id),
+							),
+						),
+					).toEqual(twoLanguages(documents));
 				},
 			),
 			RUNS,

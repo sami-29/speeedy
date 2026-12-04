@@ -49,6 +49,13 @@ describe("applyPush refuses a malformed push as a whole", () => {
 		}
 	});
 
+	it("refuses a Session language that is not a stored primary language", () => {
+		for (const language of ["und", "", "EN", "en-GB", "iw", 12, null]) {
+			const malformed = { ...session("s"), language } as unknown as SyncSession;
+			invalid(push({ sessions: [malformed] }));
+		}
+	});
+
 	it("throws for a negative or non-finite time on any record", () => {
 		for (const at of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
 			invalid(push({ documents: [serverDoc("a", { titleChangedAt: at })] }));
@@ -160,6 +167,30 @@ it("carries Session completion through push, merge, and pull", () => {
 			{
 				kind: "put-session",
 				session: { id: "s", activeMs: 90_000, finished: true },
+			},
+		],
+	});
+});
+
+it("carries a Session's language through push, merge, and pull", () => {
+	const read = session("s", { activeMs: 30_000, language: "fr" });
+	const longer = session("s", { activeMs: 90_000 });
+	const pushed = applyPush(
+		server({ sessions: [longer] }),
+		JSON.parse(JSON.stringify(push({ sessions: [read] }))) as Push,
+	);
+	const pulled = syncDevice({
+		device: device(),
+		server: pushed.server,
+		now: 0,
+		newId: () => "unused",
+	});
+	expect(pulled).toMatchObject({
+		status: "synced",
+		writes: [
+			{
+				kind: "put-session",
+				session: { id: "s", activeMs: 90_000, language: "fr" },
 			},
 		],
 	});
