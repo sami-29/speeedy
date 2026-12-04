@@ -182,12 +182,13 @@ function referenceModel(
 			PRIMARY[each.languageOverride ?? each.language] ?? null,
 		]),
 	);
-	// The Two languages deletion fix (local ticket 91): a Session records the language it
-	// was read in, so a document leaving the Library takes nothing back. Only a Session saved
-	// before the field existed is read through its document, while the document is kept.
+	// Two languages after local ticket 91: a Session on a document still in the Library is
+	// read in that document's language now (the reader's choice first, und counts none). Once
+	// the document is gone, the Session's recorded language stands in for it.
 	const languageRead = (each: StoredSession) =>
-		each.language ??
-		(each.documentId === null ? null : languageOf.get(each.documentId));
+		each.documentId !== null && languageOf.has(each.documentId)
+			? languageOf.get(each.documentId)
+			: (each.language ?? null);
 	const languages = (records: readonly StoredSession[]) =>
 		new Set(
 			records
@@ -429,19 +430,37 @@ describe("achievements always follow the amendment's table", () => {
 	});
 
 	it("never take back Two languages or move its date when documents leave the Library", () => {
-		// Local ticket 91's acceptance criterion, for Sessions that recorded their language.
+		// Local ticket 91's acceptance criterion, for every Session, with or without a recorded
+		// language. Deleting a document stamps its language now onto each of its Sessions (none
+		// for und), as the Library does, and then it leaves.
 		fc.assert(
 			fc.property(
 				historyArb,
 				fc.subarray([...DOC_IDS]),
 				({ sessions, drills, documents, offset }, removed) => {
-					const recorded = sessions.filter(
-						(each) => each.language !== undefined,
+					const gone = new Map<string, string | null>(
+						documents
+							.filter((each) => (removed as string[]).includes(each.id))
+							.map((each) => [
+								each.id,
+								PRIMARY[each.languageOverride ?? each.language] ?? null,
+							]),
 					);
-					const twoLanguages = (kept: History["documents"]) =>
+					const stamped = sessions.map((each): StoredSession => {
+						if (each.documentId === null || !gone.has(each.documentId)) {
+							return each;
+						}
+						const { language: _recorded, ...rest } = each;
+						const language = gone.get(each.documentId);
+						return language ? { ...rest, language } : rest;
+					});
+					const twoLanguages = (
+						history: readonly StoredSession[],
+						kept: History["documents"],
+					) =>
 						find(
 							build({
-								sessions: recorded,
+								sessions: history,
 								trainingResults: drills,
 								documents: kept,
 								timeZone: etcZone(offset),
@@ -450,11 +469,10 @@ describe("achievements always follow the amendment's table", () => {
 						);
 					expect(
 						twoLanguages(
-							documents.filter(
-								(each) => !(removed as string[]).includes(each.id),
-							),
+							stamped,
+							documents.filter((each) => !gone.has(each.id)),
 						),
-					).toEqual(twoLanguages(documents));
+					).toEqual(twoLanguages(sessions, documents));
 				},
 			),
 			RUNS,

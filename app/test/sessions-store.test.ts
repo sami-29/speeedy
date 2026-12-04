@@ -5,7 +5,9 @@ import {
 	createLibraryStore,
 	LIBRARY_DB_NAME,
 	type LibraryStore,
+	type StoredSession,
 } from "../src/lib/library/store.ts";
+import { buildAchievements } from "../src/lib/stats/achievements.ts";
 
 let counter = 0;
 let store: LibraryStore;
@@ -158,5 +160,97 @@ describe("the language a Session was read in", () => {
 		expect(await store.sessions()).toMatchObject([
 			{ id: saved.id, language: "fr" },
 		]);
+	});
+
+	it("stamps a deleted document's language now onto each of its Sessions", async () => {
+		// Saved on und, then the reader chose Canadian French.
+		const unknown = await keep("???", "und");
+		const onUnknown = await store.addSession({
+			...base,
+			documentId: unknown.id,
+		});
+		await store.setLanguageOverride(unknown.id, "fr-CA");
+		// Read while misdetected as German, then corrected to English.
+		const misread = await keep("hello there", "de");
+		const onMisread = await store.addSession({
+			...base,
+			startedAt: 2_000,
+			documentId: misread.id,
+		});
+		await store.setLanguageOverride(misread.id, "en");
+		// Read as French, then marked und: its Sessions count no language.
+		const marked = await keep("bonjour", "fr");
+		const onMarked = await store.addSession({
+			...base,
+			startedAt: 3_000,
+			documentId: marked.id,
+		});
+		await store.setLanguageOverride(marked.id, "und");
+		// Saved before Sessions recorded a language, as an older backup restores it.
+		const older = await keep("colour", "en-GB");
+		const legacy: StoredSession = {
+			...base,
+			id: "legacy",
+			startedAt: 4_000,
+			documentId: older.id,
+		};
+		await store.restore(() => ({
+			documents: [],
+			sessions: [legacy],
+			settings: [],
+			dailyGoalChanges: [],
+			trainingResults: [],
+		}));
+		// Another document's Session is left as it was.
+		const other = await keep("hallo", "de");
+		const onOther = await store.addSession({
+			...base,
+			startedAt: 5_000,
+			documentId: other.id,
+		});
+		await store.setLanguageOverride(other.id, "en");
+
+		for (const each of [unknown, misread, marked, older]) {
+			await store.deleteDocument(each.id);
+		}
+		const after = await store.sessions();
+		expect(after.map(({ id, language }) => ({ id, language }))).toEqual([
+			{ id: onUnknown.id, language: "fr" },
+			{ id: onMisread.id, language: "en" },
+			{ id: onMarked.id, language: undefined },
+			{ id: legacy.id, language: "en" },
+			{ id: onOther.id, language: "de" },
+		]);
+		expect(after[2]).not.toHaveProperty("language");
+	});
+
+	it("never takes back Two languages or moves its date when a document is deleted", async () => {
+		const twoLanguages = async () =>
+			buildAchievements({
+				sessions: await store.sessions(),
+				trainingResults: [],
+				documents: await store.list(),
+				goalChanges: [],
+				timeZone: "UTC",
+			}).find((each) => each.id === "two-languages");
+		// A Session saved on an und document whose language the reader set later.
+		const unknown = await keep("???", "und");
+		await store.addSession({ ...base, documentId: unknown.id });
+		const english = await keep("hello there", "en");
+		const crossing = await store.addSession({
+			...base,
+			startedAt: 2_000,
+			documentId: english.id,
+		});
+		await store.setLanguageOverride(unknown.id, "fr");
+		const earned = await twoLanguages();
+		expect(earned).toMatchObject({
+			progress: 1,
+			earnedAt: crossing.startedAt,
+		});
+		await store.deleteDocument(unknown.id);
+		expect(await twoLanguages()).toEqual(earned);
+		await store.deleteDocument(english.id);
+		expect(await twoLanguages()).toEqual(earned);
 	});
 });

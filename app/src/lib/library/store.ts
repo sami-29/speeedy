@@ -91,8 +91,10 @@ export type StoredSession = SessionRecord & {
 	/** Recorded while its document was kept on this device only: Sync never sends it. */
 	localOnly?: true;
 	/**
-	 * The language its document was read in when it was saved, as one primary language
-	 * (`en` for `en-GB`), the reader's choice first. None for `und` or text that is not kept.
+	 * The language its document was read in, as one primary language (`en` for `en-GB`), the
+	 * reader's choice first: recorded when it is saved, and again when its document is
+	 * deleted. None for `und` or text that is not kept. Two languages reads it only once the
+	 * document has left the Library.
 	 */
 	language?: string;
 };
@@ -288,6 +290,17 @@ export function effectiveLanguage(
 	meta: Pick<DocumentMeta, "language" | "languageOverride">,
 ): string {
 	return meta.languageOverride ?? meta.language;
+}
+
+/**
+ * The one primary language a document counts as for Two languages (`en` for `en-GB`), the
+ * reader's choice first, or null for `und`. Its Sessions record it when they are saved and
+ * again when the document is deleted.
+ */
+export function languageReadIn(
+	meta: Pick<DocumentMeta, "language" | "languageOverride">,
+): string | null {
+	return normalizeLanguageTag(effectiveLanguage(meta));
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -680,7 +693,7 @@ export function createLibraryStore(
 		async deleteDocument(id) {
 			const db = await database();
 			const tx = db.transaction(
-				["documents", "contents", "tombstones", "meta"],
+				["documents", "contents", "sessions", "tombstones", "meta"],
 				"readwrite",
 			);
 			const meta = await tx.objectStore("documents").get(id);
@@ -690,6 +703,21 @@ export function createLibraryStore(
 				throw new LibraryError("not-found", "No such document.");
 			}
 			const content = await tx.objectStore("contents").get(id);
+			// Its Sessions keep the language it is read in now, so leaving takes nothing back.
+			const language = languageReadIn(meta);
+			let cursor = await tx.objectStore("sessions").openCursor();
+			while (cursor) {
+				const session = cursor.value;
+				if (
+					isSession(session) &&
+					session.documentId === id &&
+					(session.language ?? null) !== language
+				) {
+					const { language: _recorded, ...rest } = session;
+					await cursor.update(language === null ? rest : { ...rest, language });
+				}
+				cursor = await cursor.continue();
+			}
 			await tx.objectStore("documents").delete(id);
 			await tx.objectStore("contents").delete(id);
 			await tx.objectStore("tombstones").put({
@@ -808,9 +836,7 @@ export function createLibraryStore(
 			if (isMeta(meta) && meta.deviceOnly) stored.localOnly = true;
 			// The language it was read in stays with it, whatever later happens to the document.
 			delete stored.language;
-			const language = isMeta(meta)
-				? normalizeLanguageTag(effectiveLanguage(meta))
-				: null;
+			const language = isMeta(meta) ? languageReadIn(meta) : null;
 			if (language !== null) stored.language = language;
 			await tx.objectStore("sessions").put(stored);
 			await tx.done;

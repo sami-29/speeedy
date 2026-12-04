@@ -293,15 +293,55 @@ describe("achievements", () => {
 		}
 	});
 
-	it("reads the language a Session recorded over its document's language now", () => {
-		// The reader changed their mind about the document after reading it in English.
-		const before = session({ documentId: "doc", language: "en" });
-		const after = session({ documentId: "doc", language: "de" });
-		const documents = [document("doc", "en", "de")];
-		locked(achievement("two-languages", [before], { documents }), 1, 2);
+	it("reads a kept document's language now, whatever its Sessions recorded", () => {
+		// An English book detected as German, read once, then corrected to English.
+		const misread = session({ documentId: "book", language: "de" });
+		const english = session({ documentId: "essay", language: "en" });
+		const corrected = [document("book", "de", "en"), document("essay", "en")];
+		locked(
+			achievement("two-languages", [misread, english], {
+				documents: corrected,
+			}),
+			1,
+			2,
+		);
+		// Marking it und takes its Sessions out of the count.
+		locked(
+			achievement("two-languages", [misread, english], {
+				documents: [document("book", "de", "und"), document("essay", "en")],
+			}),
+			1,
+			2,
+		);
+		// Two documents both misread as English, corrected to two languages: no rereading.
+		const first = session({ documentId: "roman", language: "en" });
+		const second = session({ documentId: "novela", language: "en" });
 		earned(
-			achievement("two-languages", [before, after], { documents }),
-			after.startedAt,
+			achievement("two-languages", [first, second], {
+				documents: [
+					document("roman", "en", "fr"),
+					document("novela", "en", "es"),
+				],
+			}),
+			second.startedAt,
+		);
+	});
+
+	it("reads a deleted document's Sessions by the language they recorded", () => {
+		const french = session({ documentId: "gone", language: "fr" });
+		const english = session({ documentId: "essay", language: "en" });
+		earned(
+			achievement("two-languages", [french, english], {
+				documents: [document("essay", "en")],
+			}),
+			english.startedAt,
+		);
+		locked(
+			achievement("two-languages", [french, session({ documentId: "gone" })], {
+				documents: [],
+			}),
+			1,
+			2,
 		);
 	});
 

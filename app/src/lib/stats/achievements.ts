@@ -3,11 +3,10 @@
  * on any device and after any restore. Nothing here is stored.
  */
 
-import { normalizeLanguageTag } from "@speeedy/contracts";
 import { type GoalChange, streaks } from "@speeedy/engine";
 import {
 	type DocumentMeta,
-	effectiveLanguage,
+	languageReadIn,
 	type StoredSession,
 	type TrainingResult,
 } from "#lib/library/store.ts";
@@ -28,8 +27,8 @@ export type AchievementHistory = {
 	sessions: readonly StoredSession[];
 	trainingResults: readonly TrainingResult[];
 	/**
-	 * The documents still in the Library: only their languages are read, and only for a
-	 * Session saved before Sessions recorded their language.
+	 * The documents still in the Library: only their languages are read. A Session on one of
+	 * them counts its language now, not the one the Session recorded.
 	 */
 	documents: readonly Pick<
 		DocumentMeta,
@@ -190,22 +189,20 @@ export function buildAchievements({
 		return mostFinishes;
 	});
 
+	// `en-GB` and `en` are one language, and `und` is none.
 	const languageOf = new Map(
-		documents.map((each) => [
-			each.id,
-			// `en-GB` and `en` are one language, and `und` is none.
-			normalizeLanguageTag(effectiveLanguage(each)),
-		]),
+		documents.map((each) => [each.id, languageReadIn(each)]),
 	);
-	// A Session keeps the language it was read in, so a document that has left the Library
-	// takes nothing back. An older Session without one is read by its document, if kept.
+	// A document still in the Library speaks for its Sessions, so correcting its language
+	// counts at once. Once it is gone, the language its Sessions recorded stands in for it:
+	// deleting it stamped its language then onto each of them, so it takes nothing back.
 	const languagesRead = new Set<string>();
 	const languages = climb(ordered, began, (session) => {
-		const language =
-			session.language ??
-			(session.documentId === null
+		const kept =
+			session.documentId === null
 				? undefined
-				: languageOf.get(session.documentId));
+				: languageOf.get(session.documentId);
+		const language = kept === undefined ? session.language : kept;
 		if (language) languagesRead.add(language);
 		return languagesRead.size;
 	});
