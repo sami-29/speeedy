@@ -101,14 +101,18 @@ export function mergeDocument(a: SyncDocument, b: SyncDocument): SyncDocument {
  */
 export function mergeSession(a: SyncSession, b: SyncSession): SyncSession {
 	// Both are set aside while the copies are compared, so neither sways which one wins.
-	const { finished: first, language: one, ...x } = a;
-	const { finished: second, language: two, ...y } = b;
+	const { finished: finishedA, language: languageA, ...x } = a;
+	const { finished: finishedB, language: languageB, ...y } = b;
 	const grown: SyncSession = laterBy(x, y, (each) => each.activeMs);
 	const language =
-		one === undefined ? two : two === undefined ? one : larger(one, two);
+		languageA === undefined
+			? languageB
+			: languageB === undefined
+				? languageA
+				: larger(languageA, languageB);
 	return {
 		...grown,
-		...(first || second ? { finished: true as const } : {}),
+		...(finishedA || finishedB ? { finished: true as const } : {}),
 		...(language === undefined ? {} : { language }),
 	};
 }
