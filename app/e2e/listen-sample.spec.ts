@@ -74,9 +74,7 @@ test.describe("Listen on pre-generated sample audio", () => {
 		await expect(page).toHaveURL(/\/reader/);
 		await expect(page.getByTestId("word")).toHaveText(/\S/);
 
-		// Pause RSVP, rewind to top, switch to Listen.
-		await page.getByRole("button", { name: "Pause" }).click();
-		await page.getByRole("button", { name: /Back one paragraph/ }).click();
+		// It opens paused at the top: switch to Listen.
 		await page
 			.getByRole("group", { name: "Reading Mode" })
 			.getByRole("button", { name: "Listen" })

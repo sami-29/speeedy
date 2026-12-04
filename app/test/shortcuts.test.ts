@@ -30,6 +30,28 @@ describe("reader keys", () => {
 		expect(commandForKey(press("f", { ctrlKey: true }))).toBeUndefined();
 	});
 
+	it("Shift+S mutes or unmutes the sounds, and S alone does nothing", () => {
+		expect(commandForKey(press("S", { shiftKey: true }))).toEqual({
+			kind: "mute",
+		});
+		expect(commandForKey(press("s", { shiftKey: true }))).toEqual({
+			kind: "mute",
+		});
+		expect(commandForKey(press("s"))).toBeUndefined();
+		expect(
+			commandForKey(press("S", { shiftKey: true, ctrlKey: true })),
+		).toBeUndefined();
+		expect(
+			commandForKey(
+				press("S", { shiftKey: true, target: { tagName: "TEXTAREA" } }),
+			),
+		).toBeUndefined();
+		expect(SHORTCUTS.find((entry) => entry.id === "mute")?.keys).toEqual([
+			"Shift",
+			"S",
+		]);
+	});
+
 	it("lists F among the shortcuts", () => {
 		expect(SHORTCUTS.find((entry) => entry.id === "focus")?.keys).toEqual([
 			"F",

@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { CANARY } from "@speeedy/contracts";
+import { asTable } from "./library-view.ts";
+import { settled } from "./motion.ts";
 
 // Ticket #32: the Library's backup file, downloaded from /library and restored from it on a
 // fresh browser profile. Nothing here touches a server: the file goes through the browser only.
@@ -12,6 +14,7 @@ const VIEWPORTS = [
 	{ name: "desktop", width: 1280, height: 800 },
 ];
 
+/** Opens the pasted text. It lands paused. */
 async function paste(page: Page, text: string) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
@@ -30,19 +33,24 @@ async function download(page: Page): Promise<{ path: string; name: string }> {
 
 async function freshProfile(browser: Browser): Promise<Page> {
 	const context = await browser.newContext();
-	return context.newPage();
+	const page = await context.newPage();
+	await asTable(page);
+	return page;
 }
 
 const status = (page: Page) => page.getByTestId("backup-status");
 const rows = (page: Page, title: string) =>
 	page.getByRole("row").filter({ hasText: title });
 
+test.beforeEach(async ({ page }) => {
+	await asTable(page);
+});
+
 test.describe("backup file", () => {
 	test("downloads one versioned JSON with the Library in it and no source address", async ({
 		page,
 	}) => {
 		await paste(page, `Backed up notes\n\n${TEXT}`);
-		await page.getByRole("button", { name: "Pause" }).click();
 		const { path, name } = await download(page);
 		expect(name).toMatch(/^speeedy-backup-\d{4}-\d{2}-\d{2}\.json$/);
 		const raw = readFileSync(path, "utf8");
@@ -67,7 +75,6 @@ test.describe("backup file", () => {
 		browser,
 	}) => {
 		await paste(page, `Carried over\n\n${TEXT}`);
-		await page.getByRole("button", { name: "Pause" }).click();
 		const { path } = await download(page);
 
 		const other = await freshProfile(browser);
@@ -91,7 +98,6 @@ test.describe("backup file", () => {
 		page,
 	}) => {
 		await paste(page, `Stays put\n\n${TEXT}`);
-		await page.getByRole("button", { name: "Pause" }).click();
 		await page.goto("/library");
 		await page.getByTestId("backup-file").setInputFiles({
 			name: "from-the-future.json",
@@ -147,7 +153,6 @@ test.describe("backup file", () => {
 			});
 		watch(page);
 		await paste(page, `Private notes\n\n${TEXT}`);
-		await page.getByRole("button", { name: "Pause" }).click();
 		const { path } = await download(page);
 		const other = await freshProfile(browser);
 		watch(other);
@@ -174,6 +179,7 @@ test.describe("backup panel accessibility", () => {
 				height: viewport.height,
 			});
 			const scan = async () => {
+				await settled(page);
 				const results = await new AxeBuilder({ page }).analyze();
 				expect(results.violations).toEqual([]);
 			};

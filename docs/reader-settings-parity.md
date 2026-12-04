@@ -9,6 +9,11 @@ Each of the 45 fields in 1.x's `ReaderSettings` (`src/models/types.ts` on `main`
 - `speeedy.focus`: `app/src/lib/reader/focus.ts`
 - `speeedy.presets`: `app/src/lib/reader/presets.ts`
 
+Two more keys sit beside them on the same terms, kept on this device and never synced:
+
+- `speeedy.profile`: the profile name and photo, the "Show achievements" switch, and what was earned when the profile was last opened, so the rest shows as New (`app/src/lib/profile/prefs.ts`)
+- `speeedy.library`: whether the Library shows cards or a table, and whether its first visit has offered the dyslexia font (`app/src/lib/library/library-prefs.ts`)
+
 The running Pomodoro timer (its phase, the time read and the rounds) is in `sessionStorage` under `speeedy.pomodoro`, so it lasts as long as the tab, as in 1.x (`app/src/lib/reader/pomodoro/timer.ts`).
 
 The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
@@ -34,7 +39,7 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 17 | dyslexiaMode | Display | built (#29) | "Dyslexia font": OpenDyslexic with 1.x's wider spacing, described as a comfort choice. 1.x named the font but never loaded it |
 | 18 | peripheralContext | Words | built (#29) | "Peripheral context", RSVP only, off by default (1.x: on) |
 | 19 | peripheralContextCount | Words | built (#29) | "Words each side", 1 to 3, default 1 |
-| 20 | showOrpGuides | Display | built (#29) | "Guide marks", off by default (1.x: on); the red line already marks the place |
+| 20 | showOrpGuides | Display | built (#29) | "Guide marks", on by default as in 1.x: a short red tick above and below the pivot letter |
 | 21 | hidePunctuationInDisplay | Display | built (#29) | "Hide trailing punctuation"; the pauses stay |
 | 22 | paragraphPauseMultiplier | Pacing | built (#74) | "Paragraph pause", 1 to 3 in steps of 0.1, default 1.8 as in 1.x |
 | 23 | contextPauseOnClose | Pacing | built (#74) | "Pause after an aside", a switch, on by default; the extra time stays the fixed 1.15 of 1.x |
@@ -44,14 +49,14 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 27 | rewindStep | Pacing | built (#74) | "Rewind step", 1 to 50 words, default 5 as in 1.x. Used by the Words button and the J key; 2.0's sentence, paragraph and chapter rewinds (#21) stay |
 | 28 | bionicFocusPosition | Words | built (#29) | "Focus position": early, balanced or late. As in 1.x it moves the pivot letter within the word, with Bionic on or off |
 | 29 | countdownEnabled | Pacing | built (#74) | "Start countdown", RSVP only; 3, 2, 1 at 800 ms each as in 1.x, off by default |
-| 30 | clickSoundEnabled | Audio | built | "Tick on each word", in RSVP, Pacer and Ticker; default off (1.x: on) |
+| 30 | clickSoundEnabled | Audio | built | "Tick on each word", in RSVP, Pacer and Ticker; default on, as in 1.x |
 | 31 | clickSoundPitch | Audio | built | "Tick pitch", ×0.1 to ×3.0 in steps of 0.1 |
 | 32 | ambientNoise | Audio | built | white, pink or brown noise |
 | 33 | ambientVolume | Audio | built | default 30% (1.x: 50%) |
 | 34 | irlenMode | Comfort | built (#77) | "Colour tint": none, peach, mint or parchment, 1.x's three colours. Drawn beneath the text (1.x laid it over the text) |
-| 35 | irlenOpacity | Comfort | built (#77) | "Intensity", 10 to 100% in steps of 10, default 60%, of the strongest tint the theme allows at WCAG AA (1.x: an opacity, default 0.18; 60% of Paper's light cap is 0.2) |
+| 35 | irlenOpacity | Comfort | built (#77) | "Intensity", 10 to 100% in steps of 10, default 60%, of the strongest tint the theme allows at WCAG AA (1.x: an opacity, default 0.18; 60% of Speeedy's light cap is 0.24) |
 | 36 | fontWeight | Display | built (#29) | "Font weight", 300 to 800; default 600, the weight the RSVP word already had (1.x: 400) |
-| 37 | pauseView | Paused view | built | RSVP shows the word, its sentence or the full text while paused |
+| 37 | pauseView | Paused view | built | RSVP shows the word, its sentence or the running text while paused; the running text is the default (1.x: the word), and a tap on a word goes there |
 | 38 | quoteHighlightColor | Words | built (#29) | "Quote colour"; the default is the theme's Soft Ink (`ink-2`), which passes AA on every theme |
 | 39 | parenHighlightColor | Words | built (#29) | "Aside colour"; the default is the theme's Faint Ink (`ink-3`), which passes AA on every theme |
 | 40 | pomodoroReadMinutes | Pomodoro | built (#75) | `pomodoroFocusMinutes` in 2.0. "Focus", 5 to 120 minutes, default 25 as in 1.x. Counts only while reading |
@@ -81,7 +86,7 @@ On a device's first 2.0 load, the import (`app/src/lib/legacy-import/`) reads 1.
 | 1.x | 2.0 | Rule |
 |---|---|---|
 | `wpm`, `chunkSize` | `wpm`, `chunkSize` | Clamped: 1.x's 50 becomes 100 |
-| `theme` (`light`, `dark`, `system`) | appearance | The theme family stays Paper |
+| `theme` (`light`, `dark`, `system`) | appearance | The Theme stays Speeedy, the default |
 | `fontSize` | `textSize` | A share of 1.x's 80 px. 48 and 80 are 1.x's defaults and are not carried |
 | `pivotOffset` | `pivotOffset` | Halved (1.x counts from half the reading area). -10 and -20 are 1.x's defaults and are not carried |
 | `highlightColor`, `quoteHighlightColor`, `parenHighlightColor` | `orpColour`, `quoteColour`, `asideColour` | Only a colour that is not 1.x's default |
@@ -92,4 +97,6 @@ On a device's first 2.0 load, the import (`app/src/lib/legacy-import/`) reads 1.
 | `goals` | Daily Goal | Only a goal in minutes. A goal in words is dropped |
 | `speeedy:last-doc-id` | the document `/reader` opens | When none is open |
 
-Everything else in the table carries by name with the same value. Sessions, totals, Streaks, the Benchmark baseline and the profile name and avatar are not read: stats start fresh.
+The 1.x profile name and photo carry into `speeedy.profile`, unless the name is still the one 1.x gave every new profile. The emoji avatar is never read: 2.0 shows no emoji.
+
+Everything else in the table carries by name with the same value. Sessions, totals, Streaks and the Benchmark baseline are not read: stats start fresh.

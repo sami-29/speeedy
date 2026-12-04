@@ -1,0 +1,46 @@
+<script lang="ts">
+import { onMount } from "svelte";
+import { attachInterfaceSounds } from "#lib/audio/interface-sounds.ts";
+import type { AudioSystem } from "#lib/audio/system.ts";
+import { headerEnd } from "#lib/header-end.svelte.ts";
+import { deLocalizeUrl } from "#lib/paraglide/runtime.js";
+import Avatar from "#lib/profile/Avatar.svelte";
+import { watchAchievements } from "#lib/profile/state.svelte.ts";
+import { page } from "$app/state";
+
+let { children } = $props();
+
+const onAccount = $derived(
+	deLocalizeUrl(page.url).pathname.replace(/(.)\/+$/, "$1") === "/account",
+);
+
+// The avatar sits at the end of the shared header, and its dot follows the Library on every
+// app page: what is earned, and what is New.
+onMount(() => {
+	headerEnd.snippet = avatar;
+	const stop = watchAchievements();
+	return () => {
+		headerEnd.snippet = undefined;
+		stop();
+	};
+});
+
+// Buttons, links and switches make a short sound inside the app, and never on a public page.
+// The audio system is its own chunk, fetched once the app has shown, so no public page and
+// no app page's first paint waits for it; a press before it arrives sounds when it does.
+let loading: Promise<AudioSystem> | undefined;
+const sound = () =>
+	(loading ??= import("#lib/audio/instance.ts").then(({ audio }) => audio()));
+onMount(() => {
+	void sound();
+	return attachInterfaceSounds(window, {
+		press: (kind) => void sound().then((audio) => audio.press(kind)),
+	});
+});
+</script>
+
+{#snippet avatar()}
+	<Avatar current={onAccount} />
+{/snippet}
+
+{@render children()}

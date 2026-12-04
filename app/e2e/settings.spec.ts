@@ -17,14 +17,16 @@ const barMode = (page: Page, name: string) =>
 		.first()
 		.getByRole("button", { name, exact: true });
 
+/** Opens the text, which lands paused on its first word, and plays it. */
 async function start(page: Page, text = TEXT) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
-	await page.getByRole("button", { name: "Start" }).click();
+	await page.getByRole("button", { name: "Start", exact: true }).click();
 	await expect(word(page)).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
-// A reload brings back the text that was open.
+// A reload brings back the text that was open, paused.
 async function reload(page: Page) {
 	await page.reload();
 	await expect(word(page)).toHaveText(/\S/);
@@ -105,9 +107,9 @@ test.describe("the settings panel", () => {
 		await expect(page.getByTestId("chunk")).toHaveText("2");
 		await expect(word(page)).toHaveText(/^\S+ \S+/, { timeout: 8000 });
 
-		await expect(page.getByTestId("progress-chart")).toBeVisible();
+		await expect(page.getByTestId("seek-bar")).toBeVisible();
 		await panel(page).getByRole("checkbox", { name: "Progress bar" }).uncheck();
-		await expect(page.getByTestId("progress-chart")).toBeHidden();
+		await expect(page.getByTestId("seek-bar")).toBeHidden();
 	});
 
 	test("shows only the rows the open Reading Mode reads", async ({ page }) => {
@@ -146,14 +148,17 @@ test.describe("the settings panel", () => {
 			.getByRole("checkbox", { name: "Remove citations" })
 			.check();
 		await panel(page)
-			.getByRole("combobox", { name: "Ambient noise" })
-			.selectOption({ label: "Brown noise" });
-		await panel(page).getByLabel("Tick on each word").check();
+			.getByRole("checkbox", { name: "Interface sounds" })
+			.uncheck();
+		await panel(page)
+			.getByText("Sound Set, Ambient Beds and tick pitch")
+			.click();
+		await panel(page).getByRole("checkbox", { name: "Brown noise" }).check();
+		await panel(page).getByRole("radio", { name: "Glass" }).check();
 		await panel(page).getByRole("button", { name: "Higher tick" }).click();
 		const pitch = await panel(page).getByTestId("tick-pitch").textContent();
 
 		await reload(page);
-		await pause(page);
 		await openSettings(page);
 		await expect(page.getByTestId("chunk")).toHaveText("2");
 		await expect(
@@ -168,11 +173,20 @@ test.describe("the settings panel", () => {
 		await expect(
 			panel(page).getByRole("checkbox", { name: "Remove citations" }),
 		).toBeChecked();
-		await expect(page.getByTestId("progress-chart")).toBeHidden();
-		await expect(
-			panel(page).getByRole("combobox", { name: "Ambient noise" }),
-		).toHaveValue("brown");
+		await expect(page.getByTestId("seek-bar")).toBeHidden();
 		await expect(panel(page).getByLabel("Tick on each word")).toBeChecked();
+		await expect(
+			panel(page).getByRole("checkbox", { name: "Interface sounds" }),
+		).not.toBeChecked();
+		await panel(page)
+			.getByText("Sound Set, Ambient Beds and tick pitch")
+			.click();
+		await expect(
+			panel(page).getByRole("checkbox", { name: "Brown noise" }),
+		).toBeChecked();
+		await expect(
+			panel(page).getByRole("radio", { name: "Glass" }),
+		).toBeChecked();
 		await expect(panel(page).getByTestId("tick-pitch")).toHaveText(pitch ?? "");
 		await expect(panel(page).getByTestId("tick-pitch")).not.toHaveText(/1\.0/);
 	});
@@ -192,9 +206,9 @@ test.describe("the settings panel", () => {
 		await page
 			.getByRole("textbox", { name: "Text to read" })
 			.fill("Water boils [1] here (Walker, 2017) today.");
-		await page.getByRole("button", { name: "Start" }).click();
+		// Exact: with texts kept, the Library's cards have Start buttons of their own.
+		await page.getByRole("button", { name: "Start", exact: true }).click();
 		await expect(word(page)).toHaveText(/\S/);
-		await pause(page);
 		await openSettings(page);
 		await panel(page)
 			.getByRole("button", { name: "Pacer", exact: true })
@@ -206,12 +220,21 @@ test.describe("the settings panel", () => {
 });
 
 test.describe("the paused view in RSVP", () => {
-	test("shows the word, its sentence, or the full text", async ({ page }) => {
+	test("shows the full text, the word, or its sentence", async ({ page }) => {
 		await start(page);
 		await expect(word(page)).toHaveText(/^s[2-9]/, { timeout: 5000 });
 		await pause(page);
 		const held = (await word(page).textContent()) ?? "";
 		const sentenceNumber = held.match(/^s(\d+)/)?.[1];
+		// The full text is 1.x's default.
+		await expect(page.getByTestId("paused-text")).toBeVisible();
+		await expect(word(page)).toBeHidden();
+
+		await openSettings(page);
+		await panel(page).getByRole("radio", { name: "The word" }).check();
+		await page.keyboard.press("Escape");
+		await expect(word(page)).toHaveText(held);
+		await expect(page.getByTestId("paused-text")).toHaveCount(0);
 		await expect(page.getByTestId("paused-sentence")).toHaveCount(0);
 
 		await openSettings(page);
@@ -297,14 +320,12 @@ test.describe("presets", () => {
 		await expect(presets.getByTestId("presets")).not.toContainText("Pairs");
 
 		await reload(page);
-		await pause(page);
 		await openSettings(page);
 		await expect(panel(page).getByTestId("presets")).toContainText("Two words");
 		await panel(page).getByRole("button", { name: "Delete Two words" }).click();
 		await expect(panel(page).getByTestId("presets")).toHaveCount(0);
 
 		await reload(page);
-		await pause(page);
 		await openSettings(page);
 		await expect(panel(page).getByTestId("presets")).toHaveCount(0);
 	});
@@ -313,7 +334,6 @@ test.describe("presets", () => {
 		await start(page);
 		await pause(page);
 		await openSettings(page);
-		await panel(page).getByLabel("Tick on each word").check();
 		await panel(page)
 			.getByRole("textbox", { name: "Preset name" })
 			.fill("Tick");
@@ -339,13 +359,14 @@ test.describe("no page scroll with the panel closed", () => {
 			await page.setViewportSize({ width, height: width < 800 ? 640 : 900 });
 			await start(page);
 			await pause(page);
-			for (const [mode, surface] of [
-				["RSVP", word(page)],
-				["Pacer", page.getByTestId("pacer")],
-				["Listen", page.getByTestId("listen")],
+			// Paused, RSVP shows the running text; in focus, the word.
+			for (const [mode, paused, surface] of [
+				["RSVP", page.getByTestId("paused-text"), word(page)],
+				["Pacer", page.getByTestId("pacer"), page.getByTestId("pacer")],
+				["Listen", page.getByTestId("listen"), page.getByTestId("listen")],
 			] as const) {
 				await barMode(page, mode).click();
-				await expect(surface).toBeVisible();
+				await expect(paused).toBeVisible();
 				await openSettings(page);
 				await page.keyboard.press("Escape");
 				await expect(panel(page)).toBeHidden();

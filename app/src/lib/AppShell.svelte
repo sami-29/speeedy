@@ -8,7 +8,7 @@ let { title, name }: { title: string; name: string } = $props();
 	<title>{name} - {m.site_name()}</title>
 </svelte:head>
 
-<div class="poster pt-s-6">
-	<h1 class="headline poster-head">{title}</h1>
+<div class="page-column pt-s-4">
+	<h1 class="headline">{title}</h1>
 	<p class="lead max-w-[52ch]">{m.app_shell_note()}</p>
 </div>

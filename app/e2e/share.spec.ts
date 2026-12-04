@@ -2,6 +2,8 @@ import { deflateRawSync, inflateRawSync } from "node:zlib";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { CANARY } from "@speeedy/contracts";
+import { asTable } from "./library-view.ts";
+import { settled } from "./motion.ts";
 
 // The 1.x encoder from src/components/promote-page.ts on main, copied into the test only.
 const legacyEncode = (text: string) =>
@@ -76,6 +78,7 @@ test.describe("creating a Share Link", () => {
 	test("opening the same link twice keeps one Library entry, marked as shared", async ({
 		page,
 	}) => {
+		await asTable(page);
 		const link = `/s#${payloadFor(TEXT)}`;
 		for (let i = 0; i < 2; i++) {
 			await page.goto(link);
@@ -111,9 +114,11 @@ test.describe("creating a Share Link", () => {
 		page,
 	}) => {
 		await page.goto("/reader");
-		await page.locator("#reader-text").fill(TEXT);
+		await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 		await page.getByRole("button", { name: "Start", exact: true }).click();
-		await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Play", exact: true }),
+		).toBeVisible();
 		await expect(page.getByText(/Shared text from a link/)).toHaveCount(0);
 	});
 
@@ -383,10 +388,12 @@ for (const viewport of [
 	}) => {
 		await page.setViewportSize(viewport);
 		await createLink(page, TEXT);
-		const axe = () =>
-			new AxeBuilder({ page })
+		const axe = async () => {
+			await settled(page);
+			return new AxeBuilder({ page })
 				.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 				.analyze();
+		};
 		expect((await axe()).violations).toEqual([]);
 		await page.goto("/s#1.@@");
 		await expect(page.getByRole("alert")).toBeVisible();

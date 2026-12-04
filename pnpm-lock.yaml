@@ -287,6 +287,9 @@ importers:
       fake-indexeddb:
         specifier: 6.2.6
         version: 6.2.6
+      fast-check:
+        specifier: 4.10.2
+        version: 4.10.2
       sharp:
         specifier: 0.35.2
         version: 0.35.2

@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from "#lib/Icon.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { shortcutName } from "./copy.ts";
 import { SHORTCUTS } from "./shortcuts.ts";
@@ -8,15 +9,19 @@ let { open = $bindable(false) }: { open?: boolean } = $props();
 
 <button
 	type="button"
-	class="segment border-2 border-ink"
+	class="tool"
+	aria-label={m.reader_shortcuts()}
+	title={m.reader_shortcuts()}
 	aria-expanded={open}
 	aria-controls="shortcut-list"
 	onclick={() => (open = !open)}
 >
-	{m.reader_shortcuts()}
+	<Icon name="help" />
 </button>
 
-<ul id="shortcut-list" class="list" aria-label={m.reader_shortcuts()} hidden={!open}>
+<!-- It scrolls on a short screen, so the keyboard has to reach it (axe: scrollable-region-focusable). -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<ul id="shortcut-list" class="list" aria-label={m.reader_shortcuts()} hidden={!open} tabindex="0">
 	{#each SHORTCUTS as shortcut (shortcut.id)}
 		<li class="item">
 			<span class="keys">
@@ -30,14 +35,22 @@ let { open = $bindable(false) }: { open?: boolean } = $props();
 </ul>
 
 <style>
+	/* Dropped over the page under the reader's top bar, so opening it moves nothing. */
 	.list {
-		grid-column: 1 / -1;
-		flex-basis: 100%;
-		order: 1;
+		position: absolute;
+		top: 100%;
+		right: var(--spacing-gutter);
+		z-index: 20;
+		width: min(28rem, calc(100vw - 2 * var(--spacing-gutter)));
+		max-height: min(32rem, 70dvh);
 		margin: 0;
-		padding: 0;
+		padding: 0 var(--spacing-s-2);
+		overflow-y: auto;
 		list-style: none;
-		border-top: var(--rule-heavy) solid var(--color-ink);
+		border: 2px solid var(--color-ink);
+		border-radius: var(--radius-control);
+		background: var(--color-paper);
+		color: var(--color-ink);
 	}
 
 	.list[hidden] {
@@ -50,7 +63,7 @@ let { open = $bindable(false) }: { open?: boolean } = $props();
 		align-items: center;
 		column-gap: var(--spacing-s-2);
 		min-height: 44px;
-		border-bottom: 2px solid var(--color-ink);
+		border-bottom: 2px solid var(--color-rule);
 		font-weight: 600;
 	}
 

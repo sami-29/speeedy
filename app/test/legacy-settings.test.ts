@@ -288,11 +288,17 @@ describe("settings carried over, by group", () => {
 			}).audio,
 		).toEqual({
 			tick: true,
+			interfaceSounds: true,
 			tickPitch: 1.5,
-			ambient: "pink",
+			beds: ["pink"],
 			ambientVolume: 0.8,
 		});
-		expect(carry({ clickSoundEnabled: false }).audio).toEqual({ tick: false });
+		expect(carry({ ambientNoise: "none" }).audio).toEqual({ beds: [] });
+		// 1.x had one switch for its clicks and its tick.
+		expect(carry({ clickSoundEnabled: false }).audio).toEqual({
+			tick: false,
+			interfaceSounds: false,
+		});
 		expect(carry({ ambientNoise: "static" }).audio).toEqual({});
 	});
 
@@ -390,8 +396,9 @@ describe("applying carried settings to this device", () => {
 				reader: { wpm: 450, chunkSize: 3 },
 				audio: {
 					tick: true,
+					interfaceSounds: false,
 					tickPitch: 1.5,
-					ambient: "pink",
+					beds: ["pink"],
 					ambientVolume: 0.8,
 				},
 				focusOnPlay: true,
@@ -403,12 +410,21 @@ describe("applying carried settings to this device", () => {
 		expect(json(storage, "speeedy.reader")).toEqual({ wpm: 450, chunkSize: 3 });
 		expect(json(storage, "speeedy.audio")).toEqual({
 			volumes: { ambient: 0.8 },
-			ambient: "pink",
+			beds: ["pink"],
 			tick: true,
+			interfaceSounds: false,
 			tickPitch: 1.5,
 		});
 		expect(json(storage, "speeedy.focus")).toEqual({ onPlay: true });
 		expect(storage.map.get("speeedy.appearance")).toBe("dark");
+	});
+
+	it("leaves a bed chosen in 2.0 alone, however it was saved", () => {
+		for (const chosen of [{ beds: ["rain"] }, { ambient: "white" }]) {
+			const storage = memory({ "speeedy.audio": JSON.stringify(chosen) });
+			applyCarriedSettings({ reader: {}, audio: { beds: ["brown"] } }, storage);
+			expect(json(storage, "speeedy.audio")).toEqual(chosen);
+		}
 	});
 
 	it("keeps what the reader already chose in 2.0", () => {
@@ -421,7 +437,7 @@ describe("applying carried settings to this device", () => {
 		applyCarriedSettings(
 			{
 				reader: { wpm: 450, chunkSize: 3 },
-				audio: { tick: true, ambient: "brown" },
+				audio: { tick: true, beds: ["brown"] },
 				focusOnPlay: true,
 				appearance: "dark",
 			},
@@ -430,7 +446,7 @@ describe("applying carried settings to this device", () => {
 		expect(json(storage, "speeedy.reader")).toEqual({ wpm: 300, chunkSize: 3 });
 		expect(json(storage, "speeedy.audio")).toEqual({
 			tick: false,
-			ambient: "brown",
+			beds: ["brown"],
 		});
 		expect(json(storage, "speeedy.focus")).toEqual({ onPlay: false });
 		expect(storage.map.get("speeedy.appearance")).toBe("light");
@@ -445,5 +461,82 @@ describe("applying carried settings to this device", () => {
 		expect(
 			applyCarriedSettings({ reader: { wpm: 400 }, audio: {} }, undefined),
 		).toBe(false);
+	});
+});
+
+describe("the 1.x name and photo", () => {
+	const PHOTO = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ";
+	const identity = (profile: Record<string, unknown>) =>
+		carryLegacyProfile({ settings: {}, ...profile }).settings.identity;
+
+	it("carries the name and the photo", () => {
+		expect(
+			identity({
+				displayName: "  Rowan Hale ",
+				avatarEmoji: "\u{1F98A}",
+				avatarImage: PHOTO,
+			}),
+		).toEqual({ name: "Rowan Hale", photo: PHOTO });
+	});
+
+	it("never carries the emoji avatar, and leaves 1.x's default name behind", () => {
+		expect(identity({ displayName: "Reader", avatarEmoji: "\u{1F98A}" })).toBe(
+			undefined,
+		);
+		expect(identity({ avatarEmoji: "\u{1F98A}", avatarImage: null })).toBe(
+			undefined,
+		);
+	});
+
+	it("carries only an image as the photo, and a name of a sensible length", () => {
+		expect(identity({ avatarImage: "javascript:alert(1)" })).toBeUndefined();
+		expect(
+			identity({ avatarImage: "data:text/html;base64,PGI+" }),
+		).toBeUndefined();
+		expect(identity({ displayName: 42 })).toBeUndefined();
+		expect(identity({ displayName: "x".repeat(80) })?.name).toHaveLength(40);
+	});
+
+	describe("on this device", () => {
+		const memory = (initial: Record<string, string> = {}) => {
+			const map = new Map(Object.entries(initial));
+			return {
+				map,
+				getItem: (key: string) => map.get(key) ?? null,
+				setItem: (key: string, value: string) => void map.set(key, value),
+			};
+		};
+
+		it("goes where the profile reads it", () => {
+			const storage = memory();
+			expect(
+				applyCarriedSettings(
+					{ reader: {}, audio: {}, identity: { name: "Rowan", photo: PHOTO } },
+					storage,
+				),
+			).toBe(true);
+			expect(JSON.parse(storage.map.get("speeedy.profile") ?? "null")).toEqual({
+				name: "Rowan",
+				photo: PHOTO,
+			});
+		});
+
+		it("keeps a name or photo the reader already set in 2.0", () => {
+			const storage = memory({
+				"speeedy.profile": JSON.stringify({
+					name: "Ro",
+					showAchievements: false,
+				}),
+			});
+			applyCarriedSettings(
+				{ reader: {}, audio: {}, identity: { name: "Rowan", photo: PHOTO } },
+				storage,
+			);
+			expect(JSON.parse(storage.map.get("speeedy.profile") ?? "null")).toEqual({
+				name: "Ro",
+				showAchievements: false,
+				photo: PHOTO,
+			});
+		});
 	});
 });

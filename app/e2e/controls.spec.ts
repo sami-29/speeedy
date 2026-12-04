@@ -17,11 +17,13 @@ const placeOf = (word: string): number => {
 	return (Number(match[1]) - 1) * 3 + "abc".indexOf(match[2] as string) + 1;
 };
 
+/** Opens the text, which lands paused on its first word, and plays it. */
 async function start(page: Page, text: string = SENTENCES) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
 const slider = (page: Page) =>
@@ -44,7 +46,7 @@ const rebuiltAfter = async (page: Page, before: number) => {
 /** A flash's text, and the text the reader sees once CSS has collapsed whitespace. */
 type Flash = { text: string; shown: string };
 
-/** Where a flash sat: the ORP letter's offset from the axis, and the edges of its text. */
+/** Where a flash sat: the ORP letter's offset from the centre line, and the edges of its text. */
 type Placement = {
 	offset: number;
 	left: number;
@@ -83,7 +85,7 @@ async function placements(
 			range.selectNodeContents(word);
 			const ink = range.getBoundingClientRect();
 			seen[word.textContent ?? ""] = {
-				offset: box.x + box.width / 2 - (area.x + area.width * 0.35 + 1.5),
+				offset: box.x + box.width / 2 - (area.x + area.width / 2),
 				left: ink.left,
 				right: ink.right,
 				stageLeft: area.left,
@@ -406,7 +408,7 @@ test.describe("settings", () => {
 
 	// The space shown for #23 widens the after part. At 390px that made "a workplace." wider
 	// than its column, and the grid moved the ORP letter left to fit it.
-	test("a flash of several words keeps its ORP letter on the axis at 390px", async ({
+	test("a flash of several words keeps its ORP letter on the centre line at 390px", async ({
 		page,
 	}) => {
 		const seen = await placements(page, "a workplace. a book. ", [
@@ -420,8 +422,8 @@ test.describe("settings", () => {
 		}
 	});
 
-	// Centring a chunk on the axis must not push its end past the stage edge, where it is cut off.
-	test("a flash of several words too long for the axis stays whole at 390px", async ({
+	// Centring a chunk on the line must not push its end past the stage edge, where it is cut off.
+	test("a flash of several words too long for its side stays whole at 390px", async ({
 		page,
 	}) => {
 		const chunk = "underestimated responsibilities.";
@@ -430,8 +432,9 @@ test.describe("settings", () => {
 		const long = seen[chunk] as Placement;
 		expect(long.left, chunk).toBeGreaterThanOrEqual(long.stageLeft - 0.5);
 		expect(long.right, chunk).toBeLessThanOrEqual(long.stageRight + 0.5);
-		// A single word keeps its old grid, where a long one moves left and stays whole.
+		// A single word too long for its side is set smaller: whole, its pivot on the line.
 		const word = seen[single] as Placement;
+		expect(Math.abs(word.offset), single).toBeLessThanOrEqual(2);
 		expect(word.left, single).toBeGreaterThanOrEqual(word.stageLeft - 0.5);
 		expect(word.right, single).toBeLessThanOrEqual(word.stageRight + 0.5);
 	});
@@ -595,20 +598,20 @@ test.describe("keyboard", () => {
 });
 
 test.describe("dimming", () => {
-	test("controls and header drop to 35% while playing and come back on hover or focus", async ({
+	test("controls and header hide while playing and come back on hover or focus", async ({
 		page,
 	}) => {
 		await start(page);
 		const controls = page.getByTestId("controls");
 		await page.getByTestId("stage").hover();
-		await expect(controls).toHaveCSS("opacity", "0.35");
-		await expect(page.locator("header")).toHaveCSS("opacity", "0.35");
+		await expect(controls).toHaveCSS("opacity", "0");
+		await expect(page.locator("header")).toHaveCSS("opacity", "0");
 
 		await controls.getByRole("slider", { name: "Reading speed" }).hover();
 		await expect(controls).toHaveCSS("opacity", "1");
 
 		await page.getByTestId("stage").hover();
-		await expect(controls).toHaveCSS("opacity", "0.35");
+		await expect(controls).toHaveCSS("opacity", "0");
 		await page.keyboard.press("Tab");
 		await expect(controls).toHaveCSS("opacity", "1");
 	});
@@ -616,7 +619,7 @@ test.describe("dimming", () => {
 	test("controls return when the reader pauses", async ({ page }) => {
 		await start(page);
 		await page.getByTestId("stage").hover();
-		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "0.35");
+		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "0");
 		await page.keyboard.press("k");
 		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "1");
 		await expect(page.locator("header")).toHaveCSS("opacity", "1");
@@ -625,7 +628,7 @@ test.describe("dimming", () => {
 	test("a key press brings them back for a moment", async ({ page }) => {
 		await start(page);
 		await page.getByTestId("stage").hover();
-		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "0.35");
+		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "0");
 		await focusPage(page);
 		await page.keyboard.press("ArrowUp");
 		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "1");
@@ -684,7 +687,7 @@ for (const viewport of [
 			await check(page);
 		});
 
-		test("in Paper dark", async ({ page }) => {
+		test("in dark", async ({ page }) => {
 			await start(page);
 			await pause(page);
 			await chooseTheme(page, { appearance: "Dark" });
@@ -708,15 +711,15 @@ test.describe("themes", () => {
 		await page.evaluate(() => {
 			(window as unknown as { stayed: boolean }).stayed = true;
 		});
-		const html = page.locator("html");
-		for (const [theme, appearance] of [
-			["Classic", "Dark"],
-			["Cozy", "Light"],
-			["Cozy", "Dark"],
-			["Paper", "Match system"],
+		// Each choice shows in the page's ground.
+		for (const [theme, appearance, ground] of [
+			["Editorial (experimental)", "Dark", "rgb(17, 19, 20)"],
+			["Cozy", "Light", "rgb(220, 230, 222)"],
+			["Cozy", "Dark", "rgb(28, 23, 20)"],
+			["Speeedy", "Match system", "rgb(243, 243, 248)"],
 		] as const) {
 			await chooseTheme(page, { theme, appearance });
-			await expect(html).toHaveAttribute("data-theme", theme.toLowerCase());
+			await expect(page.locator("html")).toHaveCSS("background-color", ground);
 			await expect(progress).toHaveAttribute("aria-valuenow", before ?? "");
 			await expect(page.getByTestId("word")).toHaveText(word ?? "");
 		}

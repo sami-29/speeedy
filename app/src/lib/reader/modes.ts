@@ -18,7 +18,7 @@ export type ModeProps = {
 	engine: Engine;
 	/** The text being read, for the modes that show it (Pacer). Ticker shows the Frames. */
 	doc: Document;
-	/** Start playing at once. False shows the first word and waits for Play (shared text). */
+	/** Start playing at once: after a switch of mode mid-read. A text opens with it false. */
 	autoplay?: boolean;
 	/**
 	 * The Clock this mode declared. The Engine runs on it while the mode is open; a mode on
@@ -27,6 +27,8 @@ export type ModeProps = {
 	clock: Clock;
 	/** BCP 47 tag of the text, `und` when it is not known. */
 	language?: string;
+	/** The text's title, or null when it has none (Listen names it to the device). */
+	title?: string | null;
 	/** What a mode that shows one word at a time shows while paused (RSVP). */
 	pauseView?: PauseView;
 	/** How the words look: render only, never the Timeline. */

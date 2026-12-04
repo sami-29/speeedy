@@ -799,3 +799,18 @@ describe("the Engine given to Listen", () => {
 		expect(engineType.playing).toBe(true);
 	});
 });
+
+describe("Listen: pausing as the Cursor moves on", () => {
+	it("marks the sentence the Cursor stopped on, not the one just said", () => {
+		const { engine, speech, listener } = setup(DOC);
+		engine.play();
+		// Something stops the reading as the next sentence's first word comes up.
+		engine.on("frameShown", ({ position }) => {
+			if (position.offset === "One two. ".length) engine.pause();
+		});
+		speech.end();
+		expect(engine.playing).toBe(false);
+		expect(textOf(DOC, listener)).toBe("Three four five.");
+		expect(speech.texts).toEqual(["One two."]);
+	});
+});

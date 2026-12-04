@@ -48,8 +48,8 @@ onMount(() => {
 	bind:this={dialog}
 	{onclose}
 >
-	<div class="poster poster-axis sheet">
-		<h2 id="break-title" class="headline poster-head heading" tabindex="-1" bind:this={heading}>
+	<div class="page-column sheet">
+		<h2 id="break-title" class="headline heading" tabindex="-1" bind:this={heading}>
 			{title}
 		</h2>
 		<div class="body">

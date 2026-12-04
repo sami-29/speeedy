@@ -1,11 +1,7 @@
-import {
-	AMBIENT_KINDS,
-	type AmbientKind,
-	AUDIO_PREFS_KEY,
-	clampPitch,
-	clampVolume,
-} from "../audio/prefs.ts";
+import { BED_IDS, type BedId } from "../audio/beds.ts";
+import { AUDIO_PREFS_KEY, clampPitch, clampVolume } from "../audio/prefs.ts";
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
+import { nameFrom, PROFILE_PREFS_KEY, photoFrom } from "../profile/prefs.ts";
 import { FOCUS_PREFS_KEY } from "../reader/focus.ts";
 import { READER_PREFS_KEY, readerSettingsFrom } from "../reader/prefs.ts";
 import type { ReaderSettings } from "../reader/settings.ts";
@@ -76,15 +72,18 @@ export type CarriedSettings = {
 	reader: Partial<ReaderSettings>;
 	/** Into `speeedy.audio`. */
 	audio: {
-		ambient?: AmbientKind;
+		beds?: BedId[];
 		ambientVolume?: number;
 		tick?: boolean;
+		interfaceSounds?: boolean;
 		tickPitch?: number;
 	};
 	/** Into `speeedy.focus`. */
 	focusOnPlay?: boolean;
 	/** Into `speeedy.appearance`. */
 	appearance?: Appearance;
+	/** Into `speeedy.profile`: the 1.x name and photo. Never the emoji avatar. */
+	identity?: { name?: string; photo?: string };
 };
 
 export type CarriedProfile = {
@@ -225,21 +224,43 @@ function carryAudio(
 	settings: Record<string, unknown>,
 ): CarriedSettings["audio"] {
 	const audio: CarriedSettings["audio"] = {};
-	const tick = bool(settings.clickSoundEnabled);
-	if (tick !== undefined) audio.tick = tick;
+	// 1.x had one switch for its clicks and its tick.
+	const sound = bool(settings.clickSoundEnabled);
+	if (sound !== undefined) {
+		audio.tick = sound;
+		audio.interfaceSounds = sound;
+	}
 	const pitch = number(settings.clickSoundPitch);
 	if (pitch !== undefined) audio.tickPitch = clampPitch(pitch);
-	const ambient = AMBIENT_KINDS.find((each) => each === settings.ambientNoise);
-	if (ambient) audio.ambient = ambient;
+	// 1.x played one noise colour at a time, or none.
+	const bed = BED_IDS.find((each) => each === settings.ambientNoise);
+	if (bed) audio.beds = [bed];
+	else if (settings.ambientNoise === "none") audio.beds = [];
 	const volume = number(settings.ambientVolume);
 	if (volume !== undefined) audio.ambientVolume = clampVolume(volume);
 	return audio;
 }
 
+/** 1.x named every new profile this; it was never the reader's choice. */
+const LEGACY_DEFAULT_NAME = "Reader";
+
+/** The 1.x name and photo. The emoji avatar is never read: 2.0 shows no emoji. */
+function carryIdentity(
+	profile: Record<string, unknown>,
+): CarriedSettings["identity"] {
+	const identity: NonNullable<CarriedSettings["identity"]> = {};
+	const name = nameFrom(profile.displayName);
+	if (name && name !== LEGACY_DEFAULT_NAME) identity.name = name;
+	const photo = photoFrom(profile.avatarImage);
+	if (photo) identity.photo = photo;
+	return Object.keys(identity).length > 0 ? identity : undefined;
+}
+
 /**
  * What a 1.x profile carries into 2.0: every reader setting that has a 2.0 equivalent
- * (`CARRIED_FIELDS`, held to 2.0's ranges) and a goal set in minutes. Stats, Streaks, the
- * name and the avatar are not read at all, so they start fresh.
+ * (`CARRIED_FIELDS`, held to 2.0's ranges), the name and the photo, and a goal set in
+ * minutes. Stats and Streaks are not read at all: they are worked out afresh from the
+ * Sessions. The emoji avatar is left behind.
  */
 export function carryLegacyProfile(profile: unknown): CarriedProfile {
 	const empty: CarriedProfile = {
@@ -256,6 +277,8 @@ export function carryLegacyProfile(profile: unknown): CarriedProfile {
 	if (focus !== undefined) carried.focusOnPlay = focus;
 	const theme = APPEARANCES.find((each) => each === settings.theme);
 	if (theme) carried.appearance = theme;
+	const identity = carryIdentity(profile);
+	if (identity) carried.identity = identity;
 
 	let dailyGoalMinutes: number | undefined;
 	const goals = profile.goals;
@@ -305,12 +328,17 @@ export function applyCarriedSettings(
 	const audio = saved(storage, AUDIO_PREFS_KEY);
 	const nextAudio: Record<string, unknown> = { ...audio };
 	let audioChanged = false;
-	for (const key of ["tick", "tickPitch", "ambient"] as const) {
+	for (const key of ["tick", "interfaceSounds", "tickPitch"] as const) {
 		const value = carried.audio[key];
 		if (value !== undefined && !(key in audio)) {
 			nextAudio[key] = value;
 			audioChanged = true;
 		}
+	}
+	// A bed chosen in 2.0 may still be saved the older way, one under `ambient`.
+	if (carried.audio.beds && !("beds" in audio) && !("ambient" in audio)) {
+		nextAudio.beds = carried.audio.beds;
+		audioChanged = true;
 	}
 	if (carried.audio.ambientVolume !== undefined) {
 		const volumes = isRecord(audio.volumes) ? audio.volumes : {};
@@ -336,6 +364,19 @@ export function applyCarriedSettings(
 			}
 		} catch {
 			// Storage out of reach: the settings simply do not carry.
+		}
+	}
+	if (carried.identity) {
+		const profile = saved(storage, PROFILE_PREFS_KEY);
+		const next = { ...profile };
+		if (carried.identity.name && !nameFrom(profile.name)) {
+			next.name = carried.identity.name;
+		}
+		if (carried.identity.photo && !photoFrom(profile.photo)) {
+			next.photo = carried.identity.photo;
+		}
+		if (next.name !== profile.name || next.photo !== profile.photo) {
+			write(PROFILE_PREFS_KEY, next);
 		}
 	}
 	return wrote;

@@ -189,7 +189,7 @@ Sent by: the server. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `topic` | one of `speeedy`, `speeedy_building` | yes |
-| `page` | one of `home`, `library`, `stats`, `account`, `support`, `about`, `changelog`, `other` | yes |
+| `page` | one of `home`, `stats`, `account`, `support`, `about`, `changelog`, `other` | yes |
 
 ## `$exception`
 

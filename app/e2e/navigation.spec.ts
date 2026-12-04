@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { settings } from "./settings-panel.ts";
+import { settled } from "./motion.ts";
 import { chooseTheme } from "./theme.ts";
 
 // Three chapters of three paragraphs of three sentences of three words. A word like `c2p3s1b`
@@ -30,9 +30,7 @@ const LAST_WORD = "c3p3s3c.";
 const word = (page: Page) => page.getByTestId("word");
 const progress = (page: Page) =>
 	page.getByRole("slider", { name: "Reading progress" });
-const chart = (page: Page) => page.getByTestId("progress-chart");
-
-/** Opens a Markdown file in the reader, so its headings are chapters, and pauses it. */
+/** Opens a Markdown file in the reader, so its headings are chapters. It lands paused. */
 async function openBook(page: Page, book: string = BOOK) {
 	await page.goto("/reader");
 	await page.getByLabel("Choose a file").setInputFiles({
@@ -41,7 +39,6 @@ async function openBook(page: Page, book: string = BOOK) {
 		buffer: Buffer.from(book),
 	});
 	await expect(word(page)).toHaveText(/\S/);
-	await page.getByRole("button", { name: "Pause", exact: true }).click();
 }
 
 /** Takes the focus off every control, so keys go to the page. */
@@ -253,18 +250,18 @@ test.describe("the progress bar", () => {
 		await expect(word(page)).toHaveText(LAST_WORD);
 	});
 
-	test("the red mark follows the reading position, and the page does not scroll sideways", async ({
+	test("the fill follows the reading position, and the page does not scroll sideways", async ({
 		page,
 	}) => {
 		await openBook(page);
-		const mark = page.getByTestId("playhead");
+		const fill = progress(page).locator(".fill");
 		await progress(page).focus();
 		await page.keyboard.press("Home");
-		const start = (await mark.boundingBox()) as { x: number };
+		const start = (await fill.boundingBox()) as { width: number };
 		await page.keyboard.press("End");
 		await expect(word(page)).toHaveText(LAST_WORD);
-		const end = (await mark.boundingBox()) as { x: number };
-		expect(end.x).toBeGreaterThan(start.x + 100);
+		const end = (await fill.boundingBox()) as { width: number };
+		expect(end.width).toBeGreaterThan(start.width + 100);
 		const overflow = await page.evaluate(
 			() =>
 				document.documentElement.scrollWidth -
@@ -281,9 +278,7 @@ test.describe("the progress bar", () => {
 		await page.getByRole("button", { name: "Beta", exact: true }).click();
 		await expect(word(page)).toHaveText("Beta");
 		await page.reload();
-		await expect(word(page)).toHaveText(/\S/);
-		await page.getByRole("button", { name: "Pause", exact: true }).click();
-		await expect(word(page)).toHaveText(/^(Beta|c2p)/);
+		await expect(word(page)).toHaveText("Beta");
 	});
 });
 
@@ -348,89 +343,21 @@ test.describe("the chapter list", () => {
 	});
 });
 
-test.describe("the speed chart", () => {
-	test("sits over the Speed Zone bands", async ({ page }) => {
-		await openBook(page);
-		const bands = chart(page);
-		await expect(bands.getByText("Study", { exact: true })).toBeVisible();
-		await expect(bands.getByText("Read", { exact: true })).toBeVisible();
-		await expect(bands.getByText("Skim", { exact: true })).toBeVisible();
-	});
-
-	test("draws the speed each stretch was read at, taller and in the Skim band when faster", async ({
-		page,
-	}) => {
-		await openBook(page);
-		await progress(page).focus();
-		await page.keyboard.press("Home");
-		await page.getByRole("button", { name: "Play" }).click();
-		const bars = chart(page).getByTestId("trace-bar");
-		await expect
-			.poll(() => bars.count(), { timeout: 10_000 })
-			.toBeGreaterThanOrEqual(2);
-		await expect(bars.first()).toHaveAttribute("data-band", "read");
-		await expect(bars.first()).toHaveAttribute("data-wpm", "250");
-
-		await (await settings(page))
-			.getByRole("group", { name: "Speed Zones" })
-			.getByRole("button", { name: /Skim/ })
-			.click();
-		const fast = chart(page).locator(
-			'[data-testid="trace-bar"][data-band="skim"]',
-		);
-		await expect(fast.first()).toBeVisible({ timeout: 10_000 });
-		await expect(fast.first()).toHaveAttribute("data-wpm", "400");
-		await page.getByRole("button", { name: "Pause", exact: true }).click();
-
-		const slowBox = (await bars.first().boundingBox()) as { height: number };
-		const fastBox = (await fast.first().boundingBox()) as { height: number };
-		expect(fastBox.height).toBeGreaterThan(slowBox.height);
-	});
-
-	test("keeps red for the reading position: the bars are not red", async ({
-		page,
-	}) => {
-		await openBook(page);
-		await page.getByRole("button", { name: "Play" }).click();
-		const bar = chart(page).getByTestId("trace-bar").first();
-		await expect(bar).toBeVisible({ timeout: 10_000 });
-		await page.getByRole("button", { name: "Pause", exact: true }).click();
-		const colours = await page.evaluate(() => {
-			const bar = document.querySelector('[data-testid="trace-bar"]');
-			const mark = document.querySelector('[data-testid="playhead"]');
-			return {
-				bar: bar && getComputedStyle(bar).backgroundColor,
-				mark: mark && getComputedStyle(mark).backgroundColor,
-			};
-		});
-		expect(colours.bar).toBeTruthy();
-		expect(colours.mark).toBeTruthy();
-		expect(colours.bar).not.toBe(colours.mark);
-	});
-});
-
 test.describe("motion and dimming", () => {
-	test("the progress bar does not animate with reduced motion", async ({
+	test("the seek bar does not animate with reduced motion", async ({
 		page,
 	}) => {
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		await openBook(page);
-		const durations = await page.evaluate(() =>
-			["playhead", "progress-chart"].map(
-				(id) =>
-					getComputedStyle(
-						document.querySelector(`[data-testid="${id}"]`) as Element,
-					).transitionDuration,
-			),
+		const duration = await progress(page).evaluate(
+			(bar) => getComputedStyle(bar).transitionDuration,
 		);
-		for (const duration of durations) {
-			for (const part of duration.split(",")) {
-				expect(Number.parseFloat(part)).toBeLessThan(0.001);
-			}
+		for (const part of duration.split(",")) {
+			expect(Number.parseFloat(part)).toBeLessThan(0.001);
 		}
 	});
 
-	test("the progress bar dims with the controls while reading", async ({
+	test("the seek bar hides with the controls while reading", async ({
 		page,
 	}) => {
 		await openBook(page);
@@ -439,12 +366,9 @@ test.describe("motion and dimming", () => {
 		await focusPage(page);
 		await page.keyboard.press("k");
 		await page.getByTestId("stage").hover();
-		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "0.35");
-		await expect(
-			page.getByTestId("controls").getByRole("slider", {
-				name: "Reading progress",
-			}),
-		).toBeAttached();
+		await expect(page.getByTestId("controls")).toHaveCSS("opacity", "0");
+		await expect(progress(page)).toHaveCSS("opacity", "0");
+		await expect(progress(page)).toBeAttached();
 	});
 });
 
@@ -459,6 +383,7 @@ for (const viewport of [
 
 		const check = async (page: Page) => {
 			await page.evaluate(() => document.fonts.ready);
+			await settled(page);
 			const results = await new AxeBuilder({ page })
 				.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 				.analyze();
@@ -471,25 +396,13 @@ for (const viewport of [
 			expect(overflow).toBeLessThanOrEqual(0);
 		};
 
-		test("with the progress chart and the chapter list open", async ({
-			page,
-		}) => {
+		test("with the seek bar and the chapter list open", async ({ page }) => {
 			await openBook(page);
 			await page.getByRole("button", { name: "Chapters", exact: true }).click();
 			await check(page);
 		});
 
-		test("with speeds drawn in the chart", async ({ page }) => {
-			await openBook(page);
-			await page.getByRole("button", { name: "Play" }).click();
-			await expect(chart(page).getByTestId("trace-bar").first()).toBeVisible({
-				timeout: 10_000,
-			});
-			await page.getByRole("button", { name: "Pause", exact: true }).click();
-			await check(page);
-		});
-
-		test("in Paper dark", async ({ page }) => {
+		test("in dark", async ({ page }) => {
 			await openBook(page);
 			await chooseTheme(page, { appearance: "Dark" });
 			await page.getByRole("button", { name: "Chapters", exact: true }).click();

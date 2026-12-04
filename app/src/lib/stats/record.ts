@@ -10,7 +10,11 @@ import {
 	type SessionRecord,
 	streaks,
 } from "@speeedy/engine";
-import type { DocumentSource, LibraryStore } from "#lib/library/store.ts";
+import type {
+	DocumentSource,
+	LibraryStore,
+	StoredSession,
+} from "#lib/library/store.ts";
 import { trackEvent } from "#lib/telemetry.ts";
 import type { VisitContext } from "#lib/visit.ts";
 import { sessionSaved } from "./saved.ts";
@@ -42,11 +46,23 @@ export type RecordSessionsOptions = {
 	now?: () => number;
 	timeZone?: string;
 	page?: PageTargets;
+	/** Whether what plays is still read with the page hidden (see `createSessionTracker`). */
+	heardWhileHidden?: () => boolean;
 	/**
 	 * Sends `session_started` as each Session starts, with where the document came from and
 	 * the Visit's surface and `ref`. Without it no start event is sent.
 	 */
 	start?: { source: DocumentSource; visit: () => VisitContext };
+	/**
+	 * Told as each Session ends, with what it recorded (`finished` at the last word) and the
+	 * stored Session once it is in the Library, or undefined when it could not be saved.
+	 */
+	onSession?: (ended: EndedSession) => void;
+};
+
+export type EndedSession = {
+	record: SessionRecord;
+	saved: Promise<StoredSession | undefined>;
 };
 
 /**
@@ -64,7 +80,9 @@ export function recordSessions({
 	now,
 	timeZone,
 	page,
+	heardWhileHidden,
 	start,
+	onSession,
 }: RecordSessionsOptions): SessionRecording {
 	let queue: Promise<void> = Promise.resolve();
 
@@ -84,19 +102,23 @@ export function recordSessions({
 		);
 	};
 
-	const save = async (record: SessionRecord) => {
-		const stored = await store.addSession({ ...record, documentId });
+	const save = async (
+		record: SessionRecord,
+		stored: (session: StoredSession) => void,
+	) => {
+		const session = await store.addSession({ ...record, documentId });
+		stored(session);
 		sessionSaved();
 		const [sessions, goalChanges] = await Promise.all([
 			store.sessions(),
 			store.dailyGoalChanges(),
 		]);
-		const day = daySummary(sessions, goalChanges, stored.date);
-		const before = day.activeMs - stored.activeMs;
+		const day = daySummary(sessions, goalChanges, session.date);
+		const before = day.activeMs - session.activeMs;
 		if (day.goalMet && before < day.goalMinutes * 60_000) {
 			track("daily_goal_met", {
 				goal_minutes: goalMinutesBucket(day.goalMinutes),
-				streak_days: streakDaysBucket(streaks(sessions, stored.date).current),
+				streak_days: streakDaysBucket(streaks(sessions, session.date).current),
 			});
 		}
 	};
@@ -105,7 +127,15 @@ export function recordSessions({
 		engine,
 		clock,
 		save: (record) => {
-			queue = queue.then(() => save(record)).catch(() => undefined);
+			let stored: (session: StoredSession | undefined) => void = () => {};
+			const saved = new Promise<StoredSession | undefined>((resolve) => {
+				stored = resolve;
+			});
+			queue = queue
+				.then(() => save(record, stored))
+				.catch(() => undefined)
+				.finally(() => stored(undefined));
+			onSession?.({ record, saved });
 		},
 		onStart: (startedAt) => {
 			queue = queue.then(() => announce(startedAt)).catch(() => undefined);
@@ -113,6 +143,7 @@ export function recordSessions({
 		...(now ? { now } : {}),
 		...(timeZone ? { timeZone } : {}),
 		...(page ? { page } : {}),
+		...(heardWhileHidden ? { heardWhileHidden } : {}),
 	});
 
 	return {

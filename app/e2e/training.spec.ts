@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { BENCHMARK_PASSAGES } from "../src/lib/training/benchmark/passages.ts";
 import { DRILL_PASSAGES } from "../src/lib/training/drills/passages.ts";
+import { settled } from "./motion.ts";
 
 type Passage = (typeof DRILL_PASSAGES)[number];
 
@@ -313,6 +314,7 @@ test.describe("the Training pages", () => {
 			test.setTimeout(150_000);
 			await page.setViewportSize({ width, height: 900 });
 			const check = async (label: string) => {
+				await settled(page);
 				const results = await new AxeBuilder({ page })
 					.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 					.analyze();

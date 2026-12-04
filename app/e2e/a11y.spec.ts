@@ -1,8 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { chooseTheme } from "./theme.ts";
+import { settled } from "./motion.ts";
+import { chooseTheme, type Family, saveTheme } from "./theme.ts";
 
-const routes = [
+const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+
+// The front door, the search pages, /learn and the legal pages wear the reader's Theme, so
+// each passes in every Theme, light and dark, on a phone and a wide screen.
+const publicRoutes = [
 	"/",
 	"/pdf-speed-reader",
 	"/epub-speed-reader",
@@ -11,13 +16,45 @@ const routes = [
 	"/text-to-speech-reader",
 	"/spreeder-alternative",
 	"/learn",
-	"/learn/how-to-read-faster",
-	"/learn/what-is-rsvp",
-	"/learn/average-reading-speed",
 	"/privacy",
 	"/terms",
 	"/privacy/events",
-	"/reader",
+];
+const families: Family[] = ["speeedy", "editorial", "cozy"];
+
+for (const route of publicRoutes) {
+	for (const family of families) {
+		for (const scheme of ["light", "dark"] as const) {
+			test(`axe passes on ${route} in ${family} ${scheme} at 390px and 1440px`, async ({
+				page,
+			}) => {
+				await saveTheme(page, family, scheme);
+				for (const [width, height] of [
+					[390, 844],
+					[1440, 900],
+				] as const) {
+					await page.setViewportSize({ width, height });
+					await page.goto(route);
+					await page.evaluate(() => document.fonts.ready);
+					await settled(page);
+					expect(
+						await page.evaluate(() => document.documentElement.dataset.theme),
+					).toBe(family);
+					const results = await new AxeBuilder({ page })
+						.withTags(TAGS)
+						.analyze();
+					expect(results.violations, `${width}px`).toEqual([]);
+				}
+			});
+		}
+	}
+}
+
+// The rest, in the default Theme, as a first visit sees it.
+const routes = [
+	"/learn/how-to-read-faster",
+	"/learn/what-is-rsvp",
+	"/learn/average-reading-speed",
 	"/library",
 	"/stats",
 	"/training",
@@ -38,35 +75,32 @@ for (const viewport of viewports) {
 			});
 			await page.goto(route);
 			await page.evaluate(() => document.fonts.ready);
-			const results = await new AxeBuilder({ page })
-				.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-				.analyze();
+			await settled(page);
+			const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
 			expect(results.violations).toEqual([]);
 		});
 	}
 }
 
-for (const theme of ["Paper", "Classic", "Cozy"] as const) {
+for (const theme of ["Speeedy", "Editorial (experimental)", "Cozy"] as const) {
 	for (const appearance of ["Light", "Dark"] as const) {
 		test(`axe passes on ${theme} in ${appearance.toLowerCase()}`, async ({
 			page,
 		}) => {
-			await page.goto("/reader");
+			await page.goto("/library");
 			await chooseTheme(page, { theme, appearance });
-			const results = await new AxeBuilder({ page })
-				.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-				.analyze();
+			await settled(page);
+			const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
 			expect(results.violations).toEqual([]);
 		});
 	}
 }
 
 test("axe passes with the Theme menu open", async ({ page }) => {
-	await page.goto("/reader");
+	await page.goto("/library");
 	await page.getByRole("button", { name: "Theme", exact: true }).click();
 	await expect(page.getByRole("radio", { name: "Cozy" })).toBeVisible();
-	const results = await new AxeBuilder({ page })
-		.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-		.analyze();
+	await settled(page);
+	const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
 	expect(results.violations).toEqual([]);
 });

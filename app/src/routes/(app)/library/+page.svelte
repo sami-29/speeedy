@@ -1,25 +1,39 @@
 <script lang="ts">
 import type { LauncherPage } from "@speeedy/contracts";
-import { onDestroy, onMount } from "svelte";
+import { onDestroy, onMount, tick } from "svelte";
+import { deviceStorage } from "#lib/device-storage.ts";
+import Icon from "#lib/Icon.svelte";
 import { TRUSTED_ORIGINS } from "#lib/launcher/config.ts";
 import { startLauncherReceiver } from "#lib/launcher/receiver.ts";
 import { saveLauncherPage } from "#lib/launcher/save.ts";
 import { startLegacyImport } from "#lib/legacy-import/start.ts";
 import BackupPanel from "#lib/library/BackupPanel.svelte";
+import DocumentEditForm from "#lib/library/DocumentEditForm.svelte";
 import IntakePanel from "#lib/library/IntakePanel.svelte";
 import { library, recoverPositions } from "#lib/library/instance.ts";
-import { LANGUAGES, languageName } from "#lib/library/languages.ts";
-import { SAMPLES, type Sample } from "#lib/library/samples.ts";
 import {
-	type AddDocumentInput,
-	type DocumentMeta,
-	LibraryError,
-	type RemovedDocument,
+	type LibraryView,
+	loadLibraryPrefs,
+	saveLibraryView,
+	takeDyslexiaOffer,
+	turnOnDyslexiaFont,
+} from "#lib/library/library-prefs.ts";
+import RecentCards from "#lib/library/RecentCards.svelte";
+import { wordCount } from "#lib/library/recent.ts";
+import SampleCards from "#lib/library/SampleCards.svelte";
+import type {
+	AddDocumentInput,
+	DocumentMeta,
+	RemovedDocument,
 } from "#lib/library/store.ts";
 import { documentTitle } from "#lib/library/title.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
+import IosInstallHint from "#lib/pwa/IosInstallHint.svelte";
+import { takeNotice } from "#lib/reader/handoff.ts";
 import { createReaderLoader, type ReaderSource } from "#lib/reader/open.ts";
+import { loadReaderSettings } from "#lib/reader/prefs.ts";
+import { startDemo, startReader, startSample } from "#lib/reader/start.ts";
 import LibraryLine from "#lib/stats/LibraryLine.svelte";
 import SurveyCard from "#lib/surveys/SurveyCard.svelte";
 import { goto } from "$app/navigation";
@@ -28,15 +42,22 @@ import { goto } from "$app/navigation";
 const UNDO_MS = 5000;
 
 const loader = createReaderLoader();
+const storage = deviceStorage();
 
 let docs = $state.raw<DocumentMeta[]>([]);
 let loaded = $state(false);
 let busy = $state(false);
-let error = $state("");
+/** What the input row could not open, or why /reader sent the reader here. */
+let error = $state(takeNotice() ?? "");
+let storageError = $state("");
+let text = $state("");
+let pasted = $state(false);
+let intake = $state<IntakePanel>();
+let view = $state<LibraryView>(loadLibraryPrefs(storage).view);
+/** The first visit's one line about the dyslexia font: asking, answered, or not shown. */
+let dyslexia = $state<"ask" | "on" | "off">("off");
+let words = $state<Record<string, number>>({});
 let editing = $state<string | undefined>();
-let draftTitle = $state("");
-let draftLanguage = $state("");
-let editError = $state("");
 let pending = $state.raw<{ removed: RemovedDocument; title: string }>();
 let undoTimer: ReturnType<typeof setTimeout> | undefined;
 /** A page a Firefox extension sent, waiting for the reader to keep or discard it. */
@@ -47,6 +68,7 @@ let asking = $state.raw<{
 let keepButton = $state<HTMLButtonElement>();
 /** Changes when a restore brings in Sessions, so the stats line reads them again. */
 let statsVersion = $state(0);
+let gone = false;
 
 const lastRead = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
@@ -55,15 +77,39 @@ async function refresh() {
 		await startLegacyImport();
 		await recoverPositions();
 		docs = await library().list();
-		error = "";
+		storageError = "";
+		void countWords();
 	} catch {
-		error = m.library_error_storage();
+		storageError = m.library_error_storage();
 	}
 	loaded = true;
 }
 
+/** The cards' word counts, one document at a time, so the list never waits for them. */
+async function countWords() {
+	for (const doc of docs) {
+		if (gone || view !== "cards") return;
+		if (words[doc.id] !== undefined) continue;
+		const kept = await library()
+			.load(doc.id)
+			.catch(() => null);
+		if (kept) words[doc.id] = wordCount(kept.document);
+	}
+}
+
+function showAs(next: LibraryView) {
+	view = next;
+	saveLibraryView(storage, next);
+	void countWords();
+}
+
 onMount(() => {
-	void refresh();
+	void refresh().then(() => {
+		if (gone || storageError) return;
+		if (takeDyslexiaOffer(storage, { empty: docs.length === 0 })) {
+			dyslexia = "ask";
+		}
+	});
 	// The launcher extension opens this page and sends it the page to keep.
 	const receiver = startLauncherReceiver({
 		window,
@@ -105,45 +151,59 @@ function sourceHost(page: LauncherPage): string {
 }
 
 onDestroy(() => {
+	gone = true;
 	clearTimeout(undoTimer);
 	loader.dispose();
 });
 
-async function keepAndRead(input: AddDocumentInput) {
+async function keepAndRead(input: AddDocumentInput, source: ReaderSource) {
 	try {
 		const store = library();
 		const { meta } = await store.addDocument(input);
 		await store.setCurrent(meta.id);
 		await goto(localizeHref("/reader"));
 	} catch {
-		error = m.library_error_storage();
+		// The Library is out of reach (private window, storage blocked): the reader reads
+		// the text without keeping it.
+		startReader(source);
 	}
 }
 
 async function add(source: ReaderSource) {
 	error = "";
+	pasted = false;
 	busy = true;
-	const parsed = await loader.parse(source);
+	const parsed = await loader.parse(source, loadReaderSettings(storage));
 	if (parsed.ok) {
-		await keepAndRead({
-			document: parsed.document,
-			title: documentTitle(parsed.title, parsed.document),
-			language: parsed.language,
-		});
+		await keepAndRead(
+			{
+				document: parsed.document,
+				title: documentTitle(parsed.title, parsed.document),
+				language: parsed.language,
+			},
+			source,
+		);
 	} else {
 		error = parsed.message;
 	}
 	busy = false;
 }
 
-async function readSample(sample: Sample) {
+/** As in 1.x, a paste anywhere on the page lands in the paste box, ready to start. */
+async function onPaste(event: ClipboardEvent) {
+	const target = event.target instanceof Element ? event.target : null;
+	// A field, and a dialog on top of the page, take their own paste.
+	if (target?.closest("input, textarea, select, [contenteditable], dialog")) {
+		return;
+	}
+	const value = event.clipboardData?.getData("text/plain") ?? "";
+	if (value.trim() === "" || busy) return;
+	event.preventDefault();
+	text = value;
 	error = "";
-	await keepAndRead({
-		document: sample.document,
-		title: sample.title,
-		language: sample.language,
-		source: "demo",
-	});
+	pasted = true;
+	await tick();
+	intake?.focusStart();
 }
 
 async function read(doc: DocumentMeta) {
@@ -151,36 +211,7 @@ async function read(doc: DocumentMeta) {
 		await library().setCurrent(doc.id);
 		await goto(localizeHref("/reader"));
 	} catch {
-		error = m.library_error_storage();
-	}
-}
-
-function startEdit(doc: DocumentMeta) {
-	editing = doc.id;
-	draftTitle = doc.title;
-	draftLanguage = doc.languageOverride ?? "";
-	editError = "";
-}
-
-async function saveEdit(event: SubmitEvent, doc: DocumentMeta) {
-	event.preventDefault();
-	if (draftTitle.trim() === "") {
-		editError = m.library_error_title();
-		return;
-	}
-	try {
-		const store = library();
-		if (draftTitle.trim() !== doc.title) await store.rename(doc.id, draftTitle);
-		if (draftLanguage !== (doc.languageOverride ?? "")) {
-			await store.setLanguageOverride(doc.id, draftLanguage || null);
-		}
-		editing = undefined;
-		await refresh();
-	} catch (failure) {
-		editError =
-			failure instanceof LibraryError && failure.code === "invalid-title"
-				? m.library_error_title()
-				: m.library_error_storage();
+		storageError = m.library_error_storage();
 	}
 }
 
@@ -195,7 +226,7 @@ async function remove(doc: DocumentMeta) {
 		if (editing === doc.id) editing = undefined;
 		await refresh();
 	} catch {
-		error = m.library_error_storage();
+		storageError = m.library_error_storage();
 	}
 }
 
@@ -208,24 +239,19 @@ async function undo() {
 		await library().restoreDocument(last.removed);
 		await refresh();
 	} catch {
-		error = m.library_error_storage();
+		storageError = m.library_error_storage();
 	}
 }
-
-/** The reader's languages, plus the document's own override when it is not in the list. */
-const languageChoices = (doc: DocumentMeta): string[] =>
-	doc.languageOverride &&
-	!(LANGUAGES as readonly string[]).includes(doc.languageOverride)
-		? [doc.languageOverride, ...LANGUAGES]
-		: [...LANGUAGES];
 </script>
 
 <svelte:head>
 	<title>{m.nav_library()} - {m.site_name()}</title>
 </svelte:head>
 
-<div class="poster pt-s-6">
-	<h1 class="headline poster-head">{m.app_library_title()}</h1>
+<svelte:window onpaste={onPaste} />
+
+<div class="page-column pt-s-4">
+	<h1 class="headline">{m.library_start_title()}</h1>
 	{#if asking}
 		{@const page = asking.page}
 		<section
@@ -254,14 +280,58 @@ const languageChoices = (doc: DocumentMeta): string[] =>
 			</div>
 		</section>
 	{/if}
-	<IntakePanel onadd={add} {busy} {error} />
-	<SurveyCard />
-
-	<h2 class="title poster-head">{m.library_table_label()}</h2>
 	<div>
-		{#key statsVersion}
-			<LibraryLine />
-		{/key}
+		<IntakePanel
+			bind:this={intake}
+			bind:text
+			onadd={add}
+			ondemo={startDemo}
+			{busy}
+			error={error || storageError}
+			notice={pasted ? m.library_pasted() : ""}
+		/>
+		{#if dyslexia === "ask"}
+			<p class="label mt-s-2 text-ink-2">
+				{m.library_dyslexia_ask()}
+				<button
+					type="button"
+					class="turn-on"
+					onclick={() => {
+						turnOnDyslexiaFont(storage);
+						dyslexia = "on";
+					}}>{m.library_dyslexia_turn_on()}</button
+				>
+			</p>
+		{:else if dyslexia === "on"}
+			<p class="label mt-s-2 text-ink-2" role="status">{m.library_dyslexia_on()}</p>
+		{/if}
+		<IosInstallHint />
+	</div>
+	<SurveyCard />
+	{#key statsVersion}
+		<LibraryLine />
+	{/key}
+
+	<div class="flex flex-wrap items-center justify-between gap-s-2">
+		<h2 class="title">{m.library_recent_title()}</h2>
+		<div class="segment-group" role="group" aria-label={m.library_view_legend()}>
+			<button
+				type="button"
+				class="segment inline-flex items-center justify-center"
+				aria-label={m.library_view_cards()}
+				aria-pressed={view === "cards"}
+				onclick={() => showAs("cards")}><Icon name="cards" /></button
+			>
+			<button
+				type="button"
+				class="segment inline-flex items-center justify-center"
+				aria-label={m.library_view_table()}
+				aria-pressed={view === "table"}
+				onclick={() => showAs("table")}><Icon name="table" /></button
+			>
+		</div>
+	</div>
+	<div>
 		<div role="status">
 			{#if pending}
 				<p class="label mb-s-2 flex flex-wrap items-center gap-s-2">
@@ -274,25 +344,21 @@ const languageChoices = (doc: DocumentMeta): string[] =>
 		</div>
 
 		{#if loaded && docs.length === 0}
-			<div data-testid="library-empty">
-				<p class="title">{m.library_empty_title()}</p>
-				<p class="lead mt-s-1 max-w-[52ch]">{m.library_empty_lead()}</p>
-				<h3 class="label mt-s-3">{m.library_samples_label()}</h3>
-				<ul class="mt-s-1 grid gap-s-1">
-					{#each SAMPLES as sample (sample.id)}
-						<li>
-							<button
-								type="button"
-								class="segment w-full border-2 border-ink text-left"
-								aria-label={m.library_sample_read({ title: sample.title })}
-								onclick={() => readSample(sample)}
-							>
-								{sample.title}
-							</button>
-						</li>
-					{/each}
-				</ul>
+			<div data-testid="library-empty" class="grid gap-s-2">
+				<p class="lead max-w-[52ch]">{m.library_empty_lead()}</p>
+				<h3 class="label">{m.library_samples_label()}</h3>
+				<SampleCards onread={startSample} />
 			</div>
+		{:else if docs.length > 0 && view === "cards"}
+			<RecentCards
+				{docs}
+				{words}
+				{editing}
+				onread={read}
+				onedit={(id) => (editing = id)}
+				ondelete={remove}
+				onsaved={refresh}
+			/>
 		{:else if docs.length > 0}
 			<table class="w-full border-collapse text-left">
 				<caption class="sr-only">{m.library_table_label()}</caption>
@@ -327,7 +393,7 @@ const languageChoices = (doc: DocumentMeta): string[] =>
 										class="segment border-2 border-ink"
 										aria-label={m.library_edit_label({ title: doc.title })}
 										aria-expanded={editing === doc.id}
-										onclick={() => (editing === doc.id ? (editing = undefined) : startEdit(doc))}
+										onclick={() => (editing = editing === doc.id ? undefined : doc.id)}
 										>{m.library_edit()}</button
 									>
 									<button
@@ -342,45 +408,14 @@ const languageChoices = (doc: DocumentMeta): string[] =>
 						{#if editing === doc.id}
 							<tr class="border-b-2 border-rule">
 								<td colspan="4" class="py-s-2">
-									<form class="grid max-w-[40ch] gap-s-2" onsubmit={(event) => saveEdit(event, doc)}>
-										<div>
-											<label for="title-{doc.id}" class="label block">{m.library_field_title()}</label>
-											<input
-												id="title-{doc.id}"
-												type="text"
-												class="mt-s-1 block w-full border-2 border-ink bg-paper p-s-1 text-ink"
-												bind:value={draftTitle}
-											/>
-										</div>
-										<div>
-											<label for="language-{doc.id}" class="label block">{m.library_field_language()}</label>
-											<select
-												id="language-{doc.id}"
-												class="mt-s-1 block min-h-11 w-full border-2 border-ink bg-paper p-s-1 text-ink"
-												bind:value={draftLanguage}
-											>
-												<option value="">
-													{doc.language === "und"
-														? m.library_language_unknown()
-														: m.library_language_detected({ language: languageName(doc.language) })}
-												</option>
-												{#each languageChoices(doc) as code (code)}
-													<option value={code}>{languageName(code)}</option>
-												{/each}
-											</select>
-										</div>
-										{#if editError}
-											<p role="alert" class="label text-red-ink">{editError}</p>
-										{/if}
-										<div class="flex flex-wrap gap-s-1">
-											<button type="submit" class="button-primary">{m.library_save()}</button>
-											<button
-												type="button"
-												class="segment border-2 border-ink"
-												onclick={() => (editing = undefined)}>{m.library_cancel()}</button
-											>
-										</div>
-									</form>
+									<DocumentEditForm
+										{doc}
+										onsaved={async () => {
+											editing = undefined;
+											await refresh();
+										}}
+										oncancel={() => (editing = undefined)}
+									/>
 								</td>
 							</tr>
 						{/if}
@@ -393,7 +428,19 @@ const languageChoices = (doc: DocumentMeta): string[] =>
 	<BackupPanel
 		onrestored={() => {
 			statsVersion += 1;
+			words = {};
 			void refresh();
 		}}
 	/>
 </div>
+
+<style>
+	.turn-on {
+		min-height: 44px;
+		color: var(--color-accent-ink);
+		text-decoration: underline;
+		text-decoration-thickness: 2px;
+		text-underline-offset: 0.2em;
+		cursor: pointer;
+	}
+</style>

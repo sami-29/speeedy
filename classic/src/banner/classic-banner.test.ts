@@ -21,8 +21,13 @@ const button = (name: RegExp) =>
 		name.test(b.textContent ?? ""),
 	);
 
+const feedbackLink = () =>
+	[...banner.querySelectorAll("a")].find((link) =>
+		/tell us what's missing/i.test(link.textContent ?? ""),
+	);
+
 async function openAndWrite(text: string) {
-	button(/tell us what/i)?.click();
+	feedbackLink()?.click();
 	await settle();
 	const box = banner.querySelector("textarea") as HTMLTextAreaElement;
 	box.value = text;
@@ -40,21 +45,56 @@ beforeEach(async () => {
 afterEach(() => banner.remove());
 
 describe("the Classic banner", () => {
-	it("says this is the old app and offers 2.0 as a full page load to the front door", () => {
-		expect(banner.textContent).toMatch(/classic/i);
+	it("links back to the 2.0 front door", () => {
 		const link = [...banner.querySelectorAll("a")].find((a) =>
-			/speeedy 2\.0/i.test(a.textContent ?? ""),
+			/back to speeedy 2\.0/i.test(a.textContent ?? ""),
 		);
 		expect(link?.getAttribute("href")).toBe("/");
 	});
 
-	it("offers 'Tell us what's missing' as a button, with no form showing yet", () => {
-		expect(button(/tell us what's missing/i)).toBeDefined();
+	it("offers 'Tell us what's missing' as a link, with no form showing yet", () => {
+		expect(feedbackLink()).toBeDefined();
 		expect(banner.querySelector("textarea")).toBeNull();
 	});
 
+	it.each([
+		{ flag: undefined, today: "2027-02-19", shows: false },
+		{ flag: "2027-02-30", today: "2027-02-19", shows: false },
+		{ flag: "2027-02-20", today: "2027-02-21", shows: false },
+		{ flag: "2027-02-20", today: "2027-02-20", shows: false },
+		{ flag: "2027-02-20", today: "2027-02-19", shows: true },
+		{ flag: "2027-02-20", today: "2027-01-21", shows: true },
+		{ flag: "2027-02-20", today: "2027-01-20", shows: false },
+	])(
+		"gates the retirement date $flag on $today",
+		async ({ flag, today, shows }) => {
+			const meta = document.createElement("meta");
+			try {
+				if (flag !== undefined) {
+					meta.name = "classic-retirement-date";
+					meta.content = flag;
+					document.head.append(meta);
+				}
+				vi.setSystemTime(new Date(`${today}T12:00:00`));
+				banner.requestUpdate();
+				await settle();
+
+				const time = banner.querySelector('[role="region"] time');
+				if (shows) {
+					expect(time?.getAttribute("datetime")).toBe(flag);
+					expect(time?.textContent).toBe("February 20, 2027");
+				} else {
+					expect(time).toBeNull();
+				}
+			} finally {
+				meta.remove();
+				vi.useRealTimers();
+			}
+		},
+	);
+
 	it("opens the form with a labelled message box and a hidden honeypot", async () => {
-		button(/tell us what's missing/i)?.click();
+		feedbackLink()?.click();
 		await settle();
 
 		const box = banner.querySelector("textarea");
@@ -71,7 +111,7 @@ describe("the Classic banner", () => {
 	});
 
 	it("does not send an empty message", async () => {
-		button(/tell us what's missing/i)?.click();
+		feedbackLink()?.click();
 		await settle();
 
 		const send = button(/^\s*send\s*$/i);

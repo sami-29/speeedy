@@ -19,6 +19,9 @@ const pairs: [string, string, number][] = [
 	["on-red", "red", 4.5],
 	["on-accent", "accent", 4.5],
 	["on-accent", "accent-hover", 4.5],
+	// Accent text sits on the ground; on the second ground accent ink draws strokes only.
+	["accent-ink", "paper", 4.5],
+	["accent-ink", "paper-2", 3],
 	// Non-text marks: the reading position, focus rings, the primary action's edge.
 	["red", "paper", 3],
 	["accent", "paper", 3],
@@ -43,6 +46,14 @@ describe("theme contrast", () => {
 			});
 		}
 	}
+
+	it("draws accent ink as the accent in light, and mixed with the ink in dark", () => {
+		for (const theme of THEMES) {
+			const light = tokensFor(theme, "light");
+			expect(light["accent-ink"]).toBe(light.accent);
+		}
+		expect(tokensFor("speeedy", "dark")["accent-ink"]).toBe("#8887fa");
+	});
 
 	it("gives each theme its own colours", () => {
 		const grounds = THEMES.flatMap((theme) =>

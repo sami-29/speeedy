@@ -18,11 +18,13 @@ function setup({
 	startEpoch = Date.UTC(2026, 2, 10, 12, 0, 0),
 	timeZone,
 	onStart,
+	heardWhileHidden,
 }: {
 	text?: string;
 	startEpoch?: number;
 	timeZone?: string;
 	onStart?: (startedAt: number) => void;
+	heardWhileHidden?: () => boolean;
 } = {}) {
 	const clock = createManualClock();
 	const engine = createEngine({
@@ -46,6 +48,7 @@ function setup({
 		page: { window, document },
 		save: (record) => saved.push(record),
 		...(onStart ? { onStart } : {}),
+		...(heardWhileHidden ? { heardWhileHidden } : {}),
 	});
 	const hide = () => {
 		document.visibilityState = "hidden";
@@ -130,6 +133,92 @@ describe("Session tracker counts", () => {
 		engine.pause();
 		tracker.flush();
 		expect(saved[0]?.wordsRead).toBe(4);
+	});
+
+	it("saves a finished Session as soon as playback reaches the last word", () => {
+		const { engine, advance, tracker, saved } = setup({
+			text: "one two three",
+		});
+		engine.play();
+		advance(590);
+		expect(saved).toEqual([]);
+		advance(10);
+		expect(saved).toHaveLength(1);
+		expect(saved[0]).toMatchObject({ finished: true, wordsRead: 3 });
+		tracker.flush();
+		expect(saved).toHaveLength(1);
+	});
+
+	it("marks only the Session that reached the last word", () => {
+		const { engine, advance, tracker, saved, window } = setup({
+			text: "one two three",
+		});
+		engine.play();
+		advance(250);
+		window.dispatchEvent(new Event("pagehide"));
+		advance(350);
+		engine.play();
+		advance(250);
+		engine.pause();
+		tracker.flush();
+		expect(saved.map((each) => each.finished)).toEqual([
+			undefined,
+			true,
+			undefined,
+		]);
+		expect(saved[0]).not.toHaveProperty("finished");
+		expect(saved[2]).not.toHaveProperty("finished");
+	});
+
+	it("records a replay to the end as a second finished Session of its own", () => {
+		// The amendment: a Session that reaches the document's last word records that it
+		// finished. Second reading needs two such Sessions, so a replay must be a new one.
+		// 200 ms per Frame: three words end 600 ms after play.
+		const { engine, advance, tracker, saved } = setup({
+			text: "one two three",
+		});
+		engine.play();
+		advance(600);
+		engine.play();
+		advance(600);
+		tracker.flush();
+		expect(saved).toHaveLength(2);
+		expect(saved).toMatchObject([
+			{ finished: true, wordsRead: 3, activeMs: 600 },
+			{ finished: true, wordsRead: 3, activeMs: 600 },
+		]);
+		expect(saved[1]?.startedAt).toBeGreaterThan(saved[0]?.startedAt ?? 0);
+	});
+
+	it("leaves a Session that stops one word short unfinished", () => {
+		// Frames at 0, 200 and 400 ms; pausing at 390 ms has shown two of three words.
+		const { engine, advance, tracker, saved } = setup({
+			text: "one two three",
+		});
+		engine.play();
+		advance(390);
+		engine.pause();
+		tracker.flush();
+		expect(saved).toHaveLength(1);
+		expect(saved[0]).not.toHaveProperty("finished");
+		expect(saved[0]?.wordsRead).toBe(2);
+	});
+
+	it("does not carry an end reached while hidden into the next Session", () => {
+		const { engine, advance, hide, show, tracker, saved } = setup({
+			text: "one two three",
+		});
+		engine.play();
+		advance(250);
+		hide();
+		advance(1_000);
+		show();
+		engine.play();
+		advance(250);
+		engine.pause();
+		tracker.flush();
+		expect(saved).toHaveLength(2);
+		for (const each of saved) expect(each).not.toHaveProperty("finished");
 	});
 
 	it("keeps counting up to the end of the Timeline", () => {
@@ -272,6 +361,92 @@ describe("Session tracker flushing", () => {
 		tracker.dispose();
 		window.dispatchEvent(new Event("pagehide"));
 		expect(saved).toEqual([]);
+	});
+});
+
+describe("Session tracker on a voice heard while the page is hidden", () => {
+	const LONG = Array.from({ length: 100 }, () => "word").join(" ");
+
+	it("counts the time and words heard, and records finished at the last word", () => {
+		const { engine, advance, hide, saved } = setup({
+			text: "one two three",
+			heardWhileHidden: () => true,
+		});
+		engine.play();
+		advance(250);
+		hide();
+		advance(350);
+		expect(saved).toHaveLength(1);
+		expect(saved[0]).toMatchObject({
+			finished: true,
+			wordsRead: 3,
+			activeMs: 600,
+		});
+	});
+
+	it("saves at once when it is paused on a hidden page", () => {
+		const { engine, advance, hide, saved } = setup({
+			text: LONG,
+			heardWhileHidden: () => true,
+		});
+		engine.play();
+		advance(300);
+		hide();
+		expect(saved).toEqual([]);
+		advance(300);
+		engine.pause();
+		expect(saved).toHaveLength(1);
+		expect(saved[0]).toMatchObject({ activeMs: 600, wordsRead: 4 });
+	});
+
+	it("counts a Session started from the device's controls while hidden", () => {
+		const { engine, advance, hide, saved } = setup({
+			text: "one two three",
+			heardWhileHidden: () => true,
+		});
+		engine.play();
+		advance(100);
+		engine.pause();
+		hide();
+		expect(saved).toHaveLength(1);
+		engine.play();
+		advance(600);
+		expect(saved).toHaveLength(2);
+		expect(saved[1]).toMatchObject({ finished: true });
+	});
+
+	it("still saves when the page goes", () => {
+		const { engine, advance, hide, window, saved } = setup({
+			text: LONG,
+			heardWhileHidden: () => true,
+		});
+		engine.play();
+		hide();
+		advance(300);
+		window.dispatchEvent(new Event("pagehide"));
+		expect(saved).toHaveLength(1);
+		expect(saved[0]).toMatchObject({ activeMs: 300 });
+	});
+
+	it("asks each time, so a switch of mode is followed", () => {
+		let heard = true;
+		const { engine, advance, hide, show, tracker, saved } = setup({
+			text: LONG,
+			heardWhileHidden: () => heard,
+		});
+		engine.play();
+		advance(100);
+		engine.pause();
+		heard = false;
+		engine.play();
+		advance(200);
+		hide();
+		advance(5_000);
+		show();
+		engine.pause();
+		tracker.flush();
+		expect(saved[0]?.activeMs).toBe(300);
+		expect(saved.slice(1).every((each) => each.activeMs < 10)).toBe(true);
 	});
 });
 

@@ -11,7 +11,7 @@
 	font-display: swap;
 }
 
-/* The Classic and Cozy faces, self-hosted from Fontsource (SIL OFL 1.1, see
+/* The Speeedy and Cozy faces, self-hosted from Fontsource (SIL OFL 1.1, see
    static/fonts/OFL-*.txt). Split by unicode-range, so a page only fetches the faces its
    theme uses and the scripts its text needs. */
 @font-face {
@@ -89,13 +89,16 @@
 	--color-red: #d12d16;
 	--color-red-ink: #b8240f;
 	--color-on-red: #fff6f2;
-	/* The primary action and focus. Paper uses its vermilion; Classic and Cozy their own. */
+	/* The primary action. Editorial uses its vermilion; Speeedy and Cozy their own. */
 	--color-accent: #d12d16;
 	--color-on-accent: #fff6f2;
 	--color-accent-hover: #111111;
+	/* Accent text and thin accent strokes: focus rings, a checked radio. Fills keep the
+	   plain accent. */
+	--color-accent-ink: var(--color-accent);
 
 	--font-sans: "Archivo", "Helvetica Neue", Arial, sans-serif;
-	/* The RSVP word. Each theme sets its own; Paper reads in Archivo. */
+	/* The RSVP word. Each theme sets its own; Editorial reads in Archivo. */
 	--font-word: var(--font-sans);
 
 	--radius-*: initial;
@@ -113,19 +116,32 @@
 	--spacing-s-7: 168px;
 	--spacing-gutter: clamp(16px, 3.4vw, 48px);
 	--spacing-col-gap: clamp(12px, 1.7vw, 24px);
-	--spacing-axis: 35%;
 
 	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Per-theme values that are not Tailwind tokens. Paper: square controls, quick snaps, no
-   texture, and no foot band under the progress chart. */
+/* Per-theme values that are not Tailwind tokens. Editorial: square controls, quick snaps,
+   no texture, none of 1.x's motion, and no foot band under the progress chart. */
 :root {
 	--radius-control: 0px;
+	/* A card or panel that holds a group of controls: a Recent card, the intake panel. */
+	--radius-card: 0px;
 	--motion-quick: 160ms;
 	--motion-enter: 900ms;
 	--motion-ease: var(--ease-out);
 	--texture: none;
+	--texture-motion: none;
+	/* What <body> paints over the ground <html> paints: a Theme with a texture leaves it
+	   clear, so the texture shows. */
+	--body-ground: var(--color-paper);
+	/* 1.x's motion, for the Theme that carries it: the page's fade in, and the two names the
+	   word's flash takes in turn. */
+	--page-enter: none;
+	--flash-a: none;
+	--flash-b: none;
+	--headline-weight: 830;
+	/* A link inside running text. */
+	--link-color: currentColor;
 	--chart-foot: 0px;
 	--word-scale: 1;
 	--rule-heavy: 4px;
@@ -135,12 +151,14 @@
 	--color-select: var(--color-red);
 }
 
-/* Every theme keeps the same colour names and swaps their values, so components never
-   branch on the theme. The root carries `data-theme` (paper, classic, cozy) and
-   `data-scheme` (light, dark); public pages carry neither and stay Paper in light.
-   test/theme-contrast.test.ts reads these blocks and holds each one to WCAG AA. */
+/* A Theme is values only: colours, type, surface and motion. Every theme keeps the same
+   names and swaps their values, so no component and no rule branches on the theme, and
+   every screen is built once. The root carries `data-theme` (speeedy, editorial, cozy) and
+   `data-scheme` (light, dark) on every page, public or in the app. Editorial is the base
+   above. test/theme-contrast.test.ts reads these blocks and holds
+   each one to WCAG AA. */
 
-/* Paper in dark is Night. */
+/* Editorial in dark. */
 :root[data-scheme="dark"] {
 	--color-paper: #111314;
 	--color-paper-2: #1b1e1f;
@@ -154,12 +172,21 @@
 	--color-accent: #ff5a3c;
 	--color-on-accent: #1a0703;
 	--color-accent-hover: #ecece6;
+	/* A dark ground swallows a deep accent as text: every theme mixes some ink into it. */
+	--color-accent-ink: color-mix(
+		in srgb,
+		var(--color-accent) 70%,
+		var(--color-ink)
+	);
 	color-scheme: dark;
 }
 
-/* Classic: 1.x refined. Cool slate grounds, the indigo primary, a red pivot, Inter for the
-   interface and JetBrains Mono for the word, rounded controls and the drifting dot grid. */
-:root[data-theme="classic"] {
+/* Speeedy, the default: 1.x refined. Cool slate grounds, the indigo primary, a red pivot,
+   Inter for the interface and JetBrains Mono for the word, rounded controls, and 1.x's
+   motion: the drifting dot grid, the page's fade in and the word's flash. A part of a page
+   in another Theme can wear it too (`.speeedy-look`, below): the public pages' live word. */
+.speeedy-look,
+:root[data-theme="speeedy"] {
 	--color-paper: #f3f3f8;
 	--color-paper-2: #dddde6;
 	--color-ink: #18181b;
@@ -178,6 +205,7 @@
 	--font-word: "JetBrains Mono", ui-monospace, monospace;
 	--word-scale: 0.86;
 	--radius-control: 0.5rem;
+	--radius-card: 0.75rem;
 	--motion-quick: 200ms;
 	--motion-enter: 500ms;
 	--motion-ease: cubic-bezier(0.4, 0, 0.2, 1);
@@ -185,9 +213,30 @@
 		color-mix(in oklab, var(--color-ink) 10%, transparent) 1.5px,
 		transparent 1.5px
 	);
+	--texture-motion: texture-drift 80s linear infinite;
+	--body-ground: transparent;
+	--page-enter: page-enter 0.35s cubic-bezier(0.25, 1, 0.5, 1) backwards;
+	--flash-a: word-flash-a;
+	--flash-b: word-flash-b;
+	--headline-weight: 700;
+	--link-color: var(--color-accent-ink);
 }
 
-:root[data-theme="classic"][data-scheme="dark"] {
+/* The Speeedy look as a box on a public page, whatever Theme is around it: Speeedy's values
+   in the page's light or dark, on the dot grid, which holds still. */
+.speeedy-look {
+	--color-accent-ink: var(--color-accent);
+	/* The box keeps the corners of the page around it. */
+	--radius-control: inherit;
+	--radius-card: inherit;
+	background: var(--texture), var(--color-paper);
+	background-size: 28px 28px;
+	color: var(--color-ink);
+	font-family: var(--font-sans);
+}
+
+:root[data-scheme="dark"] .speeedy-look,
+:root[data-theme="speeedy"][data-scheme="dark"] {
 	--color-paper: #1a2027;
 	--color-paper-2: #252c35;
 	--color-ink: #e6e9ef;
@@ -200,6 +249,16 @@
 	--color-accent: #605dff;
 	--color-on-accent: #ffffff;
 	--color-accent-hover: #4a47e0;
+}
+
+/* In the dark the box mixes ink into its accent text, as every dark Theme does. */
+:root[data-scheme="dark"] .speeedy-look {
+	--color-accent-ink: color-mix(
+		in srgb,
+		var(--color-accent) 70%,
+		var(--color-ink)
+	);
+	color-scheme: dark;
 }
 
 /* Cozy: tea bowl glaze. Celadon by day, tenmoku by night, iron rust (amber in the dark) for
@@ -223,6 +282,7 @@
 	--font-word:
 		"Atkinson Hyperlegible Next", ui-sans-serif, system-ui, sans-serif;
 	--radius-control: 10px;
+	--radius-card: 15px;
 	--motion-quick: 400ms;
 	--motion-enter: 700ms;
 	--motion-ease: cubic-bezier(0.25, 1, 0.5, 1);
@@ -254,7 +314,7 @@
 	}
 
 	body {
-		background: var(--color-paper);
+		background: var(--body-ground);
 		color: var(--color-ink);
 		font-family: var(--font-sans);
 		font-size: 1.125rem;
@@ -305,12 +365,16 @@
 		text-underline-offset: 0.2em;
 	}
 
+	a:where(.underline, .link) {
+		color: var(--link-color);
+	}
+
 	a:hover {
 		color: var(--color-red-ink);
 	}
 
 	:focus-visible {
-		outline: 3px solid var(--color-accent);
+		outline: 3px solid var(--color-accent-ink);
 		outline-offset: 3px;
 	}
 
@@ -321,22 +385,17 @@
 	}
 }
 
-/* Classic's dot grid drifts slowly behind the chrome. It sits on its own fixed layer and
-   moves by transform, so the page never repaints for it. While the reader plays it fades
-   out and holds still, then picks up where it stopped; reduced motion never moves it. The
-   layer overhangs the top left by one loop (ten 28px cells), so the drift wraps seamlessly. */
+/* A Theme's texture lies behind everything on its own fixed layer and moves by transform, so
+   the page never repaints for it. While the reader plays it fades out and holds still, then
+   picks up where it stopped. The layer overhangs the top left by one loop of the drift (ten
+   28px cells), so it wraps seamlessly. */
 @keyframes texture-drift {
 	to {
 		transform: translate(280px, 280px);
 	}
 }
 
-:root[data-theme="classic"] body {
-	/* html paints the ground, so the grid layer shows through. */
-	background: transparent;
-}
-
-:root[data-theme="classic"] body::before {
+body::before {
 	content: "";
 	position: fixed;
 	inset: -280px 0 0 -280px;
@@ -344,7 +403,7 @@
 	pointer-events: none;
 	background-image: var(--texture);
 	background-size: 28px 28px;
-	animation: texture-drift 80s linear infinite;
+	animation: var(--texture-motion);
 	transition: opacity var(--motion-quick) var(--motion-ease);
 }
 
@@ -353,13 +412,41 @@
 	animation-play-state: paused;
 }
 
+/* 1.x's page fade. The layout marks <main> on each page it shows. */
+@keyframes page-enter {
+	from {
+		opacity: 0;
+		transform: translateY(10px);
+	}
+}
+
+main[data-enter] {
+	animation: var(--page-enter);
+}
+
+/* 1.x's word flash. RSVP marks each new word "a" then "b" in turn, so the change of name
+   starts the animation again. */
+@keyframes word-flash-a {
+	from {
+		opacity: 0.3;
+		transform: scale(0.97);
+	}
+}
+
+@keyframes word-flash-b {
+	from {
+		opacity: 0.3;
+		transform: scale(0.97);
+	}
+}
+
 /* Type roles. Width is a voice: condensed headlines, wide numerals, regular words. */
 @utility headline {
-	font-size: clamp(2.5rem, 1.5rem + 3.6vw, 5.5rem);
-	font-weight: 830;
-	line-height: 0.92;
+	font-size: clamp(1.75rem, 1.35rem + 1.7vw, 2.75rem);
+	font-weight: var(--headline-weight);
+	line-height: 1.05;
 	letter-spacing: -0.025em;
-	word-spacing: 0.08em;
+	word-spacing: 0.04em;
 	font-variation-settings: "wdth" 82;
 	text-wrap: balance;
 }
@@ -408,49 +495,20 @@
 	border-top: 2px solid var(--color-ink);
 }
 
-/* The page composition: a 35% axis, headlines flush-right against it and content flush-left
-   from it. Under 860px the axis goes and everything stacks left-aligned. */
-@utility poster {
+/* Every screen is one column down the middle of the page: the heading, then what it heads. */
+@utility page-column {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
+	align-content: start;
 	row-gap: var(--spacing-s-3);
+	width: 100%;
+	max-width: calc(56rem + 2 * var(--spacing-gutter));
+	margin-inline: auto;
 	padding-inline: var(--spacing-gutter);
-
-	@media (min-width: 861px) {
-		grid-template-columns: calc(var(--spacing-axis) - var(--spacing-s-4)) minmax(
-				0,
-				880px
-			);
-		column-gap: calc(var(--spacing-s-4) * 2);
-	}
 }
 
-/* The head of a poster row sits flush-right against the axis on desktop. */
-@utility poster-head {
-	@media (min-width: 861px) {
-		text-align: right;
-	}
-}
-
-/* The 3px red reading axis, full page height, desktop only. */
-@utility poster-axis {
-	@media (min-width: 861px) {
-		position: relative;
-
-		&::before {
-			content: "";
-			position: absolute;
-			inset-block: 0;
-			left: var(--spacing-axis);
-			width: 3px;
-			background: var(--color-red);
-			pointer-events: none;
-		}
-	}
-}
-
-/* Sections slide up along the axis; RSVP words never fade or slide. Slide only, no opacity,
-   so contrast stays true while it plays. Disabled under reduced motion below. */
+/* A headline on a public page slides up. Slide only, no opacity, so contrast stays true
+   while it plays. Disabled under reduced motion below. */
 @keyframes rise {
 	from {
 		transform: translateY(72px);
@@ -585,72 +643,61 @@
 	}
 
 	& input[type="radio"]:checked {
-		border-color: var(--color-accent);
+		border-color: var(--color-accent-ink);
 		background: radial-gradient(
-			var(--color-accent) 0 42%,
+			var(--color-accent-ink) 0 42%,
 			var(--color-paper) 46%
 		);
 	}
 }
 
-/* While the reader plays, the header drops to 35% like the rest of the reading chrome.
-   The reader sets `data-reading` on the root; hover and keyboard focus bring it back. */
-header {
+/* While a word plays, the header and the reader's chrome step out: only the reading is on
+   screen. The reader sets `data-reading` on the root (ReaderShell), and takes it off for a
+   moment after a key or a touch. The pointer or the keyboard's focus brings a bar back
+   while it is on it. Everything keeps its place, so nothing moves when it comes back. */
+header,
+:root[data-reader] [data-chrome] {
 	transition: opacity var(--motion-quick) var(--motion-ease);
 }
 
-:root[data-reading="playing"] header:not(:hover):not(:has(:focus-visible)) {
-	opacity: 0.35;
+:root[data-reading="playing"]
+	:is(header, [data-chrome]):not(:hover):not(:has(:focus-visible)) {
+	opacity: 0;
 }
 
-/* The focus state: only the reading surface is left, filling the screen without a scroll.
-   The reader sets `data-focus` on the root (ReaderShell). Anything that is not the reading
-   surface carries `data-chrome` so this hides it; a surface that sizes itself to the screen
-   uses --focus-surface-height (PacerView). */
-:root[data-focus="on"] {
-	--focus-surface-height: calc(100dvh - var(--spacing-s-5));
-}
-
-:root[data-focus="on"] :is(header, footer, [data-chrome]) {
-	display: none;
-}
-
-:root[data-focus="on"] main {
-	display: grid;
-	align-content: center;
-	height: 100dvh;
-	padding-block: 0;
-	overflow: hidden;
-}
-
-/* Out of the focus state the reader fits the screen as well. The header, the bar and the
-   reading surface keep their place, and the controls, marked `data-scroll`, scroll in the
-   room left below them. The reader sets `data-reader` on the root (ReaderShell). */
-:root[data-reader]:not([data-focus="on"]) body {
+/* The reader fits the screen: the header and the bars keep their size and the reading area
+   between them takes the rest, playing, paused or in the focus state. Nothing scrolls the
+   page. The reader sets `data-reader` on the root (ReaderShell). */
+:root[data-reader] body {
 	display: flex;
 	flex-direction: column;
 	height: 100dvh;
 	overflow: hidden;
 }
 
-:root[data-reader]:not([data-focus="on"]) main {
+:root[data-reader] main {
 	display: flex;
 	flex-direction: column;
 	flex: 1;
 	min-height: 0;
 	padding-bottom: 0;
+	/* The reader's bars lay out by the room they have: the settings sidebar takes some. */
+	container: reader / inline-size;
 }
 
-:root[data-reader]:not([data-focus="on"]) main > * {
+:root[data-reader] main > * {
 	flex-shrink: 0;
 }
 
-:root[data-reader]:not([data-focus="on"]) main > [data-scroll] {
-	/* The controls give way faster than the reading surface. */
-	flex-shrink: 3;
-	min-height: 7rem;
-	overflow-y: auto;
-	overscroll-behavior: contain;
+:root[data-reader] main > [data-reading-area] {
+	flex: 1 1 0;
+	min-height: 0;
+}
+
+/* The focus state: the reading area alone. Anything that is not the reading surface
+   carries `data-chrome` so this hides it. The reader sets `data-focus` on the root. */
+:root[data-focus="on"] :is(header, footer, [data-chrome]) {
+	display: none;
 }
 
 /* Reduced motion has to beat every utility and component rule, hence !important. */

@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openHydrated } from "./hydrated.ts";
 
 const EMAIL = "canary.reader@example.com";
 const ENDPOINT = "**/api/newsletter";
@@ -20,26 +21,47 @@ async function fakeWorker(page: Page, status = 200) {
 const form = (page: Page) => page.getByRole("form", { name: "Newsletter" });
 
 test.describe("where the form appears", () => {
-	for (const route of ["/", "/library", "/stats", "/account"]) {
+	for (const route of ["/", "/stats", "/account"]) {
 		test(`${route} has one compact form in the footer`, async ({ page }) => {
-			await page.goto(route);
+			await openHydrated(page, route);
 			await expect(form(page)).toHaveCount(1);
 			await expect(page.locator("footer").getByRole("form")).toHaveCount(1);
 		});
 	}
 
-	for (const route of ["/reader", "/training", "/s"]) {
+	const noForm = async (page: Page) => {
+		await expect(form(page)).toHaveCount(0);
+		await expect(page.getByLabel("Email address")).toHaveCount(0);
+	};
+
+	for (const route of ["/library", "/training", "/s"]) {
 		test(`${route}, a reading surface, has no form`, async ({ page }) => {
-			await page.goto(route);
-			await expect(page.getByRole("form", { name: "Newsletter" })).toHaveCount(
-				0,
-			);
-			await expect(page.getByLabel("Email address")).toHaveCount(0);
+			await openHydrated(page, route);
+			await noForm(page);
 		});
 	}
 
+	test("/reader, a reading surface, has no form", async ({ page }) => {
+		await openHydrated(page, "/library");
+		await page.getByRole("textbox", { name: "Text to read" }).fill("One two.");
+		await page.getByRole("button", { name: "Start", exact: true }).click();
+		await expect(page.getByTestId("word")).toHaveText(/\S/);
+		await expect(page).toHaveURL(/\/reader$/);
+		await noForm(page);
+	});
+
+	test("an empty /reader lands in the Library, with no form there either", async ({
+		page,
+	}) => {
+		await page.goto("/reader");
+		// Wait for the redirect: before it, /reader passes without the Library being seen.
+		await expect(page).toHaveURL(/\/library$/);
+		await expect(page.getByTestId("library-empty")).toBeVisible();
+		await noForm(page);
+	});
+
 	test("is never a popup, a dialog or a modal", async ({ page }) => {
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await page.waitForTimeout(500);
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await expect(page.locator("[aria-modal]")).toHaveCount(0);
@@ -48,7 +70,7 @@ test.describe("where the form appears", () => {
 
 test.describe("the form", () => {
 	test("says how often it writes and that nothing tracks", async ({ page }) => {
-		await page.goto("/");
+		await openHydrated(page, "/");
 		const text = ((await form(page).textContent()) ?? "").toLowerCase();
 		expect(text).toContain("about once a month, never more");
 		expect(text).toContain("no tracking pixels, no tracked links");
@@ -58,7 +80,7 @@ test.describe("the form", () => {
 	test("has Speeedy as the subscription and an unticked What I'm building box", async ({
 		page,
 	}) => {
-		await page.goto("/");
+		await openHydrated(page, "/");
 		const boxes = form(page).getByRole("checkbox");
 		await expect(boxes).toHaveCount(1);
 		await expect(
@@ -75,7 +97,7 @@ test.describe("the form", () => {
 		page.on("request", (r) => {
 			if (!r.url().startsWith("http://localhost")) outside.push(r.url());
 		});
-		await page.goto("/");
+		await openHydrated(page, "/");
 
 		await form(page).getByLabel("Email address").fill(EMAIL);
 		await form(page).getByRole("button", { name: "Subscribe" }).click();
@@ -90,7 +112,7 @@ test.describe("the form", () => {
 
 	test("sends building: true when the box is ticked", async ({ page }) => {
 		const bodies = await fakeWorker(page);
-		await page.goto("/library");
+		await openHydrated(page, "/stats");
 
 		await form(page).getByLabel("Email address").fill(EMAIL);
 		await form(page)
@@ -100,7 +122,7 @@ test.describe("the form", () => {
 
 		await expect(form(page).getByRole("status")).toBeVisible();
 		expect(bodies).toEqual([
-			{ email: EMAIL, building: true, page: "library", website: "" },
+			{ email: EMAIL, building: true, page: "stats", website: "" },
 		]);
 	});
 
@@ -110,7 +132,7 @@ test.describe("the form", () => {
 		page.on("request", (r) =>
 			seen.push({ url: r.url(), headers: JSON.stringify(r.headers()) }),
 		);
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await form(page).getByLabel("Email address").fill(EMAIL);
 		await form(page).getByRole("button", { name: "Subscribe" }).click();
 		await expect(form(page).getByRole("status")).toBeVisible();
@@ -125,7 +147,7 @@ test.describe("the form", () => {
 
 	test("does not send a malformed address", async ({ page }) => {
 		const bodies = await fakeWorker(page);
-		await page.goto("/");
+		await openHydrated(page, "/");
 
 		await form(page).getByLabel("Email address").fill("not-an-address");
 		await form(page).getByRole("button", { name: "Subscribe" }).click();
@@ -137,7 +159,7 @@ test.describe("the form", () => {
 	test("hides the honeypot from readers, keyboards and screen readers", async ({
 		page,
 	}) => {
-		await page.goto("/");
+		await openHydrated(page, "/");
 		const trap = form(page).locator('input[name="website"]');
 		await expect(trap).toHaveCount(1);
 		await expect(trap).toHaveValue("");
@@ -153,7 +175,7 @@ test.describe("the form", () => {
 		page,
 	}) => {
 		await fakeWorker(page, 502);
-		await page.goto("/");
+		await openHydrated(page, "/");
 
 		await form(page).getByLabel("Email address").fill(EMAIL);
 		await form(page).getByRole("button", { name: "Subscribe" }).click();
@@ -167,7 +189,7 @@ test.describe("the form", () => {
 
 	test("tells the reader to wait when rate limited", async ({ page }) => {
 		await fakeWorker(page, 429);
-		await page.goto("/");
+		await openHydrated(page, "/");
 
 		await form(page).getByLabel("Email address").fill(EMAIL);
 		await form(page).getByRole("button", { name: "Subscribe" }).click();
@@ -177,7 +199,7 @@ test.describe("the form", () => {
 
 	test("fits at 390px with no horizontal scroll", async ({ page }) => {
 		await page.setViewportSize({ width: 390, height: 844 });
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await form(page).scrollIntoViewIfNeeded();
 		const overflow = await page.evaluate(
 			() =>

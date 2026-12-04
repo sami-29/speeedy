@@ -8,8 +8,8 @@ import BenchmarkTest from "#lib/training/BenchmarkTest.svelte";
 
 <Seo title={m.benchmark_title()} description={m.benchmark_description()} path="/reading-speed-test" />
 
-<section class="poster pt-s-6 pb-s-5">
-	<h1 class="headline poster-head enter">{m.benchmark_headline()}</h1>
+<section class="page-column pt-s-5 pb-s-5">
+	<h1 class="headline enter">{m.benchmark_headline()}</h1>
 	<div>
 		<p class="lead max-w-[34ch]">{m.benchmark_lead()}</p>
 		<div class="mt-s-4">

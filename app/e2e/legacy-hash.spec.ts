@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { CANARY } from "@speeedy/contracts";
+import { settled } from "./motion.ts";
 
 // The 1.x encoder from src/components/promote-page.ts on main, copied into the test only.
 const legacyEncode = (text: string) =>
@@ -25,7 +26,8 @@ const rows: [string, string][] = [
 	["/#/", "/"],
 	["/#/app", "/library"],
 	["/#/profile", "/library"],
-	["/#/reader", "/reader"],
+	// Mapped to /reader, which with nothing to read goes on to the Library.
+	["/#/reader", "/library"],
 	["/#/stats", "/stats"],
 	["/#/benchmark", "/reading-speed-test"],
 	["/#/learn", "/learn"],
@@ -336,6 +338,7 @@ for (const viewport of viewports) {
 		await page.goto("/#/read/__79");
 		await expect(page.getByRole("alert")).toContainText("broken or incomplete");
 		await page.evaluate(() => document.fonts.ready);
+		await settled(page);
 		const results = await new AxeBuilder({ page })
 			.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 			.analyze();
@@ -354,6 +357,7 @@ for (const viewport of viewports) {
 		await page.goto("/#/nope");
 		await expect(page).toHaveURL(/\/$/);
 		await page.evaluate(() => document.fonts.ready);
+		await settled(page);
 		const results = await new AxeBuilder({ page })
 			.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 			.analyze();

@@ -16,13 +16,17 @@ const DOC = {
 /** The slice of the AudioSystem the reading sound drives, recording what it was told. */
 function fakeAudio(initial: { tick?: boolean } = {}) {
 	const calls: string[] = [];
+	const ticked: string[] = [];
 	const target = new EventTarget();
 	let armed = 0;
 	const audio = {
 		prefs: { tick: initial.tick ?? false },
 		setReading: (on: boolean) => calls.push(`reading:${on}`),
 		setVoiceActive: (on: boolean) => calls.push(`voice:${on}`),
-		tick: () => calls.push("tick"),
+		tick: (punctuation?: string) => {
+			calls.push("tick");
+			ticked.push(punctuation ?? "");
+		},
 		arm: (given: EventTarget) => {
 			expect(given).toBe(target);
 			armed++;
@@ -34,6 +38,7 @@ function fakeAudio(initial: { tick?: boolean } = {}) {
 	return {
 		audio,
 		calls,
+		ticked,
 		target,
 		get armed() {
 			return armed;
@@ -98,6 +103,13 @@ describe("reading sound", () => {
 		clock.advance(200);
 		expect(rig.calls.filter((call) => call === "tick")).toHaveLength(3);
 		expect(engine.frame?.text).toBe("three");
+	});
+
+	it("passes each Frame's punctuation class to the tick", () => {
+		const { engine, rig, clock } = setup({ tick: true });
+		engine.play();
+		clock.advance(200);
+		expect(rig.ticked).toEqual(["word", "word"]);
 	});
 
 	it("does not tick when the tick is off", () => {

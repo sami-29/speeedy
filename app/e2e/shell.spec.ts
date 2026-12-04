@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { chooseTheme } from "./theme.ts";
+import { chooseTheme, saveTheme } from "./theme.ts";
 
 const appRoutes = [
 	"/reader",
@@ -20,7 +20,10 @@ test.describe("landing /", () => {
 		expect(html).not.toMatch(/name="robots"[^>]*noindex/);
 	});
 
-	test("carries the Swiss Reading Poster tokens", async ({ page }) => {
+	test("carries the Swiss Reading Poster tokens in Editorial", async ({
+		page,
+	}) => {
+		await saveTheme(page, "editorial", "light");
 		await page.goto("/");
 		// Tailwind minifies hex values (#111111 becomes #111), so resolve each token to rgb.
 		const tokens = await page.evaluate(() => {
@@ -47,7 +50,10 @@ test.describe("landing /", () => {
 		expect(tokens.bodyColor).toBe("rgb(17, 17, 17)");
 	});
 
-	test("has no radii and no shadows on any element", async ({ page }) => {
+	test("has no radii and no shadows on any element in Editorial", async ({
+		page,
+	}) => {
+		await saveTheme(page, "editorial", "light");
 		await page.goto("/");
 		const offenders = await page.evaluate(() =>
 			[...document.querySelectorAll("body *")]
@@ -65,6 +71,7 @@ test.describe("landing /", () => {
 	}) => {
 		const requests: string[] = [];
 		page.on("request", (r) => requests.push(r.url()));
+		await saveTheme(page, "editorial", "light");
 		await page.goto("/");
 		await page.evaluate(() => document.fonts.ready);
 		expect(await page.evaluate(() => document.fonts.check("1em Archivo"))).toBe(
@@ -102,23 +109,48 @@ test.describe("landing /", () => {
 		expect(still).toBe("none");
 	});
 
-	test("stays Paper in light whatever is saved or the system says", async ({
+	// Story 6: each Theme follows the system's light or dark until the reader picks one, and
+	// the front door wears the reader's Theme like every other page.
+	const ground = (page: Page) =>
+		page.evaluate(() => ({
+			theme: document.documentElement.dataset.theme,
+			scheme: document.documentElement.dataset.scheme,
+			ground: getComputedStyle(document.documentElement).backgroundColor,
+			bar: document
+				.querySelector('meta[name="theme-color"]')
+				?.getAttribute("content"),
+		}));
+
+	test("is Speeedy by default, in the system's light or dark", async ({
 		page,
 	}) => {
 		await page.emulateMedia({ colorScheme: "dark" });
-		await page.addInitScript(() => {
-			localStorage.setItem("speeedy.theme", "cozy");
-			localStorage.setItem("speeedy.appearance", "dark");
-		});
 		await page.goto("/");
-		expect(
-			await page.evaluate(() => document.documentElement.dataset.scheme),
-		).not.toBe("dark");
-		expect(
-			await page.evaluate(
-				() => getComputedStyle(document.body).backgroundColor,
-			),
-		).toBe("rgb(239, 241, 241)");
+		await expect(page.locator("main h1")).toBeVisible();
+		expect(await ground(page)).toEqual({
+			theme: "speeedy",
+			scheme: "dark",
+			ground: "rgb(26, 32, 39)",
+			bar: "#1a2027",
+		});
+		await page.emulateMedia({ colorScheme: "light" });
+		await expect.poll(async () => (await ground(page)).scheme).toBe("light");
+		expect((await ground(page)).ground).toBe("rgb(243, 243, 248)");
+	});
+
+	test("follows the Theme and appearance the reader saved", async ({
+		page,
+	}) => {
+		await page.emulateMedia({ colorScheme: "light" });
+		await saveTheme(page, "cozy", "dark");
+		await page.goto("/");
+		await expect(page.locator("main h1")).toBeVisible();
+		expect(await ground(page)).toEqual({
+			theme: "cozy",
+			scheme: "dark",
+			ground: "rgb(28, 23, 20)",
+			bar: "#1c1714",
+		});
 	});
 
 	test("fits at 390px with no horizontal scroll", async ({ page }) => {
@@ -166,17 +198,48 @@ test.describe("app routes", () => {
 });
 
 test.describe("themes", () => {
-	// The root paints the ground; Classic leaves the body clear so its dot grid shows.
+	// The root paints the ground; Speeedy leaves the body clear so its dot grid shows.
 	const bg = (page: Page) =>
 		page.evaluate(
 			() => getComputedStyle(document.documentElement).backgroundColor,
 		);
 
+	for (const [colorScheme, ground] of [
+		["light", "rgb(243, 243, 248)"],
+		["dark", "rgb(26, 32, 39)"],
+	] as const) {
+		test(`the Theme picker starts on Speeedy in system ${colorScheme}`, async ({
+			page,
+		}) => {
+			await page.emulateMedia({ colorScheme });
+			await page.goto("/reader");
+			await page.getByRole("button", { name: "Theme", exact: true }).click();
+			const families = page.getByRole("group", { name: "Theme" });
+			await expect(families.getByRole("radio")).toHaveCount(3);
+			for (const [index, name] of [
+				"Speeedy",
+				"Editorial (experimental)",
+				"Cozy",
+			].entries()) {
+				await expect(
+					families.getByRole("radio").nth(index),
+				).toHaveAccessibleName(name);
+			}
+			await expect(
+				families.getByRole("radio", { name: "Speeedy" }),
+			).toBeChecked();
+			await expect(
+				page.getByRole("radio", { name: "Match system" }),
+			).toBeChecked();
+			expect(await bg(page)).toBe(ground);
+		});
+	}
+
 	test("a theme and light or dark switch and persist on app routes", async ({
 		page,
 	}) => {
 		await page.goto("/reader");
-		expect(await bg(page)).toBe("rgb(239, 241, 241)");
+		expect(await bg(page)).toBe("rgb(243, 243, 248)");
 		// The menu stays shut until the Theme button opens it, and shuts again after.
 		const cozy = page.getByRole("radio", { name: "Cozy", exact: true });
 		await expect(cozy).toBeHidden();
@@ -185,16 +248,19 @@ test.describe("themes", () => {
 		await page.keyboard.press("Escape");
 		await expect(cozy).toBeHidden();
 		await chooseTheme(page, { appearance: "Dark" });
-		expect(await bg(page)).toBe("rgb(17, 19, 20)");
+		expect(await bg(page)).toBe("rgb(26, 32, 39)");
 		await chooseTheme(page, { theme: "Cozy" });
 		expect(await bg(page)).toBe("rgb(28, 23, 20)");
 		await page.reload();
 		expect(await bg(page)).toBe("rgb(28, 23, 20)");
-		await chooseTheme(page, { theme: "Classic", appearance: "Light" });
-		expect(await bg(page)).toBe("rgb(243, 243, 248)");
+		await chooseTheme(page, {
+			theme: "Editorial (experimental)",
+			appearance: "Light",
+		});
+		expect(await bg(page)).toBe("rgb(239, 241, 241)");
 		await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
 			"content",
-			"#f3f3f8",
+			"#eff1f1",
 		);
 	});
 
@@ -204,18 +270,20 @@ test.describe("themes", () => {
 		await page.emulateMedia({ colorScheme: "dark" });
 		await page.goto("/reader");
 		await expect(page.locator("html")).toHaveAttribute("data-scheme", "dark");
-		expect(await bg(page)).toBe("rgb(17, 19, 20)");
+		expect(await bg(page)).toBe("rgb(26, 32, 39)");
 		// And keeps following it while the page is open.
 		await page.emulateMedia({ colorScheme: "light" });
 		await expect(page.locator("html")).toHaveAttribute("data-scheme", "light");
-		expect(await bg(page)).toBe("rgb(239, 241, 241)");
+		expect(await bg(page)).toBe("rgb(243, 243, 248)");
 		// A choice of Light or Dark stops it following.
 		await chooseTheme(page, { appearance: "Light" });
 		await page.emulateMedia({ colorScheme: "dark" });
 		await expect(page.locator("html")).toHaveAttribute("data-scheme", "light");
 	});
 
-	test("the old saved Night value opens as Paper in dark", async ({ page }) => {
+	test("the old saved Night value opens as Editorial in dark", async ({
+		page,
+	}) => {
 		await page.addInitScript(() =>
 			localStorage.setItem("speeedy.theme", "night"),
 		);
@@ -226,7 +294,7 @@ test.describe("themes", () => {
 			page.getByRole("radio", { name: "Dark", exact: true }),
 		).toBeChecked();
 		await expect(
-			page.getByRole("radio", { name: "Paper", exact: true }),
+			page.getByRole("radio", { name: "Editorial (experimental)" }),
 		).toBeChecked();
 	});
 });

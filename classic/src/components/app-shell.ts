@@ -1,4 +1,4 @@
-import { html, LitElement } from "lit";
+import { html, LitElement, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import type { ParsedDocument, Route, UserProfile } from "../models/types.js";
 import { audioService } from "../services/audio-service.js";
@@ -227,7 +227,7 @@ export class AppShell extends LitElement {
 
 		return html`
       <div class="page-shell">
-        <classic-banner></classic-banner>
+        ${this.route === "reader" ? nothing : html`<classic-banner></classic-banner>`}
         <div class="page-enter">
           ${this.renderRoute()}
         </div>

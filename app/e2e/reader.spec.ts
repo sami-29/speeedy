@@ -1,15 +1,23 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./motion.ts";
 
 // Long enough that a slow runner cannot reach the end before a test pauses.
 const TEXT =
 	`one two three four five six seven eight nine ten eleven twelve ${"more ".repeat(60)}`.trim();
 const WORDS = TEXT.split(" ");
 
+/** Opens the text, which lands paused on its first word, and plays it. */
 async function start(page: Page, text: string) {
+	await open(page, text);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+}
+
+async function open(page: Page, text: string) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
+	await expect(page.getByTestId("word")).toHaveText(/\S/);
 }
 
 test.describe("paste to read", () => {
@@ -60,29 +68,25 @@ test.describe("paste to read", () => {
 		expect(seen.slice(0, 3)).toEqual(["one", "two", "three"]);
 	});
 
-	test("Start with nothing pasted asks for text and stays on the panel", async ({
+	test("Space on the focused Play button plays and pauses", async ({
 		page,
 	}) => {
-		await page.goto("/reader");
-		await page.getByRole("button", { name: "Start" }).click();
-		await expect(page.getByRole("alert")).toContainText("Paste some text");
-		await expect(page.getByTestId("word")).toHaveCount(0);
-	});
-
-	test("Space on the focused Pause button pauses and plays", async ({
-		page,
-	}) => {
-		await start(page, TEXT);
-		await expect(page.getByTestId("word")).toHaveText(/\S/);
+		await open(page, TEXT);
+		await page.getByRole("button", { name: "Play", exact: true }).focus();
+		await page.keyboard.press("Space");
 		await expect(page.getByRole("button", { name: "Pause" })).toBeFocused();
 		await page.keyboard.press("Space");
-		await expect(page.getByRole("button", { name: "Play" })).toBeFocused();
+		await expect(
+			page.getByRole("button", { name: "Play", exact: true }),
+		).toBeFocused();
 	});
 });
 
 test.describe("drop to read", () => {
-	test("dropping a TXT opens it and plays", async ({ page }) => {
-		await page.goto("/reader");
+	test("dropping a TXT opens it paused, and Play plays it", async ({
+		page,
+	}) => {
+		await page.goto("/library");
 		const data = await page.evaluateHandle(() => {
 			const transfer = new DataTransfer();
 			transfer.items.add(
@@ -92,10 +96,11 @@ test.describe("drop to read", () => {
 			);
 			return transfer;
 		});
-		await page.getByTestId("start-panel").dispatchEvent("drop", {
+		await page.getByTestId("intake-panel").dispatchEvent("drop", {
 			dataTransfer: data,
 		});
 		await expect(page.getByTestId("word")).toHaveText("alpha");
+		await page.getByRole("button", { name: "Play", exact: true }).click();
 		await expect(page.getByTestId("word")).toHaveText("beta", {
 			timeout: 3000,
 		});
@@ -148,42 +153,49 @@ test.describe("drop to read", () => {
 });
 
 test.describe("the word", () => {
-	test("sits on the red axis at 35% with its ORP letter aligned", async ({
-		page,
-	}) => {
-		await start(page, "extraordinarily");
-		const word = page.getByTestId("word");
-		await expect(word).toHaveText("extraordinarily");
-		const pivot = word.locator('[data-part="pivot"]');
-		await expect(pivot).toHaveText(/^\S$/);
-		const stage = (await page.getByTestId("stage").boundingBox()) as {
-			x: number;
-			width: number;
-		};
-		const box = (await pivot.boundingBox()) as { x: number; width: number };
-		const axisCentre = stage.x + stage.width * 0.35 + 1.5;
-		expect(Math.abs(box.x + box.width / 2 - axisCentre)).toBeLessThanOrEqual(
-			1.5,
-		);
-	});
+	for (const width of [390, 1440]) {
+		test(`sits with its ORP letter on the centre line at ${width}px`, async ({
+			page,
+		}) => {
+			await page.setViewportSize({ width, height: 844 });
+			await open(page, "extraordinarily");
+			const word = page.getByTestId("word");
+			await expect(word).toHaveText("extraordinarily");
+			const pivot = word.locator('[data-part="pivot"]');
+			await expect(pivot).toHaveText(/^\S$/);
+			await settled(page);
+			const box = (await pivot.boundingBox()) as { x: number; width: number };
+			expect(Math.abs(box.x + box.width / 2 - width / 2)).toBeLessThanOrEqual(
+				2,
+			);
+		});
+	}
 
-	test("the page axis is 3px at 35% on desktop", async ({ page }) => {
+	test("no rule runs down the page or through the stage", async ({ page }) => {
 		await page.setViewportSize({ width: 1280, height: 800 });
-		await start(page, "extraordinarily");
-		const axis = await page.evaluate(() => {
+		await open(page, "extraordinarily");
+		await expect(page.getByTestId("word")).toHaveText("extraordinarily");
+		const rules = await page.evaluate(() => {
 			const main = document.querySelector("main") as HTMLElement;
-			const style = getComputedStyle(main, "::before");
+			const stage = document.querySelector('[data-testid="stage"]') as Element;
+			const tall = stage.getBoundingClientRect().height * 0.9;
 			return {
-				left: Number.parseFloat(style.left),
-				width: Number.parseFloat(style.width),
-				main: main.getBoundingClientRect().width,
+				page: getComputedStyle(main, "::before").content,
+				stage: [...stage.querySelectorAll("*")].filter((el) => {
+					const box = el.getBoundingClientRect();
+					return box.width > 0 && box.width <= 4 && box.height >= tall;
+				}).length,
 			};
 		});
-		expect(axis.width).toBe(3);
-		expect(Math.abs(axis.left - axis.main * 0.35)).toBeLessThanOrEqual(1);
+		expect(rules).toEqual({ page: "none", stage: 0 });
 	});
 
-	test("cuts between words: no fade, no slide", async ({ page }) => {
+	test("cuts between words in Editorial: no fade, no slide", async ({
+		page,
+	}) => {
+		await page.addInitScript(() =>
+			localStorage.setItem("speeedy.theme", "editorial"),
+		);
 		await start(page, TEXT);
 		const word = page.getByTestId("word");
 		await expect(word).toHaveText(/\S/);
@@ -216,10 +228,10 @@ test.describe("the word", () => {
 			() =>
 				new Promise<{ outside: number; inside: number }>((resolve) => {
 					const word = document.querySelector('[data-testid="word"]') as Node;
-					// The progress chart is the one other thing that moves while reading: its red
-					// mark and bars are written straight from the same frame events, too.
+					// The seek bar is the one other thing that moves while reading: its fill is
+					// written straight from the same frame events, too.
 					const chart = document.querySelector(
-						'[data-testid="progress-chart"]',
+						'[data-testid="seek-bar"]',
 					) as Node;
 					let outside = 0;
 					let inside = 0;

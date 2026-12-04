@@ -38,6 +38,8 @@ describe("storing Sessions", () => {
 			{ date: "2026-13-45" },
 			{ date: "yesterday" },
 			{ documentId: 7 },
+			{ finished: false },
+			{ finished: "yes" },
 		];
 		for (const change of bad) {
 			await expect(

@@ -1,18 +1,26 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { asTable } from "./library-view.ts";
+import { settled } from "./motion.ts";
 
 const WORDS = Array.from({ length: 400 }, (_, i) => `word${i + 1}`);
 const TEXT = WORDS.join(" ");
 
+/** Opens the pasted text, which lands paused, and plays it. */
 async function paste(page: Page, text: string) {
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
 const rowFor = (page: Page, title: string) =>
 	page.getByRole("row").filter({ hasText: title });
+
+test.beforeEach(async ({ page }) => {
+	await asTable(page);
+});
 
 test.describe("resume", () => {
 	test("a refresh on /reader resumes the document at its Position", async ({
@@ -82,16 +90,6 @@ test.describe("resume", () => {
 		await expect(row).toHaveCount(1);
 		await expect(row).toContainText("%");
 	});
-
-	test("New text clears the current document, so a refresh shows the panel", async ({
-		page,
-	}) => {
-		await paste(page, TEXT);
-		await page.getByRole("button", { name: "New text" }).click();
-		await page.reload();
-		await expect(page.getByTestId("start-panel")).toBeVisible();
-		await expect(page.getByTestId("word")).toHaveCount(0);
-	});
 });
 
 test.describe("the Library", () => {
@@ -116,7 +114,7 @@ test.describe("the Library", () => {
 	}) => {
 		await page.goto("/library");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
-		await page.getByRole("button", { name: "Add and read" }).click();
+		await page.getByRole("button", { name: "Start", exact: true }).click();
 		await expect(page).toHaveURL(/\/reader$/);
 		await expect(page.getByTestId("word")).toHaveText("word1");
 	});
@@ -209,6 +207,7 @@ for (const viewport of [
 		await page.goto("/library");
 		await expect(rowFor(page, "Axe title")).toHaveCount(1);
 		await page.evaluate(() => document.fonts.ready);
+		await settled(page);
 		const results = await new AxeBuilder({ page })
 			.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 			.analyze();

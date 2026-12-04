@@ -16,6 +16,7 @@ async function start(page: Page) {
 	await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
 async function pause(page: Page) {
@@ -102,8 +103,8 @@ test.describe("colour tints", () => {
 		await pause(page);
 		const panel = await settings(page);
 		await panel.getByRole("radio", { name: "Peach" }).check();
-		// Paper in light allows 0.33; the intensity starts at 60% of it.
-		await expect.poll(() => alpha(stage(page))).toBeCloseTo(0.198, 2);
+		// Speeedy in light allows 0.4; the intensity starts at 60% of it.
+		await expect.poll(() => alpha(stage(page))).toBeCloseTo(0.24, 2);
 		expect(await ground(stage(page))).toMatchObject({
 			r: expect.closeTo(255, 0),
 			g: expect.closeTo(160, 0),
@@ -111,9 +112,9 @@ test.describe("colour tints", () => {
 		});
 
 		await setIntensity(page, 100);
-		await expect.poll(() => alpha(stage(page))).toBeCloseTo(0.33, 2);
+		await expect.poll(() => alpha(stage(page))).toBeCloseTo(0.4, 2);
 		await setIntensity(page, 10);
-		await expect.poll(() => alpha(stage(page))).toBeCloseTo(0.033, 2);
+		await expect.poll(() => alpha(stage(page))).toBeCloseTo(0.04, 2);
 
 		await panel.getByRole("radio", { name: "None" }).check();
 		await expect.poll(() => alpha(stage(page))).toBe(0);
@@ -131,9 +132,9 @@ test.describe("colour tints", () => {
 		await page.keyboard.press("f");
 		await expect(page.locator("html")).toHaveAttribute("data-focus", "on");
 		const png = await page.getByTestId("word").screenshot();
-		// Paper's ink is #111111. A tint over the text would lift it far above this.
+		// Speeedy's ink is #18181b. A tint over the text would lift it far above this.
 		for (const channel of await darkest(page, png)) {
-			expect(channel).toBeLessThanOrEqual(0x14);
+			expect(channel).toBeLessThanOrEqual(0x1b);
 		}
 	});
 
@@ -147,19 +148,21 @@ test.describe("colour tints", () => {
 			.check();
 		await page.keyboard.press("Escape");
 
-		for (const [mode, testid] of [
-			["RSVP", "stage"],
-			["Pacer", "pacer"],
-			["Listen", "listen"],
+		// Paused, RSVP shows the running text; in focus, the word on its stage.
+		for (const [mode, pausedId, testid] of [
+			["RSVP", "paused-text", "stage"],
+			["Pacer", "pacer", "pacer"],
+			["Listen", "listen", "listen"],
 		] as const) {
 			await page
 				.getByRole("group", { name: "Reading Mode" })
 				.first()
 				.getByRole("button", { name: mode, exact: true })
 				.click();
+			const paused = page.getByTestId(pausedId);
 			const surface = page.getByTestId(testid);
-			await expect(surface).toBeVisible();
-			await expect.poll(() => alpha(surface), mode).toBeGreaterThan(0.1);
+			await expect(paused).toBeVisible();
+			await expect.poll(() => alpha(paused), mode).toBeGreaterThan(0.1);
 			// The chrome around it stays as it was.
 			expect(await alpha(main(page)), mode).toBe(0);
 			expect(await alpha(page.getByTestId("controls")), mode).toBe(0);
@@ -183,6 +186,8 @@ test.describe("colour tints", () => {
 		const panel = await settings(page);
 		await panel.getByRole("radio", { name: "Peach" }).check();
 		await panel.getByRole("radio", { name: "Full text" }).check();
+		// The panel shows the word while it is open; closing it shows the paused view.
+		await page.keyboard.press("Escape");
 		await expect(page.getByTestId("paused-text")).toBeVisible();
 		await expect
 			.poll(() => alpha(page.getByTestId("paused-text")))
@@ -202,15 +207,14 @@ test.describe("colour tints", () => {
 
 		await page.reload();
 		await expect(page.getByTestId("word")).toHaveText(/\S/);
-		await expect.poll(() => alpha(stage(page))).toBeCloseTo(0.132, 2);
-		await pause(page);
+		await expect.poll(() => alpha(stage(page))).toBeCloseTo(0.16, 2);
 		panel = await settings(page);
 		await expect(panel.getByRole("radio", { name: "Mint" })).toBeChecked();
 		await expect(panel.getByLabel(/^Intensity/)).toHaveValue("40");
 
 		await panel.getByRole("radio", { name: "None" }).check();
 		await panel.getByRole("button", { name: "Apply Green" }).click();
-		await expect.poll(() => alpha(stage(page))).toBeCloseTo(0.132, 2);
+		await expect.poll(() => alpha(stage(page))).toBeCloseTo(0.16, 2);
 
 		// Leaving the reader takes the tint with it.
 		await page.goto("/library");
@@ -226,7 +230,7 @@ test.describe("colour tints", () => {
 		await setIntensity(page, 100);
 		await page.keyboard.press("Escape");
 
-		for (const theme of ["paper", "classic", "cozy"]) {
+		for (const theme of ["speeedy", "editorial", "cozy"]) {
 			for (const scheme of ["light", "dark"]) {
 				for (const tint of ["peach", "mint", "parchment"]) {
 					const drawn = await page.evaluate(

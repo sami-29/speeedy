@@ -5,8 +5,9 @@ import {
 	type Push,
 	SyncError,
 	type SyncSession,
+	syncDevice,
 } from "../src/index.ts";
-import { server, serverDoc, session } from "./fixtures.ts";
+import { device, server, serverDoc, session } from "./fixtures.ts";
 
 const push = (overrides: Partial<Push> = {}): Push => ({
 	documents: [],
@@ -38,6 +39,13 @@ describe("applyPush refuses a malformed push as a whole", () => {
 	it("throws invalid-argument for a push that is not one", () => {
 		for (const bad of [null, 5, "x", [], {}, { ...push(), documents: null }]) {
 			invalid(bad as never);
+		}
+	});
+
+	it("refuses a Session completion flag that is not true", () => {
+		for (const finished of ["yes", false, 1, null]) {
+			const malformed = { ...session("s"), finished } as unknown as SyncSession;
+			invalid(push({ sessions: [malformed] }));
 		}
 	});
 
@@ -130,6 +138,30 @@ describe("applyPush refuses a malformed push as a whole", () => {
 			block: 1,
 			offset: 2,
 		});
+	});
+});
+
+it("carries Session completion through push, merge, and pull", () => {
+	const completed = session("s", { activeMs: 30_000, finished: true });
+	const longer = session("s", { activeMs: 90_000 });
+	const pushed = applyPush(
+		server({ sessions: [longer] }),
+		JSON.parse(JSON.stringify(push({ sessions: [completed] }))) as Push,
+	);
+	const pulled = syncDevice({
+		device: device(),
+		server: pushed.server,
+		now: 0,
+		newId: () => "unused",
+	});
+	expect(pulled).toMatchObject({
+		status: "synced",
+		writes: [
+			{
+				kind: "put-session",
+				session: { id: "s", activeMs: 90_000, finished: true },
+			},
+		],
 	});
 });
 

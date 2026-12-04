@@ -14,6 +14,8 @@ export type SessionRecord = {
 	wordsRead: number;
 	/** Words per minute over the active time, rounded. 0 when there was none. */
 	wpm: number;
+	/** Set when playback reached the document's last word, which also ends the Session. */
+	finished?: true;
 };
 
 /** The two browser objects the tracker listens on. Tests pass fakes. */
@@ -38,6 +40,11 @@ export type SessionTrackerOptions = {
 	timeZone?: string;
 	/** Defaults to the browser's `window` and `document`, when there are any. */
 	page?: PageTargets;
+	/**
+	 * Whether what plays is still read with the page hidden, because a voice says it (Listen).
+	 * Asked each time. Then a hidden page counts like a visible one. Defaults to never.
+	 */
+	heardWhileHidden?: () => boolean;
 };
 
 export type SessionTracker = {
@@ -59,8 +66,10 @@ function browserPage(): PageTargets | undefined {
 /**
  * Counts a reader's Sessions from an Engine's Reading Events. Only time spent playing
  * counts, and only Frames that were shown: a seek moves the Cursor without counting the
- * words it jumps over. A Session belongs to the local date it started on. It is saved on
- * `flush()`, on `pagehide` and when the page becomes hidden.
+ * words it jumps over. Nothing counts on a hidden page, unless a voice is heard there. A
+ * Session belongs to the local date it started on. It is saved on `flush()`, on
+ * `pagehide`, when the page becomes hidden (or, where a voice plays on, when it is paused
+ * there), and when playback reaches the last word, which marks it `finished`.
  */
 export function createSessionTracker({
 	engine,
@@ -70,6 +79,7 @@ export function createSessionTracker({
 	now = Date.now,
 	timeZone,
 	page = browserPage(),
+	heardWhileHidden = () => false,
 }: SessionTrackerOptions): SessionTracker {
 	let startedAt: number | undefined;
 	let activeMs = 0;
@@ -77,9 +87,11 @@ export function createSessionTracker({
 	let segmentStart: number | undefined;
 	let lastShown: number | undefined;
 	let hidden = page?.document.visibilityState === "hidden";
+	/** Hidden, with nothing that can be heard: what the Engine does is not being read. */
+	const away = () => hidden && !heardWhileHidden();
 
 	const openSegment = () => {
-		if (hidden || segmentStart !== undefined) return;
+		if (away() || segmentStart !== undefined) return;
 		segmentStart = clock.now();
 		if (startedAt === undefined) {
 			startedAt = now();
@@ -93,7 +105,7 @@ export function createSessionTracker({
 		segmentStart = undefined;
 	};
 
-	const flush = () => {
+	const endSession = (reached: Pick<SessionRecord, "finished">) => {
 		closeSegment();
 		if (startedAt !== undefined && (activeMs > 0 || wordsRead > 0)) {
 			save({
@@ -102,6 +114,7 @@ export function createSessionTracker({
 				activeMs,
 				wordsRead,
 				wpm: activeMs > 0 ? Math.round((wordsRead / activeMs) * 60_000) : 0,
+				...reached,
 			});
 		}
 		startedAt = undefined;
@@ -110,25 +123,41 @@ export function createSessionTracker({
 		if (engine.playing) openSegment();
 	};
 
+	// Takes no argument: it is also the `pagehide` listener.
+	const flush = () => endSession({});
+
+	const onEnd = () => {
+		endSession({ finished: true });
+		// Playing again is a new reading: its first Frame counts, even when it is this one.
+		lastShown = undefined;
+	};
+
 	const onVisibilityChange = () => {
 		if (page?.document.visibilityState === "hidden") {
 			hidden = true;
-			flush();
+			// A voice that plays on is the same reading run.
+			if (!engine.playing || away()) flush();
 		} else {
 			hidden = false;
 			if (engine.playing) openSegment();
 		}
 	};
 
+	const onPause = () => {
+		closeSegment();
+		// Paused from the device's controls on a hidden page, which may never be seen again.
+		if (hidden && heardWhileHidden()) flush();
+	};
+
 	const unsubscribe = [
 		engine.on("play", openSegment),
-		engine.on("pause", closeSegment),
-		engine.on("end", closeSegment),
+		engine.on("pause", onPause),
+		engine.on("end", onEnd),
 		engine.on("seek", () => {
 			lastShown = undefined;
 		}),
 		engine.on("frameShown", ({ index }) => {
-			if (hidden || index === lastShown) return;
+			if (away() || index === lastShown) return;
 			lastShown = index;
 			wordsRead += 1;
 		}),

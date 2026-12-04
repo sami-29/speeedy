@@ -1,10 +1,17 @@
 import type { AudioTimeSource } from "@speeedy/engine";
+import {
+	BED_IDS,
+	type BedId,
+	isRecordedBed,
+	RECORDINGS,
+	type RecordedBedId,
+	type Recording,
+} from "./beds.ts";
 import { fillNoise, type NoiseKind } from "./noise.ts";
 import {
-	AMBIENT_KINDS,
-	type AmbientKind,
 	type AudioPrefs,
 	audioPrefsFrom,
+	BUSES,
 	type BusName,
 	clampPitch,
 	clampVolume,
@@ -12,12 +19,40 @@ import {
 	loadAudioPrefs,
 	saveAudioPrefs,
 } from "./prefs.ts";
+import {
+	CHIME_GAP_S,
+	CHIME_NOTE,
+	CHIMES,
+	type ChimeId,
+	KNOCK_HZ,
+	type Note,
+	PRESS_HZ,
+	type PressKind,
+	type Punctuation,
+	SOUND_SET_IDS,
+	SOUND_SETS,
+	type SoundSetId,
+	SWEEP_GAIN,
+	SWEEP_HZ,
+	TICK_HZ,
+	TWO_NOTE,
+	UNLOCK_BLIPS,
+	UNLOCK_CHIME_IDS,
+	UNLOCK_CHIMES,
+	UNLOCK_HERO_S,
+	UNLOCK_SWEEP_S,
+	UNLOCK_TICKS,
+	type UnlockChimeId,
+} from "./sets.ts";
+import { fillStandIn, STAND_INS, type StandInLayer } from "./stand-ins.ts";
+import { PEAK_S, scheduleNote } from "./synth.ts";
 
 /** The slice of the Web Audio API the AudioSystem uses. A fake stands in for it in tests. */
 export interface AudioParamLike {
 	value: number;
 	setValueAtTime(value: number, time: number): unknown;
 	linearRampToValueAtTime(value: number, time: number): unknown;
+	exponentialRampToValueAtTime(value: number, time: number): unknown;
 	setTargetAtTime(value: number, time: number, timeConstant: number): unknown;
 	cancelScheduledValues(time: number): unknown;
 }
@@ -31,6 +66,12 @@ export interface GainNodeLike extends AudioNodeLike {
 	readonly gain: AudioParamLike;
 }
 
+export interface FilterLike extends AudioNodeLike {
+	type: string;
+	readonly frequency: AudioParamLike;
+	readonly Q: AudioParamLike;
+}
+
 export interface BufferLike {
 	readonly duration?: number;
 	readonly sampleRate?: number;
@@ -41,6 +82,8 @@ export interface BufferLike {
 export interface BufferSourceLike extends AudioNodeLike {
 	buffer: BufferLike | null;
 	loop: boolean;
+	loopStart?: number;
+	loopEnd?: number;
 	readonly playbackRate?: AudioParamLike;
 	onended?: (() => void) | null;
 	start(time?: number, offset?: number, duration?: number): void;
@@ -62,6 +105,7 @@ export interface AudioContextLike extends AudioTimeSource {
 	createGain(): GainNodeLike;
 	createBufferSource(): BufferSourceLike;
 	createOscillator(): OscillatorLike;
+	createBiquadFilter(): FilterLike;
 	createBuffer(
 		channels: number,
 		length: number,
@@ -94,9 +138,16 @@ const VOLUME_TC = 0.02;
 /** Seconds of noise generated once per kind and looped. */
 const NOISE_SECONDS = 6;
 
-const TICK_HZ = 880;
-const TICK_ATTACK_S = 0.002;
-const TICK_LENGTH_S = 0.014;
+/** How long a recorded bed's stand-in takes to give way to the recording. */
+export const CROSSFADE_S = 1.5;
+/** How long a bed's preview plays, counted afresh when its recording arrives. */
+export const PREVIEW_BED_S = 6;
+
+/** Between the three notes of a Sound Set's preview. */
+const PREVIEW_GAP_S = 0.14;
+const PREVIEW: readonly Punctuation[] = ["word", "clause", "sentence"];
+/** A sound that could not start within this of being asked for is dropped, not played late. */
+const LATE_MS = 1000;
 
 /** The gain for a volume: squared, so the slider follows how loudness is heard, not the signal. */
 export const gainFor = (volume: number): number => volume * volume;
@@ -116,8 +167,14 @@ export type AudioSystemOptions = {
 	 * context. Where the browser cannot say, the answer is yes.
 	 */
 	hasUserActivation?: () => boolean;
+	/** Gets a recorded bed's file. Without it every recorded bed stays on its stand-in. */
+	fetchRecording?: ((url: string) => Promise<ArrayBuffer>) | undefined;
 };
 
+/**
+ * The page's sound. Beside the beds and a voice, it plays the cues: Interface Sounds, the
+ * Word Tick and the Pomodoro chimes, all on the cue bus and all silent while muted.
+ */
 export interface AudioSystem {
 	/** The one AudioContext, or nothing until a gesture unlocked it. The audio Clock reads this. */
 	readonly context: AudioContextLike | undefined;
@@ -133,31 +190,66 @@ export interface AudioSystem {
 	 */
 	unlock(): Promise<boolean>;
 	/**
-	 * Listen on the page for the gestures that unlock sound once it is wanted (an ambient
-	 * choice or the tick), and for the page coming back (focus, pageshow, visibility), which
-	 * restarts a context the system stopped. Returns a function that stops listening.
+	 * Listen on the page for the gestures that unlock sound once reading wants it (an Ambient
+	 * Bed or the tick, and no mute), and for the page coming back (focus, pageshow,
+	 * visibility), which restarts a context the system stopped. Returns a function that stops
+	 * listening.
 	 */
 	arm(target: EventTargetLike): () => void;
 	setVolume(bus: BusName, volume: number): void;
-	setAmbient(kind: AmbientKind): void;
+	/** Turn one Ambient Bed on or off. A recording is fetched as its bed is turned on. */
+	setBed(bed: BedId, on: boolean): void;
+	/** Hear a bed for a few seconds without turning it on. Call it from the press. */
+	previewBed(bed: BedId): void;
+	stopPreview(): void;
+	/** The Word Tick's switch. */
 	setTick(on: boolean): void;
 	/** The tick's pitch, as a multiple of its note. */
 	setTickPitch(pitch: number): void;
-	/** Every preference at once, as a preset applies them. */
+	setInterfaceSounds(on: boolean): void;
+	setSoundSet(set: SoundSetId): void;
+	/** The master mute over the cue and ambient buses. The voice bus is not touched. */
+	setMuted(on: boolean): void;
+	/** Every preference at once, as a preset applies them. Mute stays as the reader left it. */
 	setPrefs(next: AudioPrefs): void;
-	/** The reader is reading: the ambient noise plays while this is true. */
+	/** The reader is reading: the Ambient Beds that are on play while this is true. */
 	setReading(reading: boolean): void;
 	/** A voice is speaking: the ambient bed ducks under it. */
 	setVoiceActive(active: boolean): void;
-	/** A short blip on the cue bus. Silent while the context is not running. */
-	tick(): void;
+	/**
+	 * The Word Tick, pitched by how the word ends. Silent while it is switched off or the
+	 * context is not running: a tick never starts the sound itself.
+	 */
+	tick(punctuation?: Punctuation): void;
+	/**
+	 * The Interface Sound for what was pressed, if the reader has them on. Call it from the
+	 * press: the first one makes and starts the context.
+	 */
+	press(kind: PressKind): void;
+	/** Hear a Sound Set without choosing it: its tick for a word, a clause and a sentence end. */
+	preview(set: SoundSetId): void;
+	/** The chime for a Pomodoro phase that is starting. */
+	chime(chime: ChimeId): void;
+	/**
+	 * The sound of an achievement unlocking: the sweep's ticks if "Tick the sweep" is on,
+	 * then the chosen chime with its peak on the hero beat. It starts `inSeconds` from now
+	 * (now by default), so a caller can schedule it ahead of the motion it scores. Silent
+	 * unless "Chime on unlock" and Interface Sounds are on, and silent while muted.
+	 */
+	unlockChime(inSeconds?: number): void;
+	/** Hear an unlock chime without choosing it. Only mute silences it. */
+	previewUnlock(chime: UnlockChimeId): void;
+	setUnlockChime(chime: UnlockChimeId): void;
+	setSweepTick(on: boolean): void;
+	setChimeOnUnlock(on: boolean): void;
 	/** Called when the state or the preferences change. */
 	subscribe(listener: () => void): () => void;
 	/** Stop everything, close the context and let go of the page. */
 	dispose(): void;
 }
 
-type Bed = { kind: NoiseKind; source: BufferSourceLike; fade: GainNodeLike };
+/** A bed that is playing: the fade that brings it in and out, and every source under it. */
+type Bed = { fade: GainNodeLike; sources: BufferSourceLike[] };
 
 type Graph = {
 	context: AudioContextLike;
@@ -166,9 +258,28 @@ type Graph = {
 	/** The ambient bed's ducking gain, before its bus. */
 	duck: GainNodeLike;
 	noise: Map<NoiseKind, BufferLike>;
-	bed: Bed | undefined;
+	standIns: Map<StandInLayer, BufferLike>;
+	/** The recordings decoded for this context. */
+	recordings: Map<RecordedBedId, BufferLike>;
+	beds: Map<BedId, Bed>;
 	onState: () => void;
 };
+
+/**
+ * Where the browser has an audio session (iOS), ask for "playback", the kind of sound a
+ * reader started on purpose: reading sound and Listen are then treated alike.
+ */
+function claimPlayback() {
+	if (typeof navigator === "undefined") return;
+	const session = (navigator as { audioSession?: { type: string } })
+		.audioSession;
+	if (!session) return;
+	try {
+		session.type = "playback";
+	} catch {
+		// A browser that will not take it keeps its own default.
+	}
+}
 
 const defaultActivation = (): boolean => {
 	const activation =
@@ -183,7 +294,8 @@ const defaultActivation = (): boolean => {
  * The one owner of the page's AudioContext. Voice, ambient noise and cues are three buses
  * into one master, each with its own volume; the ambient bus also runs through a ducking
  * gain that drops under any voice, always. Nothing is made until a gesture unlocks the
- * context, and nothing touches the network: the noise is generated here, once per kind.
+ * context. The noise is generated here, once per kind; the only thing fetched is a recorded
+ * bed's file, through `fetchRecording`, once the reader turns that bed on.
  *
  * Browser voices (Web Speech) cannot be routed through Web Audio, so a voice tells the
  * system when it is speaking (`setVoiceActive`) and ducking follows that. A voice that
@@ -196,6 +308,9 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 	let reading = false;
 	let voiceActive = false;
 	let disposed = false;
+	let previewing: BedId | undefined;
+	let previewTimer: ReturnType<typeof setTimeout> | undefined;
+	const downloads = new Map<RecordedBedId, Promise<ArrayBuffer>>();
 	const subscribers = new Set<() => void>();
 	const disarms = new Set<() => void>();
 
@@ -203,7 +318,11 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 		for (const subscriber of [...subscribers]) subscriber();
 	};
 
-	const wanted = () => prefs.ambient !== "none" || prefs.tick;
+	/** Whether reading has any sound to make. */
+	const wanted = () => !prefs.muted && (prefs.beds.length > 0 || prefs.tick);
+	const cuesSilent = () => prefs.muted || prefs.volumes.cue === 0;
+	const busGain = (bus: BusName) =>
+		prefs.muted && bus !== "voice" ? 0 : gainFor(prefs.volumes[bus]);
 
 	function dropGraph(current: Graph) {
 		current.context.removeEventListener("statechange", current.onState);
@@ -215,7 +334,7 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 		master.connect(context.destination);
 		const bus = (name: BusName) => {
 			const node = context.createGain();
-			node.gain.value = gainFor(prefs.volumes[name]);
+			node.gain.value = busGain(name);
 			node.connect(master);
 			return node;
 		};
@@ -233,7 +352,9 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 			buses,
 			duck,
 			noise: new Map(),
-			bed: undefined,
+			standIns: new Map(),
+			recordings: new Map(),
+			beds: new Map(),
 			onState: () => {
 				// A closed context cannot be started again: the next unlock makes a new one.
 				if (context.state === "closed") dropGraph(made);
@@ -248,6 +369,7 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 		if (disposed) return undefined;
 		if (graph && graph.context.state !== "closed") return graph;
 		if (graph) dropGraph(graph);
+		claimPlayback();
 		let context: AudioContextLike;
 		try {
 			context = options.createContext();
@@ -296,45 +418,278 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 		return buffer;
 	}
 
-	function fadeOut(current: Graph, bed: Bed, immediately = false) {
-		const now = current.context.currentTime;
-		const { fade, source } = bed;
-		fade.gain.cancelScheduledValues(now);
-		fade.gain.setValueAtTime(fade.gain.value, now);
-		fade.gain.linearRampToValueAtTime(0, now + FADE_OUT_S);
-		try {
-			source.stop(immediately ? now : now + FADE_OUT_S + 0.05);
-		} catch {
-			// Already stopped.
-		}
-		source.onended = () => {
-			source.disconnect();
-			fade.disconnect();
-		};
+	function layerBuffer(current: Graph, layer: StandInLayer): BufferLike {
+		const cached = current.standIns.get(layer);
+		if (cached) return cached;
+		const { context } = current;
+		const buffer = context.createBuffer(
+			1,
+			Math.round(context.sampleRate * layer.seconds),
+			context.sampleRate,
+		);
+		fillStandIn(layer.source, buffer.getChannelData(0), context.sampleRate);
+		current.standIns.set(layer, buffer);
+		return buffer;
 	}
 
+	/** A recorded bed's file, asked for once: a failure is forgotten, so it is asked again. */
+	function download(bed: RecordedBedId): Promise<ArrayBuffer> {
+		let pending = downloads.get(bed);
+		if (!pending) {
+			pending =
+				options.fetchRecording?.(RECORDINGS[bed].url) ??
+				Promise.reject(new Error("Nothing fetches recordings here."));
+			downloads.set(bed, pending);
+			pending.catch(() => downloads.delete(bed));
+		}
+		return pending;
+	}
+
+	async function decode(
+		current: Graph,
+		bed: RecordedBedId,
+	): Promise<BufferLike> {
+		const bytes = await download(bed);
+		// Decoding takes the bytes for itself, so it is given a copy.
+		const buffer = await current.context.decodeAudioData?.(bytes.slice(0));
+		if (!buffer) throw new Error("This browser cannot decode the recording.");
+		current.recordings.set(bed, buffer);
+		return buffer;
+	}
+
+	/** Move a gain in a straight line from one level to another, starting now. */
+	function ramp(
+		current: Graph,
+		node: GainNodeLike,
+		from: number,
+		to: number,
+		seconds: number,
+	) {
+		const now = current.context.currentTime;
+		node.gain.cancelScheduledValues(now);
+		node.gain.setValueAtTime(from, now);
+		node.gain.linearRampToValueAtTime(to, now + seconds);
+	}
+
+	/** Start a looping source under a bed. A recording loops between its loop points. */
+	function loop(
+		current: Graph,
+		bed: Bed,
+		buffer: BufferLike,
+		into: AudioNodeLike,
+		recording?: Recording,
+	) {
+		const source = current.context.createBufferSource();
+		source.buffer = buffer;
+		source.loop = true;
+		if (recording) {
+			source.loopStart = recording.loopStart;
+			source.loopEnd = recording.loopStart + recording.loopSeconds;
+		}
+		source.connect(into);
+		source.start(current.context.currentTime, recording?.loopStart);
+		bed.sources.push(source);
+	}
+
+	/**
+	 * Play a recorded bed's synthesized stand-in, and crossfade to the recording when it has
+	 * arrived. If it never does, the stand-in plays on.
+	 */
+	function playStandIn(current: Graph, id: RecordedBedId, bed: Bed) {
+		const { context } = current;
+		const { level, layers } = STAND_INS[id];
+		const standIn = context.createGain();
+		standIn.gain.value = level;
+		standIn.connect(bed.fade);
+		for (const layer of layers) {
+			const gain = context.createGain();
+			gain.gain.value = layer.gain;
+			gain.connect(standIn);
+			let into: AudioNodeLike = gain;
+			if (layer.filter) {
+				const filter = context.createBiquadFilter();
+				filter.type = layer.filter.type;
+				filter.frequency.value = layer.filter.hz;
+				filter.Q.value = layer.filter.q;
+				filter.connect(gain);
+				into = filter;
+			}
+			loop(current, bed, layerBuffer(current, layer), into);
+		}
+		const synthesized = [...bed.sources];
+		decode(current, id)
+			.then((buffer) => {
+				// Switched off, or on another context, while it was on its way.
+				if (graph !== current || current.beds.get(id) !== bed) return;
+				const incoming = context.createGain();
+				ramp(current, incoming, 0, 1, CROSSFADE_S);
+				incoming.connect(bed.fade);
+				loop(current, bed, buffer, incoming, RECORDINGS[id]);
+				ramp(current, standIn, level, 0, CROSSFADE_S);
+				for (const source of synthesized) {
+					source.stop(context.currentTime + CROSSFADE_S + 0.05);
+				}
+				if (previewing === id) holdPreview();
+			})
+			// Offline, refused or undecodable: ask afresh the next time the bed starts.
+			.catch(() => downloads.delete(id));
+	}
+
+	function startBed(current: Graph, id: BedId): Bed {
+		const fade = current.context.createGain();
+		ramp(current, fade, 0, 1, FADE_IN_S);
+		fade.connect(current.duck);
+		const bed: Bed = { fade, sources: [] };
+		if (!isRecordedBed(id)) {
+			loop(current, bed, noiseBuffer(current, id), fade);
+			return bed;
+		}
+		const decoded = current.recordings.get(id);
+		if (decoded) loop(current, bed, decoded, fade, RECORDINGS[id]);
+		else playStandIn(current, id, bed);
+		return bed;
+	}
+
+	function stopBed(current: Graph, bed: Bed, immediately = false) {
+		const now = current.context.currentTime;
+		ramp(current, bed.fade, bed.fade.gain.value, 0, FADE_OUT_S);
+		for (const source of bed.sources) {
+			try {
+				source.stop(immediately ? now : now + FADE_OUT_S + 0.05);
+			} catch {
+				// Already stopped.
+			}
+			source.onended = () => source.disconnect();
+		}
+		// The newest source is the last to end.
+		const last = bed.sources.at(-1);
+		if (last) {
+			last.onended = () => {
+				last.disconnect();
+				bed.fade.disconnect();
+			};
+		}
+	}
+
+	/** Start and stop beds until the ones playing are the ones that should be. */
 	function syncAmbient() {
 		const current = graph;
 		if (!current) return;
-		const wantedKind: NoiseKind | undefined =
-			reading && prefs.ambient !== "none" ? prefs.ambient : undefined;
-		if (current.bed?.kind === wantedKind) return;
-		if (current.bed) {
-			fadeOut(current, current.bed);
-			current.bed = undefined;
+		const audible = new Set<BedId>(reading ? prefs.beds : []);
+		if (previewing) audible.add(previewing);
+		for (const [id, bed] of current.beds) {
+			if (audible.has(id)) continue;
+			stopBed(current, bed);
+			current.beds.delete(id);
 		}
-		if (!wantedKind) return;
-		const now = current.context.currentTime;
-		const source = current.context.createBufferSource();
-		source.buffer = noiseBuffer(current, wantedKind);
-		source.loop = true;
-		const fade = current.context.createGain();
-		fade.gain.setValueAtTime(0, now);
-		fade.gain.linearRampToValueAtTime(1, now + FADE_IN_S);
-		source.connect(fade);
-		fade.connect(current.duck);
-		source.start(now);
-		current.bed = { kind: wantedKind, source, fade };
+		for (const id of audible) {
+			if (!current.beds.has(id)) current.beds.set(id, startBed(current, id));
+		}
+	}
+
+	function holdPreview() {
+		clearTimeout(previewTimer);
+		previewTimer = setTimeout(endPreview, PREVIEW_BED_S * 1000);
+	}
+
+	function endPreview() {
+		clearTimeout(previewTimer);
+		if (!previewing) return;
+		previewing = undefined;
+		syncAmbient();
+	}
+
+	/** Take the buses to where the preferences now put them. */
+	function applyLevels() {
+		if (!graph) return;
+		for (const bus of BUSES) {
+			graph.buses[bus].gain.setTargetAtTime(
+				busGain(bus),
+				graph.context.currentTime,
+				VOLUME_TC,
+			);
+		}
+	}
+
+	function strike(current: Graph, note: Note, hz: number, when: number) {
+		scheduleNote(current.context, current.buses.cue, note, hz, when, () =>
+			noiseBuffer(current, "white"),
+		);
+	}
+
+	function blip(
+		current: Graph,
+		set: SoundSetId,
+		hz: number,
+		when: number,
+		louder = 1,
+	) {
+		const { blip: note, pitch } = SOUND_SETS[set];
+		const played = louder === 1 ? note : { ...note, gain: note.gain * louder };
+		strike(current, played, hz * pitch, when);
+	}
+
+	/**
+	 * The unlock from `start`: the sweep's ticks, one as each of the Dial's ticks lights,
+	 * then the chime, each main hit timed so it peaks on the hero beat.
+	 */
+	function playUnlock(current: Graph, chime: UnlockChimeId, start: number) {
+		const set = prefs.soundSet;
+		if (prefs.sweepTick) {
+			const [low, high] = SWEEP_HZ;
+			for (let i = 0; i < UNLOCK_TICKS; i++) {
+				const share = i / (UNLOCK_TICKS - 1);
+				blip(
+					current,
+					set,
+					low * (high / low) ** share,
+					start + share * UNLOCK_SWEEP_S,
+					SWEEP_GAIN,
+				);
+			}
+		}
+		const hero = start + UNLOCK_HERO_S - PEAK_S;
+		if (chime === "blips") {
+			UNLOCK_BLIPS.hz.forEach((hz, i) => {
+				blip(
+					current,
+					set,
+					hz,
+					hero + i * UNLOCK_BLIPS.gapSeconds,
+					UNLOCK_BLIPS.gain,
+				);
+			});
+			return;
+		}
+		for (const { hz, seconds, gain, at } of UNLOCK_CHIMES[chime]) {
+			strike(
+				current,
+				{ wave: "sine", seconds, gain, sweep: 1, noise: 0 },
+				hz,
+				hero + at,
+			);
+		}
+	}
+
+	/**
+	 * Play a cue now, or as soon as the context this call makes or wakes is running. Without
+	 * a context and without a gesture yet, the browser would refuse one: there is no sound.
+	 */
+	function cue(play: (current: Graph, now: number) => void) {
+		if (disposed || cuesSilent()) return;
+		if (graph?.context.state === "running") {
+			play(graph, graph.context.currentTime);
+			return;
+		}
+		if (!graph && !hasUserActivation()) return;
+		const current = ensureGraph();
+		if (!current) return;
+		const asked = Date.now();
+		void start(current).then((running) => {
+			if (!running || graph !== current || cuesSilent()) return;
+			if (Date.now() - asked > LATE_MS) return;
+			play(current, current.context.currentTime);
+		});
 	}
 
 	function applyDuck() {
@@ -348,9 +703,17 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 	}
 
 	function change(next: AudioPrefs) {
+		const before = prefs.beds;
 		prefs = next;
 		saveAudioPrefs(options.storage, prefs);
 		notify();
+		// A recording is fetched as its bed is turned on, so it is kept even when the
+		// reading comes later, and offline.
+		for (const bed of next.beds) {
+			if (isRecordedBed(bed) && !before.includes(bed)) {
+				download(bed).catch(() => {});
+			}
+		}
 	}
 
 	return {
@@ -390,20 +753,27 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 		setVolume(bus, volume) {
 			const next = clampVolume(volume, DEFAULT_AUDIO_PREFS.volumes[bus]);
 			change({ ...prefs, volumes: { ...prefs.volumes, [bus]: next } });
-			if (graph) {
-				graph.buses[bus].gain.setTargetAtTime(
-					gainFor(next),
-					graph.context.currentTime,
-					VOLUME_TC,
-				);
-			}
+			applyLevels();
 		},
-		setAmbient(kind) {
-			if (!AMBIENT_KINDS.includes(kind) || kind === prefs.ambient) return;
-			change({ ...prefs, ambient: kind });
+		setBed(bed, on) {
+			if (!BED_IDS.includes(bed) || prefs.beds.includes(bed) === on) return;
+			const beds = BED_IDS.filter((each) =>
+				each === bed ? on : prefs.beds.includes(each),
+			);
+			change({ ...prefs, beds });
 			kickoff();
 			syncAmbient();
 		},
+		previewBed(bed) {
+			if (prefs.muted || prefs.volumes.ambient === 0) return;
+			const current = ensureGraph();
+			if (!current) return;
+			void start(current);
+			previewing = bed;
+			holdPreview();
+			syncAmbient();
+		},
+		stopPreview: endPreview,
 		setTick(on) {
 			if (on === prefs.tick) return;
 			change({ ...prefs, tick: on });
@@ -414,22 +784,29 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 			if (next === prefs.tickPitch) return;
 			change({ ...prefs, tickPitch: next });
 		},
+		setInterfaceSounds(on) {
+			if (on === prefs.interfaceSounds) return;
+			change({ ...prefs, interfaceSounds: on });
+		},
+		setSoundSet(set) {
+			if (!SOUND_SET_IDS.includes(set) || set === prefs.soundSet) return;
+			change({ ...prefs, soundSet: set });
+		},
+		setMuted(on) {
+			if (on === prefs.muted) return;
+			change({ ...prefs, muted: on });
+			applyLevels();
+			kickoff();
+		},
 		setPrefs(next) {
-			const sound = audioPrefsFrom(next);
-			change(sound);
-			if (graph) {
-				for (const bus of Object.keys(sound.volumes) as BusName[]) {
-					graph.buses[bus].gain.setTargetAtTime(
-						gainFor(sound.volumes[bus]),
-						graph.context.currentTime,
-						VOLUME_TC,
-					);
-				}
-			}
+			change({ ...audioPrefsFrom(next), muted: prefs.muted });
+			applyLevels();
 			kickoff();
 			syncAmbient();
 		},
 		setReading(next) {
+			// Once reading starts, only the beds that are on play.
+			if (next) endPreview();
 			reading = next;
 			kickoff();
 			syncAmbient();
@@ -439,27 +816,67 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 			voiceActive = active;
 			applyDuck();
 		},
-		tick() {
+		tick(punctuation = "word") {
 			const current = graph;
 			if (current?.context.state !== "running") return;
-			if (prefs.volumes.cue === 0) return;
-			const { context } = current;
-			const now = context.currentTime;
-			const oscillator = context.createOscillator();
-			oscillator.type = "sine";
-			oscillator.frequency.setValueAtTime(TICK_HZ * prefs.tickPitch, now);
-			const envelope = context.createGain();
-			envelope.gain.setValueAtTime(0, now);
-			envelope.gain.linearRampToValueAtTime(1, now + TICK_ATTACK_S);
-			envelope.gain.linearRampToValueAtTime(0, now + TICK_LENGTH_S);
-			oscillator.connect(envelope);
-			envelope.connect(current.buses.cue);
-			oscillator.start(now);
-			oscillator.stop(now + TICK_LENGTH_S + 0.001);
-			oscillator.onended = () => {
-				oscillator.disconnect();
-				envelope.disconnect();
-			};
+			if (!prefs.tick || cuesSilent()) return;
+			const hz = TICK_HZ[punctuation] * prefs.tickPitch;
+			blip(current, prefs.soundSet, hz, current.context.currentTime);
+		},
+		press(kind) {
+			if (!prefs.interfaceSounds) return;
+			cue((current, now) => {
+				if (kind !== "toggle") {
+					blip(current, prefs.soundSet, PRESS_HZ[kind], now);
+				} else if (SOUND_SETS[prefs.soundSet].toggle === "knock") {
+					blip(current, prefs.soundSet, KNOCK_HZ, now);
+				} else {
+					TWO_NOTE.hz.forEach((hz, i) => {
+						strike(current, TWO_NOTE.note, hz, now + i * TWO_NOTE.gapSeconds);
+					});
+				}
+			});
+		},
+		preview(set) {
+			cue((current, now) => {
+				PREVIEW.forEach((punctuation, i) => {
+					const hz = TICK_HZ[punctuation] * prefs.tickPitch;
+					blip(current, set, hz, now + i * PREVIEW_GAP_S);
+				});
+			});
+		},
+		chime(chime) {
+			cue((current, now) => {
+				CHIMES[chime].forEach((hz, i) => {
+					strike(current, CHIME_NOTE, hz, now + i * CHIME_GAP_S);
+				});
+			});
+		},
+		unlockChime(inSeconds = 0) {
+			if (!prefs.chimeOnUnlock || !prefs.interfaceSounds) return;
+			// A time already past, or not a number, starts now.
+			const delay = Math.max(0, inSeconds || 0);
+			cue((current, now) =>
+				playUnlock(current, prefs.unlockChime, now + delay),
+			);
+		},
+		previewUnlock(chime) {
+			if (!UNLOCK_CHIME_IDS.includes(chime)) return;
+			cue((current, now) => playUnlock(current, chime, now));
+		},
+		setUnlockChime(chime) {
+			if (!UNLOCK_CHIME_IDS.includes(chime) || chime === prefs.unlockChime) {
+				return;
+			}
+			change({ ...prefs, unlockChime: chime });
+		},
+		setSweepTick(on) {
+			if (on === prefs.sweepTick) return;
+			change({ ...prefs, sweepTick: on });
+		},
+		setChimeOnUnlock(on) {
+			if (on === prefs.chimeOnUnlock) return;
+			change({ ...prefs, chimeOnUnlock: on });
 		},
 		subscribe(listener) {
 			subscribers.add(listener);
@@ -470,11 +887,12 @@ export function createAudioSystem(options: AudioSystemOptions): AudioSystem {
 		dispose() {
 			if (disposed) return;
 			disposed = true;
+			clearTimeout(previewTimer);
 			for (const disarm of [...disarms]) disarm();
 			const current = graph;
 			if (current) {
-				if (current.bed) fadeOut(current, current.bed, true);
-				current.bed = undefined;
+				for (const bed of current.beds.values()) stopBed(current, bed, true);
+				current.beds.clear();
 				dropGraph(current);
 				void current.context.close().catch(() => {});
 			}

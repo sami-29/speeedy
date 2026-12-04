@@ -25,7 +25,6 @@ async function openPlaying(page: Page) {
 	await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
-	await page.getByRole("button", { name: "Pause", exact: true }).click();
 	await page
 		.getByRole("group", { name: "Reading Mode" })
 		.getByRole("button", { name: "Ticker" })

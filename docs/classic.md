@@ -8,7 +8,7 @@ Everything lives in the `classic` workspace package, copied from the 1.x release
 
 - **Base path.** `classic/vite.config.ts` sets `base: "/classic/"`. The manifest's `id`, `start_url`, `scope` and icon paths move under it too.
 - **Noindex.** `index.html` carries `<meta name="robots" content="noindex">`, and `app/static/_headers` sends `X-Robots-Tag: noindex` for `/classic` and `/classic/*`. The canonical link to 2.0's front door is gone, and so are 1.x's `robots.txt`, `sitemap.xml` and Search Console file: the site's own are the only ones.
-- **Banner.** `classic/src/banner/classic-banner.ts` offers 2.0 and "Tell us what's missing". `app-shell.ts` has one added line to render it.
+- **Banner.** `classic/src/banner/classic-banner.ts` has plain text links to 2.0 and "Tell us what's missing". The Classic reader opens without the strip.
 - **Counting.** `classic/src/main.ts` counts one page view per load (below).
 
 Nothing else of 1.x was edited. Its own tests (`classic/src/**/*.test.ts`) still run in `pnpm test:unit`.
@@ -41,6 +41,12 @@ Nothing else of 1.x was edited. Its own tests (`classic/src/**/*.test.ts`) still
 `app/scripts/include-classic.ts` runs first in the app's `build`. It builds the `classic` package when its build is missing or older than its sources, then copies `classic/dist` to `app/static/classic` (not committed). SvelteKit serves that folder in dev, in preview and in the production build, so the e2e run tests the same files Cloudflare Pages will. `pnpm build` at the root builds Classic first because the app depends on the package.
 
 The links to Classic (the 2.0 notice, the reader's settings panel) carry `data-sveltekit-reload`, so they are full page loads, never client routes.
+
+## Retirement notice and carry-over
+
+Set `SPEEEDY_CLASSIC_RETIREMENT_DATE` in the build environment to a date in `YYYY-MM-DD` format. The notice appears for the 30 calendar days before that date, using the reader's local calendar. With the flag unset nothing shows, and a value that is not a real date fails the app's build. Changing or clearing the flag rebuilds Classic's HTML and updates its precache.
+
+The retirement deploy can await `rerunLegacyImport()` from `app/src/lib/legacy-import/start.ts` in the browser. It reads `speeedy-db` again and adds missing documents to the 2.0 Library by `contentHash`. The 1.x database is read-only during carry-over.
 
 ## Analytics
 

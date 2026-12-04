@@ -29,7 +29,6 @@ async function startPaused(page: Page, text: string = SENTENCES) {
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(word(page)).toHaveText(/\S/);
-	await pauseButton(page).click();
 	await expect(playButton(page)).toBeVisible();
 }
 
@@ -96,6 +95,7 @@ test.describe("Ticker", () => {
 		await page.goto("/reader");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(SENTENCES);
 		await page.getByRole("button", { name: "Start" }).click();
+		await playButton(page).click();
 		await expect(word(page)).toHaveText(/^s[3-9]/, { timeout: 12_000 });
 		await pauseButton(page).click();
 		const held = (await word(page).textContent()) ?? "";
@@ -124,6 +124,7 @@ test.describe("Ticker", () => {
 		await page.goto("/reader");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(SENTENCES);
 		await page.getByRole("button", { name: "Start" }).click();
+		await playButton(page).click();
 		await expect(word(page)).toHaveText(/^s[3-9]/, { timeout: 12_000 });
 		await pauseButton(page).click();
 		await modeButton(page, "Ticker").click();
@@ -176,6 +177,7 @@ test.describe("Ticker", () => {
 		await page.getByRole("textbox", { name: "Text to read" }).fill(SENTENCES);
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(word(page)).toHaveText(/\S/);
+		await playButton(page).click();
 		await modeButton(page, "Ticker").click();
 		await expect(pauseButton(page)).toBeVisible();
 		const first = await nowText(page);
@@ -241,7 +243,11 @@ test.describe("Ticker", () => {
 		for (const value of passed) expect(Math.abs(value)).toBeLessThanOrEqual(1);
 	});
 
-	for (const theme of ["Paper", "Classic", "Cozy"] as const) {
+	for (const theme of [
+		"Speeedy",
+		"Editorial (experimental)",
+		"Cozy",
+	] as const) {
 		for (const appearance of ["Light", "Dark"] as const) {
 			test(`is drawn from ${theme} ${appearance.toLowerCase()}`, async ({
 				page,

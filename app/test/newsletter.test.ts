@@ -8,13 +8,7 @@ import {
 
 describe("where the footer form shows", () => {
 	it("shows on non-reading pages", () => {
-		for (const path of [
-			"/",
-			"/library",
-			"/stats",
-			"/account",
-			"/account/email",
-		])
+		for (const path of ["/", "/stats", "/account", "/account/email"])
 			assert.equal(showsFooterForm(path), true, path);
 	});
 
@@ -22,6 +16,8 @@ describe("where the footer form shows", () => {
 		for (const path of [
 			"/reader",
 			"/reader/",
+			"/library",
+			"/library/",
 			"/training",
 			"/training/x",
 			"/s",
@@ -38,7 +34,7 @@ describe("where the footer form shows", () => {
 describe("the page value of a signup", () => {
 	it("names the page and never the path", () => {
 		assert.equal(newsletterPageFor("/"), "home");
-		assert.equal(newsletterPageFor("/library"), "library");
+		assert.equal(newsletterPageFor("/stats"), "stats");
 		assert.equal(newsletterPageFor("/account/email"), "account");
 		assert.equal(newsletterPageFor("/support"), "support");
 		assert.equal(newsletterPageFor("/anything-else"), "other");

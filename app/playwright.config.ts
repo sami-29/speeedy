@@ -24,6 +24,8 @@ export default defineConfig({
 			SPEEEDY_EXTENSION_ORIGINS: `chrome-extension://${DEV_EXTENSION_ID}`,
 		},
 		reuseExistingServer: false,
-		timeout: 180_000,
+		// The build alone takes about 3 minutes on Windows, which left no room under the
+		// 180 s default before the preview server even starts.
+		timeout: 480_000,
 	},
 });

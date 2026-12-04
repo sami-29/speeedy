@@ -34,10 +34,12 @@ const named = (events: Sent[], name: string): Sent[] =>
 			),
 		}));
 
+/** Opens the text, which lands paused, and plays it: a Session starts with reading. */
 async function startReading(page: Page, text = TEXT) {
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
 test.describe("session_started", () => {
@@ -144,6 +146,7 @@ test.describe("importing files", () => {
 			buffer: Buffer.from(`${CANARY} ${TEXT}`),
 		});
 		await expect(page.getByTestId("word")).toHaveText(/\S/);
+		await page.getByRole("button", { name: "Play", exact: true }).click();
 		await expect
 			.poll(() => named(events, "session_started").length, {
 				timeout: 10_000,

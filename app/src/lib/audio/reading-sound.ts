@@ -1,4 +1,5 @@
 import type { Engine } from "@speeedy/engine";
+import { punctuationOf } from "./sets.ts";
 import type { AudioSystem, EventTargetLike } from "./system.ts";
 
 /** The part of the AudioSystem the reading sound drives. */
@@ -11,9 +12,9 @@ export type ReadingSoundOptions = {
 	engine: Engine;
 	audio: ReadingAudio;
 	/**
-	 * Whether the open Reading Mode makes no sound of its own (RSVP, Pacer). Asked each time,
-	 * so a switch of mode is followed. A mode that is not silent has a voice: the ambient bed
-	 * ducks under it and there is no tick.
+	 * Whether the open Reading Mode makes no sound of its own (RSVP, Pacer, Ticker). Asked each
+	 * time, so a switch of mode is followed. A mode that is not silent has a voice: the ambient
+	 * bed ducks under it and there is no Word Tick.
 	 */
 	silent: () => boolean;
 	/** The page, for the gestures that unlock sound. */
@@ -21,9 +22,10 @@ export type ReadingSoundOptions = {
 };
 
 /**
- * Ties the AudioSystem to one reading. The ambient bed plays while the Engine plays, in any
- * mode. In a silent mode each Frame shown ticks, if the reader asked for it. In a mode with a
- * voice the bed ducks while the Engine plays. Returns a function that silences it all.
+ * Ties the AudioSystem to one reading. The Ambient Beds that are on play while the Engine
+ * plays, in any mode. In a silent mode each Frame shown ticks, pitched by how it ends, unless
+ * the reader switched the tick off. In a mode with a voice the beds duck while the Engine
+ * plays. Returns a function that silences it all.
  */
 export function attachReadingSound({
 	engine,
@@ -43,8 +45,10 @@ export function attachReadingSound({
 		}),
 		engine.on("pause", stopped),
 		engine.on("end", stopped),
-		engine.on("frameShown", () => {
-			if (engine.playing && silent() && audio.prefs.tick) audio.tick();
+		engine.on("frameShown", ({ frame }) => {
+			if (engine.playing && silent() && audio.prefs.tick) {
+				audio.tick(punctuationOf(frame.text));
+			}
 		}),
 	];
 	return () => {

@@ -77,7 +77,9 @@ test("a page sent from the browser opens as a Library document in a Speeedy tab"
 	// It is a Library document with its title and the address it came from.
 	await tab.goto("/library");
 	await expect(
-		tab.getByRole("row").filter({ hasText: ARTICLE_TITLE }),
+		tab.getByTestId("recent-card").filter({
+			has: tab.getByRole("heading", { name: ARTICLE_TITLE, exact: true }),
+		}),
 	).toHaveCount(1);
 	const rows = await libraryRows(tab);
 	expect(rows).toHaveLength(1);

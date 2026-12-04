@@ -13,7 +13,6 @@ export type NewsletterTopic = (typeof NEWSLETTER_TOPICS)[number];
 /** The page a signup form sat on. Never a URL, so a path or query cannot reach analytics. */
 export const NEWSLETTER_PAGES = [
 	"home",
-	"library",
 	"stats",
 	"account",
 	"support",

@@ -19,26 +19,26 @@ const pageviews = (events: Sent[]) =>
 test.describe("$pageview", () => {
 	test("is sent for the route, with no query and no hash", async ({ page }) => {
 		const events = await captureEvents(page);
-		await page.goto("/reader?secret=1#private");
+		await page.goto("/training?secret=1#private");
 		await expect
 			.poll(() => pageviews(events).length, { timeout: 10_000 })
 			.toBe(1);
 		expect(pageviews(events)[0]?.properties).toMatchObject({
-			route: "/reader",
+			route: "/training",
 		});
 		expect(JSON.stringify(events)).not.toMatch(/secret|private/);
 	});
 
 	test("is sent again on a client-side navigation", async ({ page }) => {
 		const events = await captureEvents(page);
-		await page.goto("/reader");
+		await page.goto("/training");
 		await page.getByRole("link", { name: "Library" }).click();
 		await expect(page).toHaveURL(/\/library$/);
 		await expect
 			.poll(() => pageviews(events).map((e) => e.properties.route), {
 				timeout: 10_000,
 			})
-			.toEqual(["/reader", "/library"]);
+			.toEqual(["/training", "/library"]);
 	});
 });
 
@@ -58,12 +58,12 @@ test.describe("flags on startup", () => {
 				flags: { pipeline_check: { percent: 100, variant: "on" } },
 			};
 		});
-		await page.goto("/reader");
+		await page.goto("/training");
 		await expect
 			.poll(() => pageviews(events).length, { timeout: 10_000 })
 			.toBe(1);
 		expect(pageviews(events)[0]?.properties).toMatchObject({
-			route: "/reader",
+			route: "/training",
 			exp_pipeline_check: "on",
 		});
 		expect(asked).toBe(false);
@@ -81,7 +81,7 @@ test.describe("flags on startup", () => {
 				},
 			}),
 		);
-		await page.goto("/reader");
+		await page.goto("/training");
 		await expect
 			.poll(() => pageviews(events).length, { timeout: 10_000 })
 			.toBe(1);
@@ -93,7 +93,7 @@ test.describe("flags on startup", () => {
 	test("with no config the flag keeps its fallback", async ({ page }) => {
 		const events = await captureEvents(page);
 		await page.route("**/api/flags", (route) => route.fulfill({ status: 404 }));
-		await page.goto("/reader");
+		await page.goto("/training");
 		await expect
 			.poll(() => pageviews(events).length, { timeout: 10_000 })
 			.toBe(1);
@@ -108,7 +108,7 @@ test.describe("error capture", () => {
 		page,
 	}) => {
 		const events = await captureEvents(page);
-		await page.goto("/reader");
+		await page.goto("/training");
 		// The first pageview means the app has started, handlers included.
 		await expect
 			.poll(() => pageviews(events).length, { timeout: 10_000 })

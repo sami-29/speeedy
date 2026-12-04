@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Reading starts in the Library**: the Speeedy name inside the app opens it, and so does the reader when it has nothing open. One box takes pasted text, a file or "Try the demo", and pasting anywhere on the page fills it. Your recent texts are cards that resume in one tap, with the table a click away. On your first visit, one line offers the dyslexia-friendly font.
+- **Themes**: Speeedy is the default, with 1.x's colours, faces and motion (the page fade, the drifting dot grid and the word flash), all off under reduced motion. Editorial (experimental) and Cozy are the other two. Every screen has the same layout in all three, and the word sits in the middle of the reader. The home page, the search pages and the learn and legal pages wear your Theme and your light or dark setting too.
+
 ### Added
+- **Sound**: Speeedy makes sound from the first run. In the app, buttons, links and switches make a short sound (the home page and the other public pages stay silent), and in the modes with no voice each word ticks, lower at a comma and lower still at the end of a sentence. Pomodoro plays 1.x's chimes. Sound settings has separate switches for interface sounds and the tick, the volumes, and five Sound Sets you can preview. A speaker button in the reader and Shift+S mute everything except a Listen voice.
+- **Ambient Beds**: white, pink and brown noise, plus recordings of rain, a café and a fire. Layer as many as you like; they play while you read, and each has a preview. A recording is downloaded when you first turn it on and then kept on this device. Sound settings credits all three, which are in the public domain (CC0).
+- **Profile and achievements**: a profile with your name and a photo, or your initials, carried over from 1.x if you set them there. It shows 20 achievements for words read, speed, streaks and texts finished, plus a few along the way: what is Next up, with a Dial for each, what you have Earned, and what is Still ahead. A dot on the avatar in the header marks anything New. "Show achievements" hides all of it on this device.
+- **Session-end panel**: reading a text to its last word shows the Session's words, time and speed, and anything it unlocked, with a link to your profile. An unlock plays a short chime you can choose in Sound settings, or turn off with "Chime on unlock"; it stays silent whenever interface sounds are off or muted.
+- **Live word demo**: the home page and the search pages show a short sample playing one word at a time, with no sound, and holding still if you ask your device for less motion. The home page also has "Try the demo", a "Continue" link to your latest text and a short "How it works" section.
 - **Your 1.x Library comes with you**: on your first visit to 2.0 on the same site, your 1.x documents, your place in each, your reader settings and a daily goal set in minutes are carried over, and a notice says so once. Stats and Streaks start fresh. The Library has no limit now: 1.x quietly removed the oldest document past 20, so some documents may already be gone. 1.x itself stays at `/classic`.
 - **Reader settings panel**: a sidebar on desktop and a sheet on phones, where every change applies at once. It holds Reading Mode, pacing, words, the paused view, the progress bar, remove-citations and sound, and your settings stay on this device.
 - **Colour tints**: peach, mint or parchment behind the reading text, with an intensity, on any theme. They are for comfort only, since the evidence that tints help reading is weak. Each theme caps the strength so the text keeps WCAG AA contrast.
@@ -23,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Joined words with 2+ words per flash** — the space next to the highlighted letter no longer disappears, so "a book" no longer shows as "abook". ([#23](https://github.com/sami-29/speeedy/issues/23))
-- **Multi-word flashes on narrow screens** — a flash of several words now keeps its highlighted letter on the reading axis. A flash too long for that moves left so it stays whole, as long as it fits the screen at all. ([#23](https://github.com/sami-29/speeedy/issues/23))
+- **Multi-word flashes on narrow screens** — a flash of several words now keeps its highlighted letter on the centre line. A flash too long for that moves left so it stays whole, as long as it fits the screen at all. ([#23](https://github.com/sami-29/speeedy/issues/23))
 
 ## [1.3.0] - 2026-06-26
 

@@ -64,12 +64,14 @@ function setup({
 	const engine = createEngine({ clock, timeline: TIMELINE() });
 	const current = { ...LENGTHS, ...lengths };
 	const states: PomodoroState[] = [];
+	const chimes: string[] = [];
 	const pomodoro = createPomodoro({
 		engine,
 		clock,
 		lengths: () => current,
 		storage,
 		onchange: (state) => states.push(state),
+		onchime: (chime) => chimes.push(chime),
 	});
 	/** Play for `ms`, then pause if the break has not already. */
 	const read = (ms: number) => {
@@ -77,7 +79,7 @@ function setup({
 		pass(clock, ms);
 		engine.pause();
 	};
-	return { engine, clock, pomodoro, current, states, storage, read };
+	return { engine, clock, pomodoro, current, states, chimes, storage, read };
 }
 
 describe("the Pomodoro settings", () => {
@@ -220,6 +222,62 @@ describe("a break", () => {
 		expect(pomodoro.state.remainingMs).toBe(0);
 		pomodoro.extendBreak();
 		expect(pomodoro.state.remainingMs).toBe(5 * MINUTE);
+	});
+});
+
+describe("the chimes", () => {
+	it("say nothing when the timer starts or while a round counts down", () => {
+		const { chimes, read } = setup();
+		read(10 * MINUTE);
+		expect(chimes).toEqual([]);
+	});
+
+	it("ring the break as it starts, and the long one after every fourth round", () => {
+		const { pomodoro, chimes, read } = setup({
+			lengths: { pomodoroRounds: 2 },
+		});
+		read(25 * MINUTE);
+		expect(chimes).toEqual(["break"]);
+		pomodoro.endBreak();
+		read(25 * MINUTE);
+		expect(chimes).toEqual(["break", "focus", "long-break"]);
+	});
+
+	it("ring focus when the break runs out, once, and not again when it is ended", () => {
+		const { pomodoro, chimes, clock, read } = setup();
+		read(25 * MINUTE);
+		pass(clock, 5 * MINUTE);
+		expect(chimes).toEqual(["break", "focus"]);
+		pass(clock, MINUTE);
+		pomodoro.endBreak();
+		expect(chimes).toEqual(["break", "focus"]);
+	});
+
+	it("ring focus when the reader cuts the break short", () => {
+		const { pomodoro, chimes, read } = setup();
+		read(25 * MINUTE);
+		pomodoro.endBreak();
+		expect(chimes).toEqual(["break", "focus"]);
+		pomodoro.endBreak();
+		expect(chimes).toEqual(["break", "focus"]);
+	});
+
+	it("ring focus again after five more minutes run out", () => {
+		const { pomodoro, chimes, clock, read } = setup();
+		read(25 * MINUTE);
+		pass(clock, 5 * MINUTE);
+		pomodoro.extendBreak();
+		pass(clock, 5 * MINUTE);
+		expect(chimes).toEqual(["break", "focus", "focus"]);
+	});
+
+	it("ring focus for a break that was under way across a refresh", () => {
+		const first = setup();
+		first.read(25 * MINUTE);
+		first.pomodoro.dispose();
+		const second = setup({ storage: first.storage, clock: first.clock });
+		pass(first.clock, 5 * MINUTE);
+		expect(second.chimes).toEqual(["focus"]);
 	});
 });
 

@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./motion.ts";
 
 const WORDS = Array.from({ length: 400 }, (_, i) => `word${i + 1}`);
 const TEXT = WORDS.join(" ");
@@ -66,6 +67,35 @@ async function seed(page: Page) {
 	});
 }
 
+/**
+ * Waits until the Library holds the choice about its progress line. A page load right after
+ * the click, sooner than any reader's hand, ends the page before IndexedDB has committed.
+ */
+const lineChoiceSaved = (page: Page, hidden: boolean) =>
+	expect
+		.poll(() =>
+			page.evaluate(
+				() =>
+					new Promise<unknown>((resolve, reject) => {
+						const open = indexedDB.open("speeedy-library");
+						open.onerror = () => reject(open.error);
+						open.onsuccess = () => {
+							const db = open.result;
+							const read = db
+								.transaction("settings")
+								.objectStore("settings")
+								.get("libraryLineHidden");
+							read.onerror = () => reject(read.error);
+							read.onsuccess = () => {
+								db.close();
+								resolve(read.result?.value);
+							};
+						};
+					}),
+			),
+		)
+		.toBe(hidden);
+
 test.describe("the Library line", () => {
 	test("shows today's minutes, the goal and the Streak", async ({ page }) => {
 		await seed(page);
@@ -89,6 +119,7 @@ test.describe("the Library line", () => {
 		await page.goto("/library");
 		await page.getByRole("button", { name: "Hide progress line" }).click();
 		await expect(page.getByTestId("library-line")).toHaveCount(0);
+		await lineChoiceSaved(page, true);
 		await page.reload();
 		await expect(page.getByTestId("library-empty")).toBeVisible();
 		await expect(page.getByTestId("library-line")).toHaveCount(0);
@@ -99,6 +130,7 @@ test.describe("the Library line", () => {
 		});
 		await expect(toggle).not.toBeChecked();
 		await toggle.check();
+		await lineChoiceSaved(page, false);
 		await page.goto("/library");
 		await expect(page.getByTestId("library-line")).toBeVisible();
 	});
@@ -168,6 +200,7 @@ test.describe("/stats", () => {
 			await page.goto("/stats");
 			await expect(page.getByTestId("speed-chart")).toBeVisible();
 			await page.evaluate(() => document.fonts.ready);
+			await settled(page);
 			const results = await new AxeBuilder({ page })
 				.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 				.analyze();
@@ -185,6 +218,7 @@ test.describe("reading", () => {
 		await page.goto("/reader");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 		await page.getByRole("button", { name: "Start" }).click();
+		await page.getByRole("button", { name: "Play", exact: true }).click();
 		await expect(page.getByTestId("word")).not.toHaveText("word1", {
 			timeout: 4000,
 		});

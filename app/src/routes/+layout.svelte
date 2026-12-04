@@ -2,6 +2,7 @@
 import { onMount } from "svelte";
 import "../app.css";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
+import { headerEnd } from "#lib/header-end.svelte.ts";
 import LegacyNotice from "#lib/legacy-import/LegacyNotice.svelte";
 import { legacyNotice } from "#lib/legacy-import/notice.svelte.ts";
 import NewsletterForm from "#lib/NewsletterForm.svelte";
@@ -27,6 +28,12 @@ let { children } = $props();
 // Uncaught errors are reported by code and stack frames only, never their message.
 onMount(startErrorCapture);
 
+// The page answers now: a prerendered page shows its forms and buttons before they work.
+// Mounted last, after the page's own handlers; the e2e suite waits on it before acting.
+onMount(() => {
+	document.documentElement.dataset.hydrated = "";
+});
+
 // A reader who comes from 1.x: bring the Library over on the first load, then say so once.
 // A page of the app has read its saved settings already, so it reloads to pick up the new ones.
 onMount(() => {
@@ -41,6 +48,17 @@ afterNavigate((navigation) =>
 	trackPageview(navigation.to?.url.pathname ?? window.location.pathname),
 );
 
+// A page fades in where the Theme gives it a `--page-enter` (app.css). <main> stays through
+// a client-side navigation, so the mark that plays it is taken off and put back.
+let main: HTMLElement;
+afterNavigate(({ type, from, to }) => {
+	// The first load has no page to leave: <main> arrives already marked.
+	if (type === "enter" || from?.url.pathname === to?.url.pathname) return;
+	delete main.dataset.enter;
+	void main.offsetWidth;
+	main.dataset.enter = "";
+});
+
 const inApp = $derived(page.route.id?.startsWith("/(app)") ?? false);
 
 // The path without a locale prefix or a trailing slash, as the route tables list it.
@@ -50,16 +68,14 @@ const path = $derived(
 // Not on a reading surface, and not where the page carries the full block itself.
 const showForm = $derived(showsFooterForm(path));
 
-// App routes follow the saved theme and, unless the reader chose, the system's light or
-// dark; public pages are always Paper in light. Switching only changes two attributes on the
-// root, so nothing reloads and the reader keeps its place.
+// Every page, public or in the app, follows the saved Theme and, unless the reader chose, the
+// system's light or dark. Switching only changes two attributes on the root, so nothing
+// reloads and the reader keeps its place.
 $effect(() => {
-	const family = inApp ? theme.family : "paper";
-	const scheme = inApp ? theme.scheme : "light";
-	applyTheme(document.documentElement, family, scheme);
+	applyTheme(document.documentElement, theme.family, theme.scheme);
 	document
 		.querySelector('meta[name="theme-color"]')
-		?.setAttribute("content", THEME_COLORS[family][scheme]);
+		?.setAttribute("content", THEME_COLORS[theme.family][theme.scheme]);
 });
 
 const nav = $derived([
@@ -78,8 +94,8 @@ function current(href: string): "page" | "true" | undefined {
 }
 
 const families = $derived<{ id: ThemeFamily; label: string }[]>([
-	{ id: "paper", label: m.theme_paper() },
-	{ id: "classic", label: m.theme_classic() },
+	{ id: "speeedy", label: m.theme_speeedy() },
+	{ id: "editorial", label: m.theme_editorial() },
 	{ id: "cozy", label: m.theme_cozy() },
 ]);
 
@@ -95,11 +111,13 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 	href="#main">{m.skip_to_content()}</a
 >
 
-<header class="flex flex-wrap items-center justify-between gap-x-s-2 px-gutter py-s-2">
-	<a href={localizeHref("/")} class="wordmark inline-flex min-h-11 items-center" aria-label={m.site_name()}>
+<header class="flex flex-wrap items-center justify-between gap-x-s-2 px-gutter py-s-2 max-[400px]:gap-x-s-1">
+	<!-- Inside the app, home is the Library; on a public page, the front door. -->
+	<a href={localizeHref(inApp ? "/library" : "/")} class="wordmark inline-flex min-h-11 items-center" aria-label={m.site_name()}>
+
 		<Wordmark />
 	</a>
-	<div class="flex items-center gap-s-4 max-[860px]:gap-s-2">
+	<div class="flex items-center gap-s-4 max-[860px]:gap-s-2 max-[400px]:gap-s-1">
 		<nav aria-label={m.nav_label()} class="label flex items-center gap-s-4 max-[860px]:gap-s-2">
 			{#each nav as item (item.href)}
 				<a
@@ -114,7 +132,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 		{#if inApp}
 			<button
 				type="button"
-				class="segment border-2 border-ink"
+				class="segment border-2 border-ink max-[400px]:px-s-1"
 				popovertarget="theme-picker">{m.theme_button()}</button
 			>
 			<!-- No display class on the popover itself: it would beat the rule that hides it. -->
@@ -152,13 +170,15 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 				</fieldset>
 				</div>
 			</div>
+			<!-- The avatar: the (app) layout puts it here, so public pages never load it. -->
+			{@render headerEnd.snippet?.()}
 		{/if}
 	</div>
 </header>
 
 <LegacyNotice />
 
-<main id="main" class="poster-axis pb-s-6">
+<main id="main" class="pb-s-6" data-enter bind:this={main}>
 	{@render children()}
 </main>
 
@@ -166,9 +186,8 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 
 <!-- The reader carries its own way to feedback, inside the part of it that scrolls. -->
 {#if path !== "/reader"}
-	<footer class="rule-heavy mt-s-5 poster px-gutter py-s-4">
-		<div class="poster-head"></div>
-		<div class="grid gap-s-3">
+	<footer class="page-column mt-s-5 pb-s-4">
+		<div class="rule-heavy grid gap-s-3 pt-s-4">
 			{#if showForm}
 				<NewsletterForm page={newsletterPageFor(path)} />
 				<p class="caption text-ink-3">{m.newsletter_address()}</p>

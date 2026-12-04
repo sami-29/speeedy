@@ -18,7 +18,7 @@ import { APP_VERSION } from "#lib/version.ts";
 import { visitContext } from "#lib/visit.ts";
 import { page } from "$app/state";
 
-// The feedback form, as a full sheet of the poster over the page it was opened from, so the
+// The feedback form, as a full sheet over the page it was opened from, so the
 // reader keeps their place. Anonymous: it has no email field. What is sent beside the
 // message is shown, and nothing else is.
 
@@ -65,8 +65,8 @@ async function submit(event: SubmitEvent) {
 	onkeydown={(event) => event.stopPropagation()}
 	aria-labelledby="{uid}-title"
 >
-	<form class="poster py-s-5" onsubmit={submit}>
-		<h2 class="headline poster-head" id="{uid}-title">{m.feedback_title()}</h2>
+	<form class="page-column py-s-5" onsubmit={submit}>
+		<h2 class="headline" id="{uid}-title">{m.feedback_title()}</h2>
 		<div class="grid content-start gap-s-4">
 			{#if result !== "sent"}
 				<p class="lead max-w-[52ch]">{m.feedback_lead()}</p>
@@ -180,7 +180,7 @@ async function submit(event: SubmitEvent) {
 
 	textarea {
 		border-radius: var(--radius-control);
-		caret-color: var(--color-accent);
+		caret-color: var(--color-accent-ink);
 		font: inherit;
 		resize: vertical;
 	}

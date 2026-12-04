@@ -206,8 +206,8 @@ function again() {
 
 <div data-testid="drill" data-phase={snap.phase} data-ready={ready}>
 	{#if snap.phase === "playing" && run && snap.passage}
-		<div class="poster pt-s-6">
-			<h1 class="headline poster-head">{title}</h1>
+		<div class="page-column pt-s-4">
+			<h1 class="headline">{title}</h1>
 			<div>
 				<h2 class="sr-only">{m.drill_running_title()}</h2>
 				<p class="caption text-ink-2" data-testid="drill-passage">
@@ -223,8 +223,7 @@ function again() {
 			{count}
 			aids={reader}
 		/>
-		<div class="poster pt-s-3">
-			<div class="poster-head"></div>
+		<div class="page-column pt-s-3">
 			<div class="flex flex-wrap items-center gap-s-2">
 				<button
 					type="button"
@@ -241,8 +240,8 @@ function again() {
 			</div>
 		</div>
 	{:else}
-		<div class="poster pt-s-6">
-			<h1 class="headline poster-head">{title}</h1>
+		<div class="page-column pt-s-4">
+			<h1 class="headline">{title}</h1>
 			<div>
 				{#if snap.phase === "intro"}
 					<p class="lead max-w-[46ch]">{lead}</p>

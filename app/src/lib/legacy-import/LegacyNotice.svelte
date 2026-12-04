@@ -6,9 +6,8 @@ import { legacyNotice } from "./notice.svelte.ts";
 
 <!-- The one-time notice for a reader who came from 1.x. It stays on every page until dismissed. -->
 {#if legacyNotice.visible}
-	<div class="rule-heavy mx-gutter mt-s-2"></div>
-	<section class="poster pt-s-3 pb-s-3" aria-labelledby="legacy-notice-title">
-		<h2 id="legacy-notice-title" class="title poster-head">{m.legacy_notice_title()}</h2>
+	<section class="page-column pt-s-2 pb-s-3" aria-labelledby="legacy-notice-title">
+		<h2 id="legacy-notice-title" class="title rule-heavy pt-s-3">{m.legacy_notice_title()}</h2>
 		<div class="space-y-s-2">
 			<p class="max-w-[60ch]">
 				{legacyNotice.brought > 0 ? m.legacy_notice_brought() : m.legacy_notice_settings_only()}
