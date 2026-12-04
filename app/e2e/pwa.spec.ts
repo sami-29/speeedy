@@ -98,9 +98,10 @@ test.describe("precache", () => {
 			).length,
 		).toBeGreaterThanOrEqual(2);
 
+		// pdf.js by its file name: a build hash can spell "pdf" anywhere in any other file's.
 		expect(
 			paths.filter((p) =>
-				/pdf|kokoro|ort-wasm|\.wasm$|\.onnx$|\.bin$|\/workers\/(?:chunks|assets)\//i.test(
+				/\/pdf(?:\.worker|[.-])[^/]*\.m?js$|kokoro|ort-wasm|\.wasm$|\.onnx$|\.bin$|\/workers\/(?:chunks|assets)\//i.test(
 					p,
 				),
 			),
