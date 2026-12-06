@@ -287,3 +287,28 @@ describe("noindex on non-main builds", () => {
 		}
 	});
 });
+
+// The Pages project's dashboard settings are shared with `main` (1.x), whose build writes
+// `dist`. The root Wrangler file overrides the output directory for the branch that carries it.
+describe("Cloudflare Pages output", () => {
+	const pagesConfig = () =>
+		JSON.parse(read("wrangler.jsonc").replace(/^\s*\/\/.*$/gm, "")) as Record<
+			string,
+			unknown
+		>;
+
+	it("points Pages at the directory the app's static adapter writes", () => {
+		const vite = read("app/vite.config.ts");
+		const adapterCall = /adapter\(\{([^}]*)\}\)/.exec(vite)?.[1];
+		assert.ok(
+			adapterCall !== undefined,
+			"app/vite.config.ts calls adapter({...})",
+		);
+		const pages = /pages:\s*"([^"]+)"/.exec(adapterCall)?.[1] ?? "build";
+		assert.equal(pagesConfig().pages_build_output_dir, `./app/${pages}`);
+	});
+
+	it("names the Pages project", () => {
+		assert.equal(pagesConfig().name, "speeedy");
+	});
+});
