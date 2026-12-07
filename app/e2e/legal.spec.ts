@@ -129,15 +129,51 @@ test.describe("the sitemap", () => {
 	});
 });
 
+// Until Plus goes on sale (ticket 71) the site builds the launch edition: the free app only,
+// with Plus marked as coming. Which parts the Plus edition adds is unit-tested on `edition.ts`.
+const LEGAL = ["/privacy", "/terms"] as const;
+
+test.describe("the launch edition (ticket 95)", () => {
+	for (const path of LEGAL) {
+		test(`${path} links no Plus-only page`, async ({ page }) => {
+			await page.goto(path);
+			const hrefs = await page
+				.locator("main a[href]")
+				.evaluateAll((nodes) => nodes.map((n) => n.getAttribute("href") ?? ""));
+			expect(
+				hrefs.filter((href) => /^\/(account|plus\/checkout)/.test(href)),
+			).toEqual([]);
+		});
+
+		test(`${path} describes Plus only in its "coming soon" section`, async ({
+			page,
+		}) => {
+			await page.goto(path);
+			await expect(page.locator("section#plus")).toContainText(/coming soon/i);
+			const outside = await page.evaluate(() => {
+				const main = document.querySelector("main");
+				if (!main) return "";
+				const copy = main.cloneNode(true) as HTMLElement;
+				copy.querySelector("section#plus")?.remove();
+				for (const nav of copy.querySelectorAll("nav")) nav.remove();
+				return copy.textContent ?? "";
+			});
+			expect(outside).not.toMatch(
+				/Modal|Polar|Stripe|\bSync\b|sign-in code|Download my data|refund/i,
+			);
+		});
+	}
+});
+
 test.describe("/privacy", () => {
 	test("starts with the short version, word for word", async ({ request }) => {
 		const body = bodyText(await (await request.get("/privacy")).text());
 		expect(body).toContain(
-			"Speeedy reads your documents on your device. Nothing you read leaves it unless you turn on a Plus feature that needs our servers, and we ask first.",
+			"Speeedy reads your documents on your device. Nothing you read leaves it unless you share it yourself. No ad trackers, no sale of your data, no account to read.",
 		);
 	});
 
-	test("has one processor table with one row per processor", async ({
+	test("has one processor table with a row for each company the free app uses", async ({
 		page,
 	}) => {
 		await page.goto("/privacy");
@@ -146,21 +182,37 @@ test.describe("/privacy", () => {
 		const names = await table
 			.locator("tbody tr th")
 			.evaluateAll((nodes) => nodes.map((n) => n.textContent?.trim()));
-		expect(names).toEqual([
-			"Cloudflare",
-			"Modal",
-			"PostHog",
-			"Buttondown",
-			"Polar",
+		expect(names).toEqual(["Cloudflare", "PostHog", "Buttondown"]);
+		await expect(page.locator("table#processors tbody tr")).toHaveCount(3);
+	});
+
+	test("declares only what the free Android app collects", async ({ page }) => {
+		await page.goto("/privacy#play");
+		const categories = await page
+			.locator("#play tbody tr th")
+			.evaluateAll((nodes) => nodes.map((n) => n.textContent?.trim()));
+		expect(categories).toEqual([
+			"App activity (routes, events, Sessions)",
+			"Crash logs and diagnostics",
+			"Location, contacts, files, photos, financial info",
 		]);
-		expect(new Set(names).size).toBe(names.length);
-		await expect(page.locator("table#processors tbody tr")).toHaveCount(5);
+	});
+
+	test("names Plus, sign-in, Sync and server voices as coming", async ({
+		page,
+	}) => {
+		await page.goto("/privacy#plus");
+		const plus = page.locator("section#plus");
+		await expect(plus.getByRole("heading", { level: 2 })).toBeVisible();
+		for (const feature of [/sign-in/, /Sync/, /server voices/]) {
+			await expect(plus).toContainText(feature);
+		}
 	});
 
 	test("says PostHog is in the US", async ({ page }) => {
 		await page.goto("/privacy");
 		const row = page.locator("table#processors tbody tr", {
-			hasText: "PostHog",
+			has: page.locator("th", { hasText: "PostHog" }),
 		});
 		await expect(row).toContainText(/\bUS\b|United States/);
 		await expect(row).not.toContainText(/\bEU\b/);
@@ -177,13 +229,6 @@ test.describe("/privacy", () => {
 			await expect(target.getByRole("heading", { level: 2 })).toBeVisible();
 		});
 	}
-
-	test("the Play section links the account-deletion page", async ({ page }) => {
-		await page.goto("/privacy#play");
-		await expect(
-			page.locator('#play a[href="/account/delete"]').first(),
-		).toBeVisible();
-	});
 
 	test("the extension section says it collects nothing", async ({ page }) => {
 		await page.goto("/privacy#extension");
@@ -250,24 +295,30 @@ test.describe("/terms", () => {
 		);
 	});
 
-	test("shows the Plus prices and limits from the plan data", async ({
-		request,
-	}) => {
-		const body = bodyText(await (await request.get("/terms")).text());
-		const prices = PLANS.plus.prices.polar;
-		const dollars = (cents: number) => `$${cents / 100}`;
-		expect(body).toContain(dollars(prices.monthly.usdCents));
-		expect(body).toContain(`${dollars(prices.annual.usdCents)} a year`);
-		expect(body).toContain(dollars(prices.annualLaunch.usdCents));
-		expect(body).toContain(`${PLANS.plus.limits.voiceHoursPerMonth} hours`);
-	});
-
-	test("has a section for Plus, the 14-day refund and 18+", async ({
+	test("marks Plus as coming, with its price from the plan data", async ({
 		page,
 	}) => {
 		await page.goto("/terms");
-		await expect(page.locator("section#plus")).toContainText(/14 days/);
-		await expect(page.locator("section#accounts")).toContainText(/18 or over/);
+		const plus = page.locator("section#plus");
+		const prices = PLANS.plus.prices.polar;
+		const dollars = (cents: number) => `$${cents / 100}`;
+		await expect(plus).toContainText(
+			`${dollars(prices.annual.usdCents)} a year`,
+		);
+		await expect(plus).toContainText(
+			`${dollars(prices.monthly.usdCents)} a month`,
+		);
+		await expect(plus).toContainText("Checkout opens soon.");
+		await expect(plus).toContainText(/18 or over/);
+	});
+
+	test("has no sections for Accounts, our servers or ending Plus", async ({
+		page,
+	}) => {
+		await page.goto("/terms");
+		for (const id of ["accounts", "servers", "ending"]) {
+			await expect(page.locator(`section#${id}`), id).toHaveCount(0);
+		}
 		await expect(page.locator("section#law")).toContainText(/Delaware/);
 	});
 
