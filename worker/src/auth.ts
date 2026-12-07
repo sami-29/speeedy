@@ -141,7 +141,7 @@ async function sendCode(request: Request, env: Env): Promise<Response> {
 	// Lowercased, so one person's address is one Account however they type it.
 	const email = emailAddress(body?.email)?.toLowerCase();
 	if (!email) return json(400, { error: "invalid_request" });
-	const code = await storeCode(env, email);
+	const code = await storeCode(env, await keyed(env, email));
 	if (!code) return json(429, { error: "rate_limited" });
 	const mailed = await sendMail(env, {
 		to: email,
@@ -153,10 +153,12 @@ async function sendCode(request: Request, env: Env): Promise<Response> {
 }
 
 /**
- * Makes a new code for `email` and stores its keyed hash, or returns null when the address
- * is over its limits (3 in any 15 minutes, 10 a day).
+ * Makes a new code for the row `key` and stores its keyed hash, or returns null when the row
+ * is over its limits (3 in any 15 minutes, 10 a day). A sign-in row's key is the keyed
+ * address; an email change has its own rows (`changeKey`), so neither purpose's code passes
+ * the other, or uses up the other's allowance.
  */
-async function storeCode(env: Env, email: string): Promise<string | null> {
+async function storeCode(env: Env, key: string): Promise<string | null> {
 	const code = newCode();
 	const now = clock.now();
 	// One statement stores the code and counts it, so two requests at once cannot both pass
@@ -180,7 +182,7 @@ async function storeCode(env: Env, email: string): Promise<string | null> {
 		 RETURNING email_key`,
 	)
 		.bind(
-			await keyed(env, email),
+			key,
 			await keyed(env, code),
 			now + CODE_TTL_MS,
 			now,
@@ -217,16 +219,25 @@ async function sendEmailChangeCode(
 	if (email === signedIn.account.email)
 		return json(400, { error: "same_email" });
 	if (await accountWith(env, email)) return json(409, { error: "email_taken" });
-	const code = await storeCode(env, email);
+	// The Account's own allowance across every address it tries, kept in D1 because the
+	// limiter counts per Cloudflare location. Its row's code is never sent or checked.
+	const id = signedIn.account.id;
+	if (!(await storeCode(env, await keyed(env, `change-cap:${id}`))))
+		return json(429, { error: "rate_limited" });
+	const code = await storeCode(env, await changeKey(env, id, email));
 	if (!code) return json(429, { error: "rate_limited" });
 	const mailed = await sendMail(env, {
 		to: email,
-		subject: `${code} is your Speeedy code`,
+		subject: `${code} is your Speeedy email-change code`,
 		text: `${code}\n\nEnter this code in Speeedy to change the email address of your Speeedy Account to this one. It works once, for 10 minutes.\n\nIf you did not ask for it, ignore this email.`,
 	});
 	if (!mailed) return json(502, { error: "mail_failed" });
 	return json(200, { ok: true }, { "set-cookie": signedIn.cookie });
 }
+
+/** The row of the code that moves Account `accountId` to `email`, and only that Account. */
+const changeKey = (env: Env, accountId: string, email: string) =>
+	keyed(env, `change:${accountId}:${email}`);
 
 /** What auth tells the rest of the Worker when an Account's address changes. */
 export type EmailChanged = (accountId: string, email: string) => Promise<void>;
@@ -234,11 +245,13 @@ export type EmailChanged = (accountId: string, email: string) => Promise<void>;
 /**
  * `POST /api/auth/email-verify`: the code from the new address moves the Account to it. Every
  * other Sign-in ends; this browser, which just proved both, gets a fresh one. The old address
- * is told, so a stolen Sign-in cannot move the Account away unnoticed.
+ * is told first, and nothing changes if it cannot be, so a stolen Sign-in cannot move the
+ * Account away unnoticed.
  */
 async function verifyEmailChange(
 	request: Request,
 	env: Env,
+	ctx: ExecutionContext,
 	emailChanged: EmailChanged,
 ): Promise<Response> {
 	const signedIn = await requireSession(request);
@@ -253,46 +266,55 @@ async function verifyEmailChange(
 	if (!email || typeof code !== "string" || !CODE.test(code))
 		return json(400, { error: "invalid_request" });
 	const now = clock.now();
-	if (!(await claimCode(env, email, code, now)))
-		return json(400, { error: "wrong_code" });
 	const { account } = signedIn;
+	if (
+		!(await claimCode(env, await changeKey(env, account.id, email), code, now))
+	)
+		return json(400, { error: "wrong_code" });
+	if (await accountWith(env, email)) return json(409, { error: "email_taken" });
+	// The notice leaves the new address out: whoever reads the old mailbox learns that it
+	// changed, not where the reader went.
+	const told = await sendMail(env, {
+		to: account.email,
+		subject: "Your Speeedy email address changed",
+		text: `The email address of your Speeedy Account was changed. Every device was signed out except the one that made the change.\n\nIf you did not do this, write to privacy@speeedy.app.`,
+	});
+	if (!told) return json(502, { error: "mail_failed" });
 	const surface = await env.DB.prepare(
 		"SELECT surface FROM auth_sessions WHERE id = ?1",
 	)
 		.bind(signedIn.signInId)
 		.first<{ surface: Surface }>();
 	const token = newToken();
+	const fresh = await sessionId(token);
+	let moved: D1Result[];
 	try {
 		// One transaction: if the address was taken since the code went out, nothing changes.
-		await env.DB.batch([
-			env.DB.prepare("UPDATE auth_accounts SET email = ?2 WHERE id = ?1").bind(
-				account.id,
-				email,
-			),
-			env.DB.prepare("DELETE FROM auth_sessions WHERE account_id = ?1").bind(
-				account.id,
-			),
+		// Each statement also needs this browser's Sign-in to be alive, so a Sign-in ended while
+		// this request ran cannot finish the change (gate L2).
+		moved = await env.DB.batch([
+			env.DB.prepare(
+				`UPDATE auth_accounts SET email = ?2 WHERE id = ?1
+				 AND EXISTS (SELECT 1 FROM auth_sessions WHERE id = ?3 AND account_id = ?1)`,
+			).bind(account.id, email, signedIn.signInId),
 			env.DB.prepare(
 				`INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface)
-				 VALUES (?1, ?2, ?3, ?3, ?4)`,
-			).bind(
-				await sessionId(token),
-				account.id,
-				now,
-				surface?.surface ?? "web",
-			),
+				 SELECT ?1, id, ?3, ?3, ?4 FROM auth_accounts WHERE id = ?2 AND email = ?5`,
+			).bind(fresh, account.id, now, surface?.surface ?? "web", email),
+			env.DB.prepare(
+				`DELETE FROM auth_sessions WHERE account_id = ?1 AND id != ?2
+				 AND EXISTS (SELECT 1 FROM auth_accounts WHERE id = ?1 AND email = ?3)`,
+			).bind(account.id, fresh, email),
 		]);
 	} catch (error) {
 		if (await accountWith(env, email))
 			return json(409, { error: "email_taken" });
 		throw error;
 	}
-	await sendMail(env, {
-		to: account.email,
-		subject: "Your Speeedy email address changed",
-		text: `The email address of your Speeedy Account is now ${email}. Every device was signed out except the one that made the change.\n\nIf you did not do this, write to privacy@speeedy.app.`,
-	});
-	await emailChanged(account.id, email);
+	if (!moved[0]?.meta.changes) return json(401, { error: "signed_out" });
+	// After the answer, and never able to fail it: the change is made, and this browser's
+	// new cookie must reach it (gate L3).
+	ctx.waitUntil(emailChanged(account.id, email).catch(() => {}));
 	return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
 }
 
@@ -335,7 +357,7 @@ async function verify(request: Request, env: Env): Promise<Response> {
 	)
 		return json(400, { error: "invalid_request" });
 	const now = clock.now();
-	if (!(await claimCode(env, email, code, now)))
+	if (!(await claimCode(env, await keyed(env, email), code, now)))
 		return json(400, { error: "wrong_code" });
 	const token = newToken();
 	// One batch is one transaction: the sweep cannot delete the Account between the two.
@@ -361,11 +383,10 @@ const newToken = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
  */
 async function claimCode(
 	env: Env,
-	email: string,
+	emailKey: string,
 	code: string,
 	now: number,
 ): Promise<boolean> {
-	const emailKey = await keyed(env, email);
 	// SET reads the row as it was before this statement.
 	const tried = await env.DB.prepare(
 		`UPDATE auth_codes SET
@@ -516,7 +537,7 @@ export async function confirmAdult(
 export async function handleAuth(
 	request: Request,
 	env: Env,
-	_ctx: ExecutionContext,
+	ctx: ExecutionContext,
 	action: string | undefined,
 	emailChanged: EmailChanged = async () => {},
 ): Promise<Response> {
@@ -533,7 +554,7 @@ export async function handleAuth(
 	if (action === "sign-out") return signOut(request, env);
 	if (action === "email-code") return sendEmailChangeCode(request, env);
 	if (action === "email-verify")
-		return verifyEmailChange(request, env, emailChanged);
+		return verifyEmailChange(request, env, ctx, emailChanged);
 	if (action === "sign-out-everywhere") return signOutEverywhere(request, env);
 	return notFound();
 }

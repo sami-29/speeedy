@@ -82,7 +82,11 @@ const nextIp = () => {
 async function post(
 	action: string,
 	body: unknown,
-	{ ip = nextIp(), cookie }: { ip?: string; cookie?: string } = {},
+	{
+		ip = nextIp(),
+		cookie,
+		bindings,
+	}: { ip?: string; cookie?: string; bindings?: Record<string, unknown> } = {},
 ): Promise<Response> {
 	const headers: Record<string, string> = {
 		"content-type": "application/json",
@@ -98,7 +102,7 @@ async function post(
 	const ctx = createExecutionContext();
 	const response = await worker.fetch(
 		request as Request<unknown, IncomingRequestCfProperties>,
-		{ ...env, EMAIL: fakeEmail as unknown as SendEmail },
+		{ ...env, EMAIL: fakeEmail as unknown as SendEmail, ...bindings } as Env,
 		ctx,
 	);
 	await waitOnExecutionContext(ctx);
@@ -820,7 +824,9 @@ describe("confirming the new email address (ticket 47)", () => {
 		expect(await requireSession(requestWith(other))).toBeNull();
 		const notice = sent.at(-1);
 		expect(notice?.to).toBe(old);
-		expect(notice?.text).toContain(next);
+		// Whoever reads the old mailbox learns that it changed, not where it went (gate L4).
+		expect(notice?.text).toMatch(/changed/);
+		expect(notice?.text).not.toContain(next);
 		// The old address no longer signs in to this Account: it would make a new one.
 		await signInOn(old, "web");
 		expect((await signInsOf(renewed)).signIns).toHaveLength(1);
@@ -873,5 +879,87 @@ describe("confirming the new email address (ticket 47)", () => {
 			(await post("email-verify", { email: fresh().email, code: "123456" }))
 				.status,
 		).toBe(401);
+	});
+});
+
+describe("email-change codes after the security gate (ticket 47)", () => {
+	/** A limiter that always allows, so the D1 caps are what a test meets. */
+	const unlimited = {
+		AUTH_LIMITER: { limit: async () => ({ success: true }) },
+	};
+
+	it("does not take a sign-in code, and a change code does not sign in (L1)", async () => {
+		const here = await signInOn(fresh().email, "web");
+		const { email: victim, ip } = fresh();
+		await sendCode(victim, ip);
+		const signInCode = codeIn(sent.at(-1));
+		const asChange = await post(
+			"email-verify",
+			{ email: victim, code: signInCode },
+			{ cookie: here },
+		);
+		expect(asChange.status).toBe(400);
+
+		await post("email-code", { email: victim }, { cookie: here });
+		const changeCode = codeIn(sent.at(-1));
+		const asSignIn = await post("verify", {
+			email: victim,
+			code: changeCode,
+			surface: "web",
+		});
+		expect(asSignIn.status).toBe(400);
+		// The pending sign-in code was not replaced by the change code (M3).
+		const signedIn = await post("verify", {
+			email: victim,
+			code: signInCode,
+			surface: "web",
+		});
+		expect(signedIn.status).toBe(200);
+	});
+
+	it("works only for the Account that asked for it (L1)", async () => {
+		const asker = await signInOn(fresh().email, "web");
+		const other = await signInOn(fresh().email, "web");
+		const { email: next } = fresh();
+		await post("email-code", { email: next }, { cookie: asker });
+		const code = codeIn(sent.at(-1));
+		const response = await post(
+			"email-verify",
+			{ email: next, code },
+			{ cookie: other },
+		);
+		expect(response.status).toBe(400);
+	});
+
+	it("sends one Account at most 3 change codes in 15 minutes, whatever the addresses (M3)", async () => {
+		const here = await signInOn(fresh().email, "web");
+		const statuses: number[] = [];
+		for (let i = 0; i < 4; i++)
+			statuses.push(
+				(
+					await post(
+						"email-code",
+						{ email: fresh().email },
+						{ cookie: here, bindings: unlimited },
+					)
+				).status,
+			);
+		expect(statuses).toEqual([200, 200, 200, 429]);
+	});
+
+	it("changes nothing unless the old address can be told (M1)", async () => {
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		const { email: next } = fresh();
+		await post("email-code", { email: next }, { cookie: here });
+		const code = codeIn(sent.at(-1));
+		mailFails = true;
+		const response = await post(
+			"email-verify",
+			{ email: next, code },
+			{ cookie: here },
+		);
+		expect(response.status).toBe(502);
+		expect((await requireSession(requestWith(here)))?.account.email).toBe(old);
 	});
 });
