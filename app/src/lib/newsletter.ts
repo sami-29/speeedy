@@ -14,9 +14,14 @@ export const READING_ROUTES = [
 
 /**
  * Pages that carry the full signup block themselves, so the layout leaves its compact
- * footer form off them. Each is a route that does not exist yet; #65 adds the block.
+ * footer form off them. `/plus` uses it to tell readers when checkout opens.
  */
-export const FULL_BLOCK_ROUTES = ["/support", "/about", "/changelog"] as const;
+export const FULL_BLOCK_ROUTES = [
+	"/support",
+	"/plus",
+	"/about",
+	"/changelog",
+] as const;
 
 const under = (pathname: string, route: string): boolean =>
 	pathname === route || pathname.startsWith(`${route}/`);
@@ -34,6 +39,7 @@ export function newsletterPageFor(pathname: string): NewsletterPage {
 		"stats",
 		"account",
 		"support",
+		"plus",
 		"about",
 		"changelog",
 	] as const) {

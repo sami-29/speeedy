@@ -1,0 +1,239 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+import { PLANS } from "@speeedy/contracts";
+
+// Ticket 65: /plus, /support, /share-link and /changelog. Which links the Android app hides
+// is unit-tested (`support.ts`): a test cannot give Chrome an android-app:// referrer.
+const PAGES = [
+	{ path: "/plus", h1: "Plus." },
+	{ path: "/support", h1: "Support Speeedy." },
+	{ path: "/share-link", h1: "Share Link." },
+	{ path: "/changelog", h1: "Changelog." },
+] as const;
+
+const bodyText = (html: string) =>
+	html
+		.replace(/<script[\s\S]*?<\/script>/g, "")
+		.replace(/<style[\s\S]*?<\/style>/g, "")
+		.replace(/<[^>]+>/g, " ")
+		.replace(/&#39;/g, "'")
+		.replace(/&quot;/g, '"')
+		.replace(/&amp;/g, "&")
+		.replace(/\s+/g, " ");
+
+for (const page of PAGES) {
+	test.describe(page.path, () => {
+		test("prerenders its title, description, canonical and one h1", async ({
+			request,
+		}) => {
+			const response = await request.get(page.path);
+			expect(response.status()).toBe(200);
+			const html = await response.text();
+			expect(html).toMatch(/<title>[^<]{10,60}<\/title>/);
+			expect(html).toMatch(/<title>[^<]+ \| Speeedy<\/title>/);
+			const description = /<meta name="description" content="([^"]+)"/.exec(
+				html,
+			)?.[1];
+			expect((description ?? "").length).toBeGreaterThan(40);
+			expect((description ?? "").length).toBeLessThanOrEqual(160);
+			expect(html).toMatch(
+				new RegExp(`<link rel="canonical" href="https?://[^"]+${page.path}"`),
+			);
+			expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
+			expect(bodyText(html)).toContain(page.h1);
+		});
+
+		test("never promises a speed multiplier or the best", async ({
+			request,
+		}) => {
+			const body = bodyText(await (await request.get(page.path)).text());
+			expect(body).not.toMatch(/\bbest\b/i);
+			expect(body).not.toMatch(/\b\d+(\.\d+)?\s?(x|times)\b/i);
+		});
+
+		test("fits at 390px with no sideways scrolling", async ({ page: tab }) => {
+			await tab.setViewportSize({ width: 390, height: 844 });
+			await tab.goto(page.path);
+			await tab.evaluate(() => document.fonts.ready);
+			const overflow = await tab.evaluate(
+				() =>
+					document.documentElement.scrollWidth -
+					document.documentElement.clientWidth,
+			);
+			expect(overflow).toBeLessThanOrEqual(0);
+		});
+
+		for (const viewport of [
+			{ name: "390px", width: 390, height: 844 },
+			{ name: "desktop", width: 1280, height: 800 },
+		]) {
+			test(`axe passes at ${viewport.name}`, async ({ page: tab }) => {
+				await tab.setViewportSize(viewport);
+				await tab.goto(page.path);
+				await tab.evaluate(() => document.fonts.ready);
+				const results = await new AxeBuilder({ page: tab })
+					.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+					.analyze();
+				expect(results.violations).toEqual([]);
+			});
+		}
+	});
+}
+
+test("the sitemap lists all four pages", async ({ request }) => {
+	const xml = await (await request.get("/sitemap.xml")).text();
+	for (const page of PAGES) {
+		expect(xml).toMatch(new RegExp(`<loc>https?://[^<]+${page.path}</loc>`));
+	}
+});
+
+const fullNewsletterBlock = async (
+	page: import("@playwright/test").Page,
+	path: string,
+) => {
+	await page.goto(path);
+	await expect(
+		page.locator('main .newsletter[data-variant="full"]'),
+	).toHaveCount(1);
+	await expect(page.locator('.newsletter[data-variant="compact"]')).toHaveCount(
+		0,
+	);
+};
+
+test.describe("/plus", () => {
+	test("leads with Sync, then Server Voices, then what Plus pays for", async ({
+		request,
+	}) => {
+		const html = await (await request.get("/plus")).text();
+		const body = bodyText(html.slice(html.indexOf("<main")));
+		const sync = body.indexOf(
+			"Your Library, Positions and stats on every device",
+		);
+		const voices = body.indexOf("Server Voices");
+		const pays = body.indexOf(
+			"Plus pays for the servers; everything on your device stays free forever.",
+		);
+		expect(sync).toBeGreaterThan(-1);
+		expect(voices).toBeGreaterThan(sync);
+		expect(pays).toBeGreaterThan(voices);
+	});
+
+	test("takes its price and limits from the plan data, and says checkout opens soon", async ({
+		page,
+	}) => {
+		await page.goto("/plus");
+		const main = page.locator("main");
+		const prices = PLANS.plus.prices.polar;
+		const gb = PLANS.plus.limits.syncBytes / 1_000_000_000;
+		await expect(main).toContainText(`${gb} GB`);
+		await expect(main).toContainText(
+			`${PLANS.plus.limits.voiceHoursPerMonth} h`,
+		);
+		await expect(main).toContainText(`$${prices.annual.usdCents / 100}`);
+		await expect(main).toContainText(
+			`$${prices.monthly.usdCents / 100} a month`,
+		);
+		await expect(main).toContainText("Checkout opens soon.");
+		await expect(
+			main.getByRole("link", { name: /checkout|buy|subscribe/i }),
+		).toHaveCount(0);
+	});
+
+	test("lists what stays free and names no competitor", async ({ page }) => {
+		await page.goto("/plus");
+		const main = page.locator("main");
+		await expect(main).toContainText(/free forever/i);
+		await expect(main).not.toContainText(
+			/Spreeder|Speechify|Swiftread|Outread|Readwise|Blinkist/i,
+		);
+	});
+
+	test("carries the full newsletter block, for when checkout opens", async ({
+		page,
+	}) => {
+		await fullNewsletterBlock(page, "/plus");
+	});
+});
+
+test.describe("/support", () => {
+	test("has one Ko-fi tip link, the free ways to help and a line to Plus", async ({
+		page,
+	}) => {
+		await page.goto("/support");
+		const main = page.locator("main");
+		await expect(main.locator('a[href*="ko-fi.com"]')).toHaveCount(1);
+		await expect(
+			main.locator('a[href="https://ko-fi.com/speeedy"]'),
+		).toHaveCount(1);
+		await expect(
+			main.locator('a[href="https://github.com/sami-29/speeedy"]'),
+		).toHaveCount(1);
+		await expect(main.locator('a[href="/plus"]')).toHaveCount(1);
+		await expect(main.locator('a[href="/share-link"]')).toHaveCount(1);
+		await expect(main.getByRole("button", { name: /feedback/i })).toHaveCount(
+			1,
+		);
+	});
+
+	test("thanks supporters by name only, with no beta link", async ({
+		page,
+	}) => {
+		await page.goto("/support");
+		const thanks = page.locator("main section#thanks");
+		await expect(thanks).toContainText("Steven C. Matthews");
+		await expect(thanks).not.toContainText(/\$|€|£/);
+		await expect(thanks.locator("img")).toHaveCount(0);
+		await expect(page.locator("main")).not.toContainText(/\bbeta\b/i);
+	});
+
+	test("carries the full newsletter block", async ({ page }) => {
+		await fullNewsletterBlock(page, "/support");
+	});
+});
+
+test.describe("/share-link", () => {
+	test("makes a Share Link that opens the text in the reader", async ({
+		page,
+	}) => {
+		await page.goto("/share-link");
+		await page
+			.getByRole("textbox", { name: "Text to share" })
+			.fill("A short note for my readers.");
+		await page.getByRole("button", { name: "Create Share Link" }).click();
+		const link = page.getByRole("textbox", { name: "Share Link", exact: true });
+		await expect(link).toHaveValue(/\/s#1\./);
+		await page.goto(await link.inputValue());
+		await expect(page).toHaveURL(/\/reader/);
+	});
+
+	test("answers what a writer asks before sharing", async ({ page }) => {
+		await page.goto("/share-link");
+		const questions = page.locator("main h2");
+		await expect(questions).toContainText([
+			/see my text/i,
+			/how long/i,
+			/expire/i,
+			/reader see/i,
+		]);
+	});
+});
+
+test.describe("/changelog", () => {
+	test("shows 2.0.0 first, then every 1.x release", async ({ page }) => {
+		await page.goto("/changelog");
+		const versions = await page
+			.locator("main section[data-version]")
+			.evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-version")));
+		expect(versions).toEqual(["2.0.0", "1.3.0", "1.2.0", "1.1.0", "1.0.0"]);
+		const next = page.locator('section[data-version="2.0.0"]');
+		await expect(next).toContainText("Ticker mode");
+		await expect(next).not.toContainText("](");
+		await expect(
+			next.locator('a[href^="https://github.com/sami-29/speeedy/"]').first(),
+		).toBeVisible();
+	});
+
+	test("carries the full newsletter block", async ({ page }) => {
+		await fullNewsletterBlock(page, "/changelog");
+	});
+});

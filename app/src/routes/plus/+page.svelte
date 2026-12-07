@@ -1,0 +1,127 @@
+<script lang="ts">
+import { plusFigures } from "#lib/legal/figures.ts";
+import { PLUS_ON_SALE } from "#lib/legal/status.ts";
+import NewsletterForm from "#lib/NewsletterForm.svelte";
+import { m } from "#lib/paraglide/messages.js";
+import Seo from "#lib/Seo.svelte";
+
+// The figures come from the plan data, so the page cannot drift from what Plus sells. Until
+// Plus goes on sale (ticket 71) there is no checkout: the page says so and offers the
+// newsletter, which announces the day it opens.
+const figures = plusFigures();
+
+const rows = [
+	{
+		id: "sync",
+		figure: figures.sync,
+		title: m.plus_sync_title(),
+		text: m.plus_sync_text({ sync: figures.sync }),
+	},
+	{
+		id: "voices",
+		figure: m.plus_voices_figure({ hours: figures.hours }),
+		title: m.plus_voices_title(),
+		text: m.plus_voices_text({ hours: figures.hours }),
+	},
+];
+
+const free = [
+	m.plus_free_modes(),
+	m.plus_free_listen(),
+	m.plus_free_library(),
+	m.plus_free_stats(),
+	m.plus_free_ads(),
+];
+</script>
+
+<Seo title={m.plus_title()} description={m.plus_description()} path="/plus" />
+
+<section class="page-column pt-s-5 pb-s-4">
+	<h1 class="headline enter">{m.plus_headline()}</h1>
+	<p class="lead max-w-[34ch]">{m.plus_lead()}</p>
+</section>
+
+<section class="page-column pb-s-4" aria-label={m.plus_rows_label()}>
+	<ul class="rows rule-heavy">
+		{#each rows as row (row.id)}
+			<li class="row" id={row.id}>
+				<p class="figure numeral">{row.figure}</p>
+				<div class="space-y-s-1">
+					<h2 class="title">{row.title}</h2>
+					<p class="max-w-[52ch]">{row.text}</p>
+				</div>
+			</li>
+		{/each}
+		<li class="row" id="price">
+			<p class="figure numeral">
+				{figures.annual}<span class="unit label">{m.plus_price_unit()}</span>
+			</p>
+			<div class="space-y-s-1">
+				<h2 class="title max-w-[22ch]">{m.plus_pays()}</h2>
+				<p>{m.plus_monthly({ monthly: figures.monthly })}</p>
+			</div>
+		</li>
+	</ul>
+	{#if !PLUS_ON_SALE}
+		<div class="rule-heavy space-y-s-1 pt-s-3">
+			<p class="title">{m.plus_soon()}</p>
+			<p class="text-ink-2">{m.plus_soon_text()}</p>
+		</div>
+	{/if}
+</section>
+
+<section class="page-column pb-s-4" id="free">
+	<h2 class="title rule-heavy pt-s-4">{m.plus_free_title()}</h2>
+	<ul class="free max-w-[52ch]">
+		{#each free as item (item)}
+			<li>{item}</li>
+		{/each}
+	</ul>
+</section>
+
+<section class="page-column pb-s-4">
+	<div class="rule-heavy pt-s-4">
+		<NewsletterForm page="plus" variant="full" />
+	</div>
+</section>
+
+<style>
+	.rows {
+		display: grid;
+	}
+	.row {
+		display: grid;
+		gap: var(--spacing-s-2);
+		padding-block: var(--spacing-s-4);
+	}
+	.row + .row {
+		border-top: 2px solid var(--color-ink);
+	}
+	/* A row's figure is display type, scaled for a row rather than a whole screen. */
+	.figure {
+		font-size: clamp(3rem, 2.25rem + 3vw, 5rem);
+		line-height: 0.9;
+		white-space: nowrap;
+	}
+	.row h2 {
+		line-height: 1.1;
+		text-wrap: balance;
+	}
+	.unit {
+		display: block;
+		margin-top: var(--spacing-s-1);
+		letter-spacing: 0;
+		color: var(--color-ink-2);
+	}
+	.free li {
+		padding-block: var(--spacing-s-2);
+		border-top: 1px solid var(--color-rule);
+	}
+	@media (min-width: 640px) {
+		.row {
+			grid-template-columns: 16rem minmax(0, 1fr);
+			gap: var(--spacing-s-3);
+			align-items: start;
+		}
+	}
+</style>
