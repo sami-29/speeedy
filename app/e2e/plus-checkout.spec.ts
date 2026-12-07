@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, type Route, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { planSnapshot } from "@speeedy/contracts";
+import { fakeApi } from "./fake-api.ts";
 import { openHydrated } from "./hydrated.ts";
 
 // Ticket 99: sign in by emailed code, tick 18+, go to Polar's checkout, come back with Plus.
@@ -31,25 +32,6 @@ async function fakeTurnstile(page: Page) {
 	await page.route("https://challenges.cloudflare.com/**", (route) =>
 		route.fulfill({ contentType: "text/javascript", body: FAKE_TURNSTILE }),
 	);
-}
-
-type Answer = [status: number, body: unknown];
-
-/** Answers each call to `path` with the next answer, keeping the last one; records bodies. */
-async function fakeApi(page: Page, path: string, ...answers: Answer[]) {
-	const bodies: unknown[] = [];
-	await page.route(`**${path}`, async (route: Route) => {
-		bodies.push(route.request().postDataJSON());
-		const [status, body] = answers[
-			Math.min(bodies.length, answers.length) - 1
-		] ?? [500, {}];
-		await route.fulfill({
-			status,
-			contentType: "application/json",
-			body: JSON.stringify(body),
-		});
-	});
-	return bodies;
 }
 
 const main = (page: Page) => page.getByRole("main");

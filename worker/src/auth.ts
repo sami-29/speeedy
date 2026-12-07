@@ -141,6 +141,22 @@ async function sendCode(request: Request, env: Env): Promise<Response> {
 	// Lowercased, so one person's address is one Account however they type it.
 	const email = emailAddress(body?.email)?.toLowerCase();
 	if (!email) return json(400, { error: "invalid_request" });
+	const code = await storeCode(env, email);
+	if (!code) return json(429, { error: "rate_limited" });
+	const mailed = await sendMail(env, {
+		to: email,
+		subject: `${code} is your Speeedy code`,
+		text: `${code}\n\nEnter this code in Speeedy to sign in. It works once, for 10 minutes.\n\nIf you did not ask for it, ignore this email.`,
+	});
+	if (!mailed) return json(502, { error: "mail_failed" });
+	return json(200, { ok: true });
+}
+
+/**
+ * Makes a new code for `email` and stores its keyed hash, or returns null when the address
+ * is over its limits (3 in any 15 minutes, 10 a day).
+ */
+async function storeCode(env: Env, email: string): Promise<string | null> {
 	const code = newCode();
 	const now = clock.now();
 	// One statement stores the code and counts it, so two requests at once cannot both pass
@@ -173,15 +189,117 @@ async function sendCode(request: Request, env: Env): Promise<Response> {
 			CODES_PER_DAY,
 		)
 		.first();
-	if (!stored) return json(429, { error: "rate_limited" });
+	return stored ? code : null;
+}
+
+/**
+ * `POST /api/auth/email-code`: a code to the address a signed-in Account wants to move to.
+ * An address another Account owns is refused, as the ticket asks; the per-IP and per-Account
+ * limits keep that from being a fast way to test addresses.
+ */
+async function sendEmailChangeCode(
+	request: Request,
+	env: Env,
+): Promise<Response> {
+	const signedIn = await requireSession(request);
+	if (!signedIn) return json(401, { error: "signed_out" });
+	const body = (await readJson(request, MAX_BODY_BYTES)) as
+		| { email?: unknown }
+		| undefined;
+	const [byIp, byAccount] = await Promise.all([
+		env.AUTH_LIMITER.limit({ key: ipOf(request) }),
+		env.AUTH_LIMITER.limit({ key: `account:${signedIn.account.id}` }),
+	]);
+	if (!byIp.success || !byAccount.success)
+		return json(429, { error: "rate_limited" });
+	const email = emailAddress(body?.email)?.toLowerCase();
+	if (!email) return json(400, { error: "invalid_request" });
+	if (email === signedIn.account.email)
+		return json(400, { error: "same_email" });
+	if (await accountWith(env, email)) return json(409, { error: "email_taken" });
+	const code = await storeCode(env, email);
+	if (!code) return json(429, { error: "rate_limited" });
 	const mailed = await sendMail(env, {
 		to: email,
 		subject: `${code} is your Speeedy code`,
-		text: `${code}\n\nEnter this code in Speeedy to sign in. It works once, for 10 minutes.\n\nIf you did not ask for it, ignore this email.`,
+		text: `${code}\n\nEnter this code in Speeedy to change the email address of your Speeedy Account to this one. It works once, for 10 minutes.\n\nIf you did not ask for it, ignore this email.`,
 	});
 	if (!mailed) return json(502, { error: "mail_failed" });
-	return json(200, { ok: true });
+	return json(200, { ok: true }, { "set-cookie": signedIn.cookie });
 }
+
+/** What auth tells the rest of the Worker when an Account's address changes. */
+export type EmailChanged = (accountId: string, email: string) => Promise<void>;
+
+/**
+ * `POST /api/auth/email-verify`: the code from the new address moves the Account to it. Every
+ * other Sign-in ends; this browser, which just proved both, gets a fresh one. The old address
+ * is told, so a stolen Sign-in cannot move the Account away unnoticed.
+ */
+async function verifyEmailChange(
+	request: Request,
+	env: Env,
+	emailChanged: EmailChanged,
+): Promise<Response> {
+	const signedIn = await requireSession(request);
+	if (!signedIn) return json(401, { error: "signed_out" });
+	if (!(await env.VERIFY_LIMITER.limit({ key: ipOf(request) })).success)
+		return json(429, { error: "rate_limited" });
+	const body = (await readJson(request, MAX_BODY_BYTES)) as
+		| { email?: unknown; code?: unknown }
+		| undefined;
+	const email = emailAddress(body?.email)?.toLowerCase();
+	const code = body?.code;
+	if (!email || typeof code !== "string" || !CODE.test(code))
+		return json(400, { error: "invalid_request" });
+	const now = clock.now();
+	if (!(await claimCode(env, email, code, now)))
+		return json(400, { error: "wrong_code" });
+	const { account } = signedIn;
+	const surface = await env.DB.prepare(
+		"SELECT surface FROM auth_sessions WHERE id = ?1",
+	)
+		.bind(signedIn.signInId)
+		.first<{ surface: Surface }>();
+	const token = newToken();
+	try {
+		// One transaction: if the address was taken since the code went out, nothing changes.
+		await env.DB.batch([
+			env.DB.prepare("UPDATE auth_accounts SET email = ?2 WHERE id = ?1").bind(
+				account.id,
+				email,
+			),
+			env.DB.prepare("DELETE FROM auth_sessions WHERE account_id = ?1").bind(
+				account.id,
+			),
+			env.DB.prepare(
+				`INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface)
+				 VALUES (?1, ?2, ?3, ?3, ?4)`,
+			).bind(
+				await sessionId(token),
+				account.id,
+				now,
+				surface?.surface ?? "web",
+			),
+		]);
+	} catch (error) {
+		if (await accountWith(env, email))
+			return json(409, { error: "email_taken" });
+		throw error;
+	}
+	await sendMail(env, {
+		to: account.email,
+		subject: "Your Speeedy email address changed",
+		text: `The email address of your Speeedy Account is now ${email}. Every device was signed out except the one that made the change.\n\nIf you did not do this, write to privacy@speeedy.app.`,
+	});
+	await emailChanged(account.id, email);
+	return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
+}
+
+const accountWith = async (env: Env, email: string) =>
+	(await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE email = ?1")
+		.bind(email)
+		.first()) !== null;
 
 const base64url = (bytes: Uint8Array) =>
 	btoa(String.fromCharCode(...bytes))
@@ -196,6 +314,9 @@ async function sessionId(token: string): Promise<string> {
 
 const sessionCookie = (token: string) =>
 	`${SESSION_COOKIE}=${token}; Max-Age=${SESSION_MAX_AGE_S}; Path=/; Secure; HttpOnly; SameSite=Lax`;
+
+/** Tells the browser to drop the session cookie. Device data is the app's, and stays. */
+const CLEARED_COOKIE = `${SESSION_COOKIE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax`;
 
 async function verify(request: Request, env: Env): Promise<Response> {
 	if (!(await env.VERIFY_LIMITER.limit({ key: ipOf(request) })).success)
@@ -214,23 +335,9 @@ async function verify(request: Request, env: Env): Promise<Response> {
 	)
 		return json(400, { error: "invalid_request" });
 	const now = clock.now();
-	const emailKey = await keyed(env, email);
-	// Each guess claims one of the code's tries in the same statement that compares it, so
-	// guesses arriving together still get 5 between them. A right guess uses the code up; the
-	// fifth try kills it either way. SET reads the row as it was before this statement.
-	const tried = await env.DB.prepare(
-		`UPDATE auth_codes SET
-		   tries = tries + 1,
-		   last_try_matched = (code_hash = ?2),
-		   code_hash = CASE WHEN code_hash = ?2 OR tries + 1 >= ?4 THEN NULL ELSE code_hash END,
-		   expires_at = CASE WHEN code_hash = ?2 OR tries + 1 >= ?4 THEN NULL ELSE expires_at END
-		 WHERE email_key = ?1 AND code_hash IS NOT NULL AND expires_at > ?3 AND tries < ?4
-		 RETURNING last_try_matched`,
-	)
-		.bind(emailKey, await keyed(env, code), now, TRIES_PER_CODE)
-		.first<{ last_try_matched: number }>();
-	if (tried?.last_try_matched !== 1) return json(400, { error: "wrong_code" });
-	const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
+	if (!(await claimCode(env, email, code, now)))
+		return json(400, { error: "wrong_code" });
+	const token = newToken();
 	// One batch is one transaction: the sweep cannot delete the Account between the two.
 	await env.DB.batch([
 		env.DB.prepare(
@@ -245,6 +352,35 @@ async function verify(request: Request, env: Env): Promise<Response> {
 	return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
 }
 
+const newToken = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
+
+/**
+ * Whether `code` is the live code for `email`, using it up if so. Each guess claims one of
+ * the code's tries in the same statement that compares it, so guesses arriving together still
+ * get 5 between them. A right guess uses the code up; the fifth try kills it either way.
+ */
+async function claimCode(
+	env: Env,
+	email: string,
+	code: string,
+	now: number,
+): Promise<boolean> {
+	const emailKey = await keyed(env, email);
+	// SET reads the row as it was before this statement.
+	const tried = await env.DB.prepare(
+		`UPDATE auth_codes SET
+		   tries = tries + 1,
+		   last_try_matched = (code_hash = ?2),
+		   code_hash = CASE WHEN code_hash = ?2 OR tries + 1 >= ?4 THEN NULL ELSE code_hash END,
+		   expires_at = CASE WHEN code_hash = ?2 OR tries + 1 >= ?4 THEN NULL ELSE expires_at END
+		 WHERE email_key = ?1 AND code_hash IS NOT NULL AND expires_at > ?3 AND tries < ?4
+		 RETURNING last_try_matched`,
+	)
+		.bind(emailKey, await keyed(env, code), now, TRIES_PER_CODE)
+		.first<{ last_try_matched: number }>();
+	return tried?.last_try_matched === 1;
+}
+
 /** The session token in a request's cookies, if it carries one. */
 function tokenFrom(request: Request): string | undefined {
 	for (const part of (request.headers.get("cookie") ?? "").split(";")) {
@@ -256,6 +392,8 @@ function tokenFrom(request: Request): string | undefined {
 
 export interface SignedIn {
 	account: { id: string; email: string };
+	/** This browser's Sign-in: its row's id. */
+	signInId: string;
 	/** A Set-Cookie header that restarts the cookie's year; send it with the response. */
 	cookie: string;
 }
@@ -294,8 +432,71 @@ export async function requireSession(
 			.run();
 	return {
 		account: { id: row.id, email: row.email },
+		signInId: id,
 		cookie: sessionCookie(token),
 	};
+}
+
+/**
+ * `POST /api/auth/sign-out`: ends one of the Account's Sign-ins by its id, or this browser's
+ * when there is no id (or it is this one). Another Account's Sign-in is never touched.
+ */
+async function signOut(request: Request, env: Env): Promise<Response> {
+	const signedIn = await requireSession(request);
+	if (!signedIn) return json(401, { error: "signed_out" });
+	const body = (await readJson(request, MAX_BODY_BYTES)) as
+		| { id?: unknown }
+		| undefined;
+	const id = body?.id;
+	if (id !== undefined && typeof id !== "string")
+		return json(400, { error: "invalid_request" });
+	const target = id ?? signedIn.signInId;
+	await env.DB.prepare(
+		"DELETE FROM auth_sessions WHERE id = ?1 AND account_id = ?2",
+	)
+		.bind(target, signedIn.account.id)
+		.run();
+	return target === signedIn.signInId
+		? json(200, { ok: true }, { "set-cookie": CLEARED_COOKIE })
+		: json(200, { ok: true }, { "set-cookie": signedIn.cookie });
+}
+
+/** `POST /api/auth/sign-out-everywhere`: ends every Sign-in of the Account, this one too. */
+async function signOutEverywhere(
+	request: Request,
+	env: Env,
+): Promise<Response> {
+	const signedIn = await requireSession(request);
+	if (!signedIn) return json(401, { error: "signed_out" });
+	await env.DB.prepare("DELETE FROM auth_sessions WHERE account_id = ?1")
+		.bind(signedIn.account.id)
+		.run();
+	return json(200, { ok: true }, { "set-cookie": CLEARED_COOKIE });
+}
+
+/** `GET /api/auth/sign-ins`: the Account's Sign-ins for the account page, newest use first. */
+async function listSignIns(request: Request, env: Env): Promise<Response> {
+	const signedIn = await requireSession(request);
+	if (!signedIn) return json(401, { error: "signed_out" });
+	const { results } = await env.DB.prepare(
+		`SELECT id, surface, last_used_at FROM auth_sessions
+		 WHERE account_id = ?1 ORDER BY last_used_at DESC`,
+	)
+		.bind(signedIn.account.id)
+		.all<{ id: string; surface: Surface; last_used_at: number }>();
+	return json(
+		200,
+		{
+			email: signedIn.account.email,
+			signIns: results.map((row) => ({
+				id: row.id,
+				surface: row.surface,
+				lastUsedAt: row.last_used_at,
+				current: row.id === signedIn.signInId,
+			})),
+		},
+		{ "set-cookie": signedIn.cookie },
+	);
 }
 
 /** Records the Account's 18+ tick, keeping the date of the first one. */
@@ -317,12 +518,22 @@ export async function handleAuth(
 	env: Env,
 	_ctx: ExecutionContext,
 	action: string | undefined,
+	emailChanged: EmailChanged = async () => {},
 ): Promise<Response> {
+	if (action === "sign-ins")
+		return request.method === "GET"
+			? listSignIns(request, env)
+			: json(405, { error: "method_not_allowed" }, { allow: "GET" });
 	if (request.method !== "POST")
 		return json(405, { error: "method_not_allowed" }, { allow: "POST" });
 	const refused = refuseCrossSite(request);
 	if (refused) return refused;
 	if (action === "code") return sendCode(request, env);
 	if (action === "verify") return verify(request, env);
+	if (action === "sign-out") return signOut(request, env);
+	if (action === "email-code") return sendEmailChangeCode(request, env);
+	if (action === "email-verify")
+		return verifyEmailChange(request, env, emailChanged);
+	if (action === "sign-out-everywhere") return signOutEverywhere(request, env);
 	return notFound();
 }

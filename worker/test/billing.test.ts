@@ -995,3 +995,43 @@ describe("the sales gate (ticket 99 security gate)", () => {
 		expect(held).toBeNull();
 	});
 });
+
+describe("an Account's new email address reaches its provider (ticket 47)", () => {
+	let patches: { id: string; body: unknown }[];
+	beforeEach(() => {
+		patches = [];
+		network.use(
+			http.patch(
+				`${POLAR}/customers/external/:id`,
+				async ({ params, request }) => {
+					patches.push({ id: String(params.id), body: await request.json() });
+					return HttpResponse.json({ id: "cus_1" });
+				},
+			),
+		);
+	});
+
+	async function changeEmail(cookie: string, email: string) {
+		await postJson("/api/auth/email-code", { email }, cookie);
+		const code = mail.at(-1)?.subject.match(/\d{6}/)?.[0];
+		return postJson("/api/auth/email-verify", { email, code }, cookie);
+	}
+
+	it("updates the Customer of an Account that opened a checkout", async () => {
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		const response = await changeEmail(cookie, "moved@example.com");
+		expect(response.status).toBe(200);
+		expect(patches).toEqual([
+			{ id: accountId, body: { email: "moved@example.com" } },
+		]);
+	});
+
+	it("calls no provider for an Account that never opened a checkout", async () => {
+		const { cookie } = await signedIn();
+		expect((await changeEmail(cookie, "elsewhere@example.com")).status).toBe(
+			200,
+		);
+		expect(patches).toEqual([]);
+	});
+});

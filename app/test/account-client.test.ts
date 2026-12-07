@@ -1,9 +1,14 @@
 import { planSnapshot } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	confirmEmailChange,
 	nextAfterSignIn,
 	openPortal,
+	readAccount,
 	sendCode,
+	sendEmailChangeCode,
+	signOut,
+	signOutEverywhere,
 	startCheckout,
 	verifyCode,
 	waitForPlus,
@@ -233,5 +238,98 @@ describe("the Turnstile site key (ticket 99 security gate)", () => {
 		// hostname and action check refuses every code it sends.
 		if (PLUS_ON_SALE) expect(isDummySiteKey(TURNSTILE_SITE_KEY)).toBe(false);
 		else expect(isDummySiteKey(TURNSTILE_SITE_KEY)).toBe(true);
+	});
+});
+
+describe("reading the Account for the account page (ticket 47)", () => {
+	const signIns = [
+		{ id: "a", surface: "twa", lastUsedAt: 2, current: false },
+		{ id: "b", surface: "web", lastUsedAt: 1, current: true },
+	];
+
+	it("gets the address and the Sign-ins from the same origin", async () => {
+		const { fetcher, calls } = fakeWorker([
+			200,
+			{ email: "r@example.com", signIns },
+		]);
+		expect(await readAccount(fetcher)).toEqual({
+			kind: "signed_in",
+			email: "r@example.com",
+			signIns,
+		});
+		expect(calls[0]?.url).toBe("/api/auth/sign-ins");
+		expect(calls[0]?.init.credentials).toBe("same-origin");
+	});
+
+	it("tells signed out apart from a failure or an answer it cannot read", async () => {
+		const outcome = async (status: number, body: unknown = {}) =>
+			(await readAccount(fakeWorker([status, body]).fetcher)).kind;
+		expect(await outcome(401, { error: "signed_out" })).toBe("signed_out");
+		expect(await outcome(500)).toBe("failed");
+		expect(await outcome(200, { email: 3, signIns: "x" })).toBe("failed");
+	});
+});
+
+describe("signing out from the account page (ticket 47)", () => {
+	it("ends one Sign-in by id, or this one with no id", async () => {
+		const { fetcher, calls } = fakeWorker(
+			[200, { ok: true }],
+			[200, { ok: true }],
+		);
+		expect(await signOut("a", fetcher)).toBe("done");
+		expect(await signOut(undefined, fetcher)).toBe("done");
+		expect(calls.map((c) => [c.url, c.body])).toEqual([
+			["/api/auth/sign-out", { id: "a" }],
+			["/api/auth/sign-out", {}],
+		]);
+	});
+
+	it("signs out everywhere, and reports a failure", async () => {
+		const { fetcher, calls } = fakeWorker([200, { ok: true }], [500, {}]);
+		expect(await signOutEverywhere(fetcher)).toBe("done");
+		expect(await signOutEverywhere(fetcher)).toBe("failed");
+		expect(calls[0]?.url).toBe("/api/auth/sign-out-everywhere");
+	});
+});
+
+describe("changing the email address (ticket 47)", () => {
+	it("asks for a code at the new address", async () => {
+		const { fetcher, calls } = fakeWorker([200, { ok: true }]);
+		expect(await sendEmailChangeCode("new@example.com", fetcher)).toBe("sent");
+		expect(calls[0]?.url).toBe("/api/auth/email-code");
+		expect(calls[0]?.body).toEqual({ email: "new@example.com" });
+	});
+
+	it("says why a code did not go out", async () => {
+		const outcome = (status: number, body: unknown = {}) =>
+			sendEmailChangeCode("n@example.com", fakeWorker([status, body]).fetcher);
+		expect(await outcome(409, { error: "email_taken" })).toBe("taken");
+		expect(await outcome(400, { error: "same_email" })).toBe("same");
+		expect(await outcome(400, { error: "invalid_request" })).toBe("invalid");
+		expect(await outcome(429)).toBe("rate_limited");
+		expect(await outcome(502)).toBe("mail_failed");
+		expect(await outcome(401)).toBe("signed_out");
+		expect(await outcome(500)).toBe("failed");
+	});
+
+	it("confirms with the code, and tells a wrong code from a taken address", async () => {
+		const { fetcher, calls } = fakeWorker([200, { ok: true }]);
+		expect(await confirmEmailChange("n@example.com", "123456", fetcher)).toBe(
+			"changed",
+		);
+		expect(calls[0]?.url).toBe("/api/auth/email-verify");
+		expect(calls[0]?.body).toEqual({ email: "n@example.com", code: "123456" });
+		const outcome = (status: number, body: unknown = {}) =>
+			confirmEmailChange(
+				"n@example.com",
+				"1",
+				fakeWorker([status, body]).fetcher,
+			);
+		expect(await outcome(400, { error: "wrong_code" })).toBe("wrong_code");
+		expect(await outcome(400, { error: "invalid_request" })).toBe("invalid");
+		expect(await outcome(409, { error: "email_taken" })).toBe("taken");
+		expect(await outcome(429)).toBe("rate_limited");
+		expect(await outcome(401)).toBe("signed_out");
+		expect(await outcome(500)).toBe("failed");
 	});
 });

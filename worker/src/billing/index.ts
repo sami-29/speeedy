@@ -36,6 +36,31 @@ function providerNamed(
 }
 
 /**
+ * Auth's hook for an Account's new email address: each provider that holds a Customer for
+ * it takes the address. A provider failure leaves the change made; the Customer keeps the old
+ * address until the next change.
+ */
+export async function customerEmailChanged(
+	env: Env,
+	accountId: string,
+	email: string,
+): Promise<void> {
+	const { results } = await env.DB.prepare(
+		`SELECT provider FROM billing_customers WHERE account_id = ?1
+		 UNION SELECT provider FROM billing_entitlements WHERE account_id = ?1`,
+	)
+		.bind(accountId)
+		.all<{ provider: string }>();
+	for (const { provider: name } of results) {
+		try {
+			await providerNamed(env, name)?.updateCustomerEmail(accountId, email);
+		} catch (error) {
+			if (!(error instanceof ProviderError)) throw error;
+		}
+	}
+}
+
+/**
  * `/api/billing/webhook/<provider>`: the provider tells Speeedy a subscription changed. It is
  * answered only after the entitlement is written, so a failure gets a 5xx and a retry.
  */
