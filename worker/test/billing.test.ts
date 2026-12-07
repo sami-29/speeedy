@@ -372,7 +372,7 @@ describe("checkout (ticket 48)", () => {
 			products: [ANNUAL, MONTHLY],
 			external_customer_id: accountId,
 			customer_email: `buyer${readers}@example.com`,
-			success_url: `${SITE}/plus?checkout=done`,
+			success_url: `${SITE}/account/checkout/return`,
 		});
 		// No launch window is set.
 		expect(checkouts[0]).not.toHaveProperty("discount_id");

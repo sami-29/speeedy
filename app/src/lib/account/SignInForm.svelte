@@ -1,0 +1,224 @@
+<script lang="ts">
+import { onMount } from "svelte";
+import {
+	type SendCodeResult,
+	sendCode,
+	type VerifyResult,
+	verifyCode,
+} from "#lib/account/client.ts";
+import { mountTurnstile } from "#lib/account/turnstile.ts";
+import { m } from "#lib/paraglide/messages.js";
+import { visitContext } from "#lib/visit.ts";
+
+// Sign-in by emailed code, shared by checkout and the account page (ticket 47). Step one
+// sends the code once Cloudflare's challenge has passed; step two signs this browser in.
+let { onSignedIn }: { onSignedIn: () => void } = $props();
+const uid = $props.id();
+
+let step = $state<"email" | "code">("email");
+let email = $state("");
+let code = $state("");
+let busy = $state(false);
+let token = $state<string | null>(null);
+let challengeLost = $state(false);
+let problem = $state<string | null>(null);
+let challengeBox = $state<HTMLElement>();
+let challenge: { reset: () => void; remove: () => void } | undefined;
+
+onMount(() => {
+	let gone = false;
+	if (challengeBox)
+		mountTurnstile(challengeBox, (next) => {
+			token = next;
+		})
+			.then((mounted) => {
+				if (gone) mounted.remove();
+				else challenge = mounted;
+			})
+			.catch(() => {
+				challengeLost = true;
+			});
+	return () => {
+		gone = true;
+		challenge?.remove();
+	};
+});
+
+const SEND_PROBLEMS: Record<Exclude<SendCodeResult, "sent">, () => string> = {
+	rate_limited: m.account_sign_in_rate_limited,
+	mail_failed: m.account_sign_in_mail_failed,
+	challenge_failed: m.account_sign_in_challenge_failed,
+	invalid: m.account_sign_in_invalid_email,
+	failed: m.account_sign_in_failed,
+};
+
+const VERIFY_PROBLEMS: Record<
+	Exclude<VerifyResult, "signed_in">,
+	() => string
+> = {
+	wrong_code: m.account_sign_in_wrong_code,
+	rate_limited: m.account_sign_in_rate_limited,
+	invalid: m.account_sign_in_invalid_code,
+	failed: m.account_sign_in_failed,
+};
+
+async function send(event: SubmitEvent) {
+	event.preventDefault();
+	if (busy || !token) return;
+	busy = true;
+	problem = null;
+	const result = await sendCode(email.trim(), token, fetch);
+	// A token works once, sent or not.
+	challenge?.reset();
+	busy = false;
+	if (result === "sent") {
+		code = "";
+		step = "code";
+	} else problem = SEND_PROBLEMS[result]();
+}
+
+async function verify(event: SubmitEvent) {
+	event.preventDefault();
+	if (busy) return;
+	busy = true;
+	problem = null;
+	const result = await verifyCode(
+		email.trim(),
+		code.trim(),
+		visitContext().surface,
+		fetch,
+	);
+	busy = false;
+	if (result === "signed_in") onSignedIn();
+	else problem = VERIFY_PROBLEMS[result]();
+}
+
+function startOver() {
+	step = "email";
+	code = "";
+	problem = null;
+}
+</script>
+
+<div class="sign-in">
+	<form
+		aria-label={m.account_sign_in_send()}
+		onsubmit={send}
+		hidden={step !== "email"}
+	>
+		<div class="field">
+			<label class="label" for="{uid}-email">{m.account_sign_in_email()}</label>
+			<input
+				id="{uid}-email"
+				class="input"
+				type="email"
+				autocomplete="email"
+				required
+				bind:value={email}
+			/>
+		</div>
+		<div class="field">
+			<p class="caption muted">{m.account_sign_in_challenge()}</p>
+			<div class="challenge" bind:this={challengeBox}></div>
+			{#if challengeLost}
+				<p class="label" role="alert">{m.account_sign_in_challenge_unavailable()}</p>
+			{:else if !token}
+				<p class="caption muted">{m.account_sign_in_challenge_wait()}</p>
+			{/if}
+		</div>
+		<!-- Disabled until the challenge passes: a code is sent only with its token. -->
+		<button class="button-primary action" type="submit" disabled={busy || !token}>
+			{busy ? m.account_sign_in_sending() : m.account_sign_in_send()}
+		</button>
+	</form>
+
+	{#if step === "code"}
+		<form aria-label={m.account_sign_in_verify()} onsubmit={verify}>
+			<p role="status">{m.account_sign_in_sent({ email: email.trim() })}</p>
+			<div class="field">
+				<label class="label" for="{uid}-code">{m.account_sign_in_code()}</label>
+				<input
+					id="{uid}-code"
+					class="input code numeral"
+					type="text"
+					inputmode="numeric"
+					autocomplete="one-time-code"
+					pattern={"[0-9]{6}"}
+					maxlength="6"
+					required
+					bind:value={code}
+				/>
+			</div>
+			<button class="button-primary action" type="submit" disabled={busy}>
+				{busy ? m.account_sign_in_verifying() : m.account_sign_in_verify()}
+			</button>
+			<button class="underline other" type="button" onclick={startOver}>
+				{m.account_sign_in_other()}
+			</button>
+		</form>
+	{/if}
+
+	<div aria-live="assertive">
+		{#if problem}
+			<p class="label" role="alert">{problem}</p>
+		{/if}
+	</div>
+</div>
+
+<style>
+	.sign-in,
+	form {
+		display: grid;
+		gap: var(--spacing-s-3);
+		/* Not in `ch`: the form is as wide in every Theme's face. */
+		max-width: 28rem;
+	}
+	form[hidden] {
+		display: none;
+	}
+	.field {
+		display: grid;
+		gap: 4px;
+	}
+	.input {
+		min-height: 52px;
+		padding: var(--spacing-s-1) var(--spacing-s-2);
+		background: var(--color-paper);
+		color: var(--color-ink);
+		border: 2px solid var(--color-ink);
+		border-radius: 0;
+		font: inherit;
+	}
+	.code {
+		max-width: 12rem;
+		font-size: 1.5rem;
+		letter-spacing: 0.2em;
+	}
+	/* Turnstile's widget is 65px tall; holding the space stops the button jumping down. */
+	.challenge {
+		min-height: 65px;
+	}
+	.muted {
+		color: var(--color-ink-2);
+	}
+	.action {
+		min-height: 52px;
+		justify-self: start;
+		cursor: pointer;
+	}
+	.action:disabled {
+		background: var(--color-paper-2);
+		color: var(--color-ink-3);
+		cursor: default;
+	}
+	.other {
+		justify-self: start;
+		min-height: 44px;
+		background: none;
+		border: 0;
+		padding: 0;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+	}
+</style>

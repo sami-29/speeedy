@@ -115,7 +115,7 @@ async function checkout(
 		url = await provider.startCheckout({
 			account,
 			launchDiscount,
-			successUrl: `${new URL(request.url).origin}/plus?checkout=done`,
+			successUrl: `${new URL(request.url).origin}/account/checkout/return`,
 		});
 	} catch (error) {
 		if (error instanceof ProviderError)

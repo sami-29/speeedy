@@ -1,0 +1,271 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, type Route, test } from "@playwright/test";
+import { planSnapshot } from "@speeedy/contracts";
+import { openHydrated } from "./hydrated.ts";
+
+// Ticket 99: sign in by emailed code, tick 18+, go to Polar's checkout, come back with Plus.
+// The Worker does not run under `vite preview`, so each test answers `/api/*` itself, and a
+// stand-in replaces Cloudflare's Turnstile script. Which surfaces may see checkout is
+// unit-tested (`plusOffer`): a test cannot give Chrome an android-app:// referrer.
+
+const EMAIL = "canary.reader@example.com";
+const POLAR = "https://polar.test/checkout/c1";
+
+/** A Turnstile that passes at once and gives a fresh token after each reset. */
+const FAKE_TURNSTILE = `
+	let issued = 0;
+	window.turnstile = {
+		render(el, options) {
+			window.__turnstileOptions = options;
+			setTimeout(() => options.callback("token-" + ++issued), 0);
+			return "widget";
+		},
+		reset() {
+			setTimeout(() => window.__turnstileOptions.callback("token-" + ++issued), 0);
+		},
+		remove() {},
+	};
+`;
+
+async function fakeTurnstile(page: Page) {
+	await page.route("https://challenges.cloudflare.com/**", (route) =>
+		route.fulfill({ contentType: "text/javascript", body: FAKE_TURNSTILE }),
+	);
+}
+
+type Answer = [status: number, body: unknown];
+
+/** Answers each call to `path` with the next answer, keeping the last one; records bodies. */
+async function fakeApi(page: Page, path: string, ...answers: Answer[]) {
+	const bodies: unknown[] = [];
+	await page.route(`**${path}`, async (route: Route) => {
+		bodies.push(route.request().postDataJSON());
+		const [status, body] = answers[
+			Math.min(bodies.length, answers.length) - 1
+		] ?? [500, {}];
+		await route.fulfill({
+			status,
+			contentType: "application/json",
+			body: JSON.stringify(body),
+		});
+	});
+	return bodies;
+}
+
+const main = (page: Page) => page.getByRole("main");
+
+/** The page itself, with no query: `/account/sign-in?next=/account/checkout` is not it. */
+const atPage = (pathname: string) => (url: URL) =>
+	url.pathname === pathname && url.search === "";
+
+const sendButton = (page: Page) =>
+	page.getByRole("button", { name: "Send code" });
+
+async function sendCodeTo(page: Page, email = EMAIL) {
+	await main(page).getByLabel("Email address").fill(email);
+	await sendButton(page).click();
+}
+
+test.describe("signing in (ticket 99)", () => {
+	test.beforeEach(async ({ page }) => {
+		await fakeTurnstile(page);
+	});
+
+	test("sends the code with the challenge's token, then signs in and returns to checkout", async ({
+		page,
+	}) => {
+		const sent = await fakeApi(page, "/api/auth/code", [200, { ok: true }]);
+		const verified = await fakeApi(page, "/api/auth/verify", [
+			200,
+			{ ok: true },
+		]);
+		await openHydrated(page, "/account/sign-in?next=/account/checkout");
+		await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+			"Sign in.",
+		);
+		await sendCodeTo(page);
+		await expect(main(page).getByRole("status")).toContainText(
+			`We sent a code to ${EMAIL}`,
+		);
+		expect(sent).toEqual([{ email: EMAIL, turnstile: "token-1" }]);
+		await page.getByLabel("6-digit code").fill("123456");
+		await page.getByRole("button", { name: "Sign in", exact: true }).click();
+		await expect(page).toHaveURL(atPage("/account/checkout"));
+		expect(verified).toEqual([
+			{ email: EMAIL, code: "123456", surface: "web" },
+		]);
+	});
+
+	test("asks the challenge for the sign-in action", async ({ page }) => {
+		await openHydrated(page, "/account/sign-in");
+		await expect
+			.poll(() =>
+				page.evaluate(
+					() =>
+						(window as never as { __turnstileOptions?: { action: string } })
+							.__turnstileOptions?.action,
+				),
+			)
+			.toBe("sign-in");
+	});
+
+	test("goes only to Speeedy's own account pages after signing in", async ({
+		page,
+	}) => {
+		await fakeApi(page, "/api/auth/code", [200, { ok: true }]);
+		await fakeApi(page, "/api/auth/verify", [200, { ok: true }]);
+		await openHydrated(page, "/account/sign-in?next=https://evil.example/");
+		await sendCodeTo(page);
+		await page.getByLabel("6-digit code").fill("123456");
+		await page.getByRole("button", { name: "Sign in", exact: true }).click();
+		await expect(page).toHaveURL(atPage("/account"));
+	});
+
+	test("says plainly why a code did not go out, with a fresh token for the next try", async ({
+		page,
+	}) => {
+		const sent = await fakeApi(
+			page,
+			"/api/auth/code",
+			[502, { error: "mail_failed" }],
+			[429, { error: "rate_limited" }],
+		);
+		await openHydrated(page, "/account/sign-in");
+		await sendCodeTo(page);
+		await expect(page.getByRole("alert")).toHaveText(
+			"The email didn't go out. Try again in a minute.",
+		);
+		await sendButton(page).click();
+		await expect(page.getByRole("alert")).toHaveText(
+			"Too many tries for now. Wait 15 minutes, then try again.",
+		);
+		expect(sent).toEqual([
+			{ email: EMAIL, turnstile: "token-1" },
+			{ email: EMAIL, turnstile: "token-2" },
+		]);
+	});
+
+	test("says a wrong code apart from too many tries, and lets the reader start over", async ({
+		page,
+	}) => {
+		await fakeApi(page, "/api/auth/code", [200, { ok: true }]);
+		await fakeApi(
+			page,
+			"/api/auth/verify",
+			[400, { error: "wrong_code" }],
+			[429, { error: "rate_limited" }],
+		);
+		await openHydrated(page, "/account/sign-in");
+		await sendCodeTo(page);
+		const code = page.getByLabel("6-digit code");
+		const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+		await code.fill("000000");
+		await signIn.click();
+		await expect(page.getByRole("alert")).toHaveText(
+			"That code is wrong or has been used. Check the latest email, or send a new code.",
+		);
+		await signIn.click();
+		await expect(page.getByRole("alert")).toHaveText(
+			"Too many tries for now. Wait 15 minutes, then try again.",
+		);
+		await page
+			.getByRole("button", { name: "Use another address or send a new code" })
+			.click();
+		await expect(main(page).getByLabel("Email address")).toHaveValue(EMAIL);
+		await expect(code).toHaveCount(0);
+	});
+
+	test("passes axe", async ({ page }) => {
+		await openHydrated(page, "/account/sign-in");
+		const results = await new AxeBuilder({ page }).analyze();
+		expect(results.violations).toEqual([]);
+	});
+});
+
+test.describe("checkout (ticket 99)", () => {
+	const button = (page: Page) =>
+		page.getByRole("button", { name: "Continue to checkout" });
+
+	test("needs the 18+ tick, then goes to the checkout URL the Worker returns", async ({
+		page,
+	}) => {
+		const bodies = await fakeApi(page, "/api/billing/checkout", [
+			200,
+			{ url: POLAR },
+		]);
+		await page.route("https://polar.test/**", (route) =>
+			route.fulfill({ contentType: "text/html", body: "<title>Polar</title>" }),
+		);
+		await openHydrated(page, "/account/checkout");
+		await expect(button(page)).toBeDisabled();
+		await page.getByLabel("I am 18 or older").check();
+		await button(page).click();
+		await expect(page).toHaveURL(POLAR);
+		expect(bodies).toEqual([{ adult: true }]);
+	});
+
+	test("sends a signed-out reader to sign in first", async ({ page }) => {
+		await fakeTurnstile(page);
+		await fakeApi(page, "/api/billing/checkout", [
+			401,
+			{ error: "signed_out" },
+		]);
+		await openHydrated(page, "/account/checkout");
+		await page.getByLabel("I am 18 or older").check();
+		await button(page).click();
+		await expect(page).toHaveURL(
+			/\/account\/sign-in\?next=\/account\/checkout$/,
+		);
+	});
+
+	test("points a reader who has Plus to the account page", async ({ page }) => {
+		await fakeApi(page, "/api/billing/checkout", [
+			409,
+			{ error: "already_plus" },
+		]);
+		await openHydrated(page, "/account/checkout");
+		await page.getByLabel("I am 18 or older").check();
+		await button(page).click();
+		const alert = page.getByRole("alert");
+		await expect(alert).toContainText("This Account already has Plus.");
+		await expect(
+			alert.getByRole("link", { name: "Go to your Account" }),
+		).toHaveAttribute("href", "/account");
+	});
+
+	test("passes axe", async ({ page }) => {
+		await openHydrated(page, "/account/checkout");
+		await expect(button(page)).toBeVisible();
+		const results = await new AxeBuilder({ page }).analyze();
+		expect(results.violations).toEqual([]);
+	});
+});
+
+test.describe("coming back from checkout (ticket 99)", () => {
+	test("waits for the webhook, then says Plus is active", async ({ page }) => {
+		const free = planSnapshot(null);
+		const plus = planSnapshot({
+			entitlement: { plan: "plus", status: "active" },
+		});
+		const reads = await fakeApi(page, "/api/plan", [200, free], [200, plus]);
+		await page.goto("/account/checkout/return");
+		await expect(main(page).getByRole("status")).toHaveText(
+			"Confirming Plus with Polar...",
+		);
+		await expect(main(page).getByRole("status")).toHaveText(
+			"Plus is active on this Account.",
+			{
+				timeout: 10_000,
+			},
+		);
+		expect(reads.length).toBe(2);
+	});
+});
+
+test.describe("/plus before Plus goes on sale (ticket 99)", () => {
+	test("keeps 'opens soon' and links to no checkout", async ({ page }) => {
+		await openHydrated(page, "/plus");
+		await expect(page.getByText("Checkout opens soon")).toBeVisible();
+		await expect(page.locator('a[href="/account/checkout"]')).toHaveCount(0);
+	});
+});

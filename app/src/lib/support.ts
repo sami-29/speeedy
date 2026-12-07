@@ -23,3 +23,16 @@ export function supportLinks(surface: Surface): {
  * someone who tipped asks (wayfinder ticket 53). It starts with 1.x's one verified donor.
  */
 export const SUPPORTERS: readonly string[] = ["Steven C. Matthews"];
+
+/**
+ * What Plus pages show on a surface. Google Play's payments policy keeps the Android app (a
+ * Trusted Web Activity) free of prices, checkout and the billing portal; it gets plain text
+ * pointing to speeedy.app instead. Checkout opens only once Plus is on sale (ticket 71).
+ */
+export function plusOffer(
+	surface: Surface,
+	onSale: boolean,
+): { price: boolean; checkout: boolean; portal: boolean } {
+	const paid = surface !== "twa";
+	return { price: paid, checkout: paid && onSale, portal: paid };
+}

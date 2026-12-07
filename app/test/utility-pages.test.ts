@@ -3,7 +3,7 @@ import { SURFACES } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import { parseChangelog } from "../src/lib/changelog.ts";
 import { newsletterPageFor, showsFooterForm } from "../src/lib/newsletter.ts";
-import { supportLinks } from "../src/lib/support.ts";
+import { plusOffer, supportLinks } from "../src/lib/support.ts";
 
 describe("/support links per surface (ticket 65)", () => {
 	it("hides the Ko-fi tip and the Plus line in the Android app, which has no payment UI", () => {
@@ -13,6 +13,32 @@ describe("/support links per surface (ticket 65)", () => {
 	it("shows both everywhere else", () => {
 		for (const surface of SURFACES.filter((s) => s !== "twa")) {
 			expect(supportLinks(surface), surface).toEqual({ tip: true, plus: true });
+		}
+	});
+});
+
+describe("what /plus offers per surface (ticket 99)", () => {
+	it("shows the Android app no price, checkout or portal, on sale or not", () => {
+		for (const onSale of [true, false])
+			expect(plusOffer("twa", onSale)).toEqual({
+				price: false,
+				checkout: false,
+				portal: false,
+			});
+	});
+
+	it("shows the price everywhere else, and checkout only once Plus is on sale", () => {
+		for (const surface of SURFACES.filter((s) => s !== "twa")) {
+			expect(plusOffer(surface, false), surface).toEqual({
+				price: true,
+				checkout: false,
+				portal: true,
+			});
+			expect(plusOffer(surface, true), surface).toEqual({
+				price: true,
+				checkout: true,
+				portal: true,
+			});
 		}
 	});
 });

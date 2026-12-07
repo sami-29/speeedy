@@ -19,6 +19,8 @@ const PLUS_ONLY_PROCESSORS = new Set(["modal", "polar"]);
 const PLUS_ONLY_RETENTION = new Set<RetentionRow>([
 	"codes",
 	"sessions",
+	"limits",
+	"adult",
 	"unpaid",
 	"ended",
 	"deleted",

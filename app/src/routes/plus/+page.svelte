@@ -1,14 +1,24 @@
 <script lang="ts">
+import { onMount } from "svelte";
 import { plusFigures } from "#lib/legal/figures.ts";
 import { PLUS_ON_SALE } from "#lib/legal/status.ts";
 import NewsletterForm from "#lib/NewsletterForm.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import Seo from "#lib/Seo.svelte";
+import { plusOffer } from "#lib/support.ts";
+import { visitContext } from "#lib/visit.ts";
 
 // The figures come from the plan data, so the page cannot drift from what Plus sells. Until
 // Plus goes on sale (ticket 71) there is no checkout: the page says so and offers the
 // newsletter, which announces the day it opens.
 const figures = plusFigures();
+
+// The prerendered page is the web's. The Android app may carry no payment UI, so there the
+// price, checkout and "opens soon" give way to a line saying where Plus is sold.
+let offer = $state(plusOffer("web", PLUS_ON_SALE));
+onMount(() => {
+	offer = plusOffer(visitContext().surface, PLUS_ON_SALE);
+});
 
 const rows = [
 	{
@@ -52,17 +62,25 @@ const free = [
 				</div>
 			</li>
 		{/each}
-		<li class="row" id="price">
-			<p class="figure numeral">
-				{figures.annual}<span class="unit label">{m.plus_price_unit()}</span>
-			</p>
-			<div class="space-y-s-1">
-				<h2 class="title max-w-[22ch]">{m.plus_pays()}</h2>
-				<p>{m.plus_monthly({ monthly: figures.monthly })}</p>
-			</div>
-		</li>
+		{#if offer.price}
+			<li class="row" id="price">
+				<p class="figure numeral">
+					{figures.annual}<span class="unit label">{m.plus_price_unit()}</span>
+				</p>
+				<div class="space-y-s-1">
+					<h2 class="title max-w-[22ch]">{m.plus_pays()}</h2>
+					<p>{m.plus_monthly({ monthly: figures.monthly })}</p>
+				</div>
+			</li>
+		{/if}
 	</ul>
-	{#if !PLUS_ON_SALE}
+	{#if !offer.price}
+		<p class="rule-heavy pt-s-3 title">{m.plus_web_only()}</p>
+	{:else if offer.checkout}
+		<div class="rule-heavy pt-s-3">
+			<a class="button-primary" href="/account/checkout">{m.plus_get()}</a>
+		</div>
+	{:else}
 		<div class="rule-heavy space-y-s-1 pt-s-3">
 			<p class="title">{m.plus_soon()}</p>
 			<p class="text-ink-2">{m.plus_soon_text()}</p>

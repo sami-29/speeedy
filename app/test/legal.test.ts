@@ -315,6 +315,24 @@ describe("the tables have a message behind every cell", () => {
 		expect(text("privacy_keep_ended_kept")).toMatch(/30 days/);
 	});
 
+	it("names what sign-in and checkout keep (ticket 99)", () => {
+		expect(text("privacy_keep_sessions_data")).toBe("Sign-ins");
+		// The per-address code limits: a keyed hash of the address and its recent send times.
+		expect(text("privacy_keep_limits_data")).toMatch(/hash/i);
+		expect(text("privacy_keep_limits_kept")).toMatch(/a day/);
+		// The date the 18+ box was ticked, which buying Plus needs.
+		expect(text("privacy_keep_adult_data")).toMatch(/18/);
+		expect(text("privacy_keep_adult_kept")).toMatch(/Account/);
+	});
+
+	it("says which cookies sign-in brings (ticket 99)", () => {
+		const signIn = text("privacy_account_sign_in");
+		expect(signIn).toContain("the only cookie Speeedy itself sets");
+		// The sign-in page loads Cloudflare's challenge, which may set its own.
+		expect(signIn).toMatch(/Cloudflare/);
+		expect(signIn).toMatch(/challenge/i);
+	});
+
 	it("Data safety: a category cell and a declared cell per row", () => {
 		for (const id of PLAY_ROWS) {
 			expect(text(`privacy_play_${id}_category`)).toBeTruthy();
