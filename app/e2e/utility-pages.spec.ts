@@ -1,14 +1,37 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { PLANS } from "@speeedy/contracts";
+import { settled } from "./motion.ts";
 
 // Ticket 65: /plus, /support, /share-link and /changelog. Which links the Android app hides
 // is unit-tested (`support.ts`): a test cannot give Chrome an android-app:// referrer.
+// Titles come from ticket 34's URL map. The changelog quotes past releases, so the
+// no-"best" rule for page copy does not apply to it.
 const PAGES = [
-	{ path: "/plus", h1: "Plus." },
-	{ path: "/support", h1: "Support Speeedy." },
-	{ path: "/share-link", h1: "Share Link." },
-	{ path: "/changelog", h1: "Changelog." },
+	{
+		path: "/plus",
+		h1: "Plus.",
+		title: "Speeedy Plus: Sync and Server Voices (Waitlist)",
+		copy: true,
+	},
+	{
+		path: "/support",
+		h1: "Support Speeedy.",
+		title: "Support Speeedy",
+		copy: true,
+	},
+	{
+		path: "/share-link",
+		h1: "Share Link.",
+		title: "Share Text as a Speed Reading Link | Speeedy",
+		copy: true,
+	},
+	{
+		path: "/changelog",
+		h1: "Changelog.",
+		title: "Changelog | Speeedy",
+		copy: false,
+	},
 ] as const;
 
 const bodyText = (html: string) =>
@@ -29,8 +52,8 @@ for (const page of PAGES) {
 			const response = await request.get(page.path);
 			expect(response.status()).toBe(200);
 			const html = await response.text();
-			expect(html).toMatch(/<title>[^<]{10,60}<\/title>/);
-			expect(html).toMatch(/<title>[^<]+ \| Speeedy<\/title>/);
+			expect(html).toContain(`<title>${page.title}</title>`);
+			expect(page.title.length).toBeLessThanOrEqual(60);
 			const description = /<meta name="description" content="([^"]+)"/.exec(
 				html,
 			)?.[1];
@@ -47,7 +70,7 @@ for (const page of PAGES) {
 			request,
 		}) => {
 			const body = bodyText(await (await request.get(page.path)).text());
-			expect(body).not.toMatch(/\bbest\b/i);
+			if (page.copy) expect(body).not.toMatch(/\bbest\b/i);
 			expect(body).not.toMatch(/\b\d+(\.\d+)?\s?(x|times)\b/i);
 		});
 
@@ -71,6 +94,7 @@ for (const page of PAGES) {
 				await tab.setViewportSize(viewport);
 				await tab.goto(page.path);
 				await tab.evaluate(() => document.fonts.ready);
+				await settled(tab);
 				const results = await new AxeBuilder({ page: tab })
 					.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 					.analyze();

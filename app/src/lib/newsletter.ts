@@ -1,4 +1,4 @@
-import type { NewsletterPage } from "@speeedy/contracts";
+import { NEWSLETTER_PAGES, type NewsletterPage } from "@speeedy/contracts";
 
 /**
  * The reading surfaces: routes that put a reader in front of text, and the Library, where
@@ -35,15 +35,9 @@ export const showsFooterForm = (pathname: string): boolean =>
 /** The `page` value a signup sent from this path carries. Never the path itself. */
 export function newsletterPageFor(pathname: string): NewsletterPage {
 	if (pathname === "/") return "home";
-	for (const page of [
-		"stats",
-		"account",
-		"support",
-		"plus",
-		"about",
-		"changelog",
-	] as const) {
-		if (under(pathname, `/${page}`)) return page;
+	for (const page of NEWSLETTER_PAGES) {
+		if (page !== "home" && page !== "other" && under(pathname, `/${page}`))
+			return page;
 	}
 	return "other";
 }

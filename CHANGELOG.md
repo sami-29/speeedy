@@ -83,7 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reading speed benchmark test with 10-question comprehension quiz
 - Session history with WPM, words read, duration, and source title
 - Daily word counts and 14-day activity chart
-- Current and longest streak tracking
+- Current streak and best streak tracking
 - Reading goals and daily progress bar
 - WPM trend sparkline chart
 - Local-first profile with IndexedDB storage — no account, no server

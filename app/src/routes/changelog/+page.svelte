@@ -22,7 +22,7 @@ let { data } = $props();
 		{#each entry.groups as group (group.heading)}
 			<div class="space-y-s-1">
 				<h3 class="label">{group.heading}</h3>
-				<ul class="items max-w-[65ch]">
+				<ul class="items max-w-[60ch]">
 					{#each group.items as item, index (index)}
 						<li>
 							{#each item as part, at (at)}
@@ -61,8 +61,6 @@ let { data } = $props();
 		font-weight: 650;
 	}
 	code {
-		font-family: var(--font-word);
-		font-size: 0.875em;
 		overflow-wrap: anywhere;
 	}
 </style>

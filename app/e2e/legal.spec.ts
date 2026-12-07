@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { EVENTS, eventList, PLANS } from "@speeedy/contracts";
+import { settled } from "./motion.ts";
 
 const PAGES = [
 	{
@@ -111,6 +112,7 @@ for (const page of PAGES) {
 				});
 				await tab.goto(page.path);
 				await tab.evaluate(() => document.fonts.ready);
+				await settled(tab);
 				const results = await new AxeBuilder({ page: tab })
 					.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 					.analyze();
