@@ -5,10 +5,10 @@ import { refuseCrossSite } from "../same-site";
 import { createServerEvents } from "../server-events";
 import {
 	applyBillingEvent,
-	entitlementOf,
 	hasPaid,
 	isActive,
 	recordCheckout,
+	subscriptionProvider,
 } from "./entitlement";
 import { polarProvider } from "./polar";
 import { type BillingProvider, ProviderError } from "./provider";
@@ -95,6 +95,8 @@ async function checkout(
 	// Typed as wrangler.jsonc's literal ""; a preview or secret sets it to "true".
 	const open: string = env.CHECKOUT_OPEN;
 	if (open !== "true") return json(403, { error: "not_on_sale" });
+	const provider = providerNamed(env, env.BILLING_PROVIDER);
+	if (!provider) return json(503, { error: "provider_unavailable" });
 	const signedIn = await requireSession(request);
 	if (!signedIn) return json(401, { error: "signed_out" });
 	const body = (await readJson(request, 1024)) as
@@ -114,7 +116,6 @@ async function checkout(
 	await confirmAdult(env, account.id, now);
 	const launchDiscount =
 		launchWindowOpen(env, now) && !(await hasPaid(env, account.id));
-	const provider = polarProvider(env);
 	await recordCheckout(env, account.id, provider.name, now);
 	let url: string;
 	try {
@@ -144,10 +145,12 @@ async function portal(request: Request, env: Env): Promise<Response> {
 	const headers = { "set-cookie": signedIn.cookie };
 	if (!(await withinLimit(request, env, signedIn.account.id)))
 		return json(429, { error: "rate_limited" });
-	if (!(await entitlementOf(env, signedIn.account.id)))
-		return json(404, { error: "no_subscription" }, headers);
+	const held = await subscriptionProvider(env, signedIn.account.id);
+	if (held === null) return json(404, { error: "no_subscription" }, headers);
+	const provider = providerNamed(env, held);
+	if (!provider) return json(503, { error: "provider_unavailable" }, headers);
 	try {
-		const url = await polarProvider(env).openPortal(
+		const url = await provider.openPortal(
 			signedIn.account.id,
 			`${new URL(request.url).origin}/account`,
 		);

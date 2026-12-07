@@ -34,6 +34,19 @@ export async function entitlementOf(
 	return { plan: row.plan, status: lapsed ? "ended" : row.status };
 }
 
+/** The provider that holds the Account's subscription, or null if none ever has. */
+export async function subscriptionProvider(
+	env: Env,
+	accountId: string,
+): Promise<string | null> {
+	const row = await env.DB.prepare(
+		`SELECT provider FROM billing_entitlements WHERE account_id = ?1`,
+	)
+		.bind(accountId)
+		.first<{ provider: string }>();
+	return row?.provider ?? null;
+}
+
 /** Whether the Account has Plus now. */
 export async function isActive(env: Env, accountId: string): Promise<boolean> {
 	return (await entitlementOf(env, accountId))?.status === "active";

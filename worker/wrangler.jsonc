@@ -25,7 +25,10 @@
 		"LAUNCH_DISCOUNT_UNTIL": "",
 		// "true" opens /api/billing/checkout: on previews to test with the Polar sandbox, and in
 		// production from the day Plus goes on sale (ticket 71).
-		"CHECKOUT_OPEN": ""
+		"CHECKOUT_OPEN": "",
+		// Which provider sells Plus (ADR 0002): switching is this one value, once that provider
+		// has an adapter. Existing subscribers keep their own provider for the portal.
+		"BILLING_PROVIDER": "polar"
 	},
 	// The signup limit, per IP. The IP is the limiter's key only; it is never stored or sent on.
 	// The limit is per Cloudflare location, not global, and the period must be 10 or 60 seconds.
