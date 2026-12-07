@@ -1,21 +1,30 @@
 <script lang="ts">
+import { say } from "#lib/learn/say.ts";
+import { legalEdition, type TermsSection } from "#lib/legal/edition.ts";
 import { plusFigures } from "#lib/legal/figures.ts";
 import LegalSection from "#lib/legal/LegalSection.svelte";
 import LegalStatus from "#lib/legal/LegalStatus.svelte";
+import { PLUS_ON_SALE } from "#lib/legal/status.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import Seo from "#lib/Seo.svelte";
+
+// Until Plus is on sale the page shows the launch edition: the free app, with Plus as coming.
+const edition = legalEdition(PLUS_ON_SALE);
+const shows = (id: TermsSection) => edition.termsSections.includes(id);
+/** A message in this edition's version: the launch text where it differs. */
+const copy = (key: string) => say(edition.key(key));
 
 const figures = plusFigures();
 const email = m.legal_contact_email();
 </script>
 
-<Seo title={m.terms_title()} description={m.terms_description()} path="/terms" />
+<Seo title={m.terms_title()} description={copy("terms_description")} path="/terms" />
 
 <section class="page-column pt-s-5 pb-s-5">
 	<h1 class="headline enter">{m.terms_headline()}</h1>
 	<div class="space-y-s-3">
-		<p class="lead max-w-[34ch]">{m.terms_lead()}</p>
+		<p class="lead max-w-[34ch]">{copy("terms_lead")}</p>
 		<LegalStatus />
 	</div>
 </section>
@@ -43,29 +52,42 @@ const email = m.legal_contact_email();
 	<p>{m.terms_reading_text()}</p>
 </LegalSection>
 
-<LegalSection id="plus" title={m.terms_plus_title()}>
-	<p>{m.terms_plus_price(figures)}</p>
-	<p>{m.terms_plus_cancel()}</p>
-	<p>{m.terms_plus_refund()}</p>
-	<p>{m.terms_plus_voices(figures)}</p>
-	<p>{m.terms_plus_change()}</p>
-</LegalSection>
+{#if PLUS_ON_SALE}
+	<LegalSection id="plus" title={m.terms_plus_title()}>
+		<p>{m.terms_plus_price(figures)}</p>
+		<p>{m.terms_plus_cancel()}</p>
+		<p>{m.terms_plus_refund()}</p>
+		<p>{m.terms_plus_voices(figures)}</p>
+		<p>{m.terms_plus_change()}</p>
+	</LegalSection>
+{:else}
+	<LegalSection id="plus" title={m.terms_plus_coming_title()}>
+		<p>{m.terms_plus_coming_text(figures)}</p>
+		<p>{m.terms_plus_coming_before()}</p>
+	</LegalSection>
+{/if}
 
-<LegalSection id="servers" title={m.terms_servers_title()}>
-	<p>{m.terms_servers_text()}</p>
-</LegalSection>
+{#if shows("servers")}
+	<LegalSection id="servers" title={m.terms_servers_title()}>
+		<p>{m.terms_servers_text()}</p>
+	</LegalSection>
+{/if}
 
-<LegalSection id="accounts" title={m.terms_accounts_title()}>
-	<p>{m.terms_accounts_text()}</p>
-</LegalSection>
+{#if shows("accounts")}
+	<LegalSection id="accounts" title={m.terms_accounts_title()}>
+		<p>{m.terms_accounts_text()}</p>
+	</LegalSection>
+{/if}
 
 <LegalSection id="changes" title={m.terms_changes_title()}>
-	<p>{m.terms_changes_text()}</p>
+	<p>{copy("terms_changes_text")}</p>
 </LegalSection>
 
-<LegalSection id="ending" title={m.terms_ending_title()}>
-	<p>{m.terms_ending_text()}</p>
-</LegalSection>
+{#if shows("ending")}
+	<LegalSection id="ending" title={m.terms_ending_title()}>
+		<p>{m.terms_ending_text()}</p>
+	</LegalSection>
+{/if}
 
 <LegalSection id="rules" title={m.terms_rules_title()}>
 	<p>{m.terms_rules_use()}</p>

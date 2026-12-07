@@ -1,13 +1,17 @@
 import { readFileSync } from "node:fs";
 import { EVENTS, eventList, renderEventListMarkdown } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
+import { legalEdition } from "../src/lib/legal/edition.ts";
 import {
 	eventListDocument,
 	inlineParts,
 	publishedEventList,
 } from "../src/lib/legal/event-list.ts";
 import { plusFigures } from "../src/lib/legal/figures.ts";
-import { LAWYER_REVIEW_PENDING } from "../src/lib/legal/status.ts";
+import {
+	LAWYER_REVIEW_PENDING,
+	PLUS_ON_SALE,
+} from "../src/lib/legal/status.ts";
 import {
 	PLAY_ROWS,
 	PROCESSORS,
@@ -477,5 +481,110 @@ describe("the published event list is generated from the registry", () => {
 			{ text: "b", code: true },
 		]);
 		expect(inlineParts("plain")).toEqual([{ text: "plain", code: false }]);
+	});
+});
+
+describe("the launch and Plus editions (ticket 95)", () => {
+	const PLUS_ONLY_SECTIONS = ["account", "sync", "voices", "payments"];
+
+	it("leaves the Plus-only privacy sections and processors out of the launch edition", () => {
+		const launch = legalEdition(false);
+		for (const id of PLUS_ONLY_SECTIONS)
+			expect(launch.privacySections, id).not.toContain(id);
+		expect(launch.processors.map((p) => p.id)).toEqual([
+			"cloudflare",
+			"posthog",
+			"buttondown",
+		]);
+	});
+
+	it("keeps every section and processor in the Plus edition", () => {
+		const plus = legalEdition(true);
+		for (const id of PLUS_ONLY_SECTIONS)
+			expect(plus.privacySections, id).toContain(id);
+		expect(plus.processors).toEqual(PROCESSORS);
+	});
+
+	it("keeps only the free app's rows in the launch retention and Data safety tables", () => {
+		const launch = legalEdition(false);
+		expect(launch.retentionRows).toEqual([
+			"feedback",
+			"newsletter",
+			"analytics",
+		]);
+		expect(launch.playRows).toEqual(["activity", "crash", "none"]);
+		const plus = legalEdition(true);
+		expect(plus.retentionRows).toEqual(RETENTION_ROWS);
+		expect(plus.playRows).toEqual(PLAY_ROWS);
+	});
+
+	it("swaps in a launch version of each paragraph that describes Plus as live", () => {
+		const launch = legalEdition(false);
+		const plus = legalEdition(true);
+		expect(launch.varied.length).toBeGreaterThan(0);
+		for (const base of launch.varied) {
+			expect(plus.key(base), base).toBe(base);
+			expect(launch.key(base), base).toBe(`${base}_launch`);
+			const value = text(`${base}_launch`);
+			expect(value, base).not.toMatch(
+				/Modal|Polar|Stripe|\bSync\b|sign[- ]in|\/account|Plus feature|Download my data/i,
+			);
+		}
+		expect(launch.key("privacy_lead")).toBe("privacy_lead");
+		expect(launch.key("privacy_proc_posthog_data")).toBe(
+			"privacy_proc_posthog_data",
+		);
+		for (const base of ["privacy_description", "terms_description"]) {
+			expect(launch.varied).toContain(base);
+			expect(text(`${base}_launch`).length).toBeLessThanOrEqual(155);
+		}
+	});
+
+	it("links the account pages only once Plus is on sale", () => {
+		expect(legalEdition(false).accountLinks).toBe(false);
+		expect(legalEdition(true).accountLinks).toBe(true);
+	});
+
+	it("drops the Terms sections that only Accounts and Plus need from the launch edition", () => {
+		expect(legalEdition(false).termsSections).toEqual([
+			"who",
+			"free-pledge",
+			"consent",
+			"reading",
+			"plus",
+			"changes",
+			"rules",
+			"law",
+		]);
+		expect(legalEdition(true).termsSections).toEqual([
+			"who",
+			"free-pledge",
+			"consent",
+			"reading",
+			"plus",
+			"servers",
+			"accounts",
+			"changes",
+			"ending",
+			"rules",
+			"law",
+		]);
+	});
+
+	it("marks Plus as coming, with its price from the plan data and checkout opening soon", () => {
+		const coming = joined("terms_plus_coming");
+		expect(coming).toContain("{annual}");
+		expect(coming).toContain("{monthly}");
+		expect(coming).not.toMatch(/\$\d/);
+		expect(coming).toMatch(/Checkout opens soon/);
+		expect(coming).toMatch(/18 or over/);
+		expect(coming).toMatch(/no age limit/);
+		expect(joined("privacy_plus")).toMatch(/Sync/);
+		expect(joined("privacy_plus")).toMatch(/server voices/);
+		expect(joined("privacy_plus")).toMatch(/sign-in/);
+	});
+
+	it("shows the launch edition until Plus goes on sale (ticket 71 flips the switch)", () => {
+		expect(PLUS_ON_SALE).toBe(false);
 	});
 });
