@@ -1,0 +1,11 @@
+// Cloudflare Pages configuration for the `speeedy` project, read by the Pages build.
+// The dashboard's build settings are shared with `main` (1.x), whose output is `dist`;
+// this file sets the output directory for branches that carry it.
+// While this file is present it is the source of truth for the project's environment
+// variables and bindings: add them here, not in the dashboard.
+// The API Worker has its own configuration in worker/wrangler.jsonc.
+{
+	"name": "speeedy",
+	"pages_build_output_dir": "./app/build",
+	"compatibility_date": "2026-03-10"
+}
