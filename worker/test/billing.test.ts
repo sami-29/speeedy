@@ -605,6 +605,7 @@ describe("Polar adapter (ticket 48)", () => {
 			periodEnd: Date.parse(end),
 			cancelAtPeriodEnd: true,
 			subscriptionId: "sub_9",
+			paying: true,
 		});
 	});
 
@@ -698,5 +699,243 @@ describe("retention (ticket 48)", () => {
 		await sweepAt(START + 8 * DAY);
 		expect(await stillThere(paid.cookie)).toBe(true);
 		expect(await stillThere(browsed.cookie)).toBe(false);
+	});
+});
+
+describe("security gate fixes (ticket 48)", () => {
+	it("takes at most 5 checkout or portal calls a minute from one Account (H3)", async () => {
+		const { cookie } = await signedIn();
+		const statuses: number[] = [];
+		for (let i = 0; i < 4; i++)
+			statuses.push(
+				(await postJson("/api/billing/checkout", { adult: true }, cookie))
+					.status,
+			);
+		statuses.push((await postJson("/api/billing/portal", {}, cookie)).status);
+		statuses.push(
+			(await postJson("/api/billing/checkout", { adult: true }, cookie)).status,
+		);
+		expect(statuses).toEqual([200, 200, 200, 200, 404, 429]);
+		expect(checkouts).toHaveLength(4);
+	});
+});
+
+describe("security gate fixes, Medium and Low (ticket 48)", () => {
+	it("lets no typed discount code into the checkout (M3)", async () => {
+		const { cookie } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		expect(checkouts[0]?.allow_discount_codes).toBe(false);
+	});
+
+	it("accepts a rotated secret's signature among the first 5, and tries no more (L1)", async () => {
+		const { cookie, accountId } = await signedIn();
+		polarState.set(accountId, {
+			active_subscriptions: [subscription(ANNUAL)],
+		});
+		const deliver = async (junk: number) => {
+			const { headers, body } = await signedDelivery("subscription.active", {
+				customer: { external_id: accountId },
+			});
+			const good = headers["webhook-signature"];
+			headers["webhook-signature"] = [
+				...Array.from({ length: junk }, () => "v1,AAAA"),
+				good,
+			].join(" ");
+			return call("/api/billing/webhook/polar", {
+				method: "POST",
+				headers,
+				body,
+			});
+		};
+		expect((await deliver(5)).status).toBe(403);
+		expect(await planFor(cookie)).toBe("free");
+		expect((await deliver(4)).status).toBe(202);
+		expect(await planFor(cookie)).toBe("plus");
+	});
+
+	it("knows no provider by a name every object has (L2)", async () => {
+		for (const name of ["constructor", "toString", "__proto__"]) {
+			const response = await call(`/api/billing/webhook/${name}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: "{}",
+			});
+			expect(response.status).toBe(404);
+		}
+	});
+
+	it("gives a trial Plus without counting it as paid (L3)", async () => {
+		const { cookie, accountId } = await signedIn();
+		polarState.set(accountId, {
+			active_subscriptions: [subscription(ANNUAL, { status: "trialing" })],
+		});
+		await polarWebhook("subscription.active", {
+			customer: { external_id: accountId },
+		});
+		expect(await planFor(cookie)).toBe("plus");
+		polarState.set(accountId, { active_subscriptions: [] });
+		await polarWebhook("subscription.revoked", {
+			customer: { external_id: accountId },
+		});
+		await postJson("/api/billing/checkout", { adult: true }, cookie, {
+			LAUNCH_DISCOUNT_UNTIL: new Date(Date.now() + DAY).toISOString(),
+		});
+		expect(checkouts[0]?.discount_id).toBe(
+			"polar_plus_annual_launch_placeholder",
+		);
+	});
+
+	it("answers a too-big delivery with 413, and a signed one that is not JSON with 202 (L4)", async () => {
+		const big = await call("/api/billing/webhook/polar", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: "x".repeat(300 * 1024),
+		});
+		expect(big.status).toBe(413);
+		const { headers } = await signedDelivery("subscription.active", {});
+		// Re-sign a body that is not JSON.
+		const id = headers["webhook-id"];
+		const timestamp = headers["webhook-timestamp"];
+		const body = "not json";
+		const hmac = await crypto.subtle.importKey(
+			"raw",
+			encoder.encode(WEBHOOK_KEY),
+			{ name: "HMAC", hash: "SHA-256" },
+			false,
+			["sign"],
+		);
+		const signature = base64(
+			await crypto.subtle.sign(
+				"HMAC",
+				hmac,
+				encoder.encode(`${id}.${timestamp}.${body}`),
+			),
+		);
+		const response = await call("/api/billing/webhook/polar", {
+			method: "POST",
+			headers: { ...headers, "webhook-signature": `v1,${signature}` },
+			body,
+		});
+		expect(response.status).toBe(202);
+	});
+});
+
+describe("billing retention (ticket 48 security gate)", () => {
+	const START = Date.UTC(2027, 1, 1, 9, 0);
+	const sweepAt = (ms: number) =>
+		worker.scheduled(
+			createScheduledController({ scheduledTime: ms, cron: "* * * * *" }),
+			env,
+		);
+	const at = (ms: number) => vi.spyOn(clock, "now").mockReturnValue(ms);
+	const stillThere = async (cookie: string) =>
+		(await requireSession(
+			new Request(`${SITE}/api/plan`, { headers: { cookie } }),
+		)) !== null;
+	let erased: string[];
+	let eraseFails: boolean;
+	beforeEach(() => {
+		erased = [];
+		eraseFails = false;
+		network.use(
+			http.delete(`${POLAR}/customers/external/:id`, ({ params }) => {
+				if (eraseFails)
+					return HttpResponse.json({ detail: "down" }, { status: 500 });
+				erased.push(String(params.id));
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+	});
+
+	it("keeps an Account whose checkout was opened near day 7, and gives it Plus when the payment lands after (H1)", async () => {
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		at(START + 6 * DAY + 23 * 60 * 60 * 1000);
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		at(START + 7 * DAY + 60 * 60 * 1000);
+		await sweepAt(START + 7 * DAY + 60 * 60 * 1000);
+		expect(await stillThere(cookie)).toBe(true);
+
+		polarState.set(accountId, {
+			active_subscriptions: [subscription(ANNUAL)],
+		});
+		at(START + 7 * DAY + 2 * 60 * 60 * 1000);
+		await polarWebhook(
+			"subscription.active",
+			{ customer: { external_id: accountId } },
+			{ at: START + 7 * DAY + 2 * 60 * 60 * 1000 },
+		);
+		expect(await planFor(cookie)).toBe("plus");
+	});
+
+	it("keeps an Account that paid even when Polar's webhook never arrived (H1)", async () => {
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		polarState.set(accountId, {
+			active_subscriptions: [subscription(ANNUAL)],
+		});
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		expect(await stillThere(cookie)).toBe(true);
+		expect(await planFor(cookie)).toBe("plus");
+		expect(erased).toEqual([]);
+	});
+
+	it("erases the Polar customer of an unpaid checkout before the Account goes, and keeps the Account until it can (H2)", async () => {
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		polarState.set(accountId, { active_subscriptions: [] });
+
+		at(START + 8 * DAY);
+		eraseFails = true;
+		await sweepAt(START + 8 * DAY);
+		expect(await stillThere(cookie)).toBe(true);
+
+		eraseFails = false;
+		at(START + 8 * DAY + 60_000);
+		await sweepAt(START + 8 * DAY + 60_000);
+		expect(erased).toEqual([accountId]);
+		expect(await stillThere(cookie)).toBe(false);
+	});
+
+	it("ends Plus 3 days after the paid period if Polar says nothing, and the cron asks Polar first (M1)", async () => {
+		at(START);
+		const renewing = await signedIn();
+		const silent = await signedIn();
+		const periodEnd = new Date(START + 30 * DAY).toISOString();
+		for (const { accountId } of [renewing, silent]) {
+			polarState.set(accountId, {
+				active_subscriptions: [
+					subscription(MONTHLY, { current_period_end: periodEnd }),
+				],
+			});
+			await polarWebhook(
+				"subscription.active",
+				{ customer: { external_id: accountId } },
+				{ at: START },
+			);
+		}
+		// Renewed in Polar, but the webhook was lost.
+		polarState.set(renewing.accountId, {
+			active_subscriptions: [
+				subscription(MONTHLY, {
+					current_period_end: new Date(START + 60 * DAY).toISOString(),
+				}),
+			],
+		});
+		// Polar cannot be read for the other one, so only the grace period ends it.
+		network.use(
+			http.get(`${POLAR}/customers/external/${silent.accountId}/state`, () =>
+				HttpResponse.json({ detail: "down" }, { status: 503 }),
+			),
+		);
+		at(START + 30 * DAY + 60_000);
+		await sweepAt(START + 30 * DAY + 60_000);
+
+		at(START + 34 * DAY);
+		expect(await planFor(renewing.cookie)).toBe("plus");
+		expect(await planFor(silent.cookie)).toBe("free");
 	});
 });

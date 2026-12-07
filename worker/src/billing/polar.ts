@@ -13,6 +13,8 @@ import {
 const API_VERSION = "2026-10";
 // Standard Webhooks: a delivery older or newer than this is refused as a replay.
 const TOLERANCE_S = 5 * 60;
+// Signatures tried per delivery: a rotation sends two, so a long list is only an attack.
+const MAX_SIGNATURES = 5;
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 
 const prices = PLANS.plus.prices.polar;
@@ -27,6 +29,7 @@ const fromBase64 = (text: string) =>
 
 interface StateSubscription {
 	id?: unknown;
+	status?: unknown;
 	product_id?: unknown;
 	current_period_end?: unknown;
 	cancel_at_period_end?: unknown;
@@ -116,6 +119,7 @@ export function polarProvider(env: Env): BillingProvider {
 			periodEnd: null,
 			cancelAtPeriodEnd: false,
 			subscriptionId: null,
+			paying: false,
 		};
 		// No customer: never bought, or erased.
 		if (response.status === 404) return ended;
@@ -139,6 +143,8 @@ export function polarProvider(env: Env): BillingProvider {
 			periodEnd: Number.isFinite(periodEnd) ? periodEnd : null,
 			cancelAtPeriodEnd: plus.cancel_at_period_end === true,
 			subscriptionId: typeof plus.id === "string" ? plus.id : null,
+			// Customer State also lists trials; a trial gives Plus but is not a payment.
+			paying: plus.status === "active",
 		};
 	}
 
@@ -158,10 +164,17 @@ export function polarProvider(env: Env): BillingProvider {
 			fromBase64(secret.slice("whsec_".length)),
 			{ name: "HMAC", hash: "SHA-256" },
 			false,
-			["verify"],
+			["sign"],
 		);
-		const content = encoder.encode(`${id}.${timestamp}.${body}`);
-		for (const entry of signatures.split(" ")) {
+		// One HMAC of the body, however many signatures came with it.
+		const expected = new Uint8Array(
+			await crypto.subtle.sign(
+				"HMAC",
+				key,
+				encoder.encode(`${id}.${timestamp}.${body}`),
+			),
+		);
+		for (const entry of signatures.split(" ").slice(0, MAX_SIGNATURES)) {
 			const [version, signature] = entry.split(",");
 			if (version !== "v1" || !signature) continue;
 			let bytes: Uint8Array;
@@ -170,8 +183,11 @@ export function polarProvider(env: Env): BillingProvider {
 			} catch {
 				continue;
 			}
-			// verify compares in constant time.
-			if (await crypto.subtle.verify("HMAC", key, bytes, content)) return true;
+			if (
+				bytes.byteLength === expected.byteLength &&
+				crypto.subtle.timingSafeEqual(bytes, expected)
+			)
+				return true;
 		}
 		return false;
 	}
@@ -188,6 +204,8 @@ export function polarProvider(env: Env): BillingProvider {
 					// The checkout's email must be the Account's, or Polar links another customer.
 					customer_email: account.email,
 					success_url: successUrl,
+					// Only the launch discount, pre-applied here: no code can be typed in.
+					allow_discount_codes: false,
 					...(launchDiscount
 						? { discount_id: prices.annualLaunch.discountId }
 						: {}),
@@ -214,13 +232,14 @@ export function polarProvider(env: Env): BillingProvider {
 
 		async parseWebhook(request): Promise<ParsedWebhook> {
 			const body = await readCapped(request, MAX_WEBHOOK_BYTES);
-			if (body === null || !(await signed(request, body)))
-				return { verified: false };
+			if (body === null) return { verified: false, tooLarge: true };
+			if (!(await signed(request, body))) return { verified: false };
 			let payload: unknown;
 			try {
 				payload = JSON.parse(body);
 			} catch {
-				return { verified: false };
+				// Polar's own, but unreadable: a 4xx would count toward disabling the endpoint.
+				return { verified: true, event: null };
 			}
 			if (!isRecord(payload) || typeof payload.type !== "string")
 				return { verified: true, event: null };
@@ -236,6 +255,8 @@ export function polarProvider(env: Env): BillingProvider {
 				event: { kind, accountId, state: await stateOf(accountId), asOf },
 			};
 		},
+
+		readState: stateOf,
 
 		async updateCustomerEmail(accountId, email) {
 			await ok(

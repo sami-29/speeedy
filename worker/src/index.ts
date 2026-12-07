@@ -1,5 +1,5 @@
 import { handleAuth, sweepAuth } from "./auth";
-import { handleBilling } from "./billing";
+import { handleBilling, sweepBilling } from "./billing";
 import { handleE } from "./e";
 import { handleFlags } from "./flags";
 import { handleNewsletter } from "./newsletter";
@@ -42,6 +42,8 @@ export default {
 	},
 	// Every minute (wrangler.jsonc `triggers`): deletes what the privacy policy says expires.
 	async scheduled(controller, env): Promise<void> {
+		// Billing first: it decides which Accounts with a checkout auth may delete.
+		await sweepBilling(env, controller.scheduledTime);
 		await sweepAuth(env, controller.scheduledTime);
 	},
 } satisfies ExportedHandler<Env>;

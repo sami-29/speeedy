@@ -15,3 +15,16 @@ CREATE TABLE billing_entitlements (
 	first_active_at INTEGER,
 	as_of INTEGER NOT NULL
 );
+
+-- An Account that opened a checkout: the provider may now hold a customer record for it.
+-- Auth's sweep leaves such an Account alone. Billing's sweep (billing.sweepBilling) first asks
+-- the provider: Plus running means the Account is kept; otherwise the customer is erased, and
+-- only then is this row deleted and the Account left to auth's sweep.
+CREATE TABLE billing_customers (
+	account_id TEXT PRIMARY KEY REFERENCES auth_accounts (id) ON DELETE CASCADE,
+	provider TEXT NOT NULL CHECK (provider IN ('polar', 'stripe')),
+	checkout_at INTEGER NOT NULL
+);
+
+CREATE INDEX billing_customers_checkout ON billing_customers (checkout_at);
+CREATE INDEX billing_entitlements_period_end ON billing_entitlements (status, period_end);

@@ -100,12 +100,16 @@ async function turnstilePasses(
  */
 export async function sweepAuth(env: Env, now: number): Promise<void> {
 	await env.DB.batch([
-		// Only Accounts that never paid: billing marks a paid one in its entitlement row.
-		// What happens 30 days after Plus ends is the Plus lifecycle's (ticket 51).
+		// Only Accounts that never paid, and none billing still holds: billing marks a paid one
+		// in its entitlement row, and keeps a customer row until the provider's record is gone
+		// (billing.sweepBilling runs first). What happens 30 days after Plus ends is the Plus
+		// lifecycle's (ticket 51).
 		env.DB.prepare(
-			`DELETE FROM auth_accounts WHERE created_at <= ?1 AND NOT EXISTS (
-			   SELECT 1 FROM billing_entitlements b
-			   WHERE b.account_id = auth_accounts.id AND b.first_active_at IS NOT NULL)`,
+			`DELETE FROM auth_accounts WHERE created_at <= ?1
+			 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
+			   WHERE b.account_id = auth_accounts.id AND b.first_active_at IS NOT NULL)
+			 AND NOT EXISTS (SELECT 1 FROM billing_customers c
+			   WHERE c.account_id = auth_accounts.id)`,
 		).bind(now - UNPAID_ACCOUNT_MS),
 		env.DB.prepare(
 			"UPDATE auth_codes SET code_hash = NULL, expires_at = NULL WHERE expires_at <= ?1",

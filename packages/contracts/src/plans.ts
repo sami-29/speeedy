@@ -27,7 +27,11 @@ export interface Price {
 
 /**
  * The first-year annual price during the launch window: a provider discount applied once,
- * to annual only, so the second year renews at the annual price.
+ * to annual only, so the second year renews at the annual price. The Worker pre-applies it
+ * only in the window (LAUNCH_DISCOUNT_UNTIL) and only for an Account that never paid; the
+ * rest is the discount's own settings in the provider's dashboard, which must be:
+ * duration once, products limited to annual, `ends_at` equal to LAUNCH_DISCOUNT_UNTIL, at
+ * most 1 redemption per customer, and no code.
  */
 export interface LaunchDiscount {
 	/** The provider's discount ID. A placeholder until the provider tickets land. */

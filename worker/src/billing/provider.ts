@@ -8,6 +8,8 @@ export interface SubscriptionState {
 	periodEnd: number | null;
 	cancelAtPeriodEnd: boolean;
 	subscriptionId: string | null;
+	/** Plus is running and paid for, not a trial: the Account has paid. */
+	paying: boolean;
 }
 
 /**
@@ -33,8 +35,8 @@ export interface BillingEvent {
 }
 
 export type ParsedWebhook =
-	/** The signature or the timestamp did not check out. */
-	| { verified: false }
+	/** The signature or the timestamp did not check out, or the body was too big to check. */
+	| { verified: false; tooLarge?: true }
 	/** Verified, but about nothing Speeedy tracks: acknowledge it and move on. */
 	| { verified: true; event: null }
 	| { verified: true; event: BillingEvent };
@@ -58,6 +60,8 @@ export interface BillingProvider {
 	/** A fresh link into the provider's billing portal for this Account. */
 	openPortal(accountId: string, returnUrl: string): Promise<string>;
 	parseWebhook(request: Request): Promise<ParsedWebhook>;
+	/** What the provider says now; for the cron, when a webhook may have been lost. */
+	readState(accountId: string): Promise<SubscriptionState>;
 	/** The provider's customer record takes the Account's new email address. */
 	updateCustomerEmail(accountId: string, email: string): Promise<void>;
 	/** Ends any subscription now and deletes or anonymizes the customer record. */

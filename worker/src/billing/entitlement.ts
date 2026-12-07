@@ -1,5 +1,14 @@
 import type { Entitlement, PlanId, Provider } from "@speeedy/contracts";
+import { clock } from "../auth";
 import type { BillingEvent } from "./provider";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * How long Plus outlasts its paid period with no word from the provider. A renewal normally
+ * lands first; this only ends Plus whose revocation was lost (the cron also asks the
+ * provider once the period has passed).
+ */
+export const PERIOD_GRACE_MS = 3 * DAY_MS;
 
 /**
  * The Account's Plus entitlement, or null if it never had one. This row is the only billing
@@ -8,13 +17,21 @@ import type { BillingEvent } from "./provider";
 export async function entitlementOf(
 	env: Env,
 	accountId: string,
+	now = clock.now(),
 ): Promise<Entitlement | null> {
 	const row = await env.DB.prepare(
-		"SELECT plan, status FROM billing_entitlements WHERE account_id = ?1",
+		`SELECT plan, status, period_end FROM billing_entitlements WHERE account_id = ?1`,
 	)
 		.bind(accountId)
-		.first<{ plan: PlanId; status: Entitlement["status"] }>();
-	return row ? { plan: row.plan, status: row.status } : null;
+		.first<{
+			plan: PlanId;
+			status: Entitlement["status"];
+			period_end: number | null;
+		}>();
+	if (!row) return null;
+	const lapsed =
+		row.period_end !== null && row.period_end + PERIOD_GRACE_MS <= now;
+	return { plan: row.plan, status: lapsed ? "ended" : row.status };
 }
 
 /** Whether the Account has Plus now. */
@@ -34,7 +51,8 @@ export async function applyBillingEvent(
 	{ accountId, state, asOf }: BillingEvent,
 ): Promise<void> {
 	const active = state.status === "active";
-	await env.DB.batch([
+	const paying = active && state.paying;
+	const [written] = await env.DB.batch([
 		env.DB.prepare(
 			`INSERT INTO billing_entitlements (account_id, plan, status, period_end,
 			   cancel_at_period_end, provider, provider_subscription_id, first_active_at, as_of)
@@ -54,14 +72,42 @@ export async function applyBillingEvent(
 			state.cancelAtPeriodEnd ? 1 : 0,
 			provider,
 			state.subscriptionId,
-			active ? asOf : null,
+			paying ? asOf : null,
 			asOf,
 		),
 		env.DB.prepare(
 			`UPDATE billing_entitlements SET first_active_at = ?2
 			 WHERE account_id = ?1 AND ?3 AND (first_active_at IS NULL OR first_active_at > ?2)`,
-		).bind(accountId, asOf, active ? 1 : 0),
+		).bind(accountId, asOf, paying ? 1 : 0),
 	]);
+	if (active && written?.meta.changes === 0) {
+		const account = await env.DB.prepare(
+			"SELECT 1 FROM auth_accounts WHERE id = ?1",
+		)
+			.bind(accountId)
+			.first();
+		// Someone is paying for an Account Speeedy no longer has: the owner must refund it.
+		// The provider's subscription ID finds it; no address is logged.
+		if (!account)
+			console.error(
+				`billing: ${provider} subscription ${state.subscriptionId} has no Account`,
+			);
+	}
+}
+
+/** Notes that the Account opened a checkout, so auth's sweep leaves it to billing's. */
+export async function recordCheckout(
+	env: Env,
+	accountId: string,
+	provider: Provider,
+	now: number,
+): Promise<void> {
+	await env.DB.prepare(
+		`INSERT INTO billing_customers (account_id, provider, checkout_at) VALUES (?1, ?2, ?3)
+		 ON CONFLICT (account_id) DO UPDATE SET provider = ?2, checkout_at = ?3`,
+	)
+		.bind(accountId, provider, now)
+		.run();
 }
 
 /** Whether the Account has ever had Plus running: it has paid. */
