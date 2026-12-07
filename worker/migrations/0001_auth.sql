@@ -25,8 +25,8 @@ CREATE TABLE auth_codes (
 	day_count INTEGER NOT NULL
 );
 
--- A signed-in device. The id is the SHA-256 of the cookie's token, so the table cannot sign
--- anyone in. No IP address and no user agent.
+-- One Sign-in: a browser or app signed in to an Account. The id is the SHA-256 of the
+-- cookie's token, so the table cannot sign anyone in. No IP address and no user agent.
 CREATE TABLE auth_sessions (
 	id TEXT PRIMARY KEY,
 	account_id TEXT NOT NULL REFERENCES auth_accounts (id) ON DELETE CASCADE,

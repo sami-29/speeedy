@@ -15,7 +15,7 @@ const CODES_PER_DAY = 10;
 /** Wrong tries that kill a code. */
 const TRIES_PER_CODE = 5;
 const CODE = /^\d{6}$/;
-/** The one cookie Speeedy sets, for a year from the session's last use. */
+/** The one cookie Speeedy itself sets: a Sign-in, for a year from its last use. */
 const SESSION_COOKIE = "__Host-speeedy_session";
 const SESSION_MAX_AGE_S = 365 * 24 * 60 * 60;
 /** How long an Account that never paid is kept. */
@@ -105,7 +105,7 @@ async function turnstilePasses(
 
 /**
  * Keeps what the privacy policy promises: a code's hash lives 10 minutes, a limit row a day,
- * a session a year from its last use, and an Account that never paid 7 days. Its sessions go
+ * a Sign-in a year from its last use, and an Account that never paid 7 days. Its Sign-ins go
  * with it (ON DELETE CASCADE). The Worker's cron runs this every minute.
  */
 export async function sweepAuth(env: Env, now: number): Promise<void> {
