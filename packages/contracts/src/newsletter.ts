@@ -16,6 +16,7 @@ export const NEWSLETTER_PAGES = [
 	"stats",
 	"account",
 	"support",
+	"plus",
 	"about",
 	"changelog",
 	"other",

@@ -5,7 +5,7 @@ import { chooseTheme, type Family, saveTheme } from "./theme.ts";
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
-// The front door, the search pages, /learn and the legal pages wear the reader's Theme, so
+// The front door, the search pages, /learn, the legal and the utility pages wear the reader's Theme, so
 // each passes in every Theme, light and dark, on a phone and a wide screen.
 const publicRoutes = [
 	"/",
@@ -19,6 +19,10 @@ const publicRoutes = [
 	"/privacy",
 	"/terms",
 	"/privacy/events",
+	"/plus",
+	"/support",
+	"/share-link",
+	"/changelog",
 ];
 const families: Family[] = ["speeedy", "editorial", "cozy"];
 

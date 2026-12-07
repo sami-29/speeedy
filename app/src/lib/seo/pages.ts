@@ -28,4 +28,8 @@ export const PUBLIC_PAGES: PublicPage[] = [
 	{ path: "/privacy", lastmod: "2026-12-07" },
 	{ path: "/privacy/events", lastmod: "2026-11-04" },
 	{ path: "/terms", lastmod: "2026-12-07" },
+	{ path: "/plus", lastmod: "2026-12-07" },
+	{ path: "/support", lastmod: "2026-12-07" },
+	{ path: "/share-link", lastmod: "2026-12-07" },
+	{ path: "/changelog", lastmod: "2026-12-07" },
 ];

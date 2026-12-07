@@ -1,4 +1,4 @@
-import type { NewsletterPage } from "@speeedy/contracts";
+import { NEWSLETTER_PAGES, type NewsletterPage } from "@speeedy/contracts";
 
 /**
  * The reading surfaces: routes that put a reader in front of text, and the Library, where
@@ -14,9 +14,14 @@ export const READING_ROUTES = [
 
 /**
  * Pages that carry the full signup block themselves, so the layout leaves its compact
- * footer form off them. Each is a route that does not exist yet; #65 adds the block.
+ * footer form off them. `/plus` uses it to tell readers when checkout opens.
  */
-export const FULL_BLOCK_ROUTES = ["/support", "/about", "/changelog"] as const;
+export const FULL_BLOCK_ROUTES = [
+	"/support",
+	"/plus",
+	"/about",
+	"/changelog",
+] as const;
 
 const under = (pathname: string, route: string): boolean =>
 	pathname === route || pathname.startsWith(`${route}/`);
@@ -30,14 +35,9 @@ export const showsFooterForm = (pathname: string): boolean =>
 /** The `page` value a signup sent from this path carries. Never the path itself. */
 export function newsletterPageFor(pathname: string): NewsletterPage {
 	if (pathname === "/") return "home";
-	for (const page of [
-		"stats",
-		"account",
-		"support",
-		"about",
-		"changelog",
-	] as const) {
-		if (under(pathname, `/${page}`)) return page;
+	for (const page of NEWSLETTER_PAGES) {
+		if (page !== "home" && page !== "other" && under(pathname, `/${page}`))
+			return page;
 	}
 	return "other";
 }

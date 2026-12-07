@@ -4,6 +4,7 @@ import {
 	refFor,
 	type Surface,
 } from "@speeedy/contracts";
+import { tabStorage } from "./device-storage.ts";
 
 /** Where this Visit runs, and the launch channel that sent the reader, read once on the first pageview. */
 export type VisitContext = {
@@ -19,13 +20,22 @@ export type VisitEnv = {
 	referrer: string;
 	/** True for an installed app window (display-mode standalone, or iOS `navigator.standalone`). */
 	standalone: boolean;
+	/** True when an earlier load in this tab was the TWA. A reload drops the referrer. */
+	twaEarlierInTab?: boolean;
 };
 
 /** Chrome sets the referrer of a Trusted Web Activity's first load to the Android app. */
 const TWA_REFERRER = "android-app://";
+/** The sessionStorage key that keeps a TWA detection across reloads of the same tab. */
+const TWA_TAB_KEY = "speeedy:twa";
 
-function surfaceFor({ href, referrer, standalone }: VisitEnv): Surface {
-	if (referrer.startsWith(TWA_REFERRER)) return "twa";
+function surfaceFor({
+	href,
+	referrer,
+	standalone,
+	twaEarlierInTab,
+}: VisitEnv): Surface {
+	if (referrer.startsWith(TWA_REFERRER) || twaEarlierInTab) return "twa";
 	if (standalone) return "pwa";
 	return pageviewFor(href).properties.route === "/s" ? "share-link" : "web";
 }
@@ -67,6 +77,7 @@ function browserEnv(): VisitEnv {
 		href: location.href,
 		referrer: document.referrer,
 		standalone,
+		twaEarlierInTab: tabStorage()?.getItem(TWA_TAB_KEY) === "1",
 	};
 }
 
@@ -75,11 +86,19 @@ let visit: VisitContext | undefined;
 /**
  * The Visit's context. The first call reads it from the page and takes `ref` out of the
  * address; later calls return the same context, held in memory only until the page reloads.
+ * A TWA detection is also kept for the tab's session, so a reload stays `twa`.
  */
 export function visitContext(): VisitContext {
 	if (visit) return visit;
 	const { context, cleanHref } = readVisit(browserEnv());
 	visit = context;
+	if (context.surface === "twa") {
+		try {
+			tabStorage()?.setItem(TWA_TAB_KEY, "1");
+		} catch {
+			// A full store: only this load is known to be the TWA.
+		}
+	}
 	if (cleanHref) {
 		try {
 			history.replaceState(history.state, "", cleanHref);

@@ -71,6 +71,14 @@ describe("the Visit's surface", () => {
 		expect(context.surface).toBe("twa");
 	});
 
+	it("stays twa after a reload in the Android app, which drops the referrer", () => {
+		const { context } = web("https://speeedy.app/support", {
+			standalone: true,
+			twaEarlierInTab: true,
+		});
+		expect(context.surface).toBe("twa");
+	});
+
 	it("is share-link when the first page is a Share Link", () => {
 		expect(web("https://speeedy.app/s#1.abc").context.surface).toBe(
 			"share-link",
