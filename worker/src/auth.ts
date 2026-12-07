@@ -233,20 +233,18 @@ async function verify(request: Request, env: Env): Promise<Response> {
 		.bind(emailKey, await keyed(env, code), now, TRIES_PER_CODE)
 		.first<{ last_try_matched: number }>();
 	if (tried?.last_try_matched !== 1) return json(400, { error: "wrong_code" });
-	const account = await env.DB.prepare(
-		`INSERT INTO auth_accounts (id, email, created_at) VALUES (?1, ?2, ?3)
-		 ON CONFLICT (email) DO UPDATE SET email = excluded.email
-		 RETURNING id`,
-	)
-		.bind(crypto.randomUUID(), email, now)
-		.first<{ id: string }>();
 	const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
-	await env.DB.prepare(
-		`INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface)
-		 VALUES (?1, ?2, ?3, ?3, ?4)`,
-	)
-		.bind(await sessionId(token), account?.id, now, surface)
-		.run();
+	// One batch is one transaction: the sweep cannot delete the Account between the two.
+	await env.DB.batch([
+		env.DB.prepare(
+			`INSERT INTO auth_accounts (id, email, created_at) VALUES (?1, ?2, ?3)
+			 ON CONFLICT (email) DO NOTHING`,
+		).bind(crypto.randomUUID(), email, now),
+		env.DB.prepare(
+			`INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface)
+			 SELECT ?1, id, ?3, ?3, ?4 FROM auth_accounts WHERE email = ?2`,
+		).bind(await sessionId(token), email, now, surface),
+	]);
 	return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
 }
 

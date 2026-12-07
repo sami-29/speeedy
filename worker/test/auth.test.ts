@@ -406,7 +406,11 @@ describe("codes (ticket 46)", () => {
 		const right = codeIn(sent.at(-1)) ?? "";
 		const wrong = (n: number) =>
 			String((Number(right) + n) % 1_000_000).padStart(6, "0");
-		// 30 wrong guesses from 30 addresses, then the right one, all in flight together.
+		// 30 wrong guesses from 30 addresses, then the right one, all in flight together. The
+		// test leans on order: workerd runs every request on one thread through the same awaits,
+		// so the right guess, sent last, reaches D1 last. Measured 2026-12-07: green in 101 of
+		// 101 runs; with compare-then-count put back, the right guess got in on 40 of 40 bursts.
+		// No order-free version can catch this bug, which is about order (issue 98).
 		const guesses = [
 			...Array.from({ length: 30 }, (_, n) => wrong(n + 1)),
 			right,
