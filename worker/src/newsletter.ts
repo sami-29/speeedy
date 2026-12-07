@@ -1,13 +1,11 @@
 import { NEWSLETTER_PAGES, type NewsletterPage } from "@speeedy/contracts";
 import { readCapped } from "./body";
+import { emailAddress } from "./email";
 import { json } from "./respond";
 import { createServerEvents } from "./server-events";
 
 /** The form sends an address, two small fields and the empty honeypot. */
 const MAX_BODY_BYTES = 2048;
-const MAX_EMAIL_LENGTH = 254;
-/** One address, no spaces, one `@` and a dot in the domain. Buttondown does the strict check. */
-const EMAIL = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
 const ALREADY_EXISTS = /already[\s_-]*(exist|subscri)|email_already_exist/i;
 /** The one answer to every accepted submission: check your inbox to confirm. */
 const ACCEPTED = { ok: true };
@@ -35,11 +33,8 @@ function check(body: unknown): Checked {
 	const { website, email, building, page } = body;
 	if (website !== undefined && website !== "")
 		return { ok: true, trapped: true };
-	if (typeof email !== "string") return { ok: false };
-	const trimmed = email.trim();
-	if (trimmed.length > MAX_EMAIL_LENGTH || !EMAIL.test(trimmed)) {
-		return { ok: false };
-	}
+	const trimmed = emailAddress(email);
+	if (!trimmed) return { ok: false };
 	if (typeof building !== "boolean") return { ok: false };
 	if (!NEWSLETTER_PAGES.includes(page as NewsletterPage)) return { ok: false };
 	return {

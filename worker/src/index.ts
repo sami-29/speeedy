@@ -1,3 +1,4 @@
+import { handleAuth, sweepAuth } from "./auth";
 import { handleE } from "./e";
 import { handleFlags } from "./flags";
 import { handleNewsletter } from "./newsletter";
@@ -12,7 +13,8 @@ type Handler = (
 
 /**
  * The one Speeedy Worker. Each `/api/<name>` belongs to a module. `e`, `flags`, `newsletter`
- * and `plan` exist so far; `auth`, `billing`, `sync` and `voice` join this table as their tickets land.
+ * and `plan` exist so far, and `auth` answers at `/api/auth/<action>`; `billing`, `sync` and
+ * `voice` join as their tickets land.
  */
 const modules = new Map<string, Handler>([
 	["e", handleE],
@@ -24,8 +26,19 @@ const modules = new Map<string, Handler>([
 export default {
 	async fetch(request, env, ctx): Promise<Response> {
 		const segments = new URL(request.url).pathname.split("/").filter(Boolean);
+		// auth has actions under its name; every other module answers at exactly one path.
+		if (
+			segments[0] === "api" &&
+			segments[1] === "auth" &&
+			segments.length === 3
+		)
+			return handleAuth(request, env, ctx, segments[2]);
 		if (segments.length !== 2 || segments[0] !== "api") return notFound();
 		const handler = modules.get(segments[1]);
 		return handler ? handler(request, env, ctx) : notFound();
+	},
+	// Every minute (wrangler.jsonc `triggers`): deletes what the privacy policy says expires.
+	async scheduled(controller, env): Promise<void> {
+		await sweepAuth(env, controller.scheduledTime);
 	},
 } satisfies ExportedHandler<Env>;

@@ -4,13 +4,18 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-10-01",
 	"workers_dev": false,
+	// The retention sweep (auth.sweepAuth): code hashes live 10 minutes, so it runs every minute.
+	"triggers": { "crons": ["* * * * *"] },
 	// Zone and host come from the domain ticket; speeedy.app is not registered yet.
 	// If a route cannot sit in front of the Pages custom domain, use api.speeedy.app
-	// as a Custom Domain instead.
+	// as a Custom Domain instead. Auth expects one origin for the app and the Worker: the
+	// cross-site guard compares Origin, and Turnstile's hostname, with the Worker's own host.
 	"routes": [{ "pattern": "speeedy.app/api/*", "zone_name": "speeedy.app" }],
 	"vars": {
 		"POSTHOG_HOST": "https://us.i.posthog.com",
-		"BUTTONDOWN_HOST": "https://api.buttondown.com"
+		"BUTTONDOWN_HOST": "https://api.buttondown.com",
+		// The sender of sign-in codes. Its domain must be onboarded to Email Service.
+		"MAIL_FROM": "code@speeedy.app"
 	},
 	// The signup limit, per IP. The IP is the limiter's key only; it is never stored or sent on.
 	// The limit is per Cloudflare location, not global, and the period must be 10 or 60 seconds.
@@ -34,8 +39,35 @@
 			"name": "FEEDBACK_LIMITER",
 			"namespace_id": "1002",
 			"simple": { "limit": 3, "period": 60 }
+		},
+		// Sign-in code requests, per IP, on the same terms: the IP is the key and is never
+		// stored. The owner chose this over an exact 20 an hour (2026-12-07): the per-email
+		// limits in D1 and Turnstile do the rest.
+		{
+			"name": "AUTH_LIMITER",
+			"namespace_id": "1003",
+			"simple": { "limit": 2, "period": 60 }
+		},
+		// Sign-in tries, per IP, on the same terms. A code dies after 5 wrong tries; this stops
+		// one source from firing a burst of guesses. 10, not 5, for people behind one shared IP.
+		{
+			"name": "VERIFY_LIMITER",
+			"namespace_id": "1004",
+			"simple": { "limit": 10, "period": 60 }
 		}
 	],
+	// One EU D1 for every module; each owns its prefixed tables (auth_*). No id yet: the
+	// staging and deploy tickets create the database in the EU jurisdiction and record it.
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "speeedy",
+			"migrations_dir": "migrations"
+		}
+	],
+	// Cloudflare Email Service. Message previews are turned off in the dashboard, and the
+	// MAIL_FROM domain is onboarded there, before the first real code goes out.
+	"send_email": [{ "name": "EMAIL" }],
 	// The remote config of feature flags lives in KV so the owner can change it without a
 	// deploy: write the `config` key. No id yet; the deploy ticket creates the namespace
 	// (or Wrangler provisions it) and records the id. Locally this is an in-memory store.
@@ -43,5 +75,14 @@
 	// Set for real with `wrangler secret put` by the deploy ticket. Locally it lives in
 	// worker/.dev.vars, which is gitignored.
 	// BUTTONDOWN_API_TOKEN is the same: the owner creates it in Buttondown.
-	"secrets": { "required": ["POSTHOG_PROJECT_TOKEN", "BUTTONDOWN_API_TOKEN"] }
+	// AUTH_SECRET keys the hashes of email addresses and codes (32+ random bytes).
+	// TURNSTILE_SECRET_KEY is the send-code widget's secret.
+	"secrets": {
+		"required": [
+			"POSTHOG_PROJECT_TOKEN",
+			"BUTTONDOWN_API_TOKEN",
+			"AUTH_SECRET",
+			"TURNSTILE_SECRET_KEY"
+		]
+	}
 }
