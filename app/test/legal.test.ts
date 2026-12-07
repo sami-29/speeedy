@@ -503,7 +503,7 @@ describe("the published event list is generated from the registry", () => {
 });
 
 describe("the launch and Plus editions (ticket 95)", () => {
-	const PLUS_ONLY_SECTIONS = ["account", "sync", "voices", "payments"];
+	const PLUS_ONLY_SECTIONS = ["sync", "voices", "payments"];
 
 	it("leaves the Plus-only privacy sections and processors out of the launch edition", () => {
 		const launch = legalEdition(false);
@@ -526,6 +526,10 @@ describe("the launch and Plus editions (ticket 95)", () => {
 	it("keeps only the free app's rows in the launch retention and Data safety tables", () => {
 		const launch = legalEdition(false);
 		expect(launch.retentionRows).toEqual([
+			"codes",
+			"sessions",
+			"limits",
+			"unpaid",
 			"feedback",
 			"newsletter",
 			"analytics",
@@ -545,7 +549,7 @@ describe("the launch and Plus editions (ticket 95)", () => {
 			expect(launch.key(base), base).toBe(`${base}_launch`);
 			const value = text(`${base}_launch`);
 			expect(value, base).not.toMatch(
-				/Modal|Polar|Stripe|\bSync\b|sign[- ]in|\/account|Plus feature|Download my data/i,
+				/Modal|Polar|Stripe|\bSync\b|\/account|Plus feature|Download my data/i,
 			);
 		}
 		expect(launch.key("privacy_lead")).toBe("privacy_lead");
@@ -599,7 +603,31 @@ describe("the launch and Plus editions (ticket 95)", () => {
 		expect(coming).toMatch(/no age limit/);
 		expect(joined("privacy_plus")).toMatch(/Sync/);
 		expect(joined("privacy_plus")).toMatch(/server voices/);
-		expect(joined("privacy_plus")).toMatch(/sign-in/);
+		// Sign-in runs from launch (issue 102), so it is not among what Plus will add.
+		expect(joined("privacy_plus")).not.toMatch(/sign-in/);
+	});
+
+	it("describes sign-in and its challenge in both editions, since sign-in runs from launch (issue 102)", () => {
+		for (const edition of [legalEdition(false), legalEdition(true)]) {
+			expect(edition.privacySections).toContain("account");
+			expect(text(edition.key("privacy_account_sign_in"))).toMatch(/Turnstile/);
+			const cloudflare = text(edition.key("privacy_proc_cloudflare_data"));
+			expect(cloudflare).toMatch(/sign-in emails/);
+			expect(cloudflare).toMatch(/Turnstile/);
+			expect(text(edition.key("privacy_analytics_lead"))).toMatch(
+				/unless you sign in/,
+			);
+			for (const row of ["codes", "sessions", "limits", "unpaid"] as const)
+				expect(edition.retentionRows, row).toContain(row);
+		}
+	});
+
+	it("keeps Plus status, synced Sessions and the 18+ tick out of the launch edition: none exists before the sale", () => {
+		const launch = legalEdition(false);
+		expect(launch.retentionRows).not.toContain("adult");
+		const collected = text(launch.key("privacy_account_collected"));
+		expect(collected).toMatch(/email/);
+		expect(collected).not.toMatch(/Plus|sync/i);
 	});
 
 	it("shows the launch edition until Plus goes on sale (ticket 71 flips the switch)", () => {

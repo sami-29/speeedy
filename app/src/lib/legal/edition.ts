@@ -1,7 +1,8 @@
 /**
  * Which version of the Privacy Policy and Terms the site shows. Until Plus goes on sale
- * (ticket 71) the pages describe only the free app and mark Plus as coming; the Plus version
- * is kept here, ready, so switching `PLUS_ON_SALE` is the only change at the Plus gate.
+ * (ticket 71) the pages describe the free app and sign-in, which runs from launch (issue
+ * 102), and mark Plus as coming; the Plus version is kept here, ready, so switching
+ * `PLUS_ON_SALE` is the only change at the Plus gate.
  */
 
 import {
@@ -15,13 +16,12 @@ type RetentionRow = (typeof RETENTION_ROWS)[number];
 type PlayRow = (typeof PLAY_ROWS)[number];
 
 const PLUS_ONLY_PROCESSORS = new Set(["modal", "polar"]);
-/** Data that exists only once there are Accounts and payments. */
+/**
+ * Data that exists only once Plus is on sale. Sign-in's codes, sessions and limits, and the
+ * Account that never paid, exist from launch.
+ */
 const PLUS_ONLY_RETENTION = new Set<RetentionRow>([
-	"codes",
-	"sessions",
-	"limits",
 	"adult",
-	"unpaid",
 	"ended",
 	"deleted",
 	"payments",
@@ -48,6 +48,7 @@ const PRIVACY_SECTIONS_PLUS = [
 const PRIVACY_SECTIONS_LAUNCH = [
 	"controller",
 	"reading",
+	"account",
 	"analytics",
 	"newsletter",
 	"plus",
@@ -65,7 +66,7 @@ const PRIVACY_SECTIONS_LAUNCH = [
 const VARIED = [
 	"privacy_description",
 	"privacy_short",
-	"privacy_analytics_lead",
+	"privacy_account_collected",
 	"privacy_proc_cloudflare_why",
 	"privacy_proc_cloudflare_data",
 	"privacy_proc_cloudflare_where",

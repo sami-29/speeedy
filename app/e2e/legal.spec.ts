@@ -160,8 +160,9 @@ test.describe("the launch edition (ticket 95)", () => {
 				for (const nav of copy.querySelectorAll("nav")) nav.remove();
 				return copy.textContent ?? "";
 			});
+			// Sign-in runs from launch, so its codes may be described (issue 102).
 			expect(outside).not.toMatch(
-				/Modal|Polar|Stripe|\bSync\b|sign-in code|Download my data|refund/i,
+				/Modal|Polar|Stripe|\bSync\b|Download my data|refund/i,
 			);
 		});
 	}
@@ -200,15 +201,27 @@ test.describe("/privacy", () => {
 		]);
 	});
 
-	test("names Plus, sign-in, Sync and server voices as coming", async ({
-		page,
-	}) => {
+	test("names Sync and server voices as coming", async ({ page }) => {
 		await page.goto("/privacy#plus");
 		const plus = page.locator("section#plus");
 		await expect(plus.getByRole("heading", { level: 2 })).toBeVisible();
-		for (const feature of [/sign-in/, /Sync/, /server voices/]) {
+		for (const feature of [/Sync/, /server voices/]) {
 			await expect(plus).toContainText(feature);
 		}
+	});
+
+	test("describes sign-in and its Turnstile challenge from launch (issue 102)", async ({
+		page,
+	}) => {
+		await page.goto("/privacy#account");
+		const account = page.locator("section#account");
+		await expect(account).toContainText(/6-digit code/);
+		await expect(account).toContainText(/Turnstile/);
+		await expect(
+			page.locator("table#processors tbody tr", {
+				has: page.locator("th", { hasText: "Cloudflare" }),
+			}),
+		).toContainText(/Turnstile/);
 	});
 
 	test("says PostHog is in the US", async ({ page }) => {
