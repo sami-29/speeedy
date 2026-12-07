@@ -1,14 +1,23 @@
 import { planSnapshot } from "@speeedy/contracts";
+import { requireSession } from "./auth";
+import { entitlementOf } from "./billing";
 import { json } from "./respond";
 
 /**
- * GET /api/plan: the current Account's features and limits. Sessions do not exist yet
- * (#46, #48), so every request has no Account and gets the free plan. Once they do, read
- * the session here and pass the Account's entitlement row to `planSnapshot`.
+ * GET /api/plan: the current Account's features and limits. Signed out is the free plan.
+ * Signed in, the answer also restarts the session cookie's year.
  */
-export async function handlePlan(request: Request): Promise<Response> {
+export async function handlePlan(
+	request: Request,
+	env: Env,
+): Promise<Response> {
 	if (request.method !== "GET") {
 		return json(405, { error: "method_not_allowed" }, { allow: "GET" });
 	}
-	return json(200, planSnapshot(null));
+	const signedIn = await requireSession(request);
+	if (!signedIn) return json(200, planSnapshot(null));
+	const entitlement = await entitlementOf(env, signedIn.account.id);
+	return json(200, planSnapshot(entitlement ? { entitlement } : null), {
+		"set-cookie": signedIn.cookie,
+	});
 }

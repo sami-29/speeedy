@@ -172,13 +172,13 @@ Sent by: the app. Schema version 1.
 
 ## `checkout_started`
 
-The Worker opened a hosted checkout for the Plus plan. Carries the billing interval only.
+The Worker opened a hosted checkout for the Plus plan, which offers annual and monthly. Carries only whether the launch price was offered.
 
 Sent by: the server. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
-| `interval` | one of `monthly`, `annual` | yes |
+| `offer` | one of `launch`, `standard` | yes |
 
 ## `newsletter_signup`
 

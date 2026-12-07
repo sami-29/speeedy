@@ -585,6 +585,9 @@ describe("cookies (ticket 46)", () => {
 			"/api/flags",
 			"/api/newsletter",
 			"/api/plan",
+			"/api/billing/checkout",
+			"/api/billing/portal",
+			"/api/billing/webhook/polar",
 			"/api/x",
 			"/",
 		]) {

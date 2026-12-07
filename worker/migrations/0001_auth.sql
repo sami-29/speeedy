@@ -1,10 +1,12 @@
 -- The auth module's tables (ticket 46). Times are milliseconds since the epoch.
 
--- An Account is one verified email address. It exists only for Plus.
+-- An Account is one verified email address. It exists only for Plus. `adult_at` is when
+-- its owner ticked "I am 18 or older", which buying Plus requires.
 CREATE TABLE auth_accounts (
 	id TEXT PRIMARY KEY,
 	email TEXT NOT NULL UNIQUE,
-	created_at INTEGER NOT NULL
+	created_at INTEGER NOT NULL,
+	adult_at INTEGER
 );
 
 -- One row per email address that asked for a code, keyed by a secret-keyed hash of the

@@ -15,7 +15,14 @@
 		"POSTHOG_HOST": "https://us.i.posthog.com",
 		"BUTTONDOWN_HOST": "https://api.buttondown.com",
 		// The sender of sign-in codes. Its domain must be onboarded to Email Service.
-		"MAIL_FROM": "code@speeedy.app"
+		"MAIL_FROM": "code@speeedy.app",
+		// Polar's API. Staging points this at https://sandbox-api.polar.sh, whose tokens,
+		// product IDs and discount IDs are separate from production's.
+		"POLAR_API_HOST": "https://api.polar.sh",
+		// The last moment (ISO 8601) of the $40 first-year launch price. Empty: no launch
+		// price. The window runs from Plus's on-sale day to 30 days after it, or to 30 days
+		// after announce day if Plus goes on sale first; the owner sets it then.
+		"LAUNCH_DISCOUNT_UNTIL": ""
 	},
 	// The signup limit, per IP. The IP is the limiter's key only; it is never stored or sent on.
 	// The limit is per Cloudflare location, not global, and the period must be 10 or 60 seconds.
@@ -54,6 +61,13 @@
 			"name": "VERIFY_LIMITER",
 			"namespace_id": "1004",
 			"simple": { "limit": 10, "period": 60 }
+		},
+		// Checkout and portal calls, per Account and per IP. Each one is a Polar API call, and
+		// Polar's limit is shared by the whole organization: webhooks need it too (ticket 48).
+		{
+			"name": "BILLING_LIMITER",
+			"namespace_id": "1005",
+			"simple": { "limit": 5, "period": 60 }
 		}
 	],
 	// One EU D1 for every module; each owns its prefixed tables (auth_*). No id yet: the
@@ -77,12 +91,18 @@
 	// BUTTONDOWN_API_TOKEN is the same: the owner creates it in Buttondown.
 	// AUTH_SECRET keys the hashes of email addresses and codes (32+ random bytes).
 	// TURNSTILE_SECRET_KEY is the send-code widget's secret.
+	// POLAR_ACCESS_TOKEN is an organization token with checkouts:write, customers:read,
+	// customers:write and customer_sessions:write. POLAR_WEBHOOK_SECRET is the webhook
+	// endpoint's `whsec_` secret: a Standard Webhooks secret (endpoints made on or after
+	// 2026-09-08). An older Polar-HMAC secret does not verify here.
 	"secrets": {
 		"required": [
 			"POSTHOG_PROJECT_TOKEN",
 			"BUTTONDOWN_API_TOKEN",
 			"AUTH_SECRET",
-			"TURNSTILE_SECRET_KEY"
+			"TURNSTILE_SECRET_KEY",
+			"POLAR_ACCESS_TOKEN",
+			"POLAR_WEBHOOK_SECRET"
 		]
 	}
 }

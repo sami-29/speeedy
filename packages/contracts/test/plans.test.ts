@@ -45,17 +45,17 @@ describe("the plans table", () => {
 		}
 	});
 
-	it("gives every price a non-empty provider product ID, all different", () => {
+	it("gives every price a non-empty provider product or discount ID, all different", () => {
 		const ids: string[] = [];
 		for (const prices of Object.values(PLANS.plus.prices)) {
-			for (const price of [
-				prices.monthly,
-				prices.annual,
-				prices.annualLaunch,
+			for (const id of [
+				prices.monthly.productId,
+				prices.annual.productId,
+				prices.annualLaunch.discountId,
 			]) {
-				assert.equal(typeof price.productId, "string");
-				assert.notEqual(price.productId.length, 0);
-				ids.push(price.productId);
+				assert.equal(typeof id, "string");
+				assert.notEqual(id.length, 0);
+				ids.push(id);
 			}
 		}
 		assert.equal(ids.length, 6);

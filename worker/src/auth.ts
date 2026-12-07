@@ -1,6 +1,6 @@
 import { env as workerEnv } from "cloudflare:workers";
 import { SURFACES, type Surface, TURNSTILE_ACTION } from "@speeedy/contracts";
-import { readCapped } from "./body";
+import { readJson } from "./body";
 import { emailAddress } from "./email";
 import { sendMail } from "./mail";
 import { json, notFound } from "./respond";
@@ -55,16 +55,6 @@ function newCode(): string {
 	return String((word[0] ?? 0) % 1_000_000).padStart(6, "0");
 }
 
-async function readJson(request: Request): Promise<unknown> {
-	const text = await readCapped(request, MAX_BODY_BYTES);
-	if (text === null) return undefined;
-	try {
-		return JSON.parse(text);
-	} catch {
-		return undefined;
-	}
-}
-
 const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 /**
@@ -110,10 +100,17 @@ async function turnstilePasses(
  */
 export async function sweepAuth(env: Env, now: number): Promise<void> {
 	await env.DB.batch([
-		// Billing (ticket 48) narrows this to Accounts with no payment.
-		env.DB.prepare("DELETE FROM auth_accounts WHERE created_at <= ?1").bind(
-			now - UNPAID_ACCOUNT_MS,
-		),
+		// Only Accounts that never paid, and none billing still holds: billing marks a paid one
+		// in its entitlement row, and keeps a customer row until the provider's record is gone
+		// (billing.sweepBilling runs first). What happens 30 days after Plus ends is the Plus
+		// lifecycle's (ticket 51).
+		env.DB.prepare(
+			`DELETE FROM auth_accounts WHERE created_at <= ?1
+			 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
+			   WHERE b.account_id = auth_accounts.id AND b.first_active_at IS NOT NULL)
+			 AND NOT EXISTS (SELECT 1 FROM billing_customers c
+			   WHERE c.account_id = auth_accounts.id)`,
+		).bind(now - UNPAID_ACCOUNT_MS),
 		env.DB.prepare(
 			"UPDATE auth_codes SET code_hash = NULL, expires_at = NULL WHERE expires_at <= ?1",
 		).bind(now),
@@ -133,7 +130,7 @@ const ipOf = (request: Request) =>
 	request.headers.get("cf-connecting-ip") ?? "unknown";
 
 async function sendCode(request: Request, env: Env): Promise<Response> {
-	const body = (await readJson(request)) as
+	const body = (await readJson(request, MAX_BODY_BYTES)) as
 		| { email?: unknown; turnstile?: unknown }
 		| undefined;
 	if (!(await env.AUTH_LIMITER.limit({ key: ipOf(request) })).success)
@@ -203,7 +200,7 @@ const sessionCookie = (token: string) =>
 async function verify(request: Request, env: Env): Promise<Response> {
 	if (!(await env.VERIFY_LIMITER.limit({ key: ipOf(request) })).success)
 		return json(429, { error: "rate_limited" });
-	const body = (await readJson(request)) as
+	const body = (await readJson(request, MAX_BODY_BYTES)) as
 		| { email?: unknown; code?: unknown; surface?: unknown }
 		| undefined;
 	const email = emailAddress(body?.email)?.toLowerCase();
@@ -299,6 +296,19 @@ export async function requireSession(
 		account: { id: row.id, email: row.email },
 		cookie: sessionCookie(token),
 	};
+}
+
+/** Records the Account's 18+ tick, keeping the date of the first one. */
+export async function confirmAdult(
+	env: Env,
+	accountId: string,
+	now: number,
+): Promise<void> {
+	await env.DB.prepare(
+		"UPDATE auth_accounts SET adult_at = ?2 WHERE id = ?1 AND adult_at IS NULL",
+	)
+		.bind(accountId, now)
+		.run();
 }
 
 /** `/api/auth/<action>`: the auth module's routes. */

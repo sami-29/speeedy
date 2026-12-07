@@ -25,11 +25,24 @@ export interface Price {
 	usdCents: number;
 }
 
+/**
+ * The first-year annual price during the launch window: a provider discount applied once,
+ * to annual only, so the second year renews at the annual price. The Worker pre-applies it
+ * only in the window (LAUNCH_DISCOUNT_UNTIL) and only for an Account that never paid; the
+ * rest is the discount's own settings in the provider's dashboard, which must be:
+ * duration once, products limited to annual, `ends_at` equal to LAUNCH_DISCOUNT_UNTIL, at
+ * most 1 redemption per customer, and no code.
+ */
+export interface LaunchDiscount {
+	/** The provider's discount ID. A placeholder until the provider tickets land. */
+	discountId: string;
+	usdCents: number;
+}
+
 export interface ProviderPrices {
 	monthly: Price;
 	annual: Price;
-	/** The first-year annual price during the launch window. */
-	annualLaunch: Price;
+	annualLaunch: LaunchDiscount;
 }
 
 export interface Plan {
@@ -51,14 +64,14 @@ export const PLANS = {
 			syncBytes: 1_000_000_000,
 			syncDocumentBytes: 100_000_000,
 		},
-		// Product IDs are placeholders. The real ones come from the Polar and Stripe
+		// Product and discount IDs are placeholders. The real ones come from the Polar and Stripe
 		// dashboards (a human step) and are not secrets.
 		prices: {
 			polar: {
 				monthly: { productId: "polar_plus_monthly_placeholder", usdCents: 600 },
 				annual: { productId: "polar_plus_annual_placeholder", usdCents: 6000 },
 				annualLaunch: {
-					productId: "polar_plus_annual_launch_placeholder",
+					discountId: "polar_plus_annual_launch_placeholder",
 					usdCents: 4000,
 				},
 			},
@@ -69,7 +82,7 @@ export const PLANS = {
 				},
 				annual: { productId: "stripe_plus_annual_placeholder", usdCents: 6000 },
 				annualLaunch: {
-					productId: "stripe_plus_annual_launch_placeholder",
+					discountId: "stripe_plus_annual_launch_placeholder",
 					usdCents: 4000,
 				},
 			},
