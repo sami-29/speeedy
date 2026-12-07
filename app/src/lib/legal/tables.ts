@@ -73,6 +73,8 @@ export const PROCESSORS: readonly Processor[] = [
 export const RETENTION_ROWS = [
 	"codes",
 	"sessions",
+	"limits",
+	"adult",
 	"unpaid",
 	"ended",
 	"deleted",

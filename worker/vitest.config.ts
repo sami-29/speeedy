@@ -18,6 +18,8 @@ export default defineConfig({
 					// A fake Polar: test/billing.test.ts answers for it.
 					POLAR_API_HOST: "https://polar.test",
 					POLAR_ACCESS_TOKEN: "polar_test_token",
+					// Checkout open, as on a preview; test/billing.test.ts closes it to test the gate.
+					CHECKOUT_OPEN: "true",
 					POLAR_WEBHOOK_SECRET: `whsec_${Buffer.from("polar-webhook-test-key-0123456789").toString("base64")}`,
 					// The D1 migrations, applied to a fresh database before each test file.
 					TEST_MIGRATIONS: await readD1Migrations(

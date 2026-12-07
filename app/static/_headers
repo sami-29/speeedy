@@ -21,8 +21,11 @@ https://*.speeedy.pages.dev/*
 /s
   X-Robots-Tag: noindex
   Referrer-Policy: no-referrer
+# Sign-in and checkout are never framed by another site (clickjacking).
 /account/*
   X-Robots-Tag: noindex
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY
 # Speeedy Classic, the frozen 1.x app at /classic/ (the `classic` package, copied into static/classic
 # at build time). It is a second copy of the app, so it is not indexed; its page says noindex too.
 /classic

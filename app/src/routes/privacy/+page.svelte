@@ -96,7 +96,7 @@ const playRows = edition.playRows.map((id) => ({
 {#if shows("account")}
 	<LegalSection id="account" title={m.privacy_account_title()}>
 		<p>{m.privacy_account_sign_in()}</p>
-		<p>{m.privacy_account_collected()}</p>
+		<p>{copy("privacy_account_collected")}</p>
 	</LegalSection>
 {/if}
 

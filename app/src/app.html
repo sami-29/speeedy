@@ -28,6 +28,12 @@
 				d.theme = old ? old.family : t === "speeedy" || t === "editorial" || t === "cozy" ? t : "speeedy";
 				d.scheme = a === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : a;
 			} catch {}
+			// The Android app (TWA), as src/lib/visit.ts detects it, so a prerendered page can hide
+			// payment UI before it hydrates (/plus). Test: test/utility-pages.test.ts.
+			try {
+				if (document.referrer.startsWith("android-app://") || sessionStorage.getItem("speeedy:twa") === "1")
+					document.documentElement.dataset.surface = "twa";
+			} catch {}
 		</script>
 		%sveltekit.head%
 	</head>

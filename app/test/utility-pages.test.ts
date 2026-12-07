@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { SURFACES } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import { parseChangelog } from "../src/lib/changelog.ts";
 import { newsletterPageFor, showsFooterForm } from "../src/lib/newsletter.ts";
-import { supportLinks } from "../src/lib/support.ts";
+import { plusOffer, supportLinks } from "../src/lib/support.ts";
+import { withThemeTable } from "../src/lib/theme-inline.ts";
 
 describe("/support links per surface (ticket 65)", () => {
 	it("hides the Ko-fi tip and the Plus line in the Android app, which has no payment UI", () => {
@@ -14,6 +16,76 @@ describe("/support links per surface (ticket 65)", () => {
 		for (const surface of SURFACES.filter((s) => s !== "twa")) {
 			expect(supportLinks(surface), surface).toEqual({ tip: true, plus: true });
 		}
+	});
+});
+
+describe("what /plus offers per surface (ticket 99)", () => {
+	it("shows the Android app no price, checkout, portal or sign-in, on sale or not", () => {
+		for (const onSale of [true, false])
+			expect(plusOffer("twa", onSale)).toEqual({
+				price: false,
+				checkout: false,
+				portal: false,
+				signIn: false,
+			});
+	});
+
+	it("shows the price everywhere else, and checkout and sign-in only once Plus is on sale", () => {
+		for (const surface of SURFACES.filter((s) => s !== "twa")) {
+			expect(plusOffer(surface, false), surface).toEqual({
+				price: true,
+				checkout: false,
+				portal: true,
+				signIn: false,
+			});
+			expect(plusOffer(surface, true), surface).toEqual({
+				price: true,
+				checkout: true,
+				portal: true,
+				signIn: true,
+			});
+		}
+	});
+});
+
+describe("the Android app is known before first paint (ticket 99 security gate)", () => {
+	// /plus is prerendered as the web's page. The pre-paint script in app.html marks the TWA
+	// so its CSS hides the price before the page hydrates and reads the surface itself.
+	const html = withThemeTable(
+		readFileSync(new URL("../src/app.html", import.meta.url), "utf8"),
+	);
+	const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
+
+	function surfaceMark(referrer: string, tab: Record<string, string>) {
+		const dataset: Record<string, string> = {};
+		runInNewContext(script, {
+			localStorage: { getItem: () => null },
+			sessionStorage: { getItem: (key: string) => tab[key] ?? null },
+			matchMedia: () => ({ matches: false }),
+			document: { documentElement: { dataset }, referrer },
+		});
+		return dataset.surface;
+	}
+
+	it("marks a load from the Android app, and a reload in the same tab", () => {
+		expect(surfaceMark("android-app://app.speeedy.twa/", {})).toBe("twa");
+		expect(surfaceMark("", { "speeedy:twa": "1" })).toBe("twa");
+	});
+
+	it("marks nothing on the web", () => {
+		expect(surfaceMark("https://www.google.com/", {})).toBeUndefined();
+		expect(surfaceMark("", {})).toBeUndefined();
+	});
+
+	it("hides the price and checkout on /plus under that mark", () => {
+		const page = readFileSync(
+			new URL("../src/routes/plus/+page.svelte", import.meta.url),
+			"utf8",
+		);
+		expect(page).toMatch(
+			/:global\(html\[data-surface="twa"\]\) \.paid\s*\{\s*display: none;/,
+		);
+		expect(page).toContain('class="row paid" id="price"');
 	});
 });
 

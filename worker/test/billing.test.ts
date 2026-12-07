@@ -372,7 +372,7 @@ describe("checkout (ticket 48)", () => {
 			products: [ANNUAL, MONTHLY],
 			external_customer_id: accountId,
 			customer_email: `buyer${readers}@example.com`,
-			success_url: `${SITE}/plus?checkout=done`,
+			success_url: `${SITE}/account/checkout/return`,
 		});
 		// No launch window is set.
 		expect(checkouts[0]).not.toHaveProperty("discount_id");
@@ -527,6 +527,21 @@ describe("billing portal (ticket 48)", () => {
 		expect(sessions).toEqual([
 			{ external_customer_id: accountId, return_url: `${SITE}/account` },
 		]);
+	});
+
+	it("opens the portal of the provider that holds the subscription, never Polar's for another's (ADR 0002)", async () => {
+		const { cookie, accountId } = await signedIn();
+		// A subscriber from after a switch to Stripe, which has no adapter yet.
+		await env.DB.prepare(
+			`INSERT INTO billing_entitlements (account_id, plan, status, provider, as_of)
+			 VALUES (?1, 'plus', 'active', 'stripe', ?2)`,
+		)
+			.bind(accountId, Date.now())
+			.run();
+		const response = await postJson("/api/billing/portal", {}, cookie);
+		expect(response.status).toBe(503);
+		expect(await response.json()).toEqual({ error: "provider_unavailable" });
+		expect(sessions).toHaveLength(0);
 	});
 
 	it("has no portal for a reader who is signed out or never subscribed", async () => {
@@ -937,5 +952,46 @@ describe("billing retention (ticket 48 security gate)", () => {
 		at(START + 34 * DAY);
 		expect(await planFor(renewing.cookie)).toBe("plus");
 		expect(await planFor(silent.cookie)).toBe("free");
+	});
+});
+
+describe("which provider sells Plus (ADR 0002; code review Standards 1)", () => {
+	it("checks out with the configured provider, and refuses one with no adapter before any call or record", async () => {
+		const { cookie, accountId } = await signedIn();
+		const response = await postJson(
+			"/api/billing/checkout",
+			{ adult: true },
+			cookie,
+			{ BILLING_PROVIDER: "stripe" },
+		);
+		expect(response.status).toBe(503);
+		expect(await response.json()).toEqual({ error: "provider_unavailable" });
+		expect(checkouts).toHaveLength(0);
+		const held = await env.DB.prepare(
+			"SELECT 1 FROM billing_customers WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.first();
+		expect(held).toBeNull();
+	});
+});
+
+describe("the sales gate (ticket 99 security gate)", () => {
+	it("refuses checkout until the sale opens, before any Polar call or record", async () => {
+		const { cookie, accountId } = await signedIn();
+		const response = await postJson(
+			"/api/billing/checkout",
+			{ adult: true },
+			cookie,
+			{ CHECKOUT_OPEN: "" },
+		);
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({ error: "not_on_sale" });
+		const held = await env.DB.prepare(
+			"SELECT 1 FROM billing_customers WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.first();
+		expect(held).toBeNull();
 	});
 });
