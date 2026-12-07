@@ -18,7 +18,6 @@ async function post(
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify(body),
 			credentials: "same-origin",
-			referrerPolicy: "no-referrer",
 		});
 	} catch {
 		return null;
@@ -93,11 +92,18 @@ async function errorOf(response: Response): Promise<unknown> {
 	}
 }
 
-/** The URL in a billing answer, if it is one the browser may be sent to. */
-async function httpsUrlOf(response: Response): Promise<string | null> {
+/** Polar's hosts: polar.sh and its subdomains (buy., sandbox.). */
+function isPolarHost(hostname: string): boolean {
+	return hostname === "polar.sh" || hostname.endsWith(".polar.sh");
+}
+
+/** The URL in a billing answer, if it is one of Polar's pages the browser may be sent to. */
+async function polarUrlOf(response: Response): Promise<string | null> {
 	try {
 		const { url } = (await response.json()) as { url?: unknown };
-		return typeof url === "string" && new URL(url).protocol === "https:"
+		if (typeof url !== "string") return null;
+		const parsed = new URL(url);
+		return parsed.protocol === "https:" && isPolarHost(parsed.hostname)
 			? url
 			: null;
 	} catch {
@@ -111,7 +117,10 @@ export type BillingRedirect =
 	| { kind: "rate_limited" }
 	| { kind: "failed" };
 
-export type CheckoutResult = BillingRedirect | { kind: "already_plus" };
+export type CheckoutResult =
+	| BillingRedirect
+	| { kind: "already_plus" }
+	| { kind: "not_on_sale" };
 
 /** Opens Polar's checkout for the signed-in Account, which has ticked 18+. */
 export async function startCheckout(
@@ -123,6 +132,8 @@ export async function startCheckout(
 		fetcher,
 	);
 	if (response?.status === 409) return { kind: "already_plus" };
+	if (response?.status === 403 && (await errorOf(response)) === "not_on_sale")
+		return { kind: "not_on_sale" };
 	return redirectOf(response);
 }
 
@@ -141,7 +152,7 @@ async function redirectOf(response: Response | null): Promise<BillingRedirect> {
 	if (response?.status === 401) return { kind: "signed_out" };
 	if (response?.status === 429) return { kind: "rate_limited" };
 	if (response?.status === 200) {
-		const url = await httpsUrlOf(response);
+		const url = await polarUrlOf(response);
 		if (url) return { kind: "redirect", url };
 	}
 	return { kind: "failed" };

@@ -9,7 +9,7 @@ import { openHydrated } from "./hydrated.ts";
 // unit-tested (`plusOffer`): a test cannot give Chrome an android-app:// referrer.
 
 const EMAIL = "canary.reader@example.com";
-const POLAR = "https://polar.test/checkout/c1";
+const POLAR = "https://sandbox.polar.sh/checkout/c1";
 
 /** A Turnstile that passes at once and gives a fresh token after each reset. */
 const FAKE_TURNSTILE = `
@@ -193,7 +193,7 @@ test.describe("checkout (ticket 99)", () => {
 			200,
 			{ url: POLAR },
 		]);
-		await page.route("https://polar.test/**", (route) =>
+		await page.route("https://sandbox.polar.sh/**", (route) =>
 			route.fulfill({ contentType: "text/html", body: "<title>Polar</title>" }),
 		);
 		await openHydrated(page, "/account/checkout");
@@ -216,6 +216,20 @@ test.describe("checkout (ticket 99)", () => {
 		await expect(page).toHaveURL(
 			/\/account\/sign-in\?next=\/account\/checkout$/,
 		);
+	});
+
+	test("says checkout opens soon while the Worker refuses it", async ({
+		page,
+	}) => {
+		await fakeApi(page, "/api/billing/checkout", [
+			403,
+			{ error: "not_on_sale" },
+		]);
+		await openHydrated(page, "/account/checkout");
+		await page.getByLabel("I am 18 or older").check();
+		await button(page).click();
+		await expect(page.getByRole("alert")).toContainText("Checkout opens soon.");
+		await expect(page).toHaveURL(atPage("/account/checkout"));
 	});
 
 	test("points a reader who has Plus to the account page", async ({ page }) => {

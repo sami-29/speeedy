@@ -939,3 +939,23 @@ describe("billing retention (ticket 48 security gate)", () => {
 		expect(await planFor(silent.cookie)).toBe("free");
 	});
 });
+
+describe("the sales gate (ticket 99 security gate)", () => {
+	it("refuses checkout until the sale opens, before any Polar call or record", async () => {
+		const { cookie, accountId } = await signedIn();
+		const response = await postJson(
+			"/api/billing/checkout",
+			{ adult: true },
+			cookie,
+			{ CHECKOUT_OPEN: "" },
+		);
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({ error: "not_on_sale" });
+		const held = await env.DB.prepare(
+			"SELECT 1 FROM billing_customers WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.first();
+		expect(held).toBeNull();
+	});
+});

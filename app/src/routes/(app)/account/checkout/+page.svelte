@@ -6,9 +6,9 @@ import { plusOffer } from "#lib/support.ts";
 import { visitContext } from "#lib/visit.ts";
 import { goto } from "$app/navigation";
 
-// The way into Polar's checkout. It works before Plus goes on sale, for testing; `/plus`
-// links here only once it is. The Android app may carry no payment UI, so there it only says
-// where Plus is sold.
+// The way into Polar's checkout. `/plus` links here only once Plus is on sale, and the Worker
+// refuses checkout until then (`not_on_sale`) except on a preview opened for testing. The
+// Android app may carry no payment UI, so there it only says where Plus is sold.
 let sells = $state(false);
 let ready = $state(false);
 onMount(() => {
@@ -65,6 +65,8 @@ async function open(event: SubmitEvent) {
 					{m.account_checkout_already()}
 					<a class="underline" href="/account">{m.account_checkout_to_account()}</a>
 				</p>
+			{:else if outcome === "not_on_sale"}
+				<p class="label" role="alert">{m.plus_soon()} {m.plus_soon_text()}</p>
 			{:else if outcome === "rate_limited"}
 				<p class="label" role="alert">{m.account_checkout_rate_limited()}</p>
 			{:else if outcome === "failed"}

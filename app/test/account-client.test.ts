@@ -8,6 +8,11 @@ import {
 	verifyCode,
 	waitForPlus,
 } from "../src/lib/account/client.ts";
+import {
+	isDummySiteKey,
+	TURNSTILE_SITE_KEY,
+} from "../src/lib/account/turnstile.ts";
+import { PLUS_ON_SALE } from "../src/lib/legal/status.ts";
 
 interface Call {
 	url: string;
@@ -118,11 +123,29 @@ describe("checkout (ticket 99)", () => {
 		expect(await kind(200, { url: 5 })).toBe("failed");
 	});
 
-	it("follows only an https URL", async () => {
-		const result = await startCheckout(
-			fakeWorker([200, { url: "javascript:alert(1)" }]).fetcher,
-		);
-		expect(result.kind).toBe("failed");
+	it("follows only an https URL on Polar's own hosts", async () => {
+		const kind = async (url: string) =>
+			(await startCheckout(fakeWorker([200, { url }]).fetcher)).kind;
+		expect(await kind("javascript:alert(1)")).toBe("failed");
+		expect(await kind("https://evil.example/checkout")).toBe("failed");
+		expect(await kind("https://polar.sh.evil.example/checkout")).toBe("failed");
+		expect(await kind("http://polar.sh/checkout")).toBe("failed");
+		expect(await kind("https://buy.polar.sh/polar_c_1")).toBe("redirect");
+		expect(await kind("https://sandbox.polar.sh/checkout/c1")).toBe("redirect");
+	});
+
+	it("says checkout is not open yet before Plus goes on sale", async () => {
+		const kind = async (status: number, body: unknown) =>
+			(await startCheckout(fakeWorker([status, body]).fetcher)).kind;
+		expect(await kind(403, { error: "not_on_sale" })).toBe("not_on_sale");
+		// The same-site guard's 403 is not that.
+		expect(await kind(403, { error: "cross_site" })).toBe("failed");
+	});
+
+	it("sends no Referrer-Policy of its own, so the browser keeps the Origin header", async () => {
+		const { fetcher, calls } = fakeWorker([200, { url: "https://polar.sh/c" }]);
+		await startCheckout(fetcher);
+		expect(calls[0]?.init.referrerPolicy).toBeUndefined();
 	});
 });
 
@@ -190,5 +213,25 @@ describe("where sign-in goes next (ticket 99)", () => {
 			"/account/../library",
 		])
 			expect(nextAfterSignIn(bad), bad).toBe("/account");
+	});
+});
+
+describe("the Turnstile site key (ticket 99 security gate)", () => {
+	it("knows Cloudflare's dummy keys", () => {
+		for (const key of [
+			"1x00000000000000000000AA",
+			"2x00000000000000000000AB",
+			"1x00000000000000000000BB",
+			"3x00000000000000000000FF",
+		])
+			expect(isDummySiteKey(key), key).toBe(true);
+		expect(isDummySiteKey("0x4AAAAAAABkMYinukE8nzY")).toBe(false);
+	});
+
+	it("is a real key by the time Plus goes on sale", () => {
+		// A dummy token's siteverify answer names example.com and no action, so the Worker's
+		// hostname and action check refuses every code it sends.
+		if (PLUS_ON_SALE) expect(isDummySiteKey(TURNSTILE_SITE_KEY)).toBe(false);
+		else expect(isDummySiteKey(TURNSTILE_SITE_KEY)).toBe(true);
 	});
 });

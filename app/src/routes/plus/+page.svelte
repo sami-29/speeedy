@@ -63,7 +63,7 @@ const free = [
 			</li>
 		{/each}
 		{#if offer.price}
-			<li class="row" id="price">
+			<li class="row paid" id="price">
 				<p class="figure numeral">
 					{figures.annual}<span class="unit label">{m.plus_price_unit()}</span>
 				</p>
@@ -77,11 +77,11 @@ const free = [
 	{#if !offer.price}
 		<p class="rule-heavy pt-s-3 title">{m.plus_web_only()}</p>
 	{:else if offer.checkout}
-		<div class="rule-heavy pt-s-3">
+		<div class="paid rule-heavy pt-s-3">
 			<a class="button-primary" href="/account/checkout">{m.plus_get()}</a>
 		</div>
 	{:else}
-		<div class="rule-heavy space-y-s-1 pt-s-3">
+		<div class="paid rule-heavy space-y-s-1 pt-s-3">
 			<p class="title">{m.plus_soon()}</p>
 			<p class="text-ink-2">{m.plus_soon_text()}</p>
 		</div>
@@ -104,6 +104,11 @@ const free = [
 </section>
 
 <style>
+	/* Hidden in the Android app from first paint (app.html marks it), before hydration swaps
+	   in the line saying where Plus is sold. */
+	:global(html[data-surface="twa"]) .paid {
+		display: none;
+	}
 	.rows {
 		display: grid;
 	}

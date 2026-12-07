@@ -89,6 +89,12 @@ async function checkout(
 	env: Env,
 	ctx: ExecutionContext,
 ): Promise<Response> {
+	// Closed until Plus goes on sale (ticket 71), whatever the app shows: the Terms and the
+	// privacy page cover paid Plus only from then. A preview opens it to test with Polar's
+	// sandbox.
+	// Typed as wrangler.jsonc's literal ""; a preview or secret sets it to "true".
+	const open: string = env.CHECKOUT_OPEN;
+	if (open !== "true") return json(403, { error: "not_on_sale" });
 	const signedIn = await requireSession(request);
 	if (!signedIn) return json(401, { error: "signed_out" });
 	const body = (await readJson(request, 1024)) as

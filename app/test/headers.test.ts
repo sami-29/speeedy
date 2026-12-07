@@ -51,6 +51,21 @@ describe("cross-origin isolation headers", () => {
 	});
 });
 
+describe("framing (ticket 99 security gate)", () => {
+	it("lets no other site frame sign-in or checkout", () => {
+		for (const path of [
+			"/account/sign-in",
+			"/account/checkout",
+			"/account/checkout/return",
+		]) {
+			expect(at(path)["content-security-policy"], path).toBe(
+				"frame-ancestors 'none'",
+			);
+			expect(at(path)["x-frame-options"], path).toBe("DENY");
+		}
+	});
+});
+
 describe("parseHeaders", () => {
 	it("reads Cloudflare's _headers format: exact paths, splats and comments", () => {
 		const parsed = parseHeaders(
