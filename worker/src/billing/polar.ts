@@ -1,0 +1,261 @@
+import { PLANS } from "@speeedy/contracts";
+import { clock } from "../auth";
+import { readCapped } from "../body";
+import {
+	type BillingEventKind,
+	type BillingProvider,
+	type ParsedWebhook,
+	ProviderError,
+	type SubscriptionState,
+} from "./provider";
+
+// Polar's API version, pinned: unpinned requests follow each quarterly release.
+const API_VERSION = "2026-10";
+// Standard Webhooks: a delivery older or newer than this is refused as a replay.
+const TOLERANCE_S = 5 * 60;
+const MAX_WEBHOOK_BYTES = 256 * 1024;
+
+const prices = PLANS.plus.prices.polar;
+const PLUS_PRODUCTS = new Set<string>([
+	prices.annual.productId,
+	prices.monthly.productId,
+]);
+
+const encoder = new TextEncoder();
+const fromBase64 = (text: string) =>
+	Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+
+interface StateSubscription {
+	id?: unknown;
+	product_id?: unknown;
+	current_period_end?: unknown;
+	cancel_at_period_end?: unknown;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null;
+
+/** Which lifecycle step a Polar event is, or null for one Speeedy does not track. */
+function kindOf(
+	type: string,
+	data: Record<string, unknown>,
+): BillingEventKind | null {
+	switch (type) {
+		case "subscription.active":
+			return "started";
+		case "subscription.canceled":
+			return data.cancel_at_period_end === true
+				? "cancel_scheduled"
+				: "changed";
+		case "subscription.revoked":
+			return "ended";
+		case "order.paid":
+			return data.billing_reason === "subscription_cycle"
+				? "renewed"
+				: "changed";
+		case "order.refunded":
+			return "refunded";
+		case "subscription.uncanceled":
+		case "customer.state_changed":
+			return "changed";
+		default:
+			return null;
+	}
+}
+
+/** The Speeedy Account an event is about: the customer's external ID. */
+function accountOf(type: string, data: Record<string, unknown>): string | null {
+	const external = type.startsWith("customer.")
+		? data.external_id
+		: isRecord(data.customer)
+			? data.customer.external_id
+			: undefined;
+	return typeof external === "string" && external ? external : null;
+}
+
+export function polarProvider(env: Env): BillingProvider {
+	const base = `${env.POLAR_API_HOST}/v1`;
+
+	async function api(
+		method: string,
+		path: string,
+		body?: unknown,
+	): Promise<Response> {
+		let response: Response;
+		try {
+			response = await fetch(`${base}${path}`, {
+				method,
+				headers: {
+					authorization: `Bearer ${env.POLAR_ACCESS_TOKEN}`,
+					"polar-version": API_VERSION,
+					...(body === undefined ? {} : { "content-type": "application/json" }),
+				},
+				body: body === undefined ? undefined : JSON.stringify(body),
+			});
+		} catch {
+			throw new ProviderError(`polar ${method} ${path}: network`);
+		}
+		return response;
+	}
+
+	async function ok<T>(response: Response, what: string): Promise<T> {
+		if (!response.ok)
+			throw new ProviderError(`polar ${what}: ${response.status}`);
+		return (await response.json()) as T;
+	}
+
+	/** Customer State, which lists only subscriptions that are active or trialing. */
+	async function stateOf(accountId: string): Promise<SubscriptionState> {
+		const response = await api(
+			"GET",
+			`/customers/external/${encodeURIComponent(accountId)}/state`,
+		);
+		const ended: SubscriptionState = {
+			plan: "plus",
+			status: "ended",
+			periodEnd: null,
+			cancelAtPeriodEnd: false,
+			subscriptionId: null,
+		};
+		// No customer: never bought, or erased.
+		if (response.status === 404) return ended;
+		const state = await ok<{ active_subscriptions?: unknown }>(
+			response,
+			"customer state",
+		);
+		const plus = (
+			Array.isArray(state.active_subscriptions)
+				? (state.active_subscriptions as StateSubscription[])
+				: []
+		).find(
+			(sub) =>
+				typeof sub.product_id === "string" && PLUS_PRODUCTS.has(sub.product_id),
+		);
+		if (!plus) return ended;
+		const periodEnd = Date.parse(String(plus.current_period_end));
+		return {
+			plan: "plus",
+			status: "active",
+			periodEnd: Number.isFinite(periodEnd) ? periodEnd : null,
+			cancelAtPeriodEnd: plus.cancel_at_period_end === true,
+			subscriptionId: typeof plus.id === "string" ? plus.id : null,
+		};
+	}
+
+	/** Standard Webhooks: HMAC-SHA256 over `id.timestamp.body`, any `v1` signature. */
+	async function signed(request: Request, body: string): Promise<boolean> {
+		const id = request.headers.get("webhook-id");
+		const timestamp = request.headers.get("webhook-timestamp");
+		const signatures = request.headers.get("webhook-signature");
+		if (!id || !timestamp || !signatures || !/^\d+$/.test(timestamp))
+			return false;
+		if (Math.abs(clock.now() / 1000 - Number(timestamp)) > TOLERANCE_S)
+			return false;
+		const secret = env.POLAR_WEBHOOK_SECRET;
+		if (!secret?.startsWith("whsec_")) return false;
+		const key = await crypto.subtle.importKey(
+			"raw",
+			fromBase64(secret.slice("whsec_".length)),
+			{ name: "HMAC", hash: "SHA-256" },
+			false,
+			["verify"],
+		);
+		const content = encoder.encode(`${id}.${timestamp}.${body}`);
+		for (const entry of signatures.split(" ")) {
+			const [version, signature] = entry.split(",");
+			if (version !== "v1" || !signature) continue;
+			let bytes: Uint8Array;
+			try {
+				bytes = fromBase64(signature);
+			} catch {
+				continue;
+			}
+			// verify compares in constant time.
+			if (await crypto.subtle.verify("HMAC", key, bytes, content)) return true;
+		}
+		return false;
+	}
+
+	return {
+		name: "polar",
+
+		async startCheckout({ account, launchDiscount, successUrl }) {
+			const checkout = await ok<{ url?: unknown }>(
+				await api("POST", "/checkouts/", {
+					// Annual first: Polar selects the first product by default.
+					products: [prices.annual.productId, prices.monthly.productId],
+					external_customer_id: account.id,
+					// The checkout's email must be the Account's, or Polar links another customer.
+					customer_email: account.email,
+					success_url: successUrl,
+					...(launchDiscount
+						? { discount_id: prices.annualLaunch.discountId }
+						: {}),
+				}),
+				"checkout",
+			);
+			if (typeof checkout.url !== "string")
+				throw new ProviderError("polar checkout: no url");
+			return checkout.url;
+		},
+
+		async openPortal(accountId, returnUrl) {
+			const session = await ok<{ customer_portal_url?: unknown }>(
+				await api("POST", "/customer-sessions/", {
+					external_customer_id: accountId,
+					return_url: returnUrl,
+				}),
+				"customer session",
+			);
+			if (typeof session.customer_portal_url !== "string")
+				throw new ProviderError("polar customer session: no url");
+			return session.customer_portal_url;
+		},
+
+		async parseWebhook(request): Promise<ParsedWebhook> {
+			const body = await readCapped(request, MAX_WEBHOOK_BYTES);
+			if (body === null || !(await signed(request, body)))
+				return { verified: false };
+			let payload: unknown;
+			try {
+				payload = JSON.parse(body);
+			} catch {
+				return { verified: false };
+			}
+			if (!isRecord(payload) || typeof payload.type !== "string")
+				return { verified: true, event: null };
+			const data = isRecord(payload.data) ? payload.data : {};
+			const kind = kindOf(payload.type, data);
+			const accountId = accountOf(payload.type, data);
+			if (!kind || !accountId) return { verified: true, event: null };
+			// Delivery order is not guaranteed, so the event only says when to look: the state
+			// comes from Polar now, and `asOf` lets a slower, older read lose to this one.
+			const asOf = clock.now();
+			return {
+				verified: true,
+				event: { kind, accountId, state: await stateOf(accountId), asOf },
+			};
+		},
+
+		async updateCustomerEmail(accountId, email) {
+			await ok(
+				await api(
+					"PATCH",
+					`/customers/external/${encodeURIComponent(accountId)}`,
+					{ email },
+				),
+				"customer email",
+			);
+		},
+
+		async eraseCustomer(accountId) {
+			const response = await api(
+				"DELETE",
+				`/customers/external/${encodeURIComponent(accountId)}?anonymize=true`,
+			);
+			// Already gone is erased.
+			if (response.status === 404 || response.ok) return;
+			throw new ProviderError(`polar erase: ${response.status}`);
+		},
+	};
+}

@@ -239,8 +239,8 @@ const DECLARED_EVENTS = {
 		kind: "product",
 		schemaVersion: 1,
 		description:
-			"The Worker opened a hosted checkout for the Plus plan. Carries the billing interval only.",
-		props: { interval: { kind: "enum", values: ["monthly", "annual"] } },
+			"The Worker opened a hosted checkout for the Plus plan, which offers annual and monthly. Carries only whether the launch price was offered.",
+		props: { offer: { kind: "enum", values: ["launch", "standard"] } },
 	},
 	newsletter_signup: {
 		origin: "server",

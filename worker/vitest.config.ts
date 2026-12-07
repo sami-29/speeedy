@@ -15,6 +15,10 @@ export default defineConfig({
 					BUTTONDOWN_API_TOKEN: "bd_test_token",
 					AUTH_SECRET: "test-auth-secret-0123456789abcdef0123456789abcdef",
 					TURNSTILE_SECRET_KEY: "turnstile_test_secret",
+					// A fake Polar: test/billing.test.ts answers for it.
+					POLAR_API_HOST: "https://polar.test",
+					POLAR_ACCESS_TOKEN: "polar_test_token",
+					POLAR_WEBHOOK_SECRET: `whsec_${Buffer.from("polar-webhook-test-key-0123456789").toString("base64")}`,
 					// The D1 migrations, applied to a fresh database before each test file.
 					TEST_MIGRATIONS: await readD1Migrations(
 						path.join(__dirname, "migrations"),

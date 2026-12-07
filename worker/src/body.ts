@@ -1,3 +1,17 @@
+/** Reads a JSON body under the cap; undefined if it is too big or not JSON. */
+export async function readJson(
+	request: Request,
+	maxBytes: number,
+): Promise<unknown> {
+	const text = await readCapped(request, maxBytes);
+	if (text === null) return undefined;
+	try {
+		return JSON.parse(text);
+	} catch {
+		return undefined;
+	}
+}
+
 /** Reads the body as text, or returns null as soon as it passes the cap. */
 export async function readCapped(
 	request: Request,

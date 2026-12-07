@@ -1,4 +1,5 @@
 import { handleAuth, sweepAuth } from "./auth";
+import { handleBilling } from "./billing";
 import { handleE } from "./e";
 import { handleFlags } from "./flags";
 import { handleNewsletter } from "./newsletter";
@@ -13,8 +14,8 @@ type Handler = (
 
 /**
  * The one Speeedy Worker. Each `/api/<name>` belongs to a module. `e`, `flags`, `newsletter`
- * and `plan` exist so far, and `auth` answers at `/api/auth/<action>`; `billing`, `sync` and
- * `voice` join as their tickets land.
+ * and `plan` exist so far; `auth` answers at `/api/auth/<action>` and `billing` under
+ * `/api/billing/`; `sync` and `voice` join as their tickets land.
  */
 const modules = new Map<string, Handler>([
 	["e", handleE],
@@ -33,6 +34,8 @@ export default {
 			segments.length === 3
 		)
 			return handleAuth(request, env, ctx, segments[2]);
+		if (segments[0] === "api" && segments[1] === "billing")
+			return handleBilling(request, env, ctx, segments.slice(2));
 		if (segments.length !== 2 || segments[0] !== "api") return notFound();
 		const handler = modules.get(segments[1]);
 		return handler ? handler(request, env, ctx) : notFound();
