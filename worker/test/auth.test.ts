@@ -1,8 +1,10 @@
 import {
 	createExecutionContext,
+	createScheduledController,
 	waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { TURNSTILE_ACTION } from "@speeedy/contracts";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
@@ -21,6 +23,9 @@ interface Mail {
 
 let sent: Mail[];
 let turnstilePasses: boolean;
+let mailFails: boolean;
+/** What siteverify reports about where the token was made. */
+let turnstileSays: { hostname: string; action: string };
 let seq = 0;
 
 // A fresh address and IP for each test, so one test's limits never reach another.
@@ -35,6 +40,7 @@ const fresh = () => {
 
 const fakeEmail = {
 	async send(message: Mail) {
+		if (mailFails) throw new Error(`cannot deliver to ${String(message.to)}`);
 		sent.push(message);
 		return { messageId: `m${sent.length}` };
 	},
@@ -53,25 +59,35 @@ afterEach(() => vi.restoreAllMocks());
 beforeEach(() => {
 	sent = [];
 	turnstilePasses = true;
+	mailFails = false;
+	turnstileSays = { hostname: "speeedy.app", action: TURNSTILE_ACTION };
 	network.use(
 		http.post(SITEVERIFY, () =>
 			HttpResponse.json(
 				turnstilePasses
-					? { success: true }
+					? { success: true, ...turnstileSays }
 					: { success: false, "error-codes": ["invalid-input-response"] },
 			),
 		),
 	);
 });
 
+let calls = 0;
+/** An IP no other call uses, so the per-IP limits only meet tests that pass their own. */
+const nextIp = () => {
+	calls += 1;
+	return `203.0.${calls % 256}.${Math.floor(calls / 256)}`;
+};
+
 async function post(
 	action: string,
 	body: unknown,
-	{ ip = "198.51.100.1", cookie }: { ip?: string; cookie?: string } = {},
+	{ ip = nextIp(), cookie }: { ip?: string; cookie?: string } = {},
 ): Promise<Response> {
 	const headers: Record<string, string> = {
 		"content-type": "application/json",
 		"cf-connecting-ip": ip,
+		origin: "https://speeedy.app",
 	};
 	if (cookie) headers.cookie = cookie;
 	const request = new Request(`https://speeedy.app/api/auth/${action}`, {
@@ -219,12 +235,66 @@ describe("send-code limits (ticket 46)", () => {
 		expect(sent).toHaveLength(3);
 	});
 
+	it("counts the 15 minutes back from each request, not from the first code", async () => {
+		const { email, ip } = fresh();
+		const at = (minutes: number, n: number) => {
+			clockAt(START + minutes * MINUTE);
+			return sendCode(email, `${ip}${n}`);
+		};
+		expect((await at(0, 1)).status).toBe(200);
+		expect((await at(14, 2)).status).toBe(200);
+		expect((await at(14, 3)).status).toBe(200);
+		// The first code is now more than 15 minutes old: two in the window, so one more.
+		expect((await at(15.1, 4)).status).toBe(200);
+		expect((await at(16, 5)).status).toBe(429);
+		// 15 minutes after the two at minute 14, there is room again.
+		expect((await at(29.1, 6)).status).toBe(200);
+	});
+
 	it("takes at most 2 code requests a minute from one IP", async () => {
 		const ip = "192.0.2.46";
 		expect((await sendCode(fresh().email, ip)).status).toBe(200);
 		expect((await sendCode(fresh().email, ip)).status).toBe(200);
 		expect((await sendCode(fresh().email, ip)).status).toBe(429);
 		expect(sent).toHaveLength(2);
+	});
+
+	it("takes at most 10 sign-in tries a minute from one IP", async () => {
+		const ip = "192.0.2.47";
+		const { email } = fresh();
+		for (let n = 1; n <= 10; n++) {
+			const response = await post(
+				"verify",
+				{ email, code: "000000", surface: "web" },
+				{ ip },
+			);
+			expect(response.status, `try ${n}`).toBe(400);
+		}
+		const eleventh = await post(
+			"verify",
+			{ email, code: "000000", surface: "web" },
+			{ ip },
+		);
+		expect(eleventh.status).toBe(429);
+	});
+
+	it("takes only a Turnstile token made on this site for signing in", async () => {
+		const { email, ip } = fresh();
+		turnstileSays = { hostname: "other.example", action: TURNSTILE_ACTION };
+		expect((await sendCode(email, `${ip}1`)).status).toBe(403);
+		turnstileSays = { hostname: "speeedy.app", action: "newsletter" };
+		expect((await sendCode(email, `${ip}2`)).status).toBe(403);
+		expect(sent).toHaveLength(0);
+	});
+
+	it("says plainly when the email cannot go out, without the address", async () => {
+		const { email, ip } = fresh();
+		mailFails = true;
+		const logged = vi.spyOn(console, "error");
+		const response = await sendCode(email, ip);
+		expect(response.status).toBe(502);
+		expect(await response.json()).toEqual({ error: "mail_failed" });
+		expect(JSON.stringify(logged.mock.calls)).not.toContain(email);
 	});
 
 	it("sends nothing unless Turnstile passes", async () => {
@@ -330,6 +400,74 @@ describe("codes (ticket 46)", () => {
 		expect((await wrongTries(five.email, 5)).status).toBe(400);
 	});
 
+	it("checks no more than 5 guesses, even when they all arrive at once", async () => {
+		const { email, ip } = fresh();
+		await sendCode(email, ip);
+		const right = codeIn(sent.at(-1)) ?? "";
+		const wrong = (n: number) =>
+			String((Number(right) + n) % 1_000_000).padStart(6, "0");
+		// 30 wrong guesses from 30 addresses, then the right one, all in flight together.
+		const guesses = [
+			...Array.from({ length: 30 }, (_, n) => wrong(n + 1)),
+			right,
+		];
+		const responses = await Promise.all(
+			guesses.map((code) => post("verify", { email, code, surface: "web" })),
+		);
+		expect(responses.map((r) => r.status)).toEqual(guesses.map(() => 400));
+	});
+
+	it("signs no one in from a form or a page on another site", async () => {
+		const { email, ip } = fresh();
+		await sendCode(email, ip);
+		const body = JSON.stringify({
+			email,
+			code: codeIn(sent.at(-1)),
+			surface: "web",
+		});
+		const attempt = async (headers: Record<string, string>) => {
+			const ctx = createExecutionContext();
+			const response = await worker.fetch(
+				new Request("https://speeedy.app/api/auth/verify", {
+					method: "POST",
+					headers: { "cf-connecting-ip": "192.0.2.48", ...headers },
+					body,
+				}) as Request<unknown, IncomingRequestCfProperties>,
+				{ ...env, EMAIL: fakeEmail as unknown as SendEmail },
+				ctx,
+			);
+			await waitOnExecutionContext(ctx);
+			return response;
+		};
+		const form = await attempt({
+			"content-type": "text/plain",
+			origin: "https://speeedy.app",
+		});
+		expect(form.status).toBe(415);
+		const foreignOrigins: Record<string, string>[] = [
+			{ origin: "https://evil.example" },
+			{},
+		];
+		for (const origin of foreignOrigins) {
+			const foreign = await attempt({
+				"content-type": "application/json",
+				...origin,
+			});
+			expect(foreign.status, JSON.stringify(origin)).toBe(403);
+			expect(foreign.headers.get("set-cookie")).toBeNull();
+		}
+		expect(form.headers.get("set-cookie")).toBeNull();
+		// The code was not spent by the refused requests.
+		expect(
+			(
+				await attempt({
+					"content-type": "application/json",
+					origin: "https://speeedy.app",
+				})
+			).status,
+		).toBe(200);
+	});
+
 	it("works once", async () => {
 		const { email, ip } = fresh();
 		await sendCode(email, ip);
@@ -380,6 +518,51 @@ describe("auth.requireSession (ticket 46)", () => {
 
 		clockAt(START + 728 * DAY + 365 * DAY + MINUTE);
 		expect(await requireSession(requestWith(cookie))).toBeNull();
+	});
+});
+
+describe("retention (ticket 46)", () => {
+	const DAY = 24 * 60 * MINUTE;
+	const sweepAt = (ms: number) =>
+		worker.scheduled(
+			createScheduledController({ scheduledTime: ms, cron: "* * * * *" }),
+			env,
+		);
+
+	it("keeps an address's recent codes counted when its day ends", async () => {
+		const { email, ip } = fresh();
+		const at = async (ms: number, n: number) => {
+			clockAt(ms);
+			return (await sendCode(email, `${ip}${n}`)).status;
+		};
+		expect(await at(START, 1)).toBe(200);
+		expect(await at(START + DAY - 2 * MINUTE, 2)).toBe(200);
+		expect(await at(START + DAY - MINUTE, 3)).toBe(200);
+		await post("verify", { email, code: codeIn(sent.at(-1)), surface: "web" });
+		await sweepAt(START + DAY + MINUTE);
+		expect(await at(START + DAY + 2 * MINUTE, 4)).toBe(200);
+		// Three codes in the last 15 minutes, across the day's end.
+		expect(await at(START + DAY + 3 * MINUTE, 5)).toBe(429);
+	});
+
+	it("deletes an Account that never paid 7 days after it was made", async () => {
+		const { email, ip } = fresh();
+		clockAt(START);
+		const cookie = cookieFrom(await signIn(email, ip));
+
+		clockAt(START + 6 * DAY);
+		await sweepAt(START + 6 * DAY);
+		expect(await requireSession(requestWith(cookie))).not.toBeNull();
+
+		clockAt(START + 7 * DAY + MINUTE);
+		await sweepAt(START + 7 * DAY + MINUTE);
+		expect(await requireSession(requestWith(cookie))).toBeNull();
+
+		// The address can make a new Account.
+		const again = await signIn(email, `${ip}1`);
+		expect(
+			(await requireSession(requestWith(cookieFrom(again))))?.account.email,
+		).toBe(email);
 	});
 });
 

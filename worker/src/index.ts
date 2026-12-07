@@ -1,4 +1,4 @@
-import { handleAuth } from "./auth";
+import { handleAuth, sweepAuth } from "./auth";
 import { handleE } from "./e";
 import { handleFlags } from "./flags";
 import { handleNewsletter } from "./newsletter";
@@ -36,5 +36,9 @@ export default {
 		if (segments.length !== 2 || segments[0] !== "api") return notFound();
 		const handler = modules.get(segments[1]);
 		return handler ? handler(request, env, ctx) : notFound();
+	},
+	// Every minute (wrangler.jsonc `triggers`): deletes what the privacy policy says expires.
+	async scheduled(controller, env): Promise<void> {
+		await sweepAuth(env, controller.scheduledTime);
 	},
 } satisfies ExportedHandler<Env>;

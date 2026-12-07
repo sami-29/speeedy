@@ -4,9 +4,12 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-10-01",
 	"workers_dev": false,
+	// The retention sweep (auth.sweepAuth): code hashes live 10 minutes, so it runs every minute.
+	"triggers": { "crons": ["* * * * *"] },
 	// Zone and host come from the domain ticket; speeedy.app is not registered yet.
 	// If a route cannot sit in front of the Pages custom domain, use api.speeedy.app
-	// as a Custom Domain instead.
+	// as a Custom Domain instead. Auth expects one origin for the app and the Worker: the
+	// cross-site guard compares Origin, and Turnstile's hostname, with the Worker's own host.
 	"routes": [{ "pattern": "speeedy.app/api/*", "zone_name": "speeedy.app" }],
 	"vars": {
 		"POSTHOG_HOST": "https://us.i.posthog.com",
@@ -44,6 +47,13 @@
 			"name": "AUTH_LIMITER",
 			"namespace_id": "1003",
 			"simple": { "limit": 2, "period": 60 }
+		},
+		// Sign-in tries, per IP, on the same terms. A code dies after 5 wrong tries; this stops
+		// one source from firing a burst of guesses. 10, not 5, for people behind one shared IP.
+		{
+			"name": "VERIFY_LIMITER",
+			"namespace_id": "1004",
+			"simple": { "limit": 10, "period": 60 }
 		}
 	],
 	// One EU D1 for every module; each owns its prefixed tables (auth_*). No id yet: the

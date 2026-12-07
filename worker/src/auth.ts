@@ -1,15 +1,15 @@
 import { env as workerEnv } from "cloudflare:workers";
-import { SURFACES, type Surface } from "@speeedy/contracts";
+import { SURFACES, type Surface, TURNSTILE_ACTION } from "@speeedy/contracts";
 import { readCapped } from "./body";
 import { emailAddress } from "./email";
 import { sendMail } from "./mail";
 import { json, notFound } from "./respond";
+import { refuseCrossSite } from "./same-site";
 
 const MAX_BODY_BYTES = 4096;
 const CODE_TTL_MS = 10 * 60 * 1000;
 /** Codes per address: 3 in any 15-minute window, 10 a day. */
 const WINDOW_MS = 15 * 60 * 1000;
-const CODES_PER_WINDOW = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CODES_PER_DAY = 10;
 /** Wrong tries that kill a code. */
@@ -18,6 +18,8 @@ const CODE = /^\d{6}$/;
 /** The one cookie Speeedy sets, for a year from the session's last use. */
 const SESSION_COOKIE = "__Host-speeedy_session";
 const SESSION_MAX_AGE_S = 365 * 24 * 60 * 60;
+/** How long an Account that never paid is kept. */
+const UNPAID_ACCOUNT_MS = 7 * DAY_MS;
 
 /**
  * Where auth reads the time. Tests set it to move through code lifetimes and limit windows
@@ -66,10 +68,15 @@ async function readJson(request: Request): Promise<unknown> {
 const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 /**
- * Whether Turnstile accepts the widget's token. The reader's IP is not sent. Any failure,
- * including Cloudflare not answering, counts as not passed.
+ * Whether Turnstile accepts the widget's token, made on this host by the sign-in widget. The
+ * reader's IP is not sent. Any failure, including Cloudflare not answering, counts as not
+ * passed.
  */
-async function turnstilePasses(env: Env, token: unknown): Promise<boolean> {
+async function turnstilePasses(
+	env: Env,
+	token: unknown,
+	hostname: string,
+): Promise<boolean> {
 	if (typeof token !== "string" || token === "" || token.length > 2048)
 		return false;
 	try {
@@ -81,8 +88,16 @@ async function turnstilePasses(env: Env, token: unknown): Promise<boolean> {
 				response: token,
 			}),
 		});
-		const result = (await response.json()) as { success?: unknown };
-		return result.success === true;
+		const result = (await response.json()) as {
+			success?: unknown;
+			hostname?: unknown;
+			action?: unknown;
+		};
+		return (
+			result.success === true &&
+			result.hostname === hostname &&
+			result.action === TURNSTILE_ACTION
+		);
 	} catch {
 		return false;
 	}
@@ -90,53 +105,65 @@ async function turnstilePasses(env: Env, token: unknown): Promise<boolean> {
 
 /**
  * Keeps what the privacy policy promises: a code's hash lives 10 minutes, a limit row a day,
- * a session a year from its last use. Runs on every send-code and verify.
+ * a session a year from its last use, and an Account that never paid 7 days. Its sessions go
+ * with it (ON DELETE CASCADE). The Worker's cron runs this every minute.
  */
-async function sweep(env: Env, now: number): Promise<void> {
+export async function sweepAuth(env: Env, now: number): Promise<void> {
 	await env.DB.batch([
+		// Billing (ticket 48) narrows this to Accounts with no payment.
+		env.DB.prepare("DELETE FROM auth_accounts WHERE created_at <= ?1").bind(
+			now - UNPAID_ACCOUNT_MS,
+		),
 		env.DB.prepare(
 			"UPDATE auth_codes SET code_hash = NULL, expires_at = NULL WHERE expires_at <= ?1",
 		).bind(now),
+		// A row goes once its day has passed, its code is gone and its newest send is out of
+		// the 15-minute window, so no limit forgets a code it should still count.
 		env.DB.prepare(
-			"DELETE FROM auth_codes WHERE day_start <= ?1 AND code_hash IS NULL",
-		).bind(now - DAY_MS),
+			"DELETE FROM auth_codes WHERE day_start <= ?1 AND code_hash IS NULL AND sent_1 <= ?2",
+		).bind(now - DAY_MS, now - WINDOW_MS),
 		env.DB.prepare("DELETE FROM auth_sessions WHERE last_used_at <= ?1").bind(
 			now - SESSION_MAX_AGE_S * 1000,
 		),
 	]);
 }
 
+/** The limiters' key. The IP is used for nothing else: it is not stored, logged or sent on. */
+const ipOf = (request: Request) =>
+	request.headers.get("cf-connecting-ip") ?? "unknown";
+
 async function sendCode(request: Request, env: Env): Promise<Response> {
 	const body = (await readJson(request)) as
 		| { email?: unknown; turnstile?: unknown }
 		| undefined;
-	// The IP is the limiter's key and nothing else: it is not stored, logged or sent on.
-	const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
-	if (!(await env.AUTH_LIMITER.limit({ key: ip })).success)
+	if (!(await env.AUTH_LIMITER.limit({ key: ipOf(request) })).success)
 		return json(429, { error: "rate_limited" });
-	if (!(await turnstilePasses(env, body?.turnstile)))
+	const host = new URL(request.url).hostname;
+	if (!(await turnstilePasses(env, body?.turnstile, host)))
 		return json(403, { error: "challenge_failed" });
 	// Lowercased, so one person's address is one Account however they type it.
 	const email = emailAddress(body?.email)?.toLowerCase();
 	if (!email) return json(400, { error: "invalid_request" });
 	const code = newCode();
 	const now = clock.now();
-	await sweep(env, now);
 	// One statement stores the code and counts it, so two requests at once cannot both pass
-	// a limit. Over either limit the row is left as it was and nothing comes back.
+	// a limit. The row keeps the times of the last three codes: a fourth may go out once the
+	// oldest of them is 15 minutes old. Over either limit the row is left as it was and
+	// nothing comes back.
 	const stored = await env.DB.prepare(
-		`INSERT INTO auth_codes (email_key, code_hash, expires_at, tries, window_start, window_count, day_start, day_count)
-		 VALUES (?1, ?2, ?3, 0, ?4, 1, ?4, 1)
+		`INSERT INTO auth_codes (email_key, code_hash, expires_at, tries, sent_1, day_start, day_count)
+		 VALUES (?1, ?2, ?3, 0, ?4, ?4, 1)
 		 ON CONFLICT (email_key) DO UPDATE SET
 		   code_hash = excluded.code_hash,
 		   expires_at = excluded.expires_at,
 		   tries = 0,
-		   window_start = CASE WHEN auth_codes.window_start <= ?4 - ?5 THEN ?4 ELSE auth_codes.window_start END,
-		   window_count = CASE WHEN auth_codes.window_start <= ?4 - ?5 THEN 1 ELSE auth_codes.window_count + 1 END,
-		   day_start = CASE WHEN auth_codes.day_start <= ?4 - ?7 THEN ?4 ELSE auth_codes.day_start END,
-		   day_count = CASE WHEN auth_codes.day_start <= ?4 - ?7 THEN 1 ELSE auth_codes.day_count + 1 END
-		 WHERE (auth_codes.window_start <= ?4 - ?5 OR auth_codes.window_count < ?6)
-		   AND (auth_codes.day_start <= ?4 - ?7 OR auth_codes.day_count < ?8)
+		   sent_3 = auth_codes.sent_2,
+		   sent_2 = auth_codes.sent_1,
+		   sent_1 = ?4,
+		   day_start = CASE WHEN auth_codes.day_start <= ?4 - ?6 THEN ?4 ELSE auth_codes.day_start END,
+		   day_count = CASE WHEN auth_codes.day_start <= ?4 - ?6 THEN 1 ELSE auth_codes.day_count + 1 END
+		 WHERE (auth_codes.sent_3 IS NULL OR auth_codes.sent_3 <= ?4 - ?5)
+		   AND (auth_codes.day_start <= ?4 - ?6 OR auth_codes.day_count < ?7)
 		 RETURNING email_key`,
 	)
 		.bind(
@@ -145,17 +172,17 @@ async function sendCode(request: Request, env: Env): Promise<Response> {
 			now + CODE_TTL_MS,
 			now,
 			WINDOW_MS,
-			CODES_PER_WINDOW,
 			DAY_MS,
 			CODES_PER_DAY,
 		)
 		.first();
 	if (!stored) return json(429, { error: "rate_limited" });
-	await sendMail(env, {
+	const mailed = await sendMail(env, {
 		to: email,
 		subject: `${code} is your Speeedy code`,
 		text: `${code}\n\nEnter this code in Speeedy to sign in. It works once, for 10 minutes.\n\nIf you did not ask for it, ignore this email.`,
 	});
+	if (!mailed) return json(502, { error: "mail_failed" });
 	return json(200, { ok: true });
 }
 
@@ -174,6 +201,8 @@ const sessionCookie = (token: string) =>
 	`${SESSION_COOKIE}=${token}; Max-Age=${SESSION_MAX_AGE_S}; Path=/; Secure; HttpOnly; SameSite=Lax`;
 
 async function verify(request: Request, env: Env): Promise<Response> {
+	if (!(await env.VERIFY_LIMITER.limit({ key: ipOf(request) })).success)
+		return json(429, { error: "rate_limited" });
 	const body = (await readJson(request)) as
 		| { email?: unknown; code?: unknown; surface?: unknown }
 		| undefined;
@@ -188,30 +217,22 @@ async function verify(request: Request, env: Env): Promise<Response> {
 	)
 		return json(400, { error: "invalid_request" });
 	const now = clock.now();
-	await sweep(env, now);
 	const emailKey = await keyed(env, email);
-	// A matching, live code is used up in the same statement that checks it, so two
-	// requests cannot both spend it.
-	const used = await env.DB.prepare(
-		`UPDATE auth_codes SET code_hash = NULL, expires_at = NULL
-		 WHERE email_key = ?1 AND code_hash = ?2 AND expires_at > ?3
-		 RETURNING email_key`,
+	// Each guess claims one of the code's tries in the same statement that compares it, so
+	// guesses arriving together still get 5 between them. A right guess uses the code up; the
+	// fifth try kills it either way. SET reads the row as it was before this statement.
+	const tried = await env.DB.prepare(
+		`UPDATE auth_codes SET
+		   tries = tries + 1,
+		   last_try_matched = (code_hash = ?2),
+		   code_hash = CASE WHEN code_hash = ?2 OR tries + 1 >= ?4 THEN NULL ELSE code_hash END,
+		   expires_at = CASE WHEN code_hash = ?2 OR tries + 1 >= ?4 THEN NULL ELSE expires_at END
+		 WHERE email_key = ?1 AND code_hash IS NOT NULL AND expires_at > ?3 AND tries < ?4
+		 RETURNING last_try_matched`,
 	)
-		.bind(emailKey, await keyed(env, code), now)
-		.first();
-	if (!used) {
-		// A wrong try counts against the live code; the fifth kills it.
-		await env.DB.prepare(
-			`UPDATE auth_codes SET
-			   tries = tries + 1,
-			   code_hash = CASE WHEN tries + 1 >= ?2 THEN NULL ELSE code_hash END,
-			   expires_at = CASE WHEN tries + 1 >= ?2 THEN NULL ELSE expires_at END
-			 WHERE email_key = ?1 AND code_hash IS NOT NULL`,
-		)
-			.bind(emailKey, TRIES_PER_CODE)
-			.run();
-		return json(400, { error: "wrong_code" });
-	}
+		.bind(emailKey, await keyed(env, code), now, TRIES_PER_CODE)
+		.first<{ last_try_matched: number }>();
+	if (tried?.last_try_matched !== 1) return json(400, { error: "wrong_code" });
 	const account = await env.DB.prepare(
 		`INSERT INTO auth_accounts (id, email, created_at) VALUES (?1, ?2, ?3)
 		 ON CONFLICT (email) DO UPDATE SET email = excluded.email
@@ -291,6 +312,8 @@ export async function handleAuth(
 ): Promise<Response> {
 	if (request.method !== "POST")
 		return json(405, { error: "method_not_allowed" }, { allow: "POST" });
+	const refused = refuseCrossSite(request);
+	if (refused) return refused;
 	if (action === "code") return sendCode(request, env);
 	if (action === "verify") return verify(request, env);
 	return notFound();

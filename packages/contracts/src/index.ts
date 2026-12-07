@@ -1,5 +1,6 @@
 export * from "./activation.ts";
 export * from "./analytics.ts";
+export * from "./auth.ts";
 export * from "./backup.ts";
 export * from "./daily-goal.ts";
 export * from "./document";
