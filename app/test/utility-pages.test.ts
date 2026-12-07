@@ -20,26 +20,29 @@ describe("/support links per surface (ticket 65)", () => {
 });
 
 describe("what /plus offers per surface (ticket 99)", () => {
-	it("shows the Android app no price, checkout or portal, on sale or not", () => {
+	it("shows the Android app no price, checkout, portal or sign-in, on sale or not", () => {
 		for (const onSale of [true, false])
 			expect(plusOffer("twa", onSale)).toEqual({
 				price: false,
 				checkout: false,
 				portal: false,
+				signIn: false,
 			});
 	});
 
-	it("shows the price everywhere else, and checkout only once Plus is on sale", () => {
+	it("shows the price everywhere else, and checkout and sign-in only once Plus is on sale", () => {
 		for (const surface of SURFACES.filter((s) => s !== "twa")) {
 			expect(plusOffer(surface, false), surface).toEqual({
 				price: true,
 				checkout: false,
 				portal: true,
+				signIn: false,
 			});
 			expect(plusOffer(surface, true), surface).toEqual({
 				price: true,
 				checkout: true,
 				portal: true,
+				signIn: true,
 			});
 		}
 	});

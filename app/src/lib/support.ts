@@ -27,12 +27,14 @@ export const SUPPORTERS: readonly string[] = ["Steven C. Matthews"];
 /**
  * What Plus pages show on a surface. Google Play's payments policy keeps the Android app (a
  * Trusted Web Activity) free of prices, checkout and the billing portal; it gets plain text
- * pointing to speeedy.app instead. Checkout opens only once Plus is on sale (ticket 71).
+ * pointing to speeedy.app instead. Checkout opens only once Plus is on sale (ticket 71), and
+ * the sign-in link for those who already have Plus comes with it.
  */
 export function plusOffer(
 	surface: Surface,
 	onSale: boolean,
-): { price: boolean; checkout: boolean; portal: boolean } {
+): { price: boolean; checkout: boolean; portal: boolean; signIn: boolean } {
 	const paid = surface !== "twa";
-	return { price: paid, checkout: paid && onSale, portal: paid };
+	const sells = paid && onSale;
+	return { price: paid, checkout: sells, portal: paid, signIn: sells };
 }

@@ -191,6 +191,8 @@
 	"account_return_pending": "Plus isn't confirmed yet. Polar can take a few minutes to tell us; reload this page in a moment.",
 	"plus_get": "Get Plus",
 	"plus_web_only": "Plus is sold on the web, at speeedy.app.",
+	"plus_have_it": "Already have Plus?",
+	"plus_sign_in": "Sign in",
 	"app_shell_note": "This screen is a client-only shell. It loads in your browser and nothing here is indexed.",
 	"library_adding": "Adding your text.",
 	"library_table_label": "Your documents",

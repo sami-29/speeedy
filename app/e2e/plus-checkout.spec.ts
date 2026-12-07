@@ -277,9 +277,12 @@ test.describe("coming back from checkout (ticket 99)", () => {
 });
 
 test.describe("/plus before Plus goes on sale (ticket 99)", () => {
-	test("keeps 'opens soon' and links to no checkout", async ({ page }) => {
+	test("keeps 'opens soon' and links to no checkout or sign-in", async ({
+		page,
+	}) => {
 		await openHydrated(page, "/plus");
 		await expect(page.getByText("Checkout opens soon")).toBeVisible();
 		await expect(page.locator('a[href="/account/checkout"]')).toHaveCount(0);
+		await expect(page.locator('a[href^="/account/sign-in"]')).toHaveCount(0);
 	});
 });

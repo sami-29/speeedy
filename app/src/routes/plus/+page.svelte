@@ -77,8 +77,14 @@ const free = [
 	{#if !offer.price}
 		<p class="rule-heavy pt-s-3 title">{m.plus_web_only()}</p>
 	{:else if offer.checkout}
-		<div class="paid rule-heavy pt-s-3">
+		<div class="paid rule-heavy space-y-s-2 pt-s-3">
 			<a class="button-primary" href="/account/checkout">{m.plus_get()}</a>
+			{#if offer.signIn}
+				<p class="text-ink-2">
+					{m.plus_have_it()}
+					<a href="/account/sign-in?next=/account">{m.plus_sign_in()}</a>
+				</p>
+			{/if}
 		</div>
 	{:else}
 		<div class="paid rule-heavy space-y-s-1 pt-s-3">
