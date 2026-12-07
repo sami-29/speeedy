@@ -42,6 +42,8 @@ Nothing else of 1.x was edited. Its own tests (`classic/src/**/*.test.ts`) still
 
 The links to Classic (the 2.0 notice, the reader's settings panel) carry `data-sveltekit-reload`, so they are full page loads, never client routes.
 
+On Cloudflare Pages, `/classic` answers with a 308 redirect to `/classic/`, which serves `classic/index.html`. This was checked on the preview of PR #47 (2026-12-06).
+
 ## Retirement notice and carry-over
 
 Set `SPEEEDY_CLASSIC_RETIREMENT_DATE` in the build environment to a date in `YYYY-MM-DD` format. The notice appears for the 30 calendar days before that date, using the reader's local calendar. With the flag unset nothing shows, and a value that is not a real date fails the app's build. Changing or clearing the flag rebuilds Classic's HTML and updates its precache.
@@ -57,5 +59,4 @@ The retirement deploy can await `rerunLegacyImport()` from `app/src/lib/legacy-i
 ## Open points for the owner
 
 - 1.x still loads its Umami script and sends its own feedback form to Formspree, as it always did. 2.0's privacy page does not mention either. This note does not change Classic's behaviour, so the page may need a line, or Classic a change, before 2.0 launches.
-- Cloudflare Pages should serve `/classic/` from `classic/index.html` and redirect `/classic` to it. This has not been run against a Pages deploy; check it on the first preview.
 - A reader who used 1.x at the old root may still have 1.x's old worker registered at scope `/`. 2.0's worker registers at the same scope with a different script, which should replace it on the reader's first visit to 2.0. This is not tested: check it on a device that has used 1.x.
