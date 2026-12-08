@@ -318,6 +318,41 @@ async function portal(request: Request, env: Env): Promise<Response> {
 	}
 }
 
+/** One of the sweep's jobs: which rows it takes, and how it reads them. */
+interface SweepJob {
+	table: "billing_customers" | "billing_entitlements" | "billing_email_syncs";
+	/** The columns that name one row. */
+	key: string[];
+	/** When the row may next be taken. */
+	nextAt: "next_check_at" | "next_try_at";
+	/** The rows that are due, as `due.<column>`; its values are `?3` onward. */
+	due: string;
+	order: string;
+	returning: string;
+}
+
+/**
+ * Takes up to SWEEP_BATCH due rows of a job, first in its order, and moves each one's next time
+ * to `until` as it takes them, so an overlapping cron run cannot take the same rows and a row
+ * that fails or is kept goes behind the rest. The SQL is built from the constants above only.
+ */
+async function claimBatch<T>(
+	env: Env,
+	{ table, key, nextAt, due, order, returning }: SweepJob,
+	until: number,
+	values: unknown[],
+): Promise<T[]> {
+	const { results } = await env.DB.prepare(
+		`UPDATE ${table} SET ${nextAt} = ?1
+		 WHERE (${key.join(", ")}) IN (SELECT ${key.map((k) => `due.${k}`).join(", ")}
+		   FROM ${table} due WHERE ${due} ORDER BY ${order} LIMIT ?2)
+		 RETURNING ${returning}`,
+	)
+		.bind(until, SWEEP_BATCH, ...values)
+		.all<T>();
+	return results;
+}
+
 /**
  * The cron's billing jobs, run before auth's sweep. Each asks the provider rather than trust
  * a webhook that may have been lost:
@@ -331,18 +366,22 @@ async function portal(request: Request, env: Env): Promise<Response> {
  */
 export async function sweepBilling(env: Env, now: number): Promise<void> {
 	const cutoff = now - CHECKOUT_HOLD_MS;
-	const lapsed = await env.DB.prepare(
-		`UPDATE billing_customers SET next_check_at = ?3
-		 WHERE account_id IN (SELECT c.account_id FROM billing_customers c
-		   WHERE c.checkout_at <= ?1 AND (c.next_check_at IS NULL OR c.next_check_at <= ?4)
-		     AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
-		       WHERE b.account_id = c.account_id AND b.first_active_at IS NOT NULL)
-		   ORDER BY COALESCE(c.next_check_at, 0), c.checkout_at LIMIT ?2)
-		 RETURNING account_id, provider`,
-	)
-		.bind(cutoff, SWEEP_BATCH, now + RECHECK_MS, now)
-		.all<{ account_id: string; provider: string }>();
-	for (const row of lapsed.results) {
+	const lapsed = await claimBatch<{ account_id: string; provider: string }>(
+		env,
+		{
+			table: "billing_customers",
+			key: ["account_id"],
+			nextAt: "next_check_at",
+			due: `due.checkout_at <= ?3 AND (due.next_check_at IS NULL OR due.next_check_at <= ?4)
+			  AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
+			    WHERE b.account_id = due.account_id AND b.first_active_at IS NOT NULL)`,
+			order: "COALESCE(due.next_check_at, 0), due.checkout_at",
+			returning: "account_id, provider",
+		},
+		now + RECHECK_MS,
+		[cutoff, now],
+	);
+	for (const row of lapsed) {
 		const provider = providerNamed(env, row.provider);
 		if (!provider) continue;
 		try {
@@ -406,17 +445,21 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 		}
 	}
 
-	const overdue = await env.DB.prepare(
-		`UPDATE billing_entitlements SET next_check_at = ?4
-		 WHERE account_id IN (SELECT account_id FROM billing_entitlements
-		   WHERE status = 'active' AND period_end <= ?1 AND as_of <= ?2
-		     AND (next_check_at IS NULL OR next_check_at <= ?1)
-		   ORDER BY COALESCE(next_check_at, 0), period_end LIMIT ?3)
-		 RETURNING account_id, provider`,
-	)
-		.bind(now, now - RECHECK_MS, SWEEP_BATCH, now + RECHECK_MS)
-		.all<{ account_id: string; provider: string }>();
-	for (const row of overdue.results) {
+	const overdue = await claimBatch<{ account_id: string; provider: string }>(
+		env,
+		{
+			table: "billing_entitlements",
+			key: ["account_id"],
+			nextAt: "next_check_at",
+			due: `due.status = 'active' AND due.period_end <= ?3 AND due.as_of <= ?4
+			  AND (due.next_check_at IS NULL OR due.next_check_at <= ?3)`,
+			order: "COALESCE(due.next_check_at, 0), due.period_end",
+			returning: "account_id, provider",
+		},
+		now + RECHECK_MS,
+		[now, now - RECHECK_MS],
+	);
+	for (const row of overdue) {
 		const provider = providerNamed(env, row.provider);
 		if (!provider) continue;
 		try {
@@ -432,17 +475,25 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 		}
 	}
 
-	const owed = await env.DB.prepare(
-		`UPDATE billing_email_syncs SET next_try_at = ?3
-		 WHERE (account_id, provider) IN (SELECT account_id, provider FROM billing_email_syncs
-		   WHERE next_try_at <= ?1 ORDER BY next_try_at LIMIT ?2)
-		 RETURNING account_id, provider,
-		   (SELECT a.email FROM auth_accounts a
-		     WHERE a.id = billing_email_syncs.account_id) AS email`,
-	)
-		.bind(now, SWEEP_BATCH, now + EMAIL_RETRY_MS)
-		.all<{ account_id: string; provider: string; email: string | null }>();
-	for (const row of owed.results) {
+	const owed = await claimBatch<{
+		account_id: string;
+		provider: string;
+		email: string | null;
+	}>(
+		env,
+		{
+			table: "billing_email_syncs",
+			key: ["account_id", "provider"],
+			nextAt: "next_try_at",
+			due: "due.next_try_at <= ?3",
+			order: "due.next_try_at",
+			returning: `account_id, provider, (SELECT a.email FROM auth_accounts a
+			  WHERE a.id = billing_email_syncs.account_id) AS email`,
+		},
+		now + EMAIL_RETRY_MS,
+		[now],
+	);
+	for (const row of owed) {
 		const provider = providerNamed(env, row.provider);
 		if (provider && row.email !== null)
 			await syncCustomerEmail(env, provider, row.account_id, row.email, now);
