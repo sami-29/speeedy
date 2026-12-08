@@ -838,6 +838,7 @@ describe("confirming the new email address (ticket 47)", () => {
 		expect(notice?.to).toBe(old);
 		// Whoever reads the old mailbox learns that it changed, not where it went.
 		expect(notice?.text).toMatch(/changed/);
+		expect(notice?.text).toMatch(/before you sign in again/);
 		expect(notice?.text).not.toContain(next);
 		// The old address no longer signs in to this Account: it would make a new one.
 		await signInOn(old, "web");
@@ -959,6 +960,44 @@ describe("email-change codes after the security gate (ticket 47)", () => {
 		expect(statuses).toEqual([200, 200, 200, 429]);
 	});
 
+	it("gives a taken and a free address the same answers across the Account's day", async () => {
+		const DAY = 24 * 60 * MINUTE;
+		/** The statuses email-code gives one Account that tries `target` over a day and a bit. */
+		async function statusesFor(target: (start: number) => Promise<string>) {
+			clockAt(START);
+			const here = await signInOn(fresh().email, "web");
+			const address = await target(START);
+			const ask = async (at: number, email: string) => {
+				clockAt(at);
+				return (
+					await post(
+						"email-code",
+						{ email },
+						{ cookie: here, bindings: unlimited },
+					)
+				).status;
+			};
+			// The Account's day starts with some other address.
+			const statuses = [await ask(START, fresh().email)];
+			// Nine tries at the target, far enough apart for the 15-minute limit.
+			for (let i = 0; i < 9; i++)
+				statuses.push(
+					await ask(START + 60 * MINUTE + i * 16 * MINUTE, address),
+				);
+			// The Account's day has turned over; the target's own day has not.
+			statuses.push(await ask(START + DAY + MINUTE, address));
+			statuses.push(await ask(START + DAY + 17 * MINUTE, address));
+			return statuses;
+		}
+		const free = await statusesFor(async () => fresh().email);
+		const taken = await statusesFor(async () => {
+			const { email } = fresh();
+			await signInOn(email, "web");
+			return email;
+		});
+		expect(taken).toEqual(free);
+	});
+
 	it("changes nothing unless the old address can be told", async () => {
 		const { email: old } = fresh();
 		const here = await signInOn(old, "web");
@@ -1067,6 +1106,29 @@ describe("undoing an email change from the old address (issue 104)", () => {
 		expect((await requireSession(requestWith(renewed)))?.account.email).toBe(
 			next,
 		);
+	});
+
+	it("tells the address the Account leaves, without naming where it went", async () => {
+		const { email: old } = fresh();
+		const { next, token } = await move(await signInOn(old, "web"));
+		const before = sent.length;
+		expect((await post("email-revert", { token })).status).toBe(200);
+		expect(sent.length).toBe(before + 1);
+		const notice = sent.at(-1);
+		expect(notice?.to).toBe(next);
+		expect(notice?.text).toMatch(/changed back/);
+		expect(notice?.text).not.toContain(old);
+	});
+
+	it("still undoes the change when that notice cannot be sent", async () => {
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		const id = await accountIdOf(here);
+		const { token } = await move(here);
+		mailFails = true;
+		expect((await post("email-revert", { token })).status).toBe(200);
+		mailFails = false;
+		expect(await accountIdOf(await signInOn(old, "web"))).toBe(id);
 	});
 
 	it("works once", async () => {

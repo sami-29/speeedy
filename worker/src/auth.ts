@@ -164,10 +164,16 @@ async function sendCode(request: Request, env: Env): Promise<Response> {
  * Makes a new code for the row `key` and stores its keyed hash, or returns null when the row
  * is over its limits (3 in any 15 minutes, 10 a day). A sign-in row's key is the keyed
  * address; an email change has its own rows (`changeKey`), so neither purpose's code passes
- * the other, or uses up the other's allowance.
+ * the other, or uses up the other's allowance. With `live` false the send is counted and timed
+ * the same, but no code is kept: nothing can pass for it.
  */
-async function storeCode(env: Env, key: string): Promise<string | null> {
+async function storeCode(
+	env: Env,
+	key: string,
+	live = true,
+): Promise<string | null> {
 	const code = newCode();
+	const hash = await keyed(env, code);
 	const now = clock.now();
 	// One statement stores the code and counts it, so two requests at once cannot both pass
 	// a limit. The row keeps the times of the last three codes: a fourth may go out once the
@@ -191,8 +197,8 @@ async function storeCode(env: Env, key: string): Promise<string | null> {
 	)
 		.bind(
 			key,
-			await keyed(env, code),
-			now + CODE_TTL_MS,
+			live ? hash : null,
+			live ? now + CODE_TTL_MS : null,
 			now,
 			WINDOW_MS,
 			DAY_MS,
@@ -227,36 +233,31 @@ async function sendEmailChangeCode(
 	if (email === signedIn.account.email)
 		return json(400, { error: "same_email" });
 	// The Account's own allowance across every address it tries, kept in D1 because the
-	// limiter counts per Cloudflare location. Its row's code is never sent or checked. It
-	// trips before any one address's row does, so taken and free addresses meet the same limit.
+	// limiter counts per Cloudflare location. Its row keeps no code.
 	const id = signedIn.account.id;
-	if (!(await storeCode(env, await keyed(env, `change-cap:${id}`))))
+	if (!(await storeCode(env, await keyed(env, `change-cap:${id}`), false)))
 		return json(429, { error: "rate_limited" });
-	const mailed = (await accountWith(env, email))
-		? await sendMail(env, {
-				to: email,
-				subject: "Someone tried to move a Speeedy Account to this address",
-				text: "Someone signed in to another Speeedy Account tried to move it to this address. This address already has its own Account, so nothing changed.\n\nIf it was you, sign in with this address instead.",
-			})
-		: await sendChangeCode(env, id, email);
-	if (mailed === null) return json(429, { error: "rate_limited" });
+	// A taken address's row counts and times its sends as a free one's does, but keeps no
+	// code, so its limits and its answer are the same and nothing can pass for it.
+	const taken = await accountWith(env, email);
+	const code = await storeCode(env, await changeKey(env, id, email), !taken);
+	if (!code) return json(429, { error: "rate_limited" });
+	const mailed = await sendMail(
+		env,
+		taken
+			? {
+					to: email,
+					subject: "Someone tried to move a Speeedy Account to this address",
+					text: "Someone signed in to another Speeedy Account tried to move it to this address. This address already has its own Account, so nothing changed.\n\nIf it was you, sign in with this address instead.",
+				}
+			: {
+					to: email,
+					subject: `${code} is your Speeedy email-change code`,
+					text: `${code}\n\nEnter this code in Speeedy to change the email address of your Speeedy Account to this one. It works once, for 10 minutes.\n\nIf you did not ask for it, ignore this email.`,
+				},
+	);
 	if (!mailed) return json(502, { error: "mail_failed" });
 	return json(200, { ok: true }, { "set-cookie": signedIn.cookie });
-}
-
-/** Sends the code that moves Account `accountId` to `email`; null when that row is over its limits. */
-async function sendChangeCode(
-	env: Env,
-	accountId: string,
-	email: string,
-): Promise<boolean | null> {
-	const code = await storeCode(env, await changeKey(env, accountId, email));
-	if (!code) return null;
-	return sendMail(env, {
-		to: email,
-		subject: `${code} is your Speeedy email-change code`,
-		text: `${code}\n\nEnter this code in Speeedy to change the email address of your Speeedy Account to this one. It works once, for 10 minutes.\n\nIf you did not ask for it, ignore this email.`,
-	});
 }
 
 /** The row of the code that moves Account `accountId` to `email`, and only that Account. */
@@ -304,7 +305,7 @@ async function verifyEmailChange(
 	const told = await sendMail(env, {
 		to: account.email,
 		subject: "Your Speeedy email address changed",
-		text: `The email address of your Speeedy Account was changed. Every device was signed out except the one that made the change.\n\nIf you did not do this, open this link within 7 days. It puts the Account back on this address and signs every device out:\n\n${link}\n\nThen write to privacy@speeedy.app.`,
+		text: `The email address of your Speeedy Account was changed. Every device was signed out except the one that made the change.\n\nIf you did not do this, open this link within 7 days, before you sign in again with this address. It puts the Account back on this address and signs every device out:\n\n${link}\n\nThen write to privacy@speeedy.app.`,
 	});
 	if (!told) return json(502, { error: "mail_failed" });
 	const surface = await env.DB.prepare(
@@ -379,11 +380,17 @@ async function revertEmail(
 		return json(400, { error: "invalid_link" });
 	const id = await keyed(env, `revert:${token}`);
 	const revert = await env.DB.prepare(
-		`SELECT account_id, old_email, created_at FROM auth_email_reverts
-		 WHERE id = ?1 AND expires_at > ?2`,
+		`SELECT r.account_id, r.old_email, r.created_at, a.email AS leaving
+		 FROM auth_email_reverts r JOIN auth_accounts a ON a.id = r.account_id
+		 WHERE r.id = ?1 AND r.expires_at > ?2`,
 	)
 		.bind(id, clock.now())
-		.first<{ account_id: string; old_email: string; created_at: number }>();
+		.first<{
+			account_id: string;
+			old_email: string;
+			created_at: number;
+			leaving: string;
+		}>();
 	if (!revert) return json(400, { error: "invalid_link" });
 	const live = "EXISTS (SELECT 1 FROM auth_email_reverts WHERE id = ?2)";
 	let undone: D1Result[];
@@ -411,6 +418,16 @@ async function revertEmail(
 	ctx.waitUntil(
 		emailChanged(revert.account_id, revert.old_email).catch(() => {}),
 	);
+	// The address the Account leaves is told, without where it went: if the old mailbox was
+	// the stolen one, its owner learns of it. Never able to fail or hold up the undo.
+	if (revert.leaving !== revert.old_email)
+		ctx.waitUntil(
+			sendMail(env, {
+				to: revert.leaving,
+				subject: "Your Speeedy email address was changed back",
+				text: "The email address of your Speeedy Account was changed back to the one it had before, with the link sent there. Every device was signed out.\n\nIf you did not do this, write to privacy@speeedy.app.",
+			}).catch(() => false),
+		);
 	return json(200, { ok: true });
 }
 

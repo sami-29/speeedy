@@ -50,7 +50,7 @@ test.describe("undoing an email change (issue 104)", () => {
 		await openHydrated(page, `/account/email-revert#${TOKEN}`);
 		await undoButton(page).click();
 		await expect(page.getByRole("alert")).toHaveText(
-			"This link has been used or is more than 7 days old. Write to privacy@speeedy.app if your Account is still on the wrong address.",
+			"This link has been used, is more than 7 days old, or belongs to a change that didn't go through. If you got more than one of these emails, try the link in another. Write to privacy@speeedy.app if your Account is still on the wrong address.",
 		);
 		await undoButton(page).click();
 		await expect(page.getByRole("alert")).toHaveText(

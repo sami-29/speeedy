@@ -113,6 +113,9 @@ test.describe("the Account section (ticket 47)", () => {
 		await expect(section(page).getByRole("status")).toContainText(
 			`This Account's email is now ${NEW}.`,
 		);
+		await expect(section(page).getByRole("status")).toContainText(
+			"Your old address got a link that can undo this for 7 days.",
+		);
 		await expect(signInItem(page, "Android app")).toHaveCount(0);
 		expect(asked).toEqual([{ email: NEW }]);
 		expect(confirmed).toEqual([{ email: NEW, code: "123456" }]);
