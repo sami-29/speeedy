@@ -1337,7 +1337,52 @@ describe("billing sweep follow-ups (ticket 101)", () => {
 		);
 	});
 
-	it("opens no new checkout past a low limit for every Account together, but still gives back an open one (N4)", async () => {
+	it("does not keep a checkout opened under the address the Account moved away from while Polar made it (review S-L2)", async () => {
+		at(START);
+		const { cookie } = await signedIn();
+		let fresh = "";
+		// The Account moves to another address while Polar is still making the checkout.
+		network.use(
+			http.post(
+				`${POLAR}/checkouts/`,
+				async ({ request }) => {
+					checkouts.push((await request.json()) as Record<string, unknown>);
+					const email = "moved-mid-checkout@example.com";
+					await postJson("/api/auth/email-code", { email }, cookie);
+					const code = mail.at(-1)?.subject.match(/\d{6}/)?.[0];
+					const moved = await postJson(
+						"/api/auth/email-verify",
+						{ email, code },
+						cookie,
+					);
+					fresh = (moved.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+					return HttpResponse.json({
+						url: "https://sandbox.polar.sh/checkout/chk_old_address",
+						expires_at: new Date(START + DAY).toISOString(),
+					});
+				},
+				{ once: true },
+			),
+		);
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		expect(checkouts[0]?.customer_email).not.toBe(
+			"moved-mid-checkout@example.com",
+		);
+
+		at(START + 60_000);
+		const again = await postJson(
+			"/api/billing/checkout",
+			{ adult: true },
+			fresh,
+		);
+		expect(((await again.json()) as { url: string }).url).not.toBe(
+			"https://sandbox.polar.sh/checkout/chk_old_address",
+		);
+		expect(checkouts).toHaveLength(2);
+		expect(checkouts[1]?.customer_email).toBe("moved-mid-checkout@example.com");
+	});
+
+	it("opens no new checkout past the flood limit for every Account together, but still gives back an open one (N4)", async () => {
 		const opened = await signedIn();
 		const first = await postJson(
 			"/api/billing/checkout",

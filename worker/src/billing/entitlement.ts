@@ -157,18 +157,21 @@ export async function recordCheckout(
 
 /**
  * Keeps the checkout just opened, so the Account's next click gets it again. It is offered
- * until `offerUntil`, and never past the checkout's hold.
+ * until `offerUntil`, and never past the checkout's hold. It is kept only while the Account
+ * still has `email`, the address the checkout was opened with: an email change meanwhile has
+ * forgotten it on purpose. The address itself is not kept.
  */
 export async function rememberCheckout(
 	env: Env,
 	accountId: string,
 	checkoutAt: number,
-	checkout: { url: string; offerUntil: number; launch: boolean },
+	checkout: { url: string; offerUntil: number; launch: boolean; email: string },
 ): Promise<void> {
 	await env.DB.prepare(
 		`UPDATE billing_customers SET checkout_url = ?3, checkout_expires_at = ?4,
 		   checkout_launch = ?5
-		 WHERE account_id = ?1 AND checkout_at = ?2`,
+		 WHERE account_id = ?1 AND checkout_at = ?2
+		   AND EXISTS (SELECT 1 FROM auth_accounts WHERE id = ?1 AND email = ?6)`,
 	)
 		.bind(
 			accountId,
@@ -176,6 +179,7 @@ export async function rememberCheckout(
 			checkout.url,
 			checkout.offerUntil,
 			checkout.launch ? 1 : 0,
+			checkout.email,
 		)
 		.run();
 }

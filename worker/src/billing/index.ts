@@ -259,6 +259,7 @@ async function checkout(
 				url,
 				offerUntil: Math.min(opened.expiresAt, now + CHECKOUT_HOLD_MS),
 				launch: launchDiscount,
+				email: account.email,
 			});
 	} catch (error) {
 		if (error instanceof ProviderError)
