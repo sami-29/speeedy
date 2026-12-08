@@ -1,6 +1,6 @@
 -- Billing follow-ups (ticket 101). Times are milliseconds since the epoch.
 
--- The Account's open checkout, so another click gets the same one instead of a new session:
+-- The Account's open checkout, so another click gets the same one instead of a new checkout:
 -- its URL, when it stops being offered (capped at the 7-day hold), and whether it carries the
 -- launch price. Cleared when a new checkout is opened or the Account's email address changes.
 ALTER TABLE billing_customers ADD COLUMN checkout_url TEXT;

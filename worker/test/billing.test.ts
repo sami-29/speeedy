@@ -38,7 +38,7 @@ let polarState: Map<
 	string,
 	{ email?: string; active_subscriptions: unknown[] }
 >;
-/** The bodies of the checkout sessions the Worker asked Polar for. */
+/** The bodies of the checkouts the Worker asked Polar for. */
 let checkouts: Record<string, unknown>[];
 /** Server events sent to PostHog. */
 let events: { event: string; properties: Record<string, unknown> }[];
@@ -63,7 +63,7 @@ beforeEach(() => {
 		http.post(`${POLAR}/checkouts/`, async ({ request }) => {
 			checkouts.push((await request.json()) as Record<string, unknown>);
 			const id = `chk_${checkouts.length}`;
-			// Polar's sessions expire 24 hours after they open.
+			// Polar's checkouts expire 24 hours after they open.
 			return HttpResponse.json({
 				id,
 				url: `https://sandbox.polar.sh/checkout/${id}`,
@@ -781,7 +781,7 @@ describe("security gate fixes (ticket 48)", () => {
 			(await postJson("/api/billing/checkout", { adult: true }, cookie)).status,
 		);
 		expect(statuses).toEqual([200, 200, 200, 200, 404, 429]);
-		// One Polar session: the later clicks get it again (ticket 101 N4).
+		// One Polar checkout: the later clicks get it again (ticket 101 N4).
 		expect(checkouts).toHaveLength(1);
 	});
 });
@@ -1318,7 +1318,7 @@ describe("billing sweep follow-ups (ticket 101)", () => {
 		expect(urls[1]).toBe(urls[0]);
 		expect(checkouts).toHaveLength(1);
 
-		// Polar's session expires 24 hours after it opened: within the last hour, a new one.
+		// Polar's checkout expires 24 hours after it opened: within the last hour, a new one.
 		at(START + 23 * 60 * 60_000 + 60_000);
 		await postJson("/api/billing/checkout", { adult: true }, cookie);
 		expect(checkouts).toHaveLength(2);

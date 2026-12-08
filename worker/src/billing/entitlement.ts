@@ -184,8 +184,11 @@ export async function rememberCheckout(
 		.run();
 }
 
-/** The Account's checkout that is still offered now with this provider and offer, if any. */
-export async function openCheckoutOf(
+/**
+ * The checkout `rememberCheckout` kept for the Account, if it is still offered now with this
+ * provider and offer.
+ */
+export async function rememberedCheckout(
 	env: Env,
 	accountId: string,
 	provider: Provider,

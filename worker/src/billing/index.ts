@@ -13,9 +13,9 @@ import {
 	applyBillingEvent,
 	hasPaid,
 	isActive,
-	openCheckoutOf,
 	recordCheckout,
 	rememberCheckout,
+	rememberedCheckout,
 	subscriptionProvider,
 } from "./entitlement";
 import { polarProvider } from "./polar";
@@ -198,8 +198,8 @@ async function withinLimit(request: Request, env: Env, accountId: string) {
 
 /**
  * Whether one more new checkout may be opened this minute for every Account together: a flood
- * limit only, set well above real traffic, which checkout reuse keeps to one session per
- * Account a day. It is counted per Cloudflare location, so it does not cap the provider's
+ * limit only, set well above real traffic, which checkout reuse keeps to one new checkout
+ * per Account a day. It is counted per Cloudflare location, so it does not cap the provider's
  * organization-wide limit; the per-Account and per-IP keys and reuse do most of that work.
  */
 async function withinGlobalLimit(env: Env): Promise<boolean> {
@@ -248,9 +248,9 @@ async function checkout(
 	await confirmAdult(env, account.id, now);
 	const launchDiscount =
 		launchWindowOpen(env, now) && !(await hasPaid(env, account.id));
-	// Another click, another tab: the checkout already open, so one reader holds one session
+	// Another click, another tab: the checkout already open, so one reader holds one checkout
 	// and repeat calls cost the provider nothing.
-	const already = await openCheckoutOf(
+	const already = await rememberedCheckout(
 		env,
 		account.id,
 		provider.name,
