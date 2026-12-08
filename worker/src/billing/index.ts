@@ -180,9 +180,10 @@ async function withinLimit(request: Request, env: Env, accountId: string) {
 }
 
 /**
- * Whether one more provider call may be made this minute for every Account together: a
- * backstop for the per-Account and per-IP keys, so many IPs cannot use up the provider's
- * organization-wide limit that webhooks need too. Per Cloudflare location, like every key.
+ * Whether one more new checkout may be opened this minute for every Account together: a flood
+ * limit only, set well above real traffic, which checkout reuse keeps to one session per
+ * Account a day. It is counted per Cloudflare location, so it does not cap the provider's
+ * organization-wide limit; the per-Account and per-IP keys and reuse do most of that work.
  */
 async function withinGlobalLimit(env: Env): Promise<boolean> {
 	return (await env.BILLING_GLOBAL_LIMITER.limit({ key: "global" })).success;
@@ -284,8 +285,8 @@ async function portal(request: Request, env: Env): Promise<Response> {
 	if (held === null) return json(404, { error: "no_subscription" }, headers);
 	const provider = providerNamed(env, held);
 	if (!provider) return json(503, { error: "provider_unavailable" }, headers);
-	if (!(await withinGlobalLimit(env)))
-		return json(429, { error: "rate_limited" });
+	// No flood limit here: only an Account that holds a subscription row gets this far, and a
+	// few such Accounts must not be able to shut every subscriber out of the portal.
 	try {
 		const url = await provider.openPortal(
 			signedIn.account.id,

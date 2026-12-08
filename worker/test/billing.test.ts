@@ -571,6 +571,25 @@ describe("billing portal (ticket 48)", () => {
 		expect(sessions).toHaveLength(0);
 	});
 
+	it("opens the portal for a subscriber even when the flood limit for every Account is spent (review S-M1)", async () => {
+		const { cookie, accountId } = await signedIn();
+		polarState.set(accountId, {
+			active_subscriptions: [subscription(MONTHLY)],
+		});
+		await polarWebhook("subscription.active", {
+			customer: { external_id: accountId },
+		});
+		const response = await postJson("/api/billing/portal", {}, cookie, {
+			BILLING_GLOBAL_LIMITER: {
+				limit: async ({ key }: { key: string }) => ({
+					success: key !== "global",
+				}),
+			},
+		});
+		expect(response.status).toBe(200);
+		expect(sessions).toHaveLength(1);
+	});
+
 	it("has no portal for a reader who is signed out or never subscribed", async () => {
 		const { cookie } = await signedIn();
 		expect((await postJson("/api/billing/portal", {})).status).toBe(401);

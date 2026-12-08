@@ -83,14 +83,15 @@
 			"namespace_id": "1005",
 			"simple": { "limit": 5, "period": 60 }
 		},
-		// New checkout sessions and portal links for every Account together, under one key: a
-		// backstop for the keys above, so many IPs cannot use up Polar's 500 a minute that
-		// webhooks need too (ticket 101). Still per location. An Account's open checkout is
-		// given again without a Polar call, so it does not count.
+		// New checkouts for every Account together, under one key: a flood limit only, well
+		// above real traffic (review S-M1). It is counted per location, so it does not cap
+		// Polar's organization-wide limit; reuse and the keys above do most of that. An
+		// Account's open checkout is given again without a Polar call, so it does not count,
+		// and the portal is left out so a few Accounts cannot shut subscribers out of it.
 		{
 			"name": "BILLING_GLOBAL_LIMITER",
 			"namespace_id": "1006",
-			"simple": { "limit": 30, "period": 60 }
+			"simple": { "limit": 500, "period": 60 }
 		}
 	],
 	// One EU D1 for every module; each owns its prefixed tables (auth_*). No id yet: the
