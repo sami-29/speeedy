@@ -60,7 +60,7 @@ export function emailChangeHook(env: Env): EmailChanged {
 	return {
 		statements(accountId, email, now) {
 			const moved =
-				"EXISTS (SELECT 1 FROM auth_accounts WHERE id = ?1 AND email = ?2)";
+				"EXISTS (SELECT 1 FROM auth_accounts WHERE id = ?1 AND lower(email) = lower(?2))";
 			return [
 				// An open checkout carries the old address, and Polar would link the payment to a
 				// customer by it: the next click opens a new one.
@@ -137,7 +137,7 @@ async function syncCustomerEmail(
 		).bind(accountId, provider.name),
 		env.DB.prepare(
 			`INSERT INTO billing_email_syncs (account_id, provider, next_try_at)
-			 SELECT id, ?2, ?4 FROM auth_accounts WHERE id = ?1 AND email != ?3`,
+			 SELECT id, ?2, ?4 FROM auth_accounts WHERE id = ?1 AND lower(email) != lower(?3)`,
 		).bind(accountId, provider.name, email, now),
 	]);
 }

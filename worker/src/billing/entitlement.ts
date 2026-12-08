@@ -60,7 +60,7 @@ export async function isActive(env: Env, accountId: string): Promise<boolean> {
  * Account as paid, whichever read is newer. An Account that no longer exists gets nothing.
  * A Customer the provider holds under another address than the Account's (one made from a
  * checkout opened before the Account's address changed) is owed a sync, which billing's
- * sweep makes.
+ * sweep makes. Billing compares addresses without regard to case, as here, everywhere.
  */
 export async function applyBillingEvent(
 	env: Env,
@@ -171,7 +171,7 @@ export async function rememberCheckout(
 		`UPDATE billing_customers SET checkout_url = ?3, checkout_expires_at = ?4,
 		   checkout_launch = ?5
 		 WHERE account_id = ?1 AND checkout_at = ?2
-		   AND EXISTS (SELECT 1 FROM auth_accounts WHERE id = ?1 AND email = ?6)`,
+		   AND EXISTS (SELECT 1 FROM auth_accounts WHERE id = ?1 AND lower(email) = lower(?6))`,
 	)
 		.bind(
 			accountId,
