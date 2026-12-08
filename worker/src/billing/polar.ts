@@ -17,6 +17,10 @@ const TOLERANCE_S = 5 * 60;
 // Signatures tried per delivery: a rotation sends two, so a long list is only an attack.
 const MAX_SIGNATURES = 5;
 const MAX_WEBHOOK_BYTES = 256 * 1024;
+// An order made this long before its subscription's current period started still pays for it:
+// a first order can be stamped a moment before the period it opens. Plus's shortest period is
+// a month, so an order of the period before is weeks earlier.
+const PERIOD_START_SLACK_MS = 24 * 60 * 60 * 1000;
 // A Polar call that has not answered by then fails, so a hung origin cannot hold the cron
 // (and auth's sweep after it) past its limit.
 const TIMEOUT_MS = 10_000;
@@ -35,6 +39,7 @@ interface StateSubscription {
 	id?: unknown;
 	status?: unknown;
 	product_id?: unknown;
+	current_period_start?: unknown;
 	current_period_end?: unknown;
 	cancel_at_period_end?: unknown;
 }
@@ -157,11 +162,14 @@ export function polarProvider(env: Env): BillingProvider {
 	/**
 	 * Ends the Account's Plus subscription if it is the one named: Polar keeps a subscription
 	 * running through a refund or a lost dispute, and the entitlement honours only paid time
-	 * (ADR 0002). Returns the state after.
+	 * (ADR 0002). For a refund, `orderMadeAt` is when the refunded order was made: an order of
+	 * an earlier period leaves the period being used, which is paid for, running. Returns the
+	 * state after.
 	 */
 	async function revokePlus(
 		accountId: string,
 		subscriptionId: unknown,
+		orderMadeAt?: unknown,
 	): Promise<SubscriptionState> {
 		const read = await listedFor(accountId);
 		const state = stateFrom(read);
@@ -170,6 +178,13 @@ export function polarProvider(env: Env): BillingProvider {
 			state.subscriptionId !== subscriptionId
 		)
 			return state;
+		const plus = read.listed?.find(
+			(sub) => isRecord(sub) && sub.id === subscriptionId,
+		);
+		const madeAt = Date.parse(String(orderMadeAt));
+		const periodStart = Date.parse(String(plus?.current_period_start));
+		// Unreadable times revoke: a refund that may be of this period ends Plus.
+		if (madeAt < periodStart - PERIOD_START_SLACK_MS) return state;
 		const response = await api(
 			"DELETE",
 			`/subscriptions/${encodeURIComponent(subscriptionId)}`,
@@ -358,7 +373,7 @@ export function polarProvider(env: Env): BillingProvider {
 			// A full refund only: a partial one is a goodwill credit, and Plus stays.
 			const state =
 				kind === "refunded" && data.status === "refunded"
-					? await revokePlus(accountId, data.subscription_id)
+					? await revokePlus(accountId, data.subscription_id, data.created_at)
 					: kind === "charged_back"
 						? await revokePlus(
 								accountId,

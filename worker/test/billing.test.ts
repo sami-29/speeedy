@@ -1835,6 +1835,75 @@ describe("refunds and lost disputes end Plus (issue 100)", () => {
 		expect(await planFor(cookie)).toBe("free");
 	});
 
+	it("revokes only for a refunded order of the current period; a lost dispute revokes for any (review S-L6)", async () => {
+		const periodStart = Date.UTC(2027, 0, 10);
+		const { cookie, accountId } = await plusReader();
+		polarState.set(accountId, {
+			active_subscriptions: [
+				subscription(ANNUAL, {
+					id: "sub_plus",
+					current_period_start: new Date(periodStart).toISOString(),
+				}),
+			],
+		});
+		const refunded = (id: string, createdAt: number) =>
+			polarWebhook("order.refunded", {
+				id,
+				status: "refunded",
+				created_at: new Date(createdAt).toISOString(),
+				subscription_id: "sub_plus",
+				customer: { external_id: accountId },
+			});
+
+		// Last year's renewal, refunded as goodwill: the period being used stays paid for.
+		expect(
+			(await refunded("ord_last_year", periodStart - 365 * DAY)).status,
+		).toBe(202);
+		expect(revoked).toEqual([]);
+		expect(await planFor(cookie)).toBe("plus");
+
+		// A lost dispute on that old order still ends Plus.
+		orders.set("ord_last_year", {
+			id: "ord_last_year",
+			subscription_id: "sub_plus",
+		});
+		expect(
+			(
+				await polarWebhook("dispute.updated", {
+					id: "dsp_1",
+					status: "lost",
+					order_id: "ord_last_year",
+					customer: { external_id: accountId },
+				})
+			).status,
+		).toBe(202);
+		expect(revoked).toEqual(["sub_plus"]);
+	});
+
+	it("revokes for a refunded order made at the start of the current period (review S-L6)", async () => {
+		const periodStart = Date.UTC(2027, 0, 10);
+		const { cookie, accountId } = await plusReader();
+		polarState.set(accountId, {
+			active_subscriptions: [
+				subscription(ANNUAL, {
+					id: "sub_plus",
+					current_period_start: new Date(periodStart).toISOString(),
+				}),
+			],
+		});
+		// The first order can be stamped a moment before the period it pays for.
+		const response = await polarWebhook("order.refunded", {
+			id: "ord_this_year",
+			status: "refunded",
+			created_at: new Date(periodStart - 2_000).toISOString(),
+			subscription_id: "sub_plus",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(revoked).toEqual(["sub_plus"]);
+		expect(await planFor(cookie)).toBe("free");
+	});
+
 	it("keeps Plus on a partial refund", async () => {
 		const { cookie, accountId } = await plusReader();
 		const response = await polarWebhook("order.refunded", {
