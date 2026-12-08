@@ -75,6 +75,7 @@ export const RETENTION_ROWS = [
 	"sessions",
 	"limits",
 	"adult",
+	"revert",
 	"unpaid",
 	"ended",
 	"deleted",

@@ -52,8 +52,9 @@ describe("cross-origin isolation headers", () => {
 });
 
 describe("framing (ticket 99 security gate)", () => {
-	it("lets no other site frame sign-in or checkout", () => {
+	it("lets no other site frame sign-in, checkout or the account page", () => {
 		for (const path of [
+			"/account",
 			"/account/sign-in",
 			"/account/checkout",
 			"/account/checkout/return",

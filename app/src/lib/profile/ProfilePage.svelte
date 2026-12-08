@@ -1,5 +1,5 @@
 <script lang="ts">
-import { onMount, tick } from "svelte";
+import { onMount, type Snippet, tick } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
 import Icon from "#lib/Icon.svelte";
 import { m } from "#lib/paraglide/messages.js";
@@ -11,6 +11,9 @@ import { photoFromFile } from "./photo.ts";
 import { MAX_NAME_LENGTH } from "./prefs.ts";
 import { profile } from "./state.svelte.ts";
 import { earned, nextUp, stillAhead } from "./view.ts";
+
+// What /account shows between the reader's name and the achievements: the Account section.
+let { children }: { children?: Snippet } = $props();
 
 // What is New on this visit: worked out once the achievements are in, before the visit is
 // remembered, so the marks stay for as long as the reader looks.
@@ -157,6 +160,8 @@ function pick(id: string) {
 			{/if}
 		</div>
 	</section>
+
+	{@render children?.()}
 
 	{#if profile.prefs.showAchievements && profile.loaded}
 		<section class="next-up" aria-labelledby="next-heading">

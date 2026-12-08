@@ -23,6 +23,7 @@ const MONTHLY = "polar_plus_monthly_placeholder";
 
 interface Mail {
 	subject: string;
+	text?: string;
 }
 let mail: Mail[];
 const fakeEmail = {
@@ -128,7 +129,11 @@ const postJson = (
 
 let readers = 0;
 /** Signs a new reader in through auth's own routes; returns their cookie and Account ID. */
-async function signedIn(): Promise<{ cookie: string; accountId: string }> {
+async function signedIn(): Promise<{
+	cookie: string;
+	accountId: string;
+	email: string;
+}> {
 	readers += 1;
 	const email = `buyer${readers}@example.com`;
 	await postJson("/api/auth/code", { email, turnstile: "token" });
@@ -143,7 +148,7 @@ async function signedIn(): Promise<{ cookie: string; accountId: string }> {
 		new Request(`${SITE}/api/plan`, { headers: { cookie } }),
 	);
 	if (!session) throw new Error("sign-in failed");
-	return { cookie, accountId: session.account.id };
+	return { cookie, accountId: session.account.id, email };
 }
 
 const planFor = async (cookie: string) =>
@@ -993,5 +998,56 @@ describe("the sales gate (ticket 99 security gate)", () => {
 			.bind(accountId)
 			.first();
 		expect(held).toBeNull();
+	});
+});
+
+describe("an Account's new email address reaches its provider (ticket 47)", () => {
+	let patches: { id: string; body: unknown }[];
+	beforeEach(() => {
+		patches = [];
+		network.use(
+			http.patch(
+				`${POLAR}/customers/external/:id`,
+				async ({ params, request }) => {
+					patches.push({ id: String(params.id), body: await request.json() });
+					return HttpResponse.json({ id: "cus_1" });
+				},
+			),
+		);
+	});
+
+	async function changeEmail(cookie: string, email: string) {
+		await postJson("/api/auth/email-code", { email }, cookie);
+		const code = mail.at(-1)?.subject.match(/\d{6}/)?.[0];
+		return postJson("/api/auth/email-verify", { email, code }, cookie);
+	}
+
+	it("updates the Customer of an Account that opened a checkout", async () => {
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		const response = await changeEmail(cookie, "moved@example.com");
+		expect(response.status).toBe(200);
+		expect(patches).toEqual([
+			{ id: accountId, body: { email: "moved@example.com" } },
+		]);
+	});
+
+	it("puts the old address back at the provider when the change is undone (issue 104)", async () => {
+		const { cookie, accountId, email } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		await changeEmail(cookie, "taken-over@example.com");
+		const token = /email-revert#([\w-]+)/.exec(mail.at(-1)?.text ?? "")?.[1];
+		expect((await postJson("/api/auth/email-revert", { token })).status).toBe(
+			200,
+		);
+		expect(patches.at(-1)).toEqual({ id: accountId, body: { email } });
+	});
+
+	it("calls no provider for an Account that never opened a checkout", async () => {
+		const { cookie } = await signedIn();
+		expect((await changeEmail(cookie, "elsewhere@example.com")).status).toBe(
+			200,
+		);
+		expect(patches).toEqual([]);
 	});
 });

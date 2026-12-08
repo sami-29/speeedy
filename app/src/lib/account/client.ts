@@ -189,3 +189,168 @@ const NEXT_PAGES = new Set(["/account", "/account/checkout"]);
 export function nextAfterSignIn(next: string | null): string {
 	return next !== null && NEXT_PAGES.has(next) ? next : "/account";
 }
+
+/** One browser or app signed in to the Account, as the account page lists it. */
+export interface SignInItem {
+	id: string;
+	surface: Surface;
+	lastUsedAt: number;
+	/** This browser. */
+	current: boolean;
+}
+
+export type AccountResult =
+	| { kind: "signed_in"; email: string; signIns: SignInItem[] }
+	| { kind: "signed_out" }
+	| { kind: "failed" };
+
+/** The signed-in Account's address and Sign-ins; also how the page learns it is signed in. */
+export async function readAccount(
+	fetcher: typeof fetch = fetch,
+): Promise<AccountResult> {
+	try {
+		const response = await fetcher("/api/auth/sign-ins", {
+			credentials: "same-origin",
+		});
+		if (response.status === 401) return { kind: "signed_out" };
+		if (response.status !== 200) return { kind: "failed" };
+		const body = (await response.json()) as {
+			email?: unknown;
+			signIns?: unknown;
+		};
+		if (typeof body.email !== "string" || !Array.isArray(body.signIns))
+			return { kind: "failed" };
+		return {
+			kind: "signed_in",
+			email: body.email,
+			signIns: body.signIns as SignInItem[],
+		};
+	} catch {
+		return { kind: "failed" };
+	}
+}
+
+export type SignOutResult = "done" | "failed";
+
+/** Ends one of the Account's Sign-ins by id, or this browser's with none. */
+export async function signOut(
+	id: string | undefined,
+	fetcher: typeof fetch = fetch,
+): Promise<SignOutResult> {
+	const response = await post(
+		"/api/auth/sign-out",
+		id === undefined ? {} : { id },
+		fetcher,
+	);
+	return response?.status === 200 ? "done" : "failed";
+}
+
+/** Ends every Sign-in of the Account, this browser's too. Device data stays. */
+export async function signOutEverywhere(
+	fetcher: typeof fetch = fetch,
+): Promise<SignOutResult> {
+	const response = await post("/api/auth/sign-out-everywhere", {}, fetcher);
+	return response?.status === 200 ? "done" : "failed";
+}
+
+export type EmailCodeResult =
+	| "sent"
+	| "same"
+	| "invalid"
+	| "rate_limited"
+	| "mail_failed"
+	| "signed_out"
+	| "failed";
+
+/**
+ * Asks for a code at the address the Account should move to. The Worker answers an address
+ * another Account owns as it answers any other (it sends that address a notice instead).
+ */
+export async function sendEmailChangeCode(
+	email: string,
+	fetcher: typeof fetch = fetch,
+): Promise<EmailCodeResult> {
+	const response = await post("/api/auth/email-code", { email }, fetcher);
+	switch (response?.status) {
+		case 200:
+			return "sent";
+		case 400:
+			return (await errorOf(response)) === "same_email" ? "same" : "invalid";
+		case 429:
+			return "rate_limited";
+		case 502:
+			return "mail_failed";
+		case 401:
+			return "signed_out";
+		default:
+			return "failed";
+	}
+}
+
+export type EmailChangeResult =
+	| "changed"
+	| "wrong_code"
+	| "invalid"
+	| "taken"
+	| "rate_limited"
+	| "signed_out"
+	| "failed";
+
+/** Moves the Account to the new address with the code sent there. */
+export async function confirmEmailChange(
+	email: string,
+	code: string,
+	fetcher: typeof fetch = fetch,
+): Promise<EmailChangeResult> {
+	const response = await post(
+		"/api/auth/email-verify",
+		{ email, code },
+		fetcher,
+	);
+	switch (response?.status) {
+		case 200:
+			return "changed";
+		case 400:
+			return (await errorOf(response)) === "wrong_code"
+				? "wrong_code"
+				: "invalid";
+		case 409:
+			return "taken";
+		case 429:
+			return "rate_limited";
+		case 401:
+			return "signed_out";
+		default:
+			return "failed";
+	}
+}
+
+export type UndoResult =
+	| "undone"
+	| "invalid_link"
+	| "taken"
+	| "rate_limited"
+	| "failed";
+
+/**
+ * Puts the Account back on its old address with the link from the notice that address got.
+ * Every Sign-in ends, this browser's included if it had one.
+ */
+export async function undoEmailChange(
+	token: string,
+	fetcher: typeof fetch = fetch,
+): Promise<UndoResult> {
+	const response = await post("/api/auth/email-revert", { token }, fetcher);
+	switch (response?.status) {
+		case 200:
+			return "undone";
+		case 400:
+			return "invalid_link";
+		case 409:
+			return "taken";
+		case 429:
+			return "rate_limited";
+		default:
+			return "failed";
+	}
+}

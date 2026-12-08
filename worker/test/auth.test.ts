@@ -82,7 +82,11 @@ const nextIp = () => {
 async function post(
 	action: string,
 	body: unknown,
-	{ ip = nextIp(), cookie }: { ip?: string; cookie?: string } = {},
+	{
+		ip = nextIp(),
+		cookie,
+		bindings,
+	}: { ip?: string; cookie?: string; bindings?: Record<string, unknown> } = {},
 ): Promise<Response> {
 	const headers: Record<string, string> = {
 		"content-type": "application/json",
@@ -98,7 +102,7 @@ async function post(
 	const ctx = createExecutionContext();
 	const response = await worker.fetch(
 		request as Request<unknown, IncomingRequestCfProperties>,
-		{ ...env, EMAIL: fakeEmail as unknown as SendEmail },
+		{ ...env, EMAIL: fakeEmail as unknown as SendEmail, ...bindings } as Env,
 		ctx,
 	);
 	await waitOnExecutionContext(ctx);
@@ -614,5 +618,560 @@ describe("cookies (ticket 46)", () => {
 		expect(cookies.length).toBeGreaterThan(0);
 		for (const cookie of cookies)
 			expect(cookie).toMatch(/^__Host-speeedy_session=/);
+	});
+});
+
+async function get(action: string, cookie?: string): Promise<Response> {
+	const headers: Record<string, string> = { "cf-connecting-ip": nextIp() };
+	if (cookie) headers.cookie = cookie;
+	const ctx = createExecutionContext();
+	const response = await worker.fetch(
+		new Request(`https://speeedy.app/api/auth/${action}`, {
+			headers,
+		}) as Request<unknown, IncomingRequestCfProperties>,
+		{ ...env, EMAIL: fakeEmail as unknown as SendEmail },
+		ctx,
+	);
+	await waitOnExecutionContext(ctx);
+	return response;
+}
+
+/** Signs `email` in once more, on `surface`; returns that Sign-in's cookie. */
+async function signInOn(email: string, surface: string): Promise<string> {
+	const ip = nextIp();
+	await sendCode(email, ip);
+	const response = await post(
+		"verify",
+		{ email, code: codeIn(sent.at(-1)), surface },
+		{ ip },
+	);
+	return cookieFrom(response);
+}
+
+interface SignInRow {
+	id: string;
+	surface: string;
+	lastUsedAt: number;
+	current: boolean;
+}
+
+const signInsOf = async (cookie: string) =>
+	(await (await get("sign-ins", cookie)).json()) as {
+		email: string;
+		signIns: SignInRow[];
+	};
+
+describe("the account page's Sign-ins (ticket 47)", () => {
+	it("lists the Account's Sign-ins, newest use first, marking this one, and no one else's", async () => {
+		const { email } = fresh();
+		clockAt(START);
+		const laptop = await signInOn(email, "web");
+		clockAt(START + MINUTE);
+		const phone = await signInOn(email, "twa");
+		await signInOn(fresh().email, "web");
+
+		const answer = await signInsOf(laptop);
+		expect(answer.email).toBe(email);
+		expect(
+			answer.signIns.map(({ surface, lastUsedAt, current }) => ({
+				surface,
+				lastUsedAt,
+				current,
+			})),
+		).toEqual([
+			{ surface: "twa", lastUsedAt: START + MINUTE, current: false },
+			{ surface: "web", lastUsedAt: START, current: true },
+		]);
+		expect((await signInsOf(phone)).signIns.map((s) => s.current)).toEqual([
+			true,
+			false,
+		]);
+	});
+
+	it("answers 401 to a browser that is not signed in", async () => {
+		const response = await get("sign-ins");
+		expect(response.status).toBe(401);
+		expect(await response.json()).toEqual({ error: "signed_out" });
+	});
+});
+
+describe("signing out (ticket 47)", () => {
+	const clears = (response: Response) =>
+		expect(response.headers.get("set-cookie")).toMatch(
+			/^__Host-speeedy_session=; Max-Age=0; Path=\/; Secure; HttpOnly; SameSite=Lax$/,
+		);
+
+	it("ends another of the Account's Sign-ins by its id, and leaves this one", async () => {
+		const { email } = fresh();
+		const laptop = await signInOn(email, "web");
+		const phone = await signInOn(email, "twa");
+		const phoneId = (await signInsOf(phone)).signIns.find((s) => s.current)?.id;
+		const response = await post(
+			"sign-out",
+			{ id: phoneId },
+			{ cookie: laptop },
+		);
+		expect(response.status).toBe(200);
+		expect(await requireSession(requestWith(phone))).toBeNull();
+		expect(await requireSession(requestWith(laptop))).not.toBeNull();
+	});
+
+	it("cannot end another Account's Sign-in", async () => {
+		const mine = await signInOn(fresh().email, "web");
+		const theirs = await signInOn(fresh().email, "web");
+		const theirId = (await signInsOf(theirs)).signIns[0]?.id;
+		await post("sign-out", { id: theirId }, { cookie: mine });
+		expect(await requireSession(requestWith(theirs))).not.toBeNull();
+	});
+
+	it("signs this browser out and removes its cookie", async () => {
+		const { email } = fresh();
+		const here = await signInOn(email, "web");
+		const other = await signInOn(email, "pwa");
+		const response = await post("sign-out", {}, { cookie: here });
+		expect(response.status).toBe(200);
+		clears(response);
+		expect(await requireSession(requestWith(here))).toBeNull();
+		expect(await requireSession(requestWith(other))).not.toBeNull();
+	});
+
+	it("signs out everywhere, this browser included", async () => {
+		const { email } = fresh();
+		const here = await signInOn(email, "web");
+		const other = await signInOn(email, "twa");
+		const bystander = await signInOn(fresh().email, "web");
+		const response = await post("sign-out-everywhere", {}, { cookie: here });
+		expect(response.status).toBe(200);
+		clears(response);
+		expect(await requireSession(requestWith(here))).toBeNull();
+		expect(await requireSession(requestWith(other))).toBeNull();
+		expect(await requireSession(requestWith(bystander))).not.toBeNull();
+	});
+
+	it("answers 401 to a browser that is not signed in", async () => {
+		expect((await post("sign-out", {})).status).toBe(401);
+		expect((await post("sign-out-everywhere", {})).status).toBe(401);
+	});
+});
+
+describe("changing the email address (ticket 47)", () => {
+	it("sends a code to the new address", async () => {
+		const here = await signInOn(fresh().email, "web");
+		const { email: next } = fresh();
+		const before = sent.length;
+		const response = await post(
+			"email-code",
+			{ email: next },
+			{ cookie: here },
+		);
+		expect(response.status).toBe(200);
+		expect(sent.length).toBe(before + 1);
+		expect(sent.at(-1)?.to).toBe(next);
+		expect(codeIn(sent.at(-1))).toMatch(/^\d{6}$/);
+		expect(sent.at(-1)?.text).toMatch(/change the email address/);
+	});
+
+	it("answers an address another Account owns as it answers any other, and sends it a notice, not a code", async () => {
+		const here = await signInOn(fresh().email, "web");
+		const { email: theirs } = fresh();
+		await signInOn(theirs, "web");
+		const { email: free } = fresh();
+		const toFree = await post("email-code", { email: free }, { cookie: here });
+		const before = sent.length;
+		const taken = await post("email-code", { email: theirs }, { cookie: here });
+		expect(taken.status).toBe(toFree.status);
+		expect(await taken.json()).toEqual({ ok: true });
+		expect(sent.length).toBe(before + 1);
+		const notice = sent.at(-1);
+		expect(notice?.to).toBe(theirs);
+		expect(notice?.text).toMatch(/tried to move/);
+		expect(`${notice?.subject} ${notice?.text}`).not.toMatch(/\d{6}/);
+	});
+
+	it("refuses the Account's own address, emailing no one", async () => {
+		const { email: mine } = fresh();
+		const here = await signInOn(mine, "web");
+		const before = sent.length;
+		const same = await post(
+			"email-code",
+			{ email: mine.toUpperCase() },
+			{ cookie: here },
+		);
+		expect(same.status).toBe(400);
+		expect(await same.json()).toEqual({ error: "same_email" });
+		expect(sent.length).toBe(before);
+	});
+
+	it("answers 401 to a browser that is not signed in", async () => {
+		expect((await post("email-code", { email: fresh().email })).status).toBe(
+			401,
+		);
+	});
+});
+
+describe("confirming the new email address (ticket 47)", () => {
+	async function codeFor(cookie: string, email: string) {
+		await post("email-code", { email }, { cookie });
+		return codeIn(sent.at(-1));
+	}
+
+	it("moves the Account to the new address, tells the old one, and keeps only this browser signed in", async () => {
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		const other = await signInOn(old, "twa");
+		const { email: next } = fresh();
+		const code = await codeFor(here, next);
+		const response = await post(
+			"email-verify",
+			{ email: next, code },
+			{ cookie: here },
+		);
+		expect(response.status).toBe(200);
+		const renewed = cookieFrom(response);
+		expect(renewed).not.toBe(here);
+		expect((await requireSession(requestWith(renewed)))?.account.email).toBe(
+			next,
+		);
+		expect(await requireSession(requestWith(here))).toBeNull();
+		expect(await requireSession(requestWith(other))).toBeNull();
+		const notice = sent.at(-1);
+		expect(notice?.to).toBe(old);
+		// Whoever reads the old mailbox learns that it changed, not where it went.
+		expect(notice?.text).toMatch(/changed/);
+		expect(notice?.text).toMatch(/before you sign in again/);
+		expect(notice?.text).not.toContain(next);
+		// The old address no longer signs in to this Account: it would make a new one.
+		await signInOn(old, "web");
+		expect((await signInsOf(renewed)).signIns).toHaveLength(1);
+	});
+
+	it("changes nothing on a wrong code, or a code sent to another address", async () => {
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		const { email: next } = fresh();
+		const { email: elsewhere } = fresh();
+		const code = await codeFor(here, next);
+		const wrong = await post(
+			"email-verify",
+			{ email: next, code: code === "000000" ? "111111" : "000000" },
+			{ cookie: here },
+		);
+		expect(wrong.status).toBe(400);
+		expect(await wrong.json()).toEqual({ error: "wrong_code" });
+		const misplaced = await post(
+			"email-verify",
+			{ email: elsewhere, code },
+			{ cookie: here },
+		);
+		expect(misplaced.status).toBe(400);
+		expect((await requireSession(requestWith(here)))?.account.email).toBe(old);
+	});
+
+	it("refuses an address that another Account took after the code went out", async () => {
+		const here = await signInOn(fresh().email, "web");
+		const { email: next } = fresh();
+		const code = await codeFor(here, next);
+		// Taken between the code and the confirmation, without touching the pending code.
+		await env.DB.prepare(
+			"INSERT INTO auth_accounts (id, email, created_at) VALUES (?1, ?2, ?3)",
+		)
+			.bind(crypto.randomUUID(), next, Date.now())
+			.run();
+		const response = await post(
+			"email-verify",
+			{ email: next, code },
+			{ cookie: here },
+		);
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({ error: "email_taken" });
+		expect(await requireSession(requestWith(here))).not.toBeNull();
+	});
+
+	it("answers 401 to a browser that is not signed in", async () => {
+		expect(
+			(await post("email-verify", { email: fresh().email, code: "123456" }))
+				.status,
+		).toBe(401);
+	});
+});
+
+describe("email-change codes after the security gate (ticket 47)", () => {
+	/** A limiter that always allows, so the D1 caps are what a test meets. */
+	const unlimited = {
+		AUTH_LIMITER: { limit: async () => ({ success: true }) },
+	};
+
+	it("does not take a sign-in code, and a change code does not sign in", async () => {
+		const here = await signInOn(fresh().email, "web");
+		const { email: victim, ip } = fresh();
+		await sendCode(victim, ip);
+		const signInCode = codeIn(sent.at(-1));
+		const asChange = await post(
+			"email-verify",
+			{ email: victim, code: signInCode },
+			{ cookie: here },
+		);
+		expect(asChange.status).toBe(400);
+
+		await post("email-code", { email: victim }, { cookie: here });
+		const changeCode = codeIn(sent.at(-1));
+		const asSignIn = await post("verify", {
+			email: victim,
+			code: changeCode,
+			surface: "web",
+		});
+		expect(asSignIn.status).toBe(400);
+		// The pending sign-in code was not replaced by the change code.
+		const signedIn = await post("verify", {
+			email: victim,
+			code: signInCode,
+			surface: "web",
+		});
+		expect(signedIn.status).toBe(200);
+	});
+
+	it("works only for the Account that asked for it", async () => {
+		const asker = await signInOn(fresh().email, "web");
+		const other = await signInOn(fresh().email, "web");
+		const { email: next } = fresh();
+		await post("email-code", { email: next }, { cookie: asker });
+		const code = codeIn(sent.at(-1));
+		const response = await post(
+			"email-verify",
+			{ email: next, code },
+			{ cookie: other },
+		);
+		expect(response.status).toBe(400);
+	});
+
+	it("sends one Account at most 3 change codes in 15 minutes, whatever the addresses", async () => {
+		const here = await signInOn(fresh().email, "web");
+		const statuses: number[] = [];
+		for (let i = 0; i < 4; i++)
+			statuses.push(
+				(
+					await post(
+						"email-code",
+						{ email: fresh().email },
+						{ cookie: here, bindings: unlimited },
+					)
+				).status,
+			);
+		expect(statuses).toEqual([200, 200, 200, 429]);
+	});
+
+	it("gives a taken and a free address the same answers across the Account's day", async () => {
+		const DAY = 24 * 60 * MINUTE;
+		/** The statuses email-code gives one Account that tries `target` over a day and a bit. */
+		async function statusesFor(target: (start: number) => Promise<string>) {
+			clockAt(START);
+			const here = await signInOn(fresh().email, "web");
+			const address = await target(START);
+			const ask = async (at: number, email: string) => {
+				clockAt(at);
+				return (
+					await post(
+						"email-code",
+						{ email },
+						{ cookie: here, bindings: unlimited },
+					)
+				).status;
+			};
+			// The Account's day starts with some other address.
+			const statuses = [await ask(START, fresh().email)];
+			// Nine tries at the target, far enough apart for the 15-minute limit.
+			for (let i = 0; i < 9; i++)
+				statuses.push(
+					await ask(START + 60 * MINUTE + i * 16 * MINUTE, address),
+				);
+			// The Account's day has turned over; the target's own day has not.
+			statuses.push(await ask(START + DAY + MINUTE, address));
+			statuses.push(await ask(START + DAY + 17 * MINUTE, address));
+			return statuses;
+		}
+		const free = await statusesFor(async () => fresh().email);
+		const taken = await statusesFor(async () => {
+			const { email } = fresh();
+			await signInOn(email, "web");
+			return email;
+		});
+		expect(taken).toEqual(free);
+	});
+
+	it("changes nothing unless the old address can be told", async () => {
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		const { email: next } = fresh();
+		await post("email-code", { email: next }, { cookie: here });
+		const code = codeIn(sent.at(-1));
+		mailFails = true;
+		const response = await post(
+			"email-verify",
+			{ email: next, code },
+			{ cookie: here },
+		);
+		expect(response.status).toBe(502);
+		expect((await requireSession(requestWith(here)))?.account.email).toBe(old);
+	});
+});
+
+describe("undoing an email change from the old address (issue 104)", () => {
+	const linkIn = (mail: Mail | undefined) =>
+		/https:\/\/speeedy\.app\/account\/email-revert#([\w-]+)/.exec(
+			mail?.text ?? "",
+		)?.[1];
+
+	/** Moves the Account signed in at `cookie` to a fresh address; returns the old address's link. */
+	async function move(cookie: string) {
+		const { email: next } = fresh();
+		await post("email-code", { email: next }, { cookie });
+		const response = await post(
+			"email-verify",
+			{ email: next, code: codeIn(sent.at(-1)) },
+			{ cookie },
+		);
+		return { next, renewed: cookieFrom(response), token: linkIn(sent.at(-1)) };
+	}
+
+	const accountIdOf = async (cookie: string) =>
+		(await requireSession(requestWith(cookie)))?.account.id;
+
+	it("puts the Account back on the old address and signs every device out", async () => {
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		const id = await accountIdOf(here);
+		const { renewed, token } = await move(here);
+		expect(token).toBeDefined();
+		const response = await post("email-revert", { token });
+		expect(response.status).toBe(200);
+		expect(await requireSession(requestWith(renewed))).toBeNull();
+		expect(await accountIdOf(await signInOn(old, "web"))).toBe(id);
+	});
+
+	it("changes nothing when another Account has taken the old address since", async () => {
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		const { next, renewed, token } = await move(here);
+		await signInOn(old, "web");
+		const response = await post("email-revert", { token });
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({ error: "email_taken" });
+		expect((await requireSession(requestWith(renewed)))?.account.email).toBe(
+			next,
+		);
+	});
+
+	/** The owner's Account, moved twice by a thief: owner → first → second, a minute apart. */
+	async function movedTwice() {
+		clockAt(START);
+		const { email: owner } = fresh();
+		const here = await signInOn(owner, "web");
+		const id = await accountIdOf(here);
+		const first = await move(here);
+		clockAt(START + MINUTE);
+		const second = await move(first.renewed);
+		clockAt(START + 2 * MINUTE);
+		return { owner, id, ownersLink: first.token, thiefsLink: second.token };
+	}
+
+	it("lets the owner's link undo a later move after the thief uses their own link", async () => {
+		const { owner, id, ownersLink, thiefsLink } = await movedTwice();
+		expect((await post("email-revert", { token: thiefsLink })).status).toBe(
+			200,
+		);
+		expect((await post("email-revert", { token: ownersLink })).status).toBe(
+			200,
+		);
+		expect(await accountIdOf(await signInOn(owner, "web"))).toBe(id);
+	});
+
+	it("kills the thief's later links once the owner's link is used", async () => {
+		const { ownersLink, thiefsLink } = await movedTwice();
+		expect((await post("email-revert", { token: ownersLink })).status).toBe(
+			200,
+		);
+		expect((await post("email-revert", { token: thiefsLink })).status).toBe(
+			400,
+		);
+	});
+
+	it("expires after 7 days", async () => {
+		clockAt(START);
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		const { next, renewed, token } = await move(here);
+		clockAt(START + 7 * 24 * 60 * MINUTE);
+		const late = await post("email-revert", { token });
+		expect(late.status).toBe(400);
+		expect((await requireSession(requestWith(renewed)))?.account.email).toBe(
+			next,
+		);
+	});
+
+	it("tells the address the Account leaves, without naming where it went", async () => {
+		const { email: old } = fresh();
+		const { next, token } = await move(await signInOn(old, "web"));
+		const before = sent.length;
+		expect((await post("email-revert", { token })).status).toBe(200);
+		expect(sent.length).toBe(before + 1);
+		const notice = sent.at(-1);
+		expect(notice?.to).toBe(next);
+		expect(notice?.text).toMatch(/changed back/);
+		expect(notice?.text).not.toContain(old);
+	});
+
+	it("still undoes the change when that notice cannot be sent", async () => {
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		const id = await accountIdOf(here);
+		const { token } = await move(here);
+		mailFails = true;
+		expect((await post("email-revert", { token })).status).toBe(200);
+		mailFails = false;
+		expect(await accountIdOf(await signInOn(old, "web"))).toBe(id);
+	});
+
+	it("works once", async () => {
+		const here = await signInOn(fresh().email, "web");
+		const { token } = await move(here);
+		expect((await post("email-revert", { token })).status).toBe(200);
+		const again = await post("email-revert", { token });
+		expect(again.status).toBe(400);
+		expect(await again.json()).toEqual({ error: "invalid_link" });
+	});
+
+	it("forgets the old address once its link expires", async () => {
+		clockAt(START);
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		// A paying Account, which the unpaid-Account sweep keeps. The move tells its provider.
+		network.use(
+			http.patch("https://polar.test/v1/customers/external/:id", () =>
+				HttpResponse.json({}),
+			),
+		);
+		await env.DB.prepare(
+			`INSERT INTO billing_entitlements (account_id, plan, status, provider, first_active_at, as_of)
+			 VALUES (?1, 'plus', 'active', 'polar', ?2, ?2)`,
+		)
+			.bind(await accountIdOf(here), START)
+			.run();
+		const { token } = await move(here);
+		const held = () =>
+			env.DB.prepare("SELECT 1 FROM auth_email_reverts WHERE old_email = ?1")
+				.bind(old)
+				.first();
+		const sweepAt = (ms: number) =>
+			worker.scheduled(
+				createScheduledController({ scheduledTime: ms, cron: "* * * * *" }),
+				env,
+			);
+		clockAt(START + 7 * 24 * 60 * MINUTE - MINUTE);
+		await sweepAt(START + 7 * 24 * 60 * MINUTE - MINUTE);
+		expect(await held()).not.toBeNull();
+		clockAt(START + 7 * 24 * 60 * MINUTE);
+		await sweepAt(START + 7 * 24 * 60 * MINUTE);
+		expect(await held()).toBeNull();
+		expect(token).toBeDefined();
 	});
 });

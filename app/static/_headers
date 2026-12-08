@@ -21,7 +21,12 @@ https://*.speeedy.pages.dev/*
 /s
   X-Robots-Tag: noindex
   Referrer-Policy: no-referrer
-# Sign-in and checkout are never framed by another site (clickjacking).
+# The account page, sign-in and checkout are never framed by another site (clickjacking).
+# `/account/*` does not match `/account` itself, so it has its own rule.
+/account
+  X-Robots-Tag: noindex
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY
 /account/*
   X-Robots-Tag: noindex
   Content-Security-Policy: frame-ancestors 'none'
