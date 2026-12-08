@@ -162,7 +162,7 @@ async function webhook(
 		if (parsed.event) await applyBillingEvent(env, provider.name, parsed.event);
 		return json(202, { ok: true });
 	} catch (error) {
-		if (error instanceof NotRevoked)
+		if (error instanceof NotRevoked) {
 			await raiseAlert(
 				env,
 				{
@@ -174,6 +174,9 @@ async function webhook(
 				},
 				clock.now(),
 			);
+			// A 409 (subscription locked), a 5xx or a network error may clear on Polar's retry.
+			if (error.final) return json(202, { ok: true });
+		}
 		if (error instanceof ProviderError)
 			return json(502, { error: "provider_failed" });
 		throw error;

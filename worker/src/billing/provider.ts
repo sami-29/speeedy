@@ -105,6 +105,14 @@ export class NotRevoked extends ProviderError {
 	/** The provider's HTTP status. */
 	readonly status: number;
 
+	/**
+	 * Whether a retry cannot get through: the token lacks the scope, or the provider will not
+	 * have it (401, 403). The webhook is acknowledged, and the alert hands it to the owner.
+	 */
+	get final(): boolean {
+		return this.status === 401 || this.status === 403;
+	}
+
 	constructor(accountId: string, ref: string, status: number) {
 		super(`not revoked: ${status}`);
 		this.accountId = accountId;

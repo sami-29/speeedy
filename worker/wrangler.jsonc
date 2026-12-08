@@ -116,7 +116,8 @@
 	// AUTH_SECRET keys the hashes of email addresses and codes (32+ random bytes).
 	// TURNSTILE_SECRET_KEY is the send-code widget's secret.
 	// POLAR_ACCESS_TOKEN is an organization token with checkouts:write, customers:read,
-	// customers:write and customer_sessions:write. POLAR_WEBHOOK_SECRET is the webhook
+	// customers:write, customer_sessions:write, subscriptions:write (revoking a refunded or
+	// charged-back subscription) and orders:read (finding a lost dispute's subscription). POLAR_WEBHOOK_SECRET is the webhook
 	// endpoint's `whsec_` secret: a Standard Webhooks secret (endpoints made on or after
 	// 2026-09-08). An older Polar-HMAC secret does not verify here.
 	"secrets": {

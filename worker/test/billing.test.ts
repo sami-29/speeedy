@@ -1909,38 +1909,97 @@ describe("refunds and lost disputes end Plus (issue 100)", () => {
 		expect(await planFor(cookie)).toBe("plus");
 	});
 
-	it("answers 502 and keeps Plus when Polar refuses the revoke, so the delivery is retried", async () => {
+	it("answers 202, keeps Plus and alerts the owner when Polar refuses the revoke for good (review S-L3)", async () => {
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		for (const status of [401, 403]) {
+			await clearAlerts();
+			errors.mockClear();
+			const { cookie, accountId } = await plusReader();
+			network.use(
+				http.delete(`${POLAR}/subscriptions/:id`, () =>
+					HttpResponse.json({ detail: "insufficient_scope" }, { status }),
+				),
+			);
+			const response = await polarWebhook("order.refunded", {
+				id: "ord_1",
+				status: "refunded",
+				subscription_id: "sub_plus",
+				customer: { external_id: accountId },
+			});
+			// A retry cannot get through: the owner revokes by hand.
+			expect(response.status).toBe(202);
+			expect(await planFor(cookie)).toBe("plus");
+			expect(errors.mock.calls).toEqual([
+				[
+					"billing: could not revoke a refunded or charged-back subscription",
+					{ provider: "polar", subscription: "sub_plus", status },
+				],
+			]);
+			expect(await alerts()).toEqual([
+				{
+					kind: "not_revoked",
+					provider: "polar",
+					ref: "sub_plus",
+					account_id: accountId,
+				},
+			]);
+		}
+	});
+
+	it("answers 502 when the revoke may go through on a retry (review S-L3)", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		for (const status of [409, 503]) {
+			const { cookie, accountId } = await plusReader();
+			network.use(
+				http.delete(`${POLAR}/subscriptions/:id`, () =>
+					HttpResponse.json({ detail: "SubscriptionLocked" }, { status }),
+				),
+			);
+			const response = await polarWebhook("order.refunded", {
+				id: "ord_1",
+				status: "refunded",
+				subscription_id: "sub_plus",
+				customer: { external_id: accountId },
+			});
+			expect(response.status).toBe(502);
+			expect(await planFor(cookie)).toBe("plus");
+		}
+	});
+
+	it("answers 202 and alerts the owner when Polar will not show a lost dispute's order (review S-L3)", async () => {
 		await clearAlerts();
 		const { cookie, accountId } = await plusReader();
 		network.use(
-			http.delete(`${POLAR}/subscriptions/:id`, () =>
+			http.get(`${POLAR}/orders/:id`, () =>
 				HttpResponse.json({ detail: "insufficient_scope" }, { status: 403 }),
 			),
 		);
-		const response = await polarWebhook("order.refunded", {
-			id: "ord_1",
-			status: "refunded",
-			subscription_id: "sub_plus",
-			customer: { external_id: accountId },
-		});
-		expect(response.status).toBe(502);
+		const lost = () =>
+			polarWebhook("dispute.updated", {
+				id: "dsp_1",
+				status: "lost",
+				order_id: "ord_7",
+				customer: { external_id: accountId },
+			});
+		expect((await lost()).status).toBe(202);
+		expect(revoked).toEqual([]);
 		expect(await planFor(cookie)).toBe("plus");
-		// Fixed, so a log alert can match it; the subscription ID finds it in Polar.
-		expect(errors.mock.calls).toEqual([
-			[
-				"billing: could not revoke a refunded or charged-back subscription",
-				{ provider: "polar", subscription: "sub_plus", status: 403 },
-			],
-		]);
 		expect(await alerts()).toEqual([
 			{
 				kind: "not_revoked",
 				provider: "polar",
-				ref: "sub_plus",
+				ref: "ord_7",
 				account_id: accountId,
 			},
 		]);
+
+		// Polar down: a retry may get through.
+		network.use(
+			http.get(`${POLAR}/orders/:id`, () =>
+				HttpResponse.json({ detail: "down" }, { status: 503 }),
+			),
+		);
+		expect((await lost()).status).toBe(502);
 	});
 
 	it("takes a subscription Polar no longer has as already revoked", async () => {

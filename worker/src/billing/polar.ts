@@ -197,10 +197,16 @@ export function polarProvider(env: Env): BillingProvider {
 	}
 
 	/** The subscription an order paid for, from Polar; for a dispute, which names only the order. */
-	async function subscriptionOfOrder(orderId: unknown): Promise<unknown> {
+	async function subscriptionOfOrder(
+		accountId: string,
+		orderId: unknown,
+	): Promise<unknown> {
 		if (typeof orderId !== "string" || !orderId) return null;
 		const response = await api("GET", `/orders/${encodeURIComponent(orderId)}`);
 		if (response.status === 404) return null;
+		// A token without orders:read: the owner finds the order by its ID and revokes by hand.
+		if (response.status === 401 || response.status === 403)
+			throw new NotRevoked(accountId, orderId, response.status);
 		const order = await ok<{ subscription_id?: unknown }>(response, "order");
 		return order.subscription_id;
 	}
@@ -356,7 +362,7 @@ export function polarProvider(env: Env): BillingProvider {
 					: kind === "charged_back"
 						? await revokePlus(
 								accountId,
-								await subscriptionOfOrder(data.order_id),
+								await subscriptionOfOrder(accountId, data.order_id),
 							)
 						: await stateOf(accountId);
 			return { verified: true, event: { kind, accountId, state, asOf } };
