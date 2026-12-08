@@ -15,8 +15,9 @@ export type Surface = (typeof SURFACES)[number];
 
 /**
  * The launch channels a `?ref=` may name: `hn`, the four Reddit subs of the launch plan, `ph`,
- * `alternativeto`, the four stores, `github`, `newsletter`, `changelog` and `readme`. A value
- * off this list is sent as `other`.
+ * `alternativeto`, the four stores, `github`, `newsletter`, `changelog` and `readme`, plus
+ * `twa`: the marker the Android app's launch URL carries so the app knows it is the app
+ * (ticket 103). A value off this list is sent as `other`.
  */
 const ALLOWED_REFS = [
 	"hn",
@@ -34,6 +35,7 @@ const ALLOWED_REFS = [
 	"newsletter",
 	"changelog",
 	"readme",
+	"twa",
 ] as const;
 
 export const REFS = [...ALLOWED_REFS, "other"] as const;

@@ -28,14 +28,24 @@ export type VisitEnv = {
 const TWA_REFERRER = "android-app://";
 /** The sessionStorage key that keeps a TWA detection across reloads of the same tab. */
 const TWA_TAB_KEY = "speeedy:twa";
+/**
+ * The TWA marker: `ref=twa` in the address. The Android app's launch URL (ticket 68) must carry
+ * it, as in `https://speeedy.app/?ref=twa`, so a load with no `android-app://` referrer and no
+ * tab memory is still known to be the app. Same value as the pre-paint check in `app.html`. It is
+ * never kept in localStorage, which Chrome shares with the TWA.
+ */
+const TWA_MARKER_REF = "twa";
 
-function surfaceFor({
-	href,
-	referrer,
-	standalone,
-	twaEarlierInTab,
-}: VisitEnv): Surface {
-	if (referrer.startsWith(TWA_REFERRER) || twaEarlierInTab) return "twa";
+function surfaceFor(
+	{ href, referrer, standalone, twaEarlierInTab }: VisitEnv,
+	ref: Ref | undefined,
+): Surface {
+	if (
+		referrer.startsWith(TWA_REFERRER) ||
+		twaEarlierInTab ||
+		ref === TWA_MARKER_REF
+	)
+		return "twa";
 	if (standalone) return "pwa";
 	return pageviewFor(href).properties.route === "/s" ? "share-link" : "web";
 }
@@ -49,17 +59,20 @@ export function readVisit(env: VisitEnv): {
 	context: VisitContext;
 	cleanHref: string | undefined;
 } {
-	const surface = surfaceFor(env);
 	let url: URL;
 	try {
 		url = new URL(env.href);
 	} catch {
-		return { context: { surface }, cleanHref: undefined };
+		return {
+			context: { surface: surfaceFor(env, undefined) },
+			cleanHref: undefined,
+		};
 	}
+	const ref = refFor(url.searchParams.get("ref"));
+	const surface = surfaceFor(env, ref);
 	if (!url.searchParams.has("ref")) {
 		return { context: { surface }, cleanHref: undefined };
 	}
-	const ref = refFor(url.searchParams.get("ref"));
 	url.searchParams.delete("ref");
 	return {
 		context: ref === undefined ? { surface } : { surface, ref },

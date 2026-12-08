@@ -1557,3 +1557,180 @@ describe("the provider's Customer keeps up with the Account's email address (iss
 		expect(patches.at(-1)).toEqual({ id: accountId, email });
 	});
 });
+
+describe("refunds and lost disputes end Plus (issue 100)", () => {
+	/** The subscriptions the Worker asked Polar to revoke, by ID. */
+	let revoked: string[];
+	/** What Polar says each order is, by order ID. */
+	let orders: Map<string, Record<string, unknown>>;
+
+	beforeEach(() => {
+		revoked = [];
+		orders = new Map();
+		network.use(
+			// Polar's revoke ends the subscription at once: Customer State stops listing it.
+			http.delete(`${POLAR}/subscriptions/:id`, ({ params }) => {
+				const id = String(params.id);
+				revoked.push(id);
+				for (const [account, state] of polarState)
+					polarState.set(account, {
+						active_subscriptions: state.active_subscriptions.filter(
+							(sub) => (sub as { id: string }).id !== id,
+						),
+					});
+				return HttpResponse.json({ id, status: "canceled" });
+			}),
+			http.get(`${POLAR}/orders/:id`, ({ params }) => {
+				const order = orders.get(String(params.id));
+				return order
+					? HttpResponse.json(order)
+					: HttpResponse.json({ detail: "Not found" }, { status: 404 });
+			}),
+		);
+	});
+
+	/** A reader with annual Plus running, as Polar and Speeedy both see it. */
+	async function plusReader() {
+		const reader = await signedIn();
+		polarState.set(reader.accountId, {
+			active_subscriptions: [subscription(ANNUAL, { id: "sub_plus" })],
+		});
+		await polarWebhook("subscription.active", {
+			customer: { external_id: reader.accountId },
+		});
+		expect(await planFor(reader.cookie)).toBe("plus");
+		return reader;
+	}
+
+	it("revokes the subscription of a fully refunded Plus order, and the Account drops to free", async () => {
+		const { cookie, accountId } = await plusReader();
+		const response = await polarWebhook("order.refunded", {
+			id: "ord_1",
+			status: "refunded",
+			subscription_id: "sub_plus",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(revoked).toEqual(["sub_plus"]);
+		expect(await planFor(cookie)).toBe("free");
+	});
+
+	it("keeps Plus on a partial refund", async () => {
+		const { cookie, accountId } = await plusReader();
+		const response = await polarWebhook("order.refunded", {
+			id: "ord_1",
+			status: "partially_refunded",
+			subscription_id: "sub_plus",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(revoked).toEqual([]);
+		expect(await planFor(cookie)).toBe("plus");
+	});
+
+	it("revokes nothing for a refunded order of another subscription than the Account's Plus", async () => {
+		const { cookie, accountId } = await plusReader();
+		polarState.set(accountId, {
+			active_subscriptions: [
+				subscription(ANNUAL, { id: "sub_plus" }),
+				subscription("polar_supporter_product", { id: "sub_supporter" }),
+			],
+		});
+		for (const subscriptionId of ["sub_supporter", null])
+			expect(
+				(
+					await polarWebhook("order.refunded", {
+						id: "ord_2",
+						status: "refunded",
+						subscription_id: subscriptionId,
+						customer: { external_id: accountId },
+					})
+				).status,
+			).toBe(202);
+		expect(revoked).toEqual([]);
+		expect(await planFor(cookie)).toBe("plus");
+	});
+
+	it("revokes the subscription of the order behind a lost dispute", async () => {
+		const { cookie, accountId } = await plusReader();
+		orders.set("ord_7", { id: "ord_7", subscription_id: "sub_plus" });
+		const response = await polarWebhook("dispute.updated", {
+			id: "dsp_1",
+			status: "lost",
+			order_id: "ord_7",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(revoked).toEqual(["sub_plus"]);
+		expect(await planFor(cookie)).toBe("free");
+	});
+
+	it("keeps Plus while a dispute is open, won or prevented", async () => {
+		const { cookie, accountId } = await plusReader();
+		orders.set("ord_7", { id: "ord_7", subscription_id: "sub_plus" });
+		for (const [type, status] of [
+			["dispute.created", "needs_response"],
+			["dispute.updated", "early_warning"],
+			["dispute.updated", "under_review"],
+			["dispute.updated", "won"],
+			["dispute.updated", "prevented"],
+		] as const)
+			expect(
+				(
+					await polarWebhook(type, {
+						id: "dsp_1",
+						status,
+						order_id: "ord_7",
+						customer: { external_id: accountId },
+					})
+				).status,
+			).toBe(202);
+		expect(revoked).toEqual([]);
+		expect(await planFor(cookie)).toBe("plus");
+	});
+
+	it("answers 502 and keeps Plus when Polar refuses the revoke, so the delivery is retried", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const { cookie, accountId } = await plusReader();
+		network.use(
+			http.delete(`${POLAR}/subscriptions/:id`, () =>
+				HttpResponse.json({ detail: "insufficient_scope" }, { status: 403 }),
+			),
+		);
+		const response = await polarWebhook("order.refunded", {
+			id: "ord_1",
+			status: "refunded",
+			subscription_id: "sub_plus",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(502);
+		expect(await planFor(cookie)).toBe("plus");
+		// Fixed, so a log alert can match it; the subscription ID finds it in Polar.
+		expect(errors.mock.calls).toEqual([
+			[
+				"billing: could not revoke a refunded or charged-back subscription",
+				{ provider: "polar", subscription: "sub_plus", status: 403 },
+			],
+		]);
+	});
+
+	it("takes a subscription Polar no longer has as already revoked", async () => {
+		const { cookie, accountId } = await plusReader();
+		network.use(
+			http.delete(`${POLAR}/subscriptions/:id`, ({ params }) => {
+				polarState.set(accountId, { active_subscriptions: [] });
+				revoked.push(String(params.id));
+				return HttpResponse.json({ detail: "Not found" }, { status: 404 });
+			}),
+		);
+		const response = await polarWebhook("order.refunded", {
+			id: "ord_1",
+			status: "refunded",
+			subscription_id: "sub_plus",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(revoked).toEqual(["sub_plus"]);
+		expect(await planFor(cookie)).toBe("free");
+	});
+});

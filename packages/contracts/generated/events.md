@@ -142,7 +142,7 @@ Sent by: the app. Schema version 1.
 | --- | --- | --- |
 | `source` | one of `own`, `demo`, `share` | yes |
 | `surface` | one of `web`, `pwa`, `twa`, `share-link` | yes |
-| `ref` | one of `hn`, `reddit-speedreading`, `reddit-opensource`, `reddit-sideproject`, `reddit-studytips`, `ph`, `alternativeto`, `chrome-store`, `edge-store`, `amo`, `play`, `github`, `newsletter`, `changelog`, `readme`, `other` | no |
+| `ref` | one of `hn`, `reddit-speedreading`, `reddit-opensource`, `reddit-sideproject`, `reddit-studytips`, `ph`, `alternativeto`, `chrome-store`, `edge-store`, `amo`, `play`, `github`, `newsletter`, `changelog`, `readme`, `twa`, `other` | no |
 | `first_this_month` | yes or no | yes |
 | `days_since_first` | one of `0`, `1-6`, `7-29`, `30-89`, `90-plus` | yes |
 | `lifetime_sessions` | one of `1`, `2-5`, `6-20`, `21-plus` | yes |

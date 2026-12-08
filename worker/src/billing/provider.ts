@@ -34,6 +34,8 @@ export type BillingEventKind =
 	| "cancel_scheduled"
 	| "ended"
 	| "refunded"
+	/** A chargeback the seller lost: the payment is taken back. */
+	| "charged_back"
 	| "changed";
 
 /** A verified webhook, in Speeedy's words. */

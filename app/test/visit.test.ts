@@ -79,6 +79,28 @@ describe("the Visit's surface", () => {
 		expect(context.surface).toBe("twa");
 	});
 
+	it("is twa when the address carries the TWA marker, with no referrer and no tab memory (ticket 103)", () => {
+		const { context, cleanHref } = web("https://speeedy.app/?ref=twa");
+		expect(context.surface).toBe("twa");
+		expect(context.ref).toBe("twa");
+		expect(cleanHref).toBe("https://speeedy.app/");
+	});
+
+	it("is twa on the marker even beside other parameters and in an installed window", () => {
+		expect(
+			web("https://speeedy.app/support?x=1&ref=twa#top", { standalone: true })
+				.context.surface,
+		).toBe("twa");
+	});
+
+	it("does not take another allowlisted ref, or a look-alike, for the marker", () => {
+		for (const ref of ["play", "hn", "TWA", "twa2", "other"]) {
+			expect(web(`https://speeedy.app/?ref=${ref}`).context.surface).toBe(
+				"web",
+			);
+		}
+	});
+
 	it("is share-link when the first page is a Share Link", () => {
 		expect(web("https://speeedy.app/s#1.abc").context.surface).toBe(
 			"share-link",
