@@ -364,20 +364,20 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 					{ provider: provider.name, subscriptions: state.unplaced },
 				);
 				await env.DB.batch(
-					state.unplaced.map((ref) =>
+					state.unplaced.map((unplaced) =>
 						alertStatement(
 							env,
-							ref === "unreadable"
+							unplaced.kind === "subscription"
 								? {
-										kind: "unreadable",
+										kind: "unplaced",
 										provider: provider.name,
-										ref: row.account_id,
+										ref: unplaced.id,
 										accountId: row.account_id,
 									}
 								: {
-										kind: "unplaced",
+										kind: "unreadable",
 										provider: provider.name,
-										ref,
+										ref: row.account_id,
 										accountId: row.account_id,
 									},
 							now,

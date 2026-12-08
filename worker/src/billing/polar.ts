@@ -8,6 +8,7 @@ import {
 	type ParsedWebhook,
 	ProviderError,
 	type SubscriptionState,
+	type Unplaced,
 } from "./provider";
 
 // Polar's API version, pinned: unpinned requests follow each quarterly release.
@@ -228,7 +229,7 @@ export function polarProvider(env: Env): BillingProvider {
 
 	/** What the adapter reports for Customer State's subscriptions. */
 	function stateFrom({ listed, email }: CustomerRead): SubscriptionState {
-		const ended = (unplaced: string[]): SubscriptionState => ({
+		const ended = (unplaced: Unplaced[]): SubscriptionState => ({
 			plan: "plus",
 			status: "ended",
 			periodEnd: null,
@@ -238,15 +239,18 @@ export function polarProvider(env: Env): BillingProvider {
 			unplaced,
 			customerEmail: email,
 		});
-		if (listed === null) return ended(["unreadable"]);
+		if (listed === null) return ended([{ kind: "unreadable" }]);
 		const onPlusProduct = (sub: StateSubscription) =>
 			isRecord(sub) &&
 			typeof sub.product_id === "string" &&
 			PLUS_PRODUCTS.has(sub.product_id);
 		const unplaced = listed
 			.filter((sub) => !onPlusProduct(sub))
-			.map((sub) =>
-				isRecord(sub) && typeof sub.id === "string" ? sub.id : "unreadable",
+			.map(
+				(sub): Unplaced =>
+					isRecord(sub) && typeof sub.id === "string"
+						? { kind: "subscription", id: sub.id }
+						: { kind: "unreadable" },
 			);
 		const plus = listed.find(onPlusProduct);
 		if (!plus) return ended(unplaced);

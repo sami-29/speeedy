@@ -669,7 +669,7 @@ describe("Polar adapter (ticket 48)", () => {
 			subscriptionId: "sub_9",
 			paying: true,
 			// Not Plus, and not a product the adapter knows: an erase would cancel it.
-			unplaced: ["sub_polar_supporter_product"],
+			unplaced: [{ kind: "subscription", id: "sub_polar_supporter_product" }],
 			customerEmail: "reader@example.com",
 		});
 	});

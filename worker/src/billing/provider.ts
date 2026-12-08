@@ -1,5 +1,12 @@
 import type { PlanId, Provider } from "@speeedy/contracts";
 
+/** Something a provider listed for a customer that its adapter could not place. */
+export type Unplaced =
+	/** A subscription to a product the adapter does not know, by its ID. */
+	| { kind: "subscription"; id: string }
+	/** A list, or an entry in it, in a shape the adapter does not know. */
+	| { kind: "unreadable" };
+
 /** What a provider says an Account's subscription is, as of one moment. */
 export interface SubscriptionState {
 	plan: PlanId;
@@ -11,12 +18,11 @@ export interface SubscriptionState {
 	/** Plus is running and paid for, not a trial: the Account has paid. */
 	paying: boolean;
 	/**
-	 * What the provider listed that the adapter could not place: subscriptions to products it
-	 * does not know, by ID, or `unreadable` for a list in a shape it does not know. Empty is a
-	 * definite answer. Erasing the customer would cancel whatever is listed here, so the
-	 * sweep erases only on an empty list.
+	 * What the provider listed that the adapter could not place. Empty is a definite answer.
+	 * Erasing the customer would cancel whatever is listed here, so the sweep erases only on
+	 * an empty list.
 	 */
-	unplaced: string[];
+	unplaced: Unplaced[];
 	/**
 	 * The email address the provider's Customer has, or null when there is no Customer or the
 	 * adapter could not read one.
