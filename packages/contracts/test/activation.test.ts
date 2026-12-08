@@ -37,6 +37,7 @@ const ALLOWED_REFS = [
 	"newsletter",
 	"changelog",
 	"readme",
+	"twa",
 ];
 
 const session = {
