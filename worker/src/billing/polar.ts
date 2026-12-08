@@ -16,6 +16,9 @@ const TOLERANCE_S = 5 * 60;
 // Signatures tried per delivery: a rotation sends two, so a long list is only an attack.
 const MAX_SIGNATURES = 5;
 const MAX_WEBHOOK_BYTES = 256 * 1024;
+// A Polar call that has not answered by then fails, so a hung origin cannot hold the cron
+// (and auth's sweep after it) past its limit.
+const TIMEOUT_MS = 10_000;
 
 const prices = PLANS.plus.prices.polar;
 const PLUS_PRODUCTS = new Set<string>([
@@ -94,6 +97,7 @@ export function polarProvider(env: Env): BillingProvider {
 					...(body === undefined ? {} : { "content-type": "application/json" }),
 				},
 				body: body === undefined ? undefined : JSON.stringify(body),
+				signal: AbortSignal.timeout(TIMEOUT_MS),
 			});
 		} catch {
 			throw new ProviderError(`polar ${method} ${path}: network`);
@@ -104,7 +108,12 @@ export function polarProvider(env: Env): BillingProvider {
 	async function ok<T>(response: Response, what: string): Promise<T> {
 		if (!response.ok)
 			throw new ProviderError(`polar ${what}: ${response.status}`);
-		return (await response.json()) as T;
+		try {
+			return (await response.json()) as T;
+		} catch {
+			// A 2xx that is not JSON: a proxy's page, or a body cut short.
+			throw new ProviderError(`polar ${what}: not json`);
+		}
 	}
 
 	/** Customer State, which lists only subscriptions that are active or trialing. */
@@ -113,29 +122,35 @@ export function polarProvider(env: Env): BillingProvider {
 			"GET",
 			`/customers/external/${encodeURIComponent(accountId)}/state`,
 		);
-		const ended: SubscriptionState = {
+		const ended = (unplaced: string[]): SubscriptionState => ({
 			plan: "plus",
 			status: "ended",
 			periodEnd: null,
 			cancelAtPeriodEnd: false,
 			subscriptionId: null,
 			paying: false,
-		};
+			unplaced,
+		});
 		// No customer: never bought, or erased.
-		if (response.status === 404) return ended;
+		if (response.status === 404) return ended([]);
 		const state = await ok<{ active_subscriptions?: unknown }>(
 			response,
 			"customer state",
 		);
-		const plus = (
-			Array.isArray(state.active_subscriptions)
-				? (state.active_subscriptions as StateSubscription[])
-				: []
-		).find(
-			(sub) =>
-				typeof sub.product_id === "string" && PLUS_PRODUCTS.has(sub.product_id),
-		);
-		if (!plus) return ended;
+		if (!Array.isArray(state.active_subscriptions))
+			return ended(["unreadable"]);
+		const listed = state.active_subscriptions as StateSubscription[];
+		const onPlusProduct = (sub: StateSubscription) =>
+			isRecord(sub) &&
+			typeof sub.product_id === "string" &&
+			PLUS_PRODUCTS.has(sub.product_id);
+		const unplaced = listed
+			.filter((sub) => !onPlusProduct(sub))
+			.map((sub) =>
+				isRecord(sub) && typeof sub.id === "string" ? sub.id : "unreadable",
+			);
+		const plus = listed.find(onPlusProduct);
+		if (!plus) return ended(unplaced);
 		const periodEnd = Date.parse(String(plus.current_period_end));
 		return {
 			plan: "plus",
@@ -145,6 +160,7 @@ export function polarProvider(env: Env): BillingProvider {
 			subscriptionId: typeof plus.id === "string" ? plus.id : null,
 			// Customer State also lists trials; a trial gives Plus but is not a payment.
 			paying: plus.status === "active",
+			unplaced,
 		};
 	}
 
@@ -196,7 +212,7 @@ export function polarProvider(env: Env): BillingProvider {
 		name: "polar",
 
 		async startCheckout({ account, launchDiscount, successUrl }) {
-			const checkout = await ok<{ url?: unknown }>(
+			const checkout = await ok<{ url?: unknown; expires_at?: unknown }>(
 				await api("POST", "/checkouts/", {
 					// Annual first: Polar selects the first product by default.
 					products: [prices.annual.productId, prices.monthly.productId],
@@ -214,7 +230,11 @@ export function polarProvider(env: Env): BillingProvider {
 			);
 			if (typeof checkout.url !== "string")
 				throw new ProviderError("polar checkout: no url");
-			return checkout.url;
+			const expiresAt = Date.parse(String(checkout.expires_at));
+			return {
+				url: checkout.url,
+				expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
+			};
 		},
 
 		async openPortal(accountId, returnUrl) {
