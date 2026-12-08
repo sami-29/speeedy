@@ -362,7 +362,8 @@ async function verifyEmailChange(
  * on that address and ends every Sign-in, the one that moved it included. It needs no
  * Sign-in: whoever moved the Account may hold them all. Using a link also kills every later
  * link of the Account, so a thief who moved it twice cannot undo the owner's undo; a later
- * link never kills an earlier one.
+ * link never kills an earlier one. An Account made on the old address since the link, and
+ * never paid, is deleted to make room.
  */
 async function revertEmail(
 	request: Request,
@@ -398,6 +399,17 @@ async function revertEmail(
 		// One transaction, and each statement needs the link's row: two uses of one link
 		// cannot both get through.
 		undone = await env.DB.batch([
+			// Signing in with the old address after the move made an Account there. If it was
+			// made after this link and never paid, it goes: whoever holds the link proved the
+			// same mailbox that Account signed in with. Its Sign-ins go with it (ON DELETE CASCADE).
+			env.DB.prepare(
+				`DELETE FROM auth_accounts WHERE email = ?3 AND created_at > ?4 AND id != ?1
+				 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
+				   WHERE b.account_id = auth_accounts.id AND b.first_active_at IS NOT NULL)
+				 AND NOT EXISTS (SELECT 1 FROM billing_customers c
+				   WHERE c.account_id = auth_accounts.id)
+				 AND ${live}`,
+			).bind(revert.account_id, id, revert.old_email, revert.created_at),
 			env.DB.prepare(
 				`UPDATE auth_accounts SET email = ?3 WHERE id = ?1 AND ${live}`,
 			).bind(revert.account_id, id, revert.old_email),
@@ -409,12 +421,13 @@ async function revertEmail(
 			).bind(revert.account_id, revert.created_at),
 		]);
 	} catch (error) {
-		// Another Account took the old address meanwhile; the link stays for privacy@ to use.
+		// An Account that paid, or was made before this link, took the old address meanwhile;
+		// the link stays for privacy@ to use.
 		if (await accountWith(env, revert.old_email))
 			return json(409, { error: "email_taken" });
 		throw error;
 	}
-	if (!undone[0]?.meta.changes) return json(400, { error: "invalid_link" });
+	if (!undone[1]?.meta.changes) return json(400, { error: "invalid_link" });
 	ctx.waitUntil(
 		emailChanged(revert.account_id, revert.old_email).catch(() => {}),
 	);
