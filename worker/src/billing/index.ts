@@ -75,20 +75,22 @@ export async function customerEmailChanged(
 		provider: string;
 	}[]) {
 		const provider = providerNamed(env, name);
-		if (provider) await syncCustomerEmail(env, provider, accountId, email);
+		if (provider) await syncCustomerEmail(env, provider, accountId, email, now);
 	}
 }
 
 /**
  * Sends the Account's address to the provider's Customer. The sync is owed no more once the
- * provider has it, unless the address has changed again since. A failure leaves it owed, for
- * the sweep.
+ * provider has it, unless the address has changed again since: then it stays owed, or is owed
+ * again at once if the newer address's own sync finished first, so an older address that
+ * reached the provider last is put right. A failure leaves it owed, for the sweep.
  */
 async function syncCustomerEmail(
 	env: Env,
 	provider: BillingProvider,
 	accountId: string,
 	email: string,
+	now: number,
 ): Promise<void> {
 	try {
 		await provider.updateCustomerEmail(accountId, email);
@@ -101,12 +103,15 @@ async function syncCustomerEmail(
 		);
 		return;
 	}
-	await env.DB.prepare(
-		`DELETE FROM billing_email_syncs WHERE account_id = ?1 AND provider = ?2
-		 AND EXISTS (SELECT 1 FROM auth_accounts WHERE id = ?1 AND email = ?3)`,
-	)
-		.bind(accountId, provider.name, email)
-		.run();
+	await env.DB.batch([
+		env.DB.prepare(
+			"DELETE FROM billing_email_syncs WHERE account_id = ?1 AND provider = ?2",
+		).bind(accountId, provider.name),
+		env.DB.prepare(
+			`INSERT INTO billing_email_syncs (account_id, provider, next_try_at)
+			 SELECT id, ?2, ?4 FROM auth_accounts WHERE id = ?1 AND email != ?3`,
+		).bind(accountId, provider.name, email, now),
+	]);
 }
 
 /**
@@ -366,7 +371,7 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 	for (const row of owed.results) {
 		const provider = providerNamed(env, row.provider);
 		if (provider && row.email !== null)
-			await syncCustomerEmail(env, provider, row.account_id, row.email);
+			await syncCustomerEmail(env, provider, row.account_id, row.email, now);
 	}
 }
 

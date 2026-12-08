@@ -1424,10 +1424,13 @@ describe("the provider's Customer keeps up with the Account's email address (iss
 	let patchFails: boolean;
 	/** Accounts whose checkout Polar has made no Customer for yet. */
 	let noCustomer: Set<string>;
+	/** Runs while Polar is still taking the next PATCH, before it answers. */
+	let whilePolarWorks: (() => Promise<unknown>) | null;
 	beforeEach(async () => {
 		patches = [];
 		patchFails = false;
 		noCustomer = new Set();
+		whilePolarWorks = null;
 		network.use(
 			http.patch(
 				`${POLAR}/customers/external/:id`,
@@ -1437,6 +1440,9 @@ describe("the provider's Customer keeps up with the Account's email address (iss
 					if (noCustomer.has(String(params.id)))
 						return HttpResponse.json({ detail: "Not found" }, { status: 404 });
 					const body = (await request.json()) as { email?: unknown };
+					const meanwhile = whilePolarWorks;
+					whilePolarWorks = null;
+					await meanwhile?.();
 					patches.push({ id: String(params.id), email: body.email });
 					return HttpResponse.json({ id: "cus_1" });
 				},
@@ -1528,5 +1534,26 @@ describe("the provider's Customer keeps up with the Account's email address (iss
 		// The checkout is never paid: no Customer ever appears, and the sweeps let it be.
 		for (const minutes of [10, 20, 30]) await sweepAt(START + minutes * 60_000);
 		expect(errors.mock.calls).toEqual([]);
+	});
+
+	it("sends the Account's address again when an older one reached Polar last", async () => {
+		at(START);
+		const { cookie, accountId, email } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		// The owner undoes the move from the old mailbox while Polar is still taking it.
+		whilePolarWorks = async () => {
+			const token = /email-revert#([\w-]+)/.exec(mail.at(-1)?.text ?? "")?.[1];
+			expect((await postJson("/api/auth/email-revert", { token })).status).toBe(
+				200,
+			);
+		};
+		expect((await changeEmail(cookie, "thief@example.com")).status).toBe(200);
+		expect(patches).toEqual([
+			{ id: accountId, email },
+			{ id: accountId, email: "thief@example.com" },
+		]);
+
+		await sweepAt(START + 60_000);
+		expect(patches.at(-1)).toEqual({ id: accountId, email });
 	});
 });
