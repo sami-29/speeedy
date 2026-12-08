@@ -80,7 +80,10 @@ export interface BillingProvider {
 	parseWebhook(request: Request): Promise<ParsedWebhook>;
 	/** What the provider says now; for the cron, when a webhook may have been lost. */
 	readState(accountId: string): Promise<SubscriptionState>;
-	/** The provider's customer record takes the Account's new email address. */
+	/**
+	 * The provider's customer record takes the Account's new email address. No customer yet is
+	 * nothing to update: one made later reports its address in `SubscriptionState`.
+	 */
 	updateCustomerEmail(accountId: string, email: string): Promise<void>;
 	/** Ends any subscription now and deletes or anonymizes the customer record. */
 	eraseCustomer(accountId: string): Promise<void>;

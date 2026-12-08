@@ -285,14 +285,14 @@ export function polarProvider(env: Env): BillingProvider {
 		readState: stateOf,
 
 		async updateCustomerEmail(accountId, email) {
-			await ok(
-				await api(
-					"PATCH",
-					`/customers/external/${encodeURIComponent(accountId)}`,
-					{ email },
-				),
-				"customer email",
+			const response = await api(
+				"PATCH",
+				`/customers/external/${encodeURIComponent(accountId)}`,
+				{ email },
 			);
+			// No customer yet: a checkout not paid. One made later is caught by its webhook.
+			if (response.status === 404 || response.ok) return;
+			throw new ProviderError(`polar customer email: ${response.status}`);
 		},
 
 		async eraseCustomer(accountId) {

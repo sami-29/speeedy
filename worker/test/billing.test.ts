@@ -1515,4 +1515,18 @@ describe("the provider's Customer keeps up with the Account's email address (iss
 			{ id: accountId, email: "paid-later@example.com" },
 		]);
 	});
+
+	it("owes nothing, and logs nothing, while Polar has no Customer for the Account", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		noCustomer.add(accountId);
+		expect((await changeEmail(cookie, "never-paid@example.com")).status).toBe(
+			200,
+		);
+		// The checkout is never paid: no Customer ever appears, and the sweeps let it be.
+		for (const minutes of [10, 20, 30]) await sweepAt(START + minutes * 60_000);
+		expect(errors.mock.calls).toEqual([]);
+	});
 });
