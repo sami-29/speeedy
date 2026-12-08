@@ -265,7 +265,44 @@ const changeKey = (env: Env, accountId: string, email: string) =>
 	keyed(env, `change:${accountId}:${email}`);
 
 /** What auth tells the rest of the Worker when an Account's address changes. */
-export type EmailChanged = (accountId: string, email: string) => Promise<void>;
+export interface EmailChanged {
+	/**
+	 * Statements written in the change's own transaction, so neither is kept without the
+	 * other. Each must do nothing unless Account `accountId` has `email` by then: the change
+	 * itself may not go through.
+	 */
+	statements(
+		accountId: string,
+		email: string,
+		now: number,
+	): D1PreparedStatement[];
+	/** Runs after the change is committed and answered. */
+	after(accountId: string, email: string): Promise<void>;
+}
+
+const NOTHING_ELSE: EmailChanged = {
+	statements: () => [],
+	after: async () => {},
+};
+
+/**
+ * Runs `emailChanged.after` once the answer is out, never able to fail it. What must not be
+ * lost is already in the change's transaction; the line is fixed and carries no address.
+ */
+function afterEmailChange(
+	ctx: ExecutionContext,
+	emailChanged: EmailChanged,
+	accountId: string,
+	email: string,
+): void {
+	ctx.waitUntil(
+		emailChanged.after(accountId, email).catch(() => {
+			console.error("auth: the follow-up to an email change failed", {
+				account: accountId,
+			});
+		}),
+	);
+}
 
 /**
  * `POST /api/auth/email-verify`: the code from the new address moves the Account to it. Every
@@ -344,6 +381,7 @@ async function verifyEmailChange(
 				account.id,
 				email,
 			),
+			...emailChanged.statements(account.id, email, now),
 		]);
 	} catch (error) {
 		if (await accountWith(env, email))
@@ -351,9 +389,8 @@ async function verifyEmailChange(
 		throw error;
 	}
 	if (!moved[0]?.meta.changes) return json(401, { error: "signed_out" });
-	// After the answer, and never able to fail it: the change is made, and this browser's
-	// new cookie must reach it.
-	ctx.waitUntil(emailChanged(account.id, email).catch(() => {}));
+	// After the answer: the change is made, and this browser's new cookie must reach it.
+	afterEmailChange(ctx, emailChanged, account.id, email);
 	return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
 }
 
@@ -393,6 +430,7 @@ async function revertEmail(
 			leaving: string;
 		}>();
 	if (!revert) return json(400, { error: "invalid_link" });
+	const now = clock.now();
 	const live = "EXISTS (SELECT 1 FROM auth_email_reverts WHERE id = ?2)";
 	let undone: D1Result[];
 	try {
@@ -419,6 +457,7 @@ async function revertEmail(
 			env.DB.prepare(
 				"DELETE FROM auth_email_reverts WHERE account_id = ?1 AND created_at >= ?2",
 			).bind(revert.account_id, revert.created_at),
+			...emailChanged.statements(revert.account_id, revert.old_email, now),
 		]);
 	} catch (error) {
 		// An Account that paid, or was made before this link, took the old address meanwhile;
@@ -428,9 +467,7 @@ async function revertEmail(
 		throw error;
 	}
 	if (!undone[1]?.meta.changes) return json(400, { error: "invalid_link" });
-	ctx.waitUntil(
-		emailChanged(revert.account_id, revert.old_email).catch(() => {}),
-	);
+	afterEmailChange(ctx, emailChanged, revert.account_id, revert.old_email);
 	// The address the Account leaves is told, without where it went: if the old mailbox was
 	// the stolen one, its owner learns of it. Never able to fail or hold up the undo.
 	if (revert.leaving !== revert.old_email)
@@ -665,7 +702,7 @@ export async function handleAuth(
 	env: Env,
 	ctx: ExecutionContext,
 	action: string | undefined,
-	emailChanged: EmailChanged = async () => {},
+	emailChanged: EmailChanged = NOTHING_ELSE,
 ): Promise<Response> {
 	if (action === "sign-ins")
 		return request.method === "GET"

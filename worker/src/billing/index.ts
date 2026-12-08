@@ -1,4 +1,9 @@
-import { clock, confirmAdult, requireSession } from "../auth";
+import {
+	clock,
+	confirmAdult,
+	type EmailChanged,
+	requireSession,
+} from "../auth";
 import { readJson } from "../body";
 import { json, notFound } from "../respond";
 import { refuseCrossSite } from "../same-site";
@@ -46,38 +51,47 @@ function providerNamed(
 }
 
 /**
- * Auth's hook for an Account's new email address: each provider that holds a Customer for
- * it takes the address. A sync is owed until the provider takes it, so one that fails is
- * tried again by the sweep.
+ * Auth's hook for an Account's new email address: each provider that holds a Customer for it
+ * takes the address. In the change's own transaction, the sync is owed and the open checkout
+ * forgotten; after it, each owed sync is sent. A sync is owed until the provider takes it, so
+ * one that fails, or never runs, is sent by the sweep.
  */
-export async function customerEmailChanged(
-	env: Env,
-	accountId: string,
-	email: string,
-): Promise<void> {
-	const now = clock.now();
-	// An open checkout carries the old address, and Polar would link the payment to a customer
-	// by it: the next click opens a new one.
-	const [, owed] = await env.DB.batch([
-		env.DB.prepare(
-			"UPDATE billing_customers SET checkout_url = NULL WHERE account_id = ?1",
-		).bind(accountId),
-		env.DB.prepare(
-			`INSERT INTO billing_email_syncs (account_id, provider, next_try_at)
-			 SELECT ?1, provider, ?2 FROM (
-			   SELECT provider FROM billing_customers WHERE account_id = ?1
-			   UNION SELECT provider FROM billing_entitlements WHERE account_id = ?1)
-			 WHERE true
-			 ON CONFLICT (account_id, provider) DO UPDATE SET next_try_at = excluded.next_try_at
-			 RETURNING provider`,
-		).bind(accountId, now + EMAIL_RETRY_MS),
-	]);
-	for (const { provider: name } of (owed?.results ?? []) as {
-		provider: string;
-	}[]) {
-		const provider = providerNamed(env, name);
-		if (provider) await syncCustomerEmail(env, provider, accountId, email, now);
-	}
+export function emailChangeHook(env: Env): EmailChanged {
+	return {
+		statements(accountId, email, now) {
+			const moved =
+				"EXISTS (SELECT 1 FROM auth_accounts WHERE id = ?1 AND email = ?2)";
+			return [
+				// An open checkout carries the old address, and Polar would link the payment to a
+				// customer by it: the next click opens a new one.
+				env.DB.prepare(
+					`UPDATE billing_customers SET checkout_url = NULL
+					 WHERE account_id = ?1 AND ${moved}`,
+				).bind(accountId, email),
+				env.DB.prepare(
+					`INSERT INTO billing_email_syncs (account_id, provider, next_try_at)
+					 SELECT ?1, provider, ?3 FROM (
+					   SELECT provider FROM billing_customers WHERE account_id = ?1
+					   UNION SELECT provider FROM billing_entitlements WHERE account_id = ?1)
+					 WHERE ${moved}
+					 ON CONFLICT (account_id, provider) DO UPDATE SET next_try_at = excluded.next_try_at`,
+				).bind(accountId, email, now + EMAIL_RETRY_MS),
+			];
+		},
+		async after(accountId, email) {
+			const owed = await env.DB.prepare(
+				"SELECT provider FROM billing_email_syncs WHERE account_id = ?1",
+			)
+				.bind(accountId)
+				.all<{ provider: string }>();
+			const now = clock.now();
+			for (const { provider: name } of owed.results) {
+				const provider = providerNamed(env, name);
+				if (provider)
+					await syncCustomerEmail(env, provider, accountId, email, now);
+			}
+		},
+	};
 }
 
 /**
