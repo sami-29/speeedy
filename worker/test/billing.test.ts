@@ -23,6 +23,7 @@ const MONTHLY = "polar_plus_monthly_placeholder";
 
 interface Mail {
 	subject: string;
+	text?: string;
 }
 let mail: Mail[];
 const fakeEmail = {
@@ -128,7 +129,11 @@ const postJson = (
 
 let readers = 0;
 /** Signs a new reader in through auth's own routes; returns their cookie and Account ID. */
-async function signedIn(): Promise<{ cookie: string; accountId: string }> {
+async function signedIn(): Promise<{
+	cookie: string;
+	accountId: string;
+	email: string;
+}> {
 	readers += 1;
 	const email = `buyer${readers}@example.com`;
 	await postJson("/api/auth/code", { email, turnstile: "token" });
@@ -143,7 +148,7 @@ async function signedIn(): Promise<{ cookie: string; accountId: string }> {
 		new Request(`${SITE}/api/plan`, { headers: { cookie } }),
 	);
 	if (!session) throw new Error("sign-in failed");
-	return { cookie, accountId: session.account.id };
+	return { cookie, accountId: session.account.id, email };
 }
 
 const planFor = async (cookie: string) =>
@@ -1025,6 +1030,17 @@ describe("an Account's new email address reaches its provider (ticket 47)", () =
 		expect(patches).toEqual([
 			{ id: accountId, body: { email: "moved@example.com" } },
 		]);
+	});
+
+	it("puts the old address back at the provider when the change is undone (issue 104)", async () => {
+		const { cookie, accountId, email } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		await changeEmail(cookie, "taken-over@example.com");
+		const token = /email-revert#([\w-]+)/.exec(mail.at(-1)?.text ?? "")?.[1];
+		expect((await postJson("/api/auth/email-revert", { token })).status).toBe(
+			200,
+		);
+		expect(patches.at(-1)).toEqual({ id: accountId, body: { email } });
 	});
 
 	it("calls no provider for an Account that never opened a checkout", async () => {

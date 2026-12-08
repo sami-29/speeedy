@@ -255,7 +255,6 @@ export async function signOutEverywhere(
 
 export type EmailCodeResult =
 	| "sent"
-	| "taken"
 	| "same"
 	| "invalid"
 	| "rate_limited"
@@ -263,7 +262,10 @@ export type EmailCodeResult =
 	| "signed_out"
 	| "failed";
 
-/** Asks for a code at the address the Account should move to. */
+/**
+ * Asks for a code at the address the Account should move to. The Worker answers an address
+ * another Account owns as it answers any other (it sends that address a notice instead).
+ */
 export async function sendEmailChangeCode(
 	email: string,
 	fetcher: typeof fetch = fetch,
@@ -272,8 +274,6 @@ export async function sendEmailChangeCode(
 	switch (response?.status) {
 		case 200:
 			return "sent";
-		case 409:
-			return "taken";
 		case 400:
 			return (await errorOf(response)) === "same_email" ? "same" : "invalid";
 		case 429:
@@ -320,6 +320,36 @@ export async function confirmEmailChange(
 			return "rate_limited";
 		case 401:
 			return "signed_out";
+		default:
+			return "failed";
+	}
+}
+
+export type UndoResult =
+	| "undone"
+	| "invalid_link"
+	| "taken"
+	| "rate_limited"
+	| "failed";
+
+/**
+ * Puts the Account back on its old address with the link from the notice that address got.
+ * Every Sign-in ends, this browser's included if it had one.
+ */
+export async function undoEmailChange(
+	token: string,
+	fetcher: typeof fetch = fetch,
+): Promise<UndoResult> {
+	const response = await post("/api/auth/email-revert", { token }, fetcher);
+	switch (response?.status) {
+		case 200:
+			return "undone";
+		case 400:
+			return "invalid_link";
+		case 409:
+			return "taken";
+		case 429:
+			return "rate_limited";
 		default:
 			return "failed";
 	}

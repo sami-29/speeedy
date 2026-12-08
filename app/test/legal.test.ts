@@ -325,6 +325,12 @@ describe("the tables have a message behind every cell", () => {
 		expect(text("privacy_keep_adult_kept")).toMatch(/Account/);
 	});
 
+	it("names the old address an email change keeps for its undo link (issue 104)", () => {
+		expect(RETENTION_ROWS).toContain("revert");
+		expect(text("privacy_keep_revert_data")).toMatch(/old email address/i);
+		expect(text("privacy_keep_revert_kept")).toMatch(/7 days/);
+	});
+
 	it("says which cookies sign-in brings (ticket 99)", () => {
 		const signIn = text("privacy_account_sign_in");
 		expect(signIn).toContain("the only cookie Speeedy itself sets");
@@ -529,6 +535,7 @@ describe("the launch and Plus editions (ticket 95)", () => {
 			"codes",
 			"sessions",
 			"limits",
+			"revert",
 			"unpaid",
 			"feedback",
 			"newsletter",

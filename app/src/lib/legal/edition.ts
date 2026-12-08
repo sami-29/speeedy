@@ -17,8 +17,8 @@ type PlayRow = (typeof PLAY_ROWS)[number];
 
 const PLUS_ONLY_PROCESSORS = new Set(["modal", "polar"]);
 /**
- * Data that exists only once Plus is on sale. Sign-in's codes, sessions and limits, and the
- * Account that never paid, exist from launch.
+ * Data that exists only once Plus is on sale. Sign-in's codes, sessions and limits, an
+ * email change's undo link, and the Account that never paid, exist from launch.
  */
 const PLUS_ONLY_RETENTION = new Set<RetentionRow>([
 	"adult",

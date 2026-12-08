@@ -20,6 +20,10 @@ const SESSION_COOKIE = "__Host-speeedy_session";
 const SESSION_MAX_AGE_S = 365 * 24 * 60 * 60;
 /** How long an Account that never paid is kept. */
 const UNPAID_ACCOUNT_MS = 7 * DAY_MS;
+/** How long the old address's link can undo an email change. */
+const REVERT_MS = 7 * DAY_MS;
+/** A link's token: 32 random bytes in base64url. */
+const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
 /**
  * Where auth reads the time. Tests set it to move through code lifetimes and limit windows
@@ -95,7 +99,8 @@ async function turnstilePasses(
 
 /**
  * Keeps what the privacy policy promises: a code's hash lives 10 minutes, a limit row a day,
- * a Sign-in a year from its last use, and an Account that never paid 7 days. Its Sign-ins go
+ * a Sign-in a year from its last use, an old address's undo link 7 days, and an Account that
+ * never paid 7 days. Its Sign-ins go
  * with it (ON DELETE CASCADE). The Worker's cron runs this every minute.
  */
 export async function sweepAuth(env: Env, now: number): Promise<void> {
@@ -122,6 +127,9 @@ export async function sweepAuth(env: Env, now: number): Promise<void> {
 		env.DB.prepare("DELETE FROM auth_sessions WHERE last_used_at <= ?1").bind(
 			now - SESSION_MAX_AGE_S * 1000,
 		),
+		env.DB.prepare(
+			"DELETE FROM auth_email_reverts WHERE expires_at <= ?1",
+		).bind(now),
 	]);
 }
 
@@ -196,8 +204,8 @@ async function storeCode(env: Env, key: string): Promise<string | null> {
 
 /**
  * `POST /api/auth/email-code`: a code to the address a signed-in Account wants to move to.
- * An address another Account owns is refused, as the ticket asks; the per-IP and per-Account
- * limits keep that from being a fast way to test addresses.
+ * An address another Account owns gets the same answer and a notice instead of a code, so the
+ * form cannot tell anyone which addresses have an Account (an Account means Plus).
  */
 async function sendEmailChangeCode(
 	request: Request,
@@ -218,21 +226,37 @@ async function sendEmailChangeCode(
 	if (!email) return json(400, { error: "invalid_request" });
 	if (email === signedIn.account.email)
 		return json(400, { error: "same_email" });
-	if (await accountWith(env, email)) return json(409, { error: "email_taken" });
 	// The Account's own allowance across every address it tries, kept in D1 because the
-	// limiter counts per Cloudflare location. Its row's code is never sent or checked.
+	// limiter counts per Cloudflare location. Its row's code is never sent or checked. It
+	// trips before any one address's row does, so taken and free addresses meet the same limit.
 	const id = signedIn.account.id;
 	if (!(await storeCode(env, await keyed(env, `change-cap:${id}`))))
 		return json(429, { error: "rate_limited" });
-	const code = await storeCode(env, await changeKey(env, id, email));
-	if (!code) return json(429, { error: "rate_limited" });
-	const mailed = await sendMail(env, {
+	const mailed = (await accountWith(env, email))
+		? await sendMail(env, {
+				to: email,
+				subject: "Someone tried to move a Speeedy Account to this address",
+				text: "Someone signed in to another Speeedy Account tried to move it to this address. This address already has its own Account, so nothing changed.\n\nIf it was you, sign in with this address instead.",
+			})
+		: await sendChangeCode(env, id, email);
+	if (mailed === null) return json(429, { error: "rate_limited" });
+	if (!mailed) return json(502, { error: "mail_failed" });
+	return json(200, { ok: true }, { "set-cookie": signedIn.cookie });
+}
+
+/** Sends the code that moves Account `accountId` to `email`; null when that row is over its limits. */
+async function sendChangeCode(
+	env: Env,
+	accountId: string,
+	email: string,
+): Promise<boolean | null> {
+	const code = await storeCode(env, await changeKey(env, accountId, email));
+	if (!code) return null;
+	return sendMail(env, {
 		to: email,
 		subject: `${code} is your Speeedy email-change code`,
 		text: `${code}\n\nEnter this code in Speeedy to change the email address of your Speeedy Account to this one. It works once, for 10 minutes.\n\nIf you did not ask for it, ignore this email.`,
 	});
-	if (!mailed) return json(502, { error: "mail_failed" });
-	return json(200, { ok: true }, { "set-cookie": signedIn.cookie });
 }
 
 /** The row of the code that moves Account `accountId` to `email`, and only that Account. */
@@ -246,7 +270,7 @@ export type EmailChanged = (accountId: string, email: string) => Promise<void>;
  * `POST /api/auth/email-verify`: the code from the new address moves the Account to it. Every
  * other Sign-in ends; this browser, which just proved both, gets a fresh one. The old address
  * is told first, and nothing changes if it cannot be, so a stolen Sign-in cannot move the
- * Account away unnoticed.
+ * Account away unnoticed. The notice carries a link that undoes the change (`revertEmail`).
  */
 async function verifyEmailChange(
 	request: Request,
@@ -273,11 +297,14 @@ async function verifyEmailChange(
 		return json(400, { error: "wrong_code" });
 	if (await accountWith(env, email)) return json(409, { error: "email_taken" });
 	// The notice leaves the new address out: whoever reads the old mailbox learns that it
-	// changed, not where the reader went.
+	// changed, not where the reader went. The token rides in the fragment, which no server
+	// or Referer sees.
+	const revert = newToken();
+	const link = `${new URL(request.url).origin}/account/email-revert#${revert}`;
 	const told = await sendMail(env, {
 		to: account.email,
 		subject: "Your Speeedy email address changed",
-		text: `The email address of your Speeedy Account was changed. Every device was signed out except the one that made the change.\n\nIf you did not do this, write to privacy@speeedy.app.`,
+		text: `The email address of your Speeedy Account was changed. Every device was signed out except the one that made the change.\n\nIf you did not do this, open this link within 7 days. It puts the Account back on this address and signs every device out:\n\n${link}\n\nThen write to privacy@speeedy.app.`,
 	});
 	if (!told) return json(502, { error: "mail_failed" });
 	const surface = await env.DB.prepare(
@@ -305,6 +332,17 @@ async function verifyEmailChange(
 				`DELETE FROM auth_sessions WHERE account_id = ?1 AND id != ?2
 				 AND EXISTS (SELECT 1 FROM auth_accounts WHERE id = ?1 AND email = ?3)`,
 			).bind(account.id, fresh, email),
+			env.DB.prepare(
+				`INSERT INTO auth_email_reverts (id, account_id, old_email, created_at, expires_at)
+				 SELECT ?1, id, ?2, ?3, ?4 FROM auth_accounts WHERE id = ?5 AND email = ?6`,
+			).bind(
+				await keyed(env, `revert:${revert}`),
+				account.email,
+				now,
+				now + REVERT_MS,
+				account.id,
+				email,
+			),
 		]);
 	} catch (error) {
 		if (await accountWith(env, email))
@@ -316,6 +354,64 @@ async function verifyEmailChange(
 	// new cookie must reach it.
 	ctx.waitUntil(emailChanged(account.id, email).catch(() => {}));
 	return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
+}
+
+/**
+ * `POST /api/auth/email-revert`: the link from the old address's notice puts the Account back
+ * on that address and ends every Sign-in, the one that moved it included. It needs no
+ * Sign-in: whoever moved the Account may hold them all. Using a link also kills every later
+ * link of the Account, so a thief who moved it twice cannot undo the owner's undo; a later
+ * link never kills an earlier one.
+ */
+async function revertEmail(
+	request: Request,
+	env: Env,
+	ctx: ExecutionContext,
+	emailChanged: EmailChanged,
+): Promise<Response> {
+	if (!(await env.VERIFY_LIMITER.limit({ key: ipOf(request) })).success)
+		return json(429, { error: "rate_limited" });
+	const body = (await readJson(request, MAX_BODY_BYTES)) as
+		| { token?: unknown }
+		| undefined;
+	const token = body?.token;
+	if (typeof token !== "string" || !TOKEN.test(token))
+		return json(400, { error: "invalid_link" });
+	const id = await keyed(env, `revert:${token}`);
+	const revert = await env.DB.prepare(
+		`SELECT account_id, old_email, created_at FROM auth_email_reverts
+		 WHERE id = ?1 AND expires_at > ?2`,
+	)
+		.bind(id, clock.now())
+		.first<{ account_id: string; old_email: string; created_at: number }>();
+	if (!revert) return json(400, { error: "invalid_link" });
+	const live = "EXISTS (SELECT 1 FROM auth_email_reverts WHERE id = ?2)";
+	let undone: D1Result[];
+	try {
+		// One transaction, and each statement needs the link's row: two uses of one link
+		// cannot both get through.
+		undone = await env.DB.batch([
+			env.DB.prepare(
+				`UPDATE auth_accounts SET email = ?3 WHERE id = ?1 AND ${live}`,
+			).bind(revert.account_id, id, revert.old_email),
+			env.DB.prepare(
+				`DELETE FROM auth_sessions WHERE account_id = ?1 AND ${live}`,
+			).bind(revert.account_id, id),
+			env.DB.prepare(
+				"DELETE FROM auth_email_reverts WHERE account_id = ?1 AND created_at >= ?2",
+			).bind(revert.account_id, revert.created_at),
+		]);
+	} catch (error) {
+		// Another Account took the old address meanwhile; the link stays for privacy@ to use.
+		if (await accountWith(env, revert.old_email))
+			return json(409, { error: "email_taken" });
+		throw error;
+	}
+	if (!undone[0]?.meta.changes) return json(400, { error: "invalid_link" });
+	ctx.waitUntil(
+		emailChanged(revert.account_id, revert.old_email).catch(() => {}),
+	);
+	return json(200, { ok: true });
 }
 
 const accountWith = async (env: Env, email: string) =>
@@ -555,6 +651,8 @@ export async function handleAuth(
 	if (action === "email-code") return sendEmailChangeCode(request, env);
 	if (action === "email-verify")
 		return verifyEmailChange(request, env, ctx, emailChanged);
+	if (action === "email-revert")
+		return revertEmail(request, env, ctx, emailChanged);
 	if (action === "sign-out-everywhere") return signOutEverywhere(request, env);
 	return notFound();
 }

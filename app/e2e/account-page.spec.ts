@@ -118,11 +118,12 @@ test.describe("the Account section (ticket 47)", () => {
 		expect(confirmed).toEqual([{ email: NEW, code: "123456" }]);
 	});
 
-	test("says when another Account already uses the new address", async ({
+	test("says when another Account took the new address before the code was entered", async ({
 		page,
 	}) => {
 		await fakeApi(page, "/api/auth/sign-ins", account());
-		await fakeApi(page, "/api/auth/email-code", [
+		await fakeApi(page, "/api/auth/email-code", [200, { ok: true }]);
+		await fakeApi(page, "/api/auth/email-verify", [
 			409,
 			{ error: "email_taken" },
 		]);
@@ -132,6 +133,10 @@ test.describe("the Account section (ticket 47)", () => {
 			.getByLabel("New email address")
 			.fill("taken@example.com");
 		await section(page).getByRole("button", { name: "Send code" }).click();
+		await section(page).getByLabel("6-digit code").fill("123456");
+		await section(page)
+			.getByRole("button", { name: "Confirm new email" })
+			.click();
 		await expect(section(page).getByRole("alert")).toHaveText(
 			"Another Account uses that address.",
 		);

@@ -10,6 +10,7 @@ import {
 	signOut,
 	signOutEverywhere,
 	startCheckout,
+	undoEmailChange,
 	verifyCode,
 	waitForPlus,
 } from "../src/lib/account/client.ts";
@@ -303,7 +304,6 @@ describe("changing the email address (ticket 47)", () => {
 	it("says why a code did not go out", async () => {
 		const outcome = (status: number, body: unknown = {}) =>
 			sendEmailChangeCode("n@example.com", fakeWorker([status, body]).fetcher);
-		expect(await outcome(409, { error: "email_taken" })).toBe("taken");
 		expect(await outcome(400, { error: "same_email" })).toBe("same");
 		expect(await outcome(400, { error: "invalid_request" })).toBe("invalid");
 		expect(await outcome(429)).toBe("rate_limited");
@@ -330,6 +330,21 @@ describe("changing the email address (ticket 47)", () => {
 		expect(await outcome(409, { error: "email_taken" })).toBe("taken");
 		expect(await outcome(429)).toBe("rate_limited");
 		expect(await outcome(401)).toBe("signed_out");
+		expect(await outcome(500)).toBe("failed");
+	});
+});
+
+describe("undoing an email change from the old address (issue 104)", () => {
+	it("sends the link's token, and says why an undo did not happen", async () => {
+		const { fetcher, calls } = fakeWorker([200, { ok: true }]);
+		expect(await undoEmailChange("t0ken", fetcher)).toBe("undone");
+		expect(calls[0]?.url).toBe("/api/auth/email-revert");
+		expect(calls[0]?.body).toEqual({ token: "t0ken" });
+		const outcome = (status: number, body: unknown = {}) =>
+			undoEmailChange("t0ken", fakeWorker([status, body]).fetcher);
+		expect(await outcome(400, { error: "invalid_link" })).toBe("invalid_link");
+		expect(await outcome(409, { error: "email_taken" })).toBe("taken");
+		expect(await outcome(429)).toBe("rate_limited");
 		expect(await outcome(500)).toBe("failed");
 	});
 });
