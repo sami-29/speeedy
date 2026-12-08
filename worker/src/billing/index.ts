@@ -364,7 +364,8 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 		 WHERE (account_id, provider) IN (SELECT account_id, provider FROM billing_email_syncs
 		   WHERE next_try_at <= ?1 ORDER BY next_try_at LIMIT ?2)
 		 RETURNING account_id, provider,
-		   (SELECT email FROM auth_accounts WHERE id = account_id) AS email`,
+		   (SELECT a.email FROM auth_accounts a
+		     WHERE a.id = billing_email_syncs.account_id) AS email`,
 	)
 		.bind(now, SWEEP_BATCH, now + EMAIL_RETRY_MS)
 		.all<{ account_id: string; provider: string; email: string | null }>();
