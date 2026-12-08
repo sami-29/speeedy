@@ -1405,3 +1405,70 @@ describe("billing sweep follow-ups (ticket 101)", () => {
 		]);
 	});
 });
+
+describe("the provider's Customer keeps up with the Account's email address (issue 106)", () => {
+	const START = Date.UTC(2027, 3, 1, 9, 0);
+	const sweepAt = (ms: number) =>
+		worker.scheduled(
+			createScheduledController({ scheduledTime: ms, cron: "* * * * *" }),
+			env,
+		);
+	const at = (ms: number) => vi.spyOn(clock, "now").mockReturnValue(ms);
+	/** The email PATCHes Polar took, in order. */
+	let patches: { id: string; email: unknown }[];
+	let patchFails: boolean;
+	beforeEach(async () => {
+		patches = [];
+		patchFails = false;
+		network.use(
+			http.patch(
+				`${POLAR}/customers/external/:id`,
+				async ({ params, request }) => {
+					if (patchFails)
+						return HttpResponse.json({ detail: "down" }, { status: 503 });
+					const body = (await request.json()) as { email?: unknown };
+					patches.push({ id: String(params.id), email: body.email });
+					return HttpResponse.json({ id: "cus_1" });
+				},
+			),
+		);
+		// D1 lives for the whole file: each sweep here sees only this test's billing rows.
+		await env.DB.batch([
+			env.DB.prepare("DELETE FROM billing_customers"),
+			env.DB.prepare("DELETE FROM billing_entitlements"),
+			env.DB.prepare("DELETE FROM billing_email_syncs"),
+		]);
+	});
+
+	async function changeEmail(cookie: string, email: string) {
+		await postJson("/api/auth/email-code", { email }, cookie);
+		const code = mail.at(-1)?.subject.match(/\d{6}/)?.[0];
+		return postJson("/api/auth/email-verify", { email, code }, cookie);
+	}
+
+	it("tries a sync Polar refused again from the sweep, and logs a fixed line with no address", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		patchFails = true;
+		expect((await changeEmail(cookie, "retry@example.com")).status).toBe(200);
+		expect(patches).toEqual([]);
+		expect(errors.mock.calls).toEqual([
+			[
+				"billing: provider did not take an Account's new email address",
+				{ provider: "polar", account: accountId },
+			],
+		]);
+
+		patchFails = false;
+		at(START + 10 * 60_000);
+		await sweepAt(START + 10 * 60_000);
+		expect(patches).toEqual([{ id: accountId, email: "retry@example.com" }]);
+
+		// Taken: the next sweeps send nothing more.
+		at(START + 60 * 60_000);
+		await sweepAt(START + 60 * 60_000);
+		expect(patches).toHaveLength(1);
+	});
+});

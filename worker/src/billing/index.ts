@@ -29,6 +29,8 @@ const SWEEP_BATCH = 10;
 const RECHECK_MS = 60 * 60 * 1000;
 /** An open checkout is given again only while the reader still has this long to pay. */
 const CHECKOUT_REUSE_MARGIN_MS = 60 * 60 * 1000;
+/** A provider email sync that has not gone through is tried again this long after. */
+const EMAIL_RETRY_MS = 10 * 60 * 1000;
 
 const PROVIDERS = new Map<string, (env: Env) => BillingProvider>([
 	["polar", polarProvider],
@@ -44,34 +46,67 @@ function providerNamed(
 
 /**
  * Auth's hook for an Account's new email address: each provider that holds a Customer for
- * it takes the address. A provider failure leaves the change made; the Customer keeps the old
- * address until the next change.
+ * it takes the address. A sync is owed until the provider takes it, so one that fails is
+ * tried again by the sweep.
  */
 export async function customerEmailChanged(
 	env: Env,
 	accountId: string,
 	email: string,
 ): Promise<void> {
-	const { results } = await env.DB.prepare(
-		`SELECT provider FROM billing_customers WHERE account_id = ?1
-		 UNION SELECT provider FROM billing_entitlements WHERE account_id = ?1`,
-	)
-		.bind(accountId)
-		.all<{ provider: string }>();
+	const now = clock.now();
 	// An open checkout carries the old address, and Polar would link the payment to a customer
 	// by it: the next click opens a new one.
-	await env.DB.prepare(
-		"UPDATE billing_customers SET checkout_url = NULL WHERE account_id = ?1",
-	)
-		.bind(accountId)
-		.run();
-	for (const { provider: name } of results) {
-		try {
-			await providerNamed(env, name)?.updateCustomerEmail(accountId, email);
-		} catch (error) {
-			if (!(error instanceof ProviderError)) throw error;
-		}
+	const [, owed] = await env.DB.batch([
+		env.DB.prepare(
+			"UPDATE billing_customers SET checkout_url = NULL WHERE account_id = ?1",
+		).bind(accountId),
+		env.DB.prepare(
+			`INSERT INTO billing_email_syncs (account_id, provider, next_try_at)
+			 SELECT ?1, provider, ?2 FROM (
+			   SELECT provider FROM billing_customers WHERE account_id = ?1
+			   UNION SELECT provider FROM billing_entitlements WHERE account_id = ?1)
+			 WHERE true
+			 ON CONFLICT (account_id, provider) DO UPDATE SET next_try_at = excluded.next_try_at
+			 RETURNING provider`,
+		).bind(accountId, now + EMAIL_RETRY_MS),
+	]);
+	for (const { provider: name } of (owed?.results ?? []) as {
+		provider: string;
+	}[]) {
+		const provider = providerNamed(env, name);
+		if (provider) await syncCustomerEmail(env, provider, accountId, email);
 	}
+}
+
+/**
+ * Sends the Account's address to the provider's Customer. The sync is owed no more once the
+ * provider has it, unless the address has changed again since. A failure leaves it owed, for
+ * the sweep.
+ */
+async function syncCustomerEmail(
+	env: Env,
+	provider: BillingProvider,
+	accountId: string,
+	email: string,
+): Promise<void> {
+	try {
+		await provider.updateCustomerEmail(accountId, email);
+	} catch (error) {
+		if (!(error instanceof ProviderError)) throw error;
+		// The line is fixed so a log alert can match it, and it carries no address.
+		console.error(
+			"billing: provider did not take an Account's new email address",
+			{ provider: provider.name, account: accountId },
+		);
+		return;
+	}
+	await env.DB.prepare(
+		`DELETE FROM billing_email_syncs WHERE account_id = ?1 AND provider = ?2
+		 AND EXISTS (SELECT 1 FROM auth_accounts WHERE id = ?1 AND email = ?3)`,
+	)
+		.bind(accountId, provider.name, email)
+		.run();
 }
 
 /**
@@ -317,6 +352,21 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 		} catch (error) {
 			if (!(error instanceof ProviderError)) throw error;
 		}
+	}
+
+	const owed = await env.DB.prepare(
+		`UPDATE billing_email_syncs SET next_try_at = ?3
+		 WHERE (account_id, provider) IN (SELECT account_id, provider FROM billing_email_syncs
+		   WHERE next_try_at <= ?1 ORDER BY next_try_at LIMIT ?2)
+		 RETURNING account_id, provider,
+		   (SELECT email FROM auth_accounts WHERE id = account_id) AS email`,
+	)
+		.bind(now, SWEEP_BATCH, now + EMAIL_RETRY_MS)
+		.all<{ account_id: string; provider: string; email: string | null }>();
+	for (const row of owed.results) {
+		const provider = providerNamed(env, row.provider);
+		if (provider && row.email !== null)
+			await syncCustomerEmail(env, provider, row.account_id, row.email);
 	}
 }
 
