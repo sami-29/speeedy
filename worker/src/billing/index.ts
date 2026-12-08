@@ -7,7 +7,9 @@ import {
 	applyBillingEvent,
 	hasPaid,
 	isActive,
+	openCheckoutOf,
 	recordCheckout,
+	rememberCheckout,
 	subscriptionProvider,
 } from "./entitlement";
 import { polarProvider } from "./polar";
@@ -20,8 +22,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const CHECKOUT_HOLD_MS = 7 * DAY_MS;
 /** Provider reads per cron run, for each job: Polar's API limit is shared with webhooks. */
 const SWEEP_BATCH = 10;
-/** An overdue entitlement is asked about at most this often. */
+/**
+ * A row the sweep has looked at waits this long before it is looked at again, behind every
+ * row not yet looked at: an overdue entitlement, or a checkout it could not settle.
+ */
 const RECHECK_MS = 60 * 60 * 1000;
+/** An open checkout is given again only while the reader still has this long to pay. */
+const CHECKOUT_REUSE_MARGIN_MS = 60 * 60 * 1000;
 
 const PROVIDERS = new Map<string, (env: Env) => BillingProvider>([
 	["polar", polarProvider],
@@ -51,6 +58,13 @@ export async function customerEmailChanged(
 	)
 		.bind(accountId)
 		.all<{ provider: string }>();
+	// An open checkout carries the old address, and Polar would link the payment to a customer
+	// by it: the next click opens a new one.
+	await env.DB.prepare(
+		"UPDATE billing_customers SET checkout_url = NULL WHERE account_id = ?1",
+	)
+		.bind(accountId)
+		.run();
 	for (const { provider: name } of results) {
 		try {
 			await providerNamed(env, name)?.updateCustomerEmail(accountId, email);
@@ -99,6 +113,15 @@ async function withinLimit(request: Request, env: Env, accountId: string) {
 	return byAccount.success && byIp.success;
 }
 
+/**
+ * Whether one more provider call may be made this minute for every Account together: a
+ * backstop for the per-Account and per-IP keys, so many IPs cannot use up the provider's
+ * organization-wide limit that webhooks need too. Per Cloudflare location, like every key.
+ */
+async function withinGlobalLimit(env: Env): Promise<boolean> {
+	return (await env.BILLING_GLOBAL_LIMITER.limit({ key: "global" })).success;
+}
+
 /** Whether the launch price is on now: LAUNCH_DISCOUNT_UNTIL is a moment still to come. */
 function launchWindowOpen(env: Env, now: number): boolean {
 	const until = Date.parse(env.LAUNCH_DISCOUNT_UNTIL);
@@ -141,14 +164,35 @@ async function checkout(
 	await confirmAdult(env, account.id, now);
 	const launchDiscount =
 		launchWindowOpen(env, now) && !(await hasPaid(env, account.id));
+	// Another click, another tab: the checkout already open, so one reader holds one session
+	// and repeat calls cost the provider nothing.
+	const already = await openCheckoutOf(
+		env,
+		account.id,
+		provider.name,
+		launchDiscount,
+		now + CHECKOUT_REUSE_MARGIN_MS,
+	);
+	if (already)
+		return json(200, { url: already }, { "set-cookie": signedIn.cookie });
+	if (!(await withinGlobalLimit(env)))
+		return json(429, { error: "rate_limited" });
 	await recordCheckout(env, account.id, provider.name, now);
 	let url: string;
 	try {
-		url = await provider.startCheckout({
+		const opened = await provider.startCheckout({
 			account,
 			launchDiscount,
 			successUrl: `${new URL(request.url).origin}/account/checkout/return`,
 		});
+		url = opened.url;
+		// A provider that gives no expiry gets no second use.
+		if (opened.expiresAt !== null)
+			await rememberCheckout(env, account.id, now, {
+				url,
+				offerUntil: Math.min(opened.expiresAt, now + CHECKOUT_HOLD_MS),
+				launch: launchDiscount,
+			});
 	} catch (error) {
 		if (error instanceof ProviderError)
 			return json(502, { error: "provider_failed" });
@@ -174,6 +218,8 @@ async function portal(request: Request, env: Env): Promise<Response> {
 	if (held === null) return json(404, { error: "no_subscription" }, headers);
 	const provider = providerNamed(env, held);
 	if (!provider) return json(503, { error: "provider_unavailable" }, headers);
+	if (!(await withinGlobalLimit(env)))
+		return json(429, { error: "rate_limited" });
 	try {
 		const url = await provider.openPortal(
 			signedIn.account.id,
@@ -190,19 +236,26 @@ async function portal(request: Request, env: Env): Promise<Response> {
 /**
  * The cron's billing jobs, run before auth's sweep. Each asks the provider rather than trust
  * a webhook that may have been lost:
- * - An unpaid checkout opened 7 days ago or more: Plus running keeps the Account; otherwise
- *   the provider's customer is erased, so a later Account with the same email is not linked
- *   to it, and only then may auth delete the Account. A failed erase is tried next minute.
+ * - An unpaid checkout opened 7 days ago or more: Plus running keeps the Account. Nothing
+ *   bought erases the provider's customer, so a later Account with the same email is not
+ *   linked to it, and only then may auth delete the Account. Anything the adapter cannot
+ *   place keeps the Account, and is logged for the owner.
  * - Plus whose paid period has passed: the provider says whether it renewed or ended.
+ * Each job takes rows it has not looked at yet first. Taking a row moves it back by an hour,
+ * so a row that fails or is kept never holds up the rows behind it.
  */
 export async function sweepBilling(env: Env, now: number): Promise<void> {
+	const cutoff = now - CHECKOUT_HOLD_MS;
 	const lapsed = await env.DB.prepare(
-		`SELECT c.account_id, c.provider FROM billing_customers c
-		 WHERE c.checkout_at <= ?1 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
-		   WHERE b.account_id = c.account_id AND b.first_active_at IS NOT NULL)
-		 ORDER BY c.checkout_at LIMIT ?2`,
+		`UPDATE billing_customers SET next_check_at = ?3
+		 WHERE account_id IN (SELECT c.account_id FROM billing_customers c
+		   WHERE c.checkout_at <= ?1 AND (c.next_check_at IS NULL OR c.next_check_at <= ?4)
+		     AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
+		       WHERE b.account_id = c.account_id AND b.first_active_at IS NOT NULL)
+		   ORDER BY COALESCE(c.next_check_at, 0), c.checkout_at LIMIT ?2)
+		 RETURNING account_id, provider`,
 	)
-		.bind(now - CHECKOUT_HOLD_MS, SWEEP_BATCH)
+		.bind(cutoff, SWEEP_BATCH, now + RECHECK_MS, now)
 		.all<{ account_id: string; provider: string }>();
 	for (const row of lapsed.results) {
 		const provider = providerNamed(env, row.provider);
@@ -218,11 +271,22 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 				});
 				continue;
 			}
+			if (state.unplaced.length > 0) {
+				// Erasing would cancel these. The owner looks them up in the provider by ID; the
+				// line is fixed so a log alert can match it, and it carries no address.
+				console.error(
+					"billing: kept a customer with subscriptions it cannot place",
+					{ provider: provider.name, subscriptions: state.unplaced },
+				);
+				continue;
+			}
 			await provider.eraseCustomer(row.account_id);
+			// Only while the checkout is still the one read above: a checkout opened since keeps
+			// its hold, and with it the Account.
 			await env.DB.prepare(
-				"DELETE FROM billing_customers WHERE account_id = ?1",
+				"DELETE FROM billing_customers WHERE account_id = ?1 AND checkout_at <= ?2",
 			)
-				.bind(row.account_id)
+				.bind(row.account_id, cutoff)
 				.run();
 		} catch (error) {
 			if (!(error instanceof ProviderError)) throw error;
@@ -230,11 +294,14 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 	}
 
 	const overdue = await env.DB.prepare(
-		`SELECT account_id, provider FROM billing_entitlements
-		 WHERE status = 'active' AND period_end <= ?1 AND as_of <= ?2
-		 ORDER BY period_end LIMIT ?3`,
+		`UPDATE billing_entitlements SET next_check_at = ?4
+		 WHERE account_id IN (SELECT account_id FROM billing_entitlements
+		   WHERE status = 'active' AND period_end <= ?1 AND as_of <= ?2
+		     AND (next_check_at IS NULL OR next_check_at <= ?1)
+		   ORDER BY COALESCE(next_check_at, 0), period_end LIMIT ?3)
+		 RETURNING account_id, provider`,
 	)
-		.bind(now, now - RECHECK_MS, SWEEP_BATCH)
+		.bind(now, now - RECHECK_MS, SWEEP_BATCH, now + RECHECK_MS)
 		.all<{ account_id: string; provider: string }>();
 	for (const row of overdue.results) {
 		const provider = providerNamed(env, row.provider);

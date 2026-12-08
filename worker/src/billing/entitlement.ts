@@ -100,15 +100,20 @@ export async function applyBillingEvent(
 			.bind(accountId)
 			.first();
 		// Someone is paying for an Account Speeedy no longer has: the owner must refund it.
-		// The provider's subscription ID finds it; no address is logged.
+		// The line is fixed, so a Workers Logs alert can match it (wrangler.jsonc); the
+		// provider's subscription ID finds the payment, and no address is logged.
 		if (!account)
-			console.error(
-				`billing: ${provider} subscription ${state.subscriptionId} has no Account`,
-			);
+			console.error("billing: paid subscription has no Account", {
+				provider,
+				subscription: state.subscriptionId,
+			});
 	}
 }
 
-/** Notes that the Account opened a checkout, so auth's sweep leaves it to billing's. */
+/**
+ * Notes that the Account is opening a checkout, so auth's sweep leaves it to billing's. Any
+ * checkout it had open is forgotten: the new one replaces it.
+ */
 export async function recordCheckout(
 	env: Env,
 	accountId: string,
@@ -117,10 +122,54 @@ export async function recordCheckout(
 ): Promise<void> {
 	await env.DB.prepare(
 		`INSERT INTO billing_customers (account_id, provider, checkout_at) VALUES (?1, ?2, ?3)
-		 ON CONFLICT (account_id) DO UPDATE SET provider = ?2, checkout_at = ?3`,
+		 ON CONFLICT (account_id) DO UPDATE SET provider = ?2, checkout_at = ?3,
+		   checkout_url = NULL, checkout_expires_at = NULL, checkout_launch = NULL`,
 	)
 		.bind(accountId, provider, now)
 		.run();
+}
+
+/**
+ * Keeps the checkout just opened, so the Account's next click gets it again. It is offered
+ * until `offerUntil`, and never past the checkout's hold.
+ */
+export async function rememberCheckout(
+	env: Env,
+	accountId: string,
+	checkoutAt: number,
+	checkout: { url: string; offerUntil: number; launch: boolean },
+): Promise<void> {
+	await env.DB.prepare(
+		`UPDATE billing_customers SET checkout_url = ?3, checkout_expires_at = ?4,
+		   checkout_launch = ?5
+		 WHERE account_id = ?1 AND checkout_at = ?2`,
+	)
+		.bind(
+			accountId,
+			checkoutAt,
+			checkout.url,
+			checkout.offerUntil,
+			checkout.launch ? 1 : 0,
+		)
+		.run();
+}
+
+/** The Account's checkout that is still offered now with this provider and offer, if any. */
+export async function openCheckoutOf(
+	env: Env,
+	accountId: string,
+	provider: Provider,
+	launch: boolean,
+	now: number,
+): Promise<string | null> {
+	const row = await env.DB.prepare(
+		`SELECT checkout_url FROM billing_customers
+		 WHERE account_id = ?1 AND provider = ?2 AND checkout_launch = ?3
+		   AND checkout_expires_at > ?4`,
+	)
+		.bind(accountId, provider, launch ? 1 : 0, now)
+		.first<{ checkout_url: string | null }>();
+	return row?.checkout_url ?? null;
 }
 
 /** Whether the Account has ever had Plus running: it has paid. */

@@ -59,9 +59,12 @@ beforeEach(() => {
 		}),
 		http.post(`${POLAR}/checkouts/`, async ({ request }) => {
 			checkouts.push((await request.json()) as Record<string, unknown>);
+			const id = `chk_${checkouts.length}`;
+			// Polar's sessions expire 24 hours after they open.
 			return HttpResponse.json({
-				id: "chk_1",
-				url: "https://sandbox.polar.sh/checkout/chk_1",
+				id,
+				url: `https://sandbox.polar.sh/checkout/${id}`,
+				expires_at: new Date(clock.now() + 24 * 60 * 60 * 1000).toISOString(),
 			});
 		}),
 		http.post("https://challenges.cloudflare.com/turnstile/v0/siteverify", () =>
@@ -105,6 +108,9 @@ async function call(
 		{
 			...env,
 			EMAIL: fakeEmail as unknown as SendEmail,
+			// One key for every Account: this file opens more checkouts in a minute than it
+			// allows, so it is open here and refused only where a test says so.
+			BILLING_GLOBAL_LIMITER: { limit: async () => ({ success: true }) },
 			...init.bindings,
 		} as Env,
 		ctx,
@@ -626,6 +632,8 @@ describe("Polar adapter (ticket 48)", () => {
 			cancelAtPeriodEnd: true,
 			subscriptionId: "sub_9",
 			paying: true,
+			// Not Plus, and not a product the adapter knows: an erase would cancel it.
+			unplaced: ["sub_polar_supporter_product"],
 		});
 	});
 
@@ -736,7 +744,8 @@ describe("security gate fixes (ticket 48)", () => {
 			(await postJson("/api/billing/checkout", { adult: true }, cookie)).status,
 		);
 		expect(statuses).toEqual([200, 200, 200, 200, 404, 429]);
-		expect(checkouts).toHaveLength(4);
+		// One Polar session: the later clicks get it again (ticket 101 N4).
+		expect(checkouts).toHaveLength(1);
 	});
 });
 
@@ -913,9 +922,10 @@ describe("billing retention (ticket 48 security gate)", () => {
 		await sweepAt(START + 8 * DAY);
 		expect(await stillThere(cookie)).toBe(true);
 
+		// The sweep tries a row it could not settle again an hour later (ticket 101 N5).
 		eraseFails = false;
-		at(START + 8 * DAY + 60_000);
-		await sweepAt(START + 8 * DAY + 60_000);
+		at(START + 8 * DAY + 60 * 60_000);
+		await sweepAt(START + 8 * DAY + 60 * 60_000);
 		expect(erased).toEqual([accountId]);
 		expect(await stillThere(cookie)).toBe(false);
 	});
@@ -1049,5 +1059,349 @@ describe("an Account's new email address reaches its provider (ticket 47)", () =
 			200,
 		);
 		expect(patches).toEqual([]);
+	});
+});
+
+describe("billing sweep follow-ups (ticket 101)", () => {
+	const START = Date.UTC(2027, 2, 1, 9, 0);
+	const sweepAt = (ms: number, sweepEnv: Env = env) =>
+		worker.scheduled(
+			createScheduledController({ scheduledTime: ms, cron: "* * * * *" }),
+			sweepEnv,
+		);
+	const at = (ms: number) => vi.spyOn(clock, "now").mockReturnValue(ms);
+	const stillThere = async (cookie: string) =>
+		(await requireSession(
+			new Request(`${SITE}/api/plan`, { headers: { cookie } }),
+		)) !== null;
+	let erased: string[];
+	beforeEach(async () => {
+		erased = [];
+		network.use(
+			http.delete(`${POLAR}/customers/external/:id`, ({ params }) => {
+				erased.push(String(params.id));
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		// D1 lives for the whole file: each sweep here sees only this test's billing rows.
+		await env.DB.batch([
+			env.DB.prepare("DELETE FROM billing_customers"),
+			env.DB.prepare("DELETE FROM billing_entitlements"),
+		]);
+	});
+
+	it("erases nothing for a customer whose subscription it cannot place, and logs only its ID (N2)", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		at(START);
+		const unknown = await signedIn();
+		const reshaped = await signedIn();
+		for (const { cookie } of [unknown, reshaped])
+			await postJson("/api/billing/checkout", { adult: true }, cookie);
+		// A product Speeedy does not know, perhaps a Plus product missing from PLANS.
+		polarState.set(unknown.accountId, {
+			active_subscriptions: [subscription("polar_product_not_in_plans")],
+		});
+		// A Customer State whose list is not where the adapter looks for it.
+		network.use(
+			http.get(`${POLAR}/customers/external/${reshaped.accountId}/state`, () =>
+				HttpResponse.json({ subscriptions: [] }),
+			),
+		);
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		expect(erased).toEqual([]);
+		expect(await stillThere(unknown.cookie)).toBe(true);
+		expect(await stillThere(reshaped.cookie)).toBe(true);
+		const logged = JSON.stringify(errors.mock.calls);
+		expect(logged).toContain("sub_polar_product_not_in_plans");
+		expect(logged).not.toContain("example.com");
+	});
+
+	it("keeps an Account whose reader opens a new checkout while the sweep is erasing the old one (N1)", async () => {
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		polarState.set(accountId, { active_subscriptions: [] });
+		// The reader comes back between the sweep's read of Polar and its delete.
+		network.use(
+			http.delete(`${POLAR}/customers/external/:id`, async ({ params }) => {
+				erased.push(String(params.id));
+				at(START + 8 * DAY + 5_000);
+				await postJson("/api/billing/checkout", { adult: true }, cookie);
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		expect(erased).toEqual([accountId]);
+		expect(checkouts).toHaveLength(2);
+		expect(await stillThere(cookie)).toBe(true);
+	});
+
+	it("runs auth's sweep even when billing's fails, and still reports the failure (N3)", async () => {
+		at(START);
+		const unpaid = await signedIn();
+		// D1 fails every statement on billing's tables; auth's still work.
+		const db = env.DB;
+		const failing = {
+			...env,
+			DB: new Proxy(db, {
+				get(target, prop) {
+					if (prop === "prepare")
+						return (sql: string) => {
+							if (
+								/^\s*(SELECT|INSERT INTO billing_|UPDATE billing_|DELETE FROM billing_)/.test(
+									sql,
+								)
+							)
+								throw new Error("D1 down");
+							return target.prepare(sql);
+						};
+					const value = Reflect.get(target, prop);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			}),
+		} as Env;
+
+		at(START + 8 * DAY);
+		await expect(sweepAt(START + 8 * DAY, failing)).rejects.toThrow("D1 down");
+		expect(await stillThere(unpaid.cookie)).toBe(false);
+	});
+
+	it("takes a 2xx from Polar that is not JSON as a failed read, and goes on to the next row (N3)", async () => {
+		at(START);
+		const garbled = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, garbled.cookie);
+		at(START + 60_000);
+		const next = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, next.cookie);
+		polarState.set(next.accountId, { active_subscriptions: [] });
+		network.use(
+			http.get(
+				`${POLAR}/customers/external/${garbled.accountId}/state`,
+				() => new HttpResponse("<html>maintenance</html>", { status: 200 }),
+			),
+		);
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		expect(erased).toEqual([next.accountId]);
+		expect(await stillThere(garbled.cookie)).toBe(true);
+		expect(await stillThere(next.cookie)).toBe(false);
+	});
+
+	it("gives up on a Polar call that hangs, and goes on to the next row (N3)", async () => {
+		// Polar's timeout, shortened so the test does not wait it out.
+		const timeout = AbortSignal.timeout.bind(AbortSignal);
+		const timeouts = vi
+			.spyOn(AbortSignal, "timeout")
+			.mockImplementation(() => timeout(100));
+		at(START);
+		const hung = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, hung.cookie);
+		at(START + 60_000);
+		const next = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, next.cookie);
+		polarState.set(next.accountId, { active_subscriptions: [] });
+		network.use(
+			http.get(
+				`${POLAR}/customers/external/${hung.accountId}/state`,
+				() => new Promise<Response>(() => {}),
+			),
+		);
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		expect(timeouts).toHaveBeenCalled();
+		expect(erased).toEqual([next.accountId]);
+		expect(await stillThere(hung.cookie)).toBe(true);
+	});
+
+	it("gives an Account its open checkout again instead of a new one, until an hour before it expires (N4)", async () => {
+		at(START);
+		const { cookie } = await signedIn();
+		const urls: unknown[] = [];
+		for (const minutes of [0, 1, 22 * 60]) {
+			at(START + minutes * 60_000);
+			const response = await postJson(
+				"/api/billing/checkout",
+				{ adult: true },
+				cookie,
+			);
+			expect(response.status).toBe(200);
+			urls.push(((await response.json()) as { url: unknown }).url);
+		}
+		expect(urls[1]).toBe(urls[0]);
+		expect(checkouts).toHaveLength(1);
+
+		// Polar's session expires 24 hours after it opened: within the last hour, a new one.
+		at(START + 23 * 60 * 60_000 + 60_000);
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		expect(checkouts).toHaveLength(2);
+	});
+
+	it("opens a new checkout when the offer or the Account's email address has changed since (N4)", async () => {
+		const inWindow = {
+			LAUNCH_DISCOUNT_UNTIL: new Date(Date.now() + DAY).toISOString(),
+		};
+		const { cookie } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		await postJson("/api/billing/checkout", { adult: true }, cookie, inWindow);
+		expect(checkouts).toHaveLength(2);
+		expect(checkouts[1]?.discount_id).toBe(
+			"polar_plus_annual_launch_placeholder",
+		);
+
+		network.use(
+			http.patch(`${POLAR}/customers/external/:id`, () =>
+				HttpResponse.json({ id: "cus_1" }),
+			),
+		);
+		await postJson(
+			"/api/auth/email-code",
+			{ email: "moved-before-paying@example.com" },
+			cookie,
+		);
+		const code = mail.at(-1)?.subject.match(/\d{6}/)?.[0];
+		const moved = await postJson(
+			"/api/auth/email-verify",
+			{ email: "moved-before-paying@example.com", code },
+			cookie,
+		);
+		// This browser gets a fresh Sign-in.
+		const fresh = (moved.headers.get("set-cookie") ?? "").split(";")[0];
+		await postJson("/api/billing/checkout", { adult: true }, fresh, inWindow);
+		expect(checkouts).toHaveLength(3);
+		expect(checkouts[2]?.customer_email).toBe(
+			"moved-before-paying@example.com",
+		);
+	});
+
+	it("opens no new checkout past a low limit for every Account together, but still gives back an open one (N4)", async () => {
+		const opened = await signedIn();
+		const first = await postJson(
+			"/api/billing/checkout",
+			{ adult: true },
+			opened.cookie,
+		);
+		const full = {
+			BILLING_GLOBAL_LIMITER: {
+				limit: async ({ key }: { key: string }) => ({
+					success: key !== "global",
+				}),
+			},
+		};
+		const again = await postJson(
+			"/api/billing/checkout",
+			{ adult: true },
+			opened.cookie,
+			full,
+		);
+		expect(again.status).toBe(200);
+		expect(await again.json()).toEqual(await first.json());
+
+		const other = await signedIn();
+		expect(
+			(
+				await postJson(
+					"/api/billing/checkout",
+					{ adult: true },
+					other.cookie,
+					full,
+				)
+			).status,
+		).toBe(429);
+		expect(checkouts).toHaveLength(1);
+	});
+
+	it("moves checkouts it cannot settle behind the rest, so they block no one (N5)", async () => {
+		at(START);
+		const stuck = [];
+		for (let i = 0; i < 10; i++) stuck.push(await signedIn());
+		// Ten unpaid checkouts Polar cannot be asked about, opened first.
+		for (const { accountId } of stuck) {
+			await env.DB.prepare(
+				`INSERT INTO billing_customers (account_id, provider, checkout_at)
+				 VALUES (?1, 'polar', ?2)`,
+			)
+				.bind(accountId, START)
+				.run();
+			network.use(
+				http.get(`${POLAR}/customers/external/${accountId}/state`, () =>
+					HttpResponse.json({ detail: "down" }, { status: 503 }),
+				),
+			);
+		}
+		const behind = await signedIn();
+		at(START + 60_000);
+		expect(
+			(await postJson("/api/billing/checkout", { adult: true }, behind.cookie))
+				.status,
+		).toBe(200);
+		polarState.set(behind.accountId, { active_subscriptions: [] });
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		at(START + 8 * DAY + 60_000);
+		await sweepAt(START + 8 * DAY + 60_000);
+		expect(erased).toEqual([behind.accountId]);
+		expect(await stillThere(behind.cookie)).toBe(false);
+		for (const { cookie } of stuck) expect(await stillThere(cookie)).toBe(true);
+	});
+
+	it("moves Plus it cannot re-read behind the rest, so a renewal behind it is still seen (N5)", async () => {
+		at(START);
+		const periodEnd = START + 30 * DAY;
+		const stuck = [];
+		for (let i = 0; i < 10; i++) stuck.push(await signedIn());
+		const renewed = await signedIn();
+		for (const [i, { accountId }] of [...stuck, renewed].entries())
+			await env.DB.prepare(
+				`INSERT INTO billing_entitlements (account_id, plan, status, period_end,
+				   provider, first_active_at, as_of)
+				 VALUES (?1, 'plus', 'active', ?2, 'polar', ?3, ?3)`,
+			)
+				.bind(accountId, periodEnd + i, START)
+				.run();
+		for (const { accountId } of stuck)
+			network.use(
+				http.get(`${POLAR}/customers/external/${accountId}/state`, () =>
+					HttpResponse.json({ detail: "down" }, { status: 503 }),
+				),
+			);
+		// Renewed in Polar; the webhook was lost.
+		polarState.set(renewed.accountId, {
+			active_subscriptions: [
+				subscription(MONTHLY, {
+					current_period_end: new Date(START + 60 * DAY).toISOString(),
+				}),
+			],
+		});
+
+		at(START + 31 * DAY);
+		await sweepAt(START + 31 * DAY);
+		at(START + 31 * DAY + 60_000);
+		await sweepAt(START + 31 * DAY + 60_000);
+		at(START + 34 * DAY);
+		expect(await planFor(renewed.cookie)).toBe("plus");
+	});
+
+	it("logs one fixed line, with no address, when someone pays for an Account that is gone (N6)", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const gone = crypto.randomUUID();
+		polarState.set(gone, {
+			active_subscriptions: [subscription(ANNUAL, { id: "sub_orphan" })],
+		});
+		await polarWebhook("subscription.active", {
+			customer: { external_id: gone, email: "orphan@example.com" },
+		});
+		expect(errors.mock.calls).toEqual([
+			[
+				"billing: paid subscription has no Account",
+				{ provider: "polar", subscription: "sub_orphan" },
+			],
+		]);
 	});
 });

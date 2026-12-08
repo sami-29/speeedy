@@ -10,6 +10,13 @@ export interface SubscriptionState {
 	subscriptionId: string | null;
 	/** Plus is running and paid for, not a trial: the Account has paid. */
 	paying: boolean;
+	/**
+	 * What the provider listed that the adapter could not place: subscriptions to products it
+	 * does not know, by ID, or `unreadable` for a list in a shape it does not know. Empty is a
+	 * definite answer. Erasing the customer would cancel whatever is listed here, so the
+	 * sweep erases only on an empty list.
+	 */
+	unplaced: string[];
 }
 
 /**
@@ -49,14 +56,20 @@ export interface CheckoutInput {
 	successUrl: string;
 }
 
+export interface OpenedCheckout {
+	url: string;
+	/** When the provider stops taking payment on it, if it says. */
+	expiresAt: number | null;
+}
+
 /**
  * The billing seam (ADR 0002). Each provider is one adapter, and only an adapter talks to
  * its provider. The provider's customer is keyed by the Speeedy Account ID.
  */
 export interface BillingProvider {
 	readonly name: Provider;
-	/** A hosted checkout for Plus that offers annual, then monthly; returns its URL. */
-	startCheckout(input: CheckoutInput): Promise<string>;
+	/** A hosted checkout for Plus that offers annual, then monthly. */
+	startCheckout(input: CheckoutInput): Promise<OpenedCheckout>;
 	/** A fresh link into the provider's billing portal for this Account. */
 	openPortal(accountId: string, returnUrl: string): Promise<string>;
 	parseWebhook(request: Request): Promise<ParsedWebhook>;

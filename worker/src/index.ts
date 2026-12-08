@@ -44,8 +44,13 @@ export default {
 	},
 	// Every minute (wrangler.jsonc `triggers`): deletes what the privacy policy says expires.
 	async scheduled(controller, env): Promise<void> {
-		// Billing first: it decides which Accounts with a checkout auth may delete.
-		await sweepBilling(env, controller.scheduledTime);
-		await sweepAuth(env, controller.scheduledTime);
+		// Billing first: it decides which Accounts with a checkout auth may delete. Auth's sweep
+		// runs whatever billing's does (it leaves every Account billing holds alone); billing's
+		// failure is still thrown after it.
+		try {
+			await sweepBilling(env, controller.scheduledTime);
+		} finally {
+			await sweepAuth(env, controller.scheduledTime);
+		}
 	},
 } satisfies ExportedHandler<Env>;
