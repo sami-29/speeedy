@@ -83,7 +83,15 @@ describe("the Visit's surface", () => {
 		const { context, cleanHref } = web("https://speeedy.app/?ref=twa");
 		expect(context.surface).toBe("twa");
 		expect(context.ref).toBe("twa");
-		expect(cleanHref).toBe("https://speeedy.app/");
+	});
+
+	it("keeps the TWA marker in the address, so a reload with tab storage blocked stays twa (review S-L5)", () => {
+		const href = "https://speeedy.app/plus?ref=twa";
+		const first = web(href);
+		expect(first.context.surface).toBe("twa");
+		expect(first.cleanHref).toBeUndefined();
+		// The reload: no referrer, nothing remembered in the tab, the same address.
+		expect(web(first.cleanHref ?? href).context.surface).toBe("twa");
 	});
 
 	it("is twa on the marker even beside other parameters and in an installed window", () => {

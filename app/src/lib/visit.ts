@@ -53,7 +53,9 @@ function surfaceFor(
 /**
  * Reads the Visit's context from the first pageview. `cleanHref` is the address without the
  * `ref` parameter when there was one, for `history.replaceState`; every other parameter and
- * the hash stay. The raw `ref` value is not kept: only the allowlisted enum is.
+ * the hash stay. The raw `ref` value is not kept: only the allowlisted enum is. The TWA marker
+ * stays in the address, so a later full reload with tab storage blocked is still the TWA; the
+ * TWA has no address bar to show it.
  */
 export function readVisit(env: VisitEnv): {
 	context: VisitContext;
@@ -72,6 +74,9 @@ export function readVisit(env: VisitEnv): {
 	const surface = surfaceFor(env, ref);
 	if (!url.searchParams.has("ref")) {
 		return { context: { surface }, cleanHref: undefined };
+	}
+	if (ref === TWA_MARKER_REF) {
+		return { context: { surface, ref }, cleanHref: undefined };
 	}
 	url.searchParams.delete("ref");
 	return {
@@ -98,7 +103,7 @@ let visit: VisitContext | undefined;
 
 /**
  * The Visit's context. The first call reads it from the page and takes `ref` out of the
- * address; later calls return the same context, held in memory only until the page reloads.
+ * address (all but the TWA marker); later calls return the same context, held in memory only until the page reloads.
  * A TWA detection is also kept for the tab's session, so a reload stays `twa`.
  */
 export function visitContext(): VisitContext {
