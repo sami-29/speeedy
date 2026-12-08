@@ -61,6 +61,10 @@ function kindOf(
 				: "changed";
 		case "order.refunded":
 			return "refunded";
+		// Only a lost dispute changes Plus: a prevented one Polar refunds and ends itself.
+		case "dispute.created":
+		case "dispute.updated":
+			return data.status === "lost" ? "charged_back" : null;
 		case "subscription.uncanceled":
 		case "customer.state_changed":
 			return "changed";
@@ -116,12 +120,83 @@ export function polarProvider(env: Env): BillingProvider {
 		}
 	}
 
-	/** Customer State, which lists only subscriptions that are active or trialing. */
-	async function stateOf(accountId: string): Promise<SubscriptionState> {
+	/**
+	 * Customer State's subscriptions, which are only those active or trialing: an empty list
+	 * when there is no customer (never bought, or erased), null for a shape not known.
+	 */
+	async function listedFor(
+		accountId: string,
+	): Promise<StateSubscription[] | null> {
 		const response = await api(
 			"GET",
 			`/customers/external/${encodeURIComponent(accountId)}/state`,
 		);
+		if (response.status === 404) return [];
+		const state = await ok<{ active_subscriptions?: unknown }>(
+			response,
+			"customer state",
+		);
+		return Array.isArray(state.active_subscriptions)
+			? (state.active_subscriptions as StateSubscription[])
+			: null;
+	}
+
+	async function stateOf(accountId: string): Promise<SubscriptionState> {
+		return stateFrom(await listedFor(accountId));
+	}
+
+	/**
+	 * Ends the Account's Plus subscription if it is the one named: Polar keeps a subscription
+	 * running through a refund or a lost dispute, and the entitlement honours only paid time
+	 * (ADR 0002). Returns the state after.
+	 */
+	async function revokePlus(
+		accountId: string,
+		subscriptionId: unknown,
+	): Promise<SubscriptionState> {
+		const listed = await listedFor(accountId);
+		const state = stateFrom(listed);
+		if (
+			typeof subscriptionId !== "string" ||
+			state.subscriptionId !== subscriptionId
+		)
+			return state;
+		const response = await api(
+			"DELETE",
+			`/subscriptions/${encodeURIComponent(subscriptionId)}`,
+		);
+		// Already gone is revoked.
+		if (!response.ok && response.status !== 404) {
+			// The line is fixed, so a Workers Logs alert can match it: the owner revokes by hand
+			// if retries keep failing (a token without subscriptions:write, say).
+			console.error(
+				"billing: could not revoke a refunded or charged-back subscription",
+				{
+					provider: "polar",
+					subscription: subscriptionId,
+					status: response.status,
+				},
+			);
+			throw new ProviderError(`polar revoke: ${response.status}`);
+		}
+		return stateFrom(
+			(listed ?? []).filter(
+				(sub) => !isRecord(sub) || sub.id !== subscriptionId,
+			),
+		);
+	}
+
+	/** The subscription an order paid for, from Polar; for a dispute, which names only the order. */
+	async function subscriptionOfOrder(orderId: unknown): Promise<unknown> {
+		if (typeof orderId !== "string" || !orderId) return null;
+		const response = await api("GET", `/orders/${encodeURIComponent(orderId)}`);
+		if (response.status === 404) return null;
+		const order = await ok<{ subscription_id?: unknown }>(response, "order");
+		return order.subscription_id;
+	}
+
+	/** What the adapter reports for Customer State's subscriptions. */
+	function stateFrom(listed: StateSubscription[] | null): SubscriptionState {
 		const ended = (unplaced: string[]): SubscriptionState => ({
 			plan: "plus",
 			status: "ended",
@@ -131,15 +206,7 @@ export function polarProvider(env: Env): BillingProvider {
 			paying: false,
 			unplaced,
 		});
-		// No customer: never bought, or erased.
-		if (response.status === 404) return ended([]);
-		const state = await ok<{ active_subscriptions?: unknown }>(
-			response,
-			"customer state",
-		);
-		if (!Array.isArray(state.active_subscriptions))
-			return ended(["unreadable"]);
-		const listed = state.active_subscriptions as StateSubscription[];
+		if (listed === null) return ended(["unreadable"]);
 		const onPlusProduct = (sub: StateSubscription) =>
 			isRecord(sub) &&
 			typeof sub.product_id === "string" &&
@@ -270,10 +337,17 @@ export function polarProvider(env: Env): BillingProvider {
 			// Delivery order is not guaranteed, so the event only says when to look: the state
 			// comes from Polar now, and `asOf` lets a slower, older read lose to this one.
 			const asOf = clock.now();
-			return {
-				verified: true,
-				event: { kind, accountId, state: await stateOf(accountId), asOf },
-			};
+			// A full refund only: a partial one is a goodwill credit, and Plus stays.
+			const state =
+				kind === "refunded" && data.status === "refunded"
+					? await revokePlus(accountId, data.subscription_id)
+					: kind === "charged_back"
+						? await revokePlus(
+								accountId,
+								await subscriptionOfOrder(data.order_id),
+							)
+						: await stateOf(accountId);
+			return { verified: true, event: { kind, accountId, state, asOf } };
 		},
 
 		readState: stateOf,
