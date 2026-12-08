@@ -80,7 +80,7 @@ describe("the Visit's surface", () => {
 	});
 
 	it("is twa when the address carries the TWA marker, with no referrer and no tab memory (ticket 103)", () => {
-		const { context, cleanHref } = web("https://speeedy.app/?ref=twa");
+		const { context } = web("https://speeedy.app/?ref=twa");
 		expect(context.surface).toBe("twa");
 		expect(context.ref).toBe("twa");
 	});
