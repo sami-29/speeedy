@@ -291,7 +291,7 @@ async function verifyEmailChange(
 	try {
 		// One transaction: if the address was taken since the code went out, nothing changes.
 		// Each statement also needs this browser's Sign-in to be alive, so a Sign-in ended while
-		// this request ran cannot finish the change (gate L2).
+		// this request ran cannot finish the change.
 		moved = await env.DB.batch([
 			env.DB.prepare(
 				`UPDATE auth_accounts SET email = ?2 WHERE id = ?1
@@ -313,7 +313,7 @@ async function verifyEmailChange(
 	}
 	if (!moved[0]?.meta.changes) return json(401, { error: "signed_out" });
 	// After the answer, and never able to fail it: the change is made, and this browser's
-	// new cookie must reach it (gate L3).
+	// new cookie must reach it.
 	ctx.waitUntil(emailChanged(account.id, email).catch(() => {}));
 	return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
 }
@@ -377,13 +377,13 @@ async function verify(request: Request, env: Env): Promise<Response> {
 const newToken = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
 
 /**
- * Whether `code` is the live code for `email`, using it up if so. Each guess claims one of
+ * Whether `code` is the live code in row `rowKey`, using it up if so. Each guess claims one of
  * the code's tries in the same statement that compares it, so guesses arriving together still
  * get 5 between them. A right guess uses the code up; the fifth try kills it either way.
  */
 async function claimCode(
 	env: Env,
-	emailKey: string,
+	rowKey: string,
 	code: string,
 	now: number,
 ): Promise<boolean> {
@@ -397,7 +397,7 @@ async function claimCode(
 		 WHERE email_key = ?1 AND code_hash IS NOT NULL AND expires_at > ?3 AND tries < ?4
 		 RETURNING last_try_matched`,
 	)
-		.bind(emailKey, await keyed(env, code), now, TRIES_PER_CODE)
+		.bind(rowKey, await keyed(env, code), now, TRIES_PER_CODE)
 		.first<{ last_try_matched: number }>();
 	return tried?.last_try_matched === 1;
 }

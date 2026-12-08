@@ -824,7 +824,7 @@ describe("confirming the new email address (ticket 47)", () => {
 		expect(await requireSession(requestWith(other))).toBeNull();
 		const notice = sent.at(-1);
 		expect(notice?.to).toBe(old);
-		// Whoever reads the old mailbox learns that it changed, not where it went (gate L4).
+		// Whoever reads the old mailbox learns that it changed, not where it went.
 		expect(notice?.text).toMatch(/changed/);
 		expect(notice?.text).not.toContain(next);
 		// The old address no longer signs in to this Account: it would make a new one.
@@ -888,7 +888,7 @@ describe("email-change codes after the security gate (ticket 47)", () => {
 		AUTH_LIMITER: { limit: async () => ({ success: true }) },
 	};
 
-	it("does not take a sign-in code, and a change code does not sign in (L1)", async () => {
+	it("does not take a sign-in code, and a change code does not sign in", async () => {
 		const here = await signInOn(fresh().email, "web");
 		const { email: victim, ip } = fresh();
 		await sendCode(victim, ip);
@@ -908,7 +908,7 @@ describe("email-change codes after the security gate (ticket 47)", () => {
 			surface: "web",
 		});
 		expect(asSignIn.status).toBe(400);
-		// The pending sign-in code was not replaced by the change code (M3).
+		// The pending sign-in code was not replaced by the change code.
 		const signedIn = await post("verify", {
 			email: victim,
 			code: signInCode,
@@ -917,7 +917,7 @@ describe("email-change codes after the security gate (ticket 47)", () => {
 		expect(signedIn.status).toBe(200);
 	});
 
-	it("works only for the Account that asked for it (L1)", async () => {
+	it("works only for the Account that asked for it", async () => {
 		const asker = await signInOn(fresh().email, "web");
 		const other = await signInOn(fresh().email, "web");
 		const { email: next } = fresh();
@@ -931,7 +931,7 @@ describe("email-change codes after the security gate (ticket 47)", () => {
 		expect(response.status).toBe(400);
 	});
 
-	it("sends one Account at most 3 change codes in 15 minutes, whatever the addresses (M3)", async () => {
+	it("sends one Account at most 3 change codes in 15 minutes, whatever the addresses", async () => {
 		const here = await signInOn(fresh().email, "web");
 		const statuses: number[] = [];
 		for (let i = 0; i < 4; i++)
@@ -947,7 +947,7 @@ describe("email-change codes after the security gate (ticket 47)", () => {
 		expect(statuses).toEqual([200, 200, 200, 429]);
 	});
 
-	it("changes nothing unless the old address can be told (M1)", async () => {
+	it("changes nothing unless the old address can be told", async () => {
 		const { email: old } = fresh();
 		const here = await signInOn(old, "web");
 		const { email: next } = fresh();
