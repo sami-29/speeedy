@@ -386,6 +386,13 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 				);
 				continue;
 			}
+			// The provider was slow to answer: a checkout opened since keeps its customer.
+			const stillLapsed = await env.DB.prepare(
+				"SELECT 1 FROM billing_customers WHERE account_id = ?1 AND checkout_at <= ?2",
+			)
+				.bind(row.account_id, cutoff)
+				.first();
+			if (!stillLapsed) continue;
 			await provider.eraseCustomer(row.account_id);
 			// Only while the checkout is still the one read above: a checkout opened since keeps
 			// its hold, and with it the Account.

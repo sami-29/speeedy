@@ -1198,6 +1198,30 @@ describe("billing sweep follow-ups (ticket 101)", () => {
 		expect(await stillThere(cookie)).toBe(true);
 	});
 
+	it("erases no customer at Polar for a reader who opened a new checkout while the sweep read Polar (review Spec (c)1)", async () => {
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		// The reader comes back while the sweep is still reading Customer State.
+		network.use(
+			http.get(
+				`${POLAR}/customers/external/${accountId}/state`,
+				async () => {
+					at(START + 8 * DAY + 5_000);
+					await postJson("/api/billing/checkout", { adult: true }, cookie);
+					return HttpResponse.json({ active_subscriptions: [] });
+				},
+				{ once: true },
+			),
+		);
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		expect(checkouts).toHaveLength(2);
+		expect(erased).toEqual([]);
+		expect(await stillThere(cookie)).toBe(true);
+	});
+
 	it("runs auth's sweep even when billing's fails, and still reports the failure (N3)", async () => {
 		at(START);
 		const unpaid = await signedIn();
