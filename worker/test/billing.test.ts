@@ -1596,113 +1596,6 @@ describe("the provider's Customer keeps up with the Account's email address (iss
 		patchFails = false;
 		at(START + 10 * 60_000);
 		await sweepAt(START + 10 * 60_000);
-		/**
-		 * A D1 that takes the first transaction, then fails every billing statement: whatever an
-		 * email change writes after its own transaction is lost.
-		 */
-		function failsAfterTheChange(): { DB: D1Database } {
-			const db = env.DB;
-			let changed = false;
-			return {
-				DB: new Proxy(db, {
-					get(target, prop) {
-						if (prop === "prepare")
-							return (sql: string) => {
-								if (changed && /billing_/.test(sql)) throw new Error("D1 down");
-								return target.prepare(sql);
-							};
-						if (prop === "batch")
-							return async (statements: D1PreparedStatement[]) => {
-								const results = await target.batch(statements);
-								changed = true;
-								return results;
-							};
-						const value = Reflect.get(target, prop);
-						return typeof value === "function" ? value.bind(target) : value;
-					},
-				}),
-			};
-		}
-
-		const owedRow = (accountId: string) =>
-			env.DB.prepare(
-				"SELECT provider FROM billing_email_syncs WHERE account_id = ?1",
-			)
-				.bind(accountId)
-				.all();
-		const openCheckoutUrl = async (accountId: string) =>
-			(
-				await env.DB.prepare(
-					"SELECT checkout_url FROM billing_customers WHERE account_id = ?1",
-				)
-					.bind(accountId)
-					.first<{ checkout_url: string | null }>()
-			)?.checkout_url;
-
-		it("owes the sync and forgets the open checkout in the change's own transaction (review S-L1)", async () => {
-			const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-			at(START);
-			const { cookie, accountId } = await signedIn();
-			await postJson("/api/billing/checkout", { adult: true }, cookie);
-			expect(await openCheckoutUrl(accountId)).toBeTruthy();
-			const email = "kept@example.com";
-			await postJson("/api/auth/email-code", { email }, cookie);
-			const code = mail.at(-1)?.subject.match(/\d{6}/)?.[0];
-			const moved = await postJson(
-				"/api/auth/email-verify",
-				{ email, code },
-				cookie,
-				failsAfterTheChange(),
-			);
-			expect(moved.status).toBe(200);
-			expect(patches).toEqual([]);
-			expect((await owedRow(accountId)).results).toEqual([
-				{ provider: "polar" },
-			]);
-			expect(await openCheckoutUrl(accountId)).toBeNull();
-			// A fixed line, with no address.
-			expect(JSON.stringify(errors.mock.calls)).not.toContain("example.com");
-			expect(errors).toHaveBeenCalled();
-
-			at(START + 10 * 60_000);
-			await sweepAt(START + 10 * 60_000);
-			expect(patches).toEqual([{ id: accountId, email }]);
-		});
-
-		it("owes the sync and forgets the thief's open checkout in the undo's own transaction (review S-L1)", async () => {
-			vi.spyOn(console, "error").mockImplementation(() => {});
-			at(START);
-			const { cookie, accountId, email } = await signedIn();
-			await postJson("/api/billing/checkout", { adult: true }, cookie);
-			const moved = await changeEmail(cookie, "thief2@example.com");
-			const revertToken = /email-revert#([\w-]+)/.exec(
-				mail.at(-1)?.text ?? "",
-			)?.[1];
-			// The thief opens a checkout under the address they moved the Account to.
-			const thief = (moved.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-			at(START + 60_000);
-			await postJson("/api/billing/checkout", { adult: true }, thief);
-			expect(await openCheckoutUrl(accountId)).toBeTruthy();
-			await env.DB.prepare("DELETE FROM billing_email_syncs").run();
-			patches = [];
-
-			const undone = await postJson(
-				"/api/auth/email-revert",
-				{ token: revertToken },
-				undefined,
-				failsAfterTheChange(),
-			);
-			expect(undone.status).toBe(200);
-			expect((await owedRow(accountId)).results).toEqual([
-				{ provider: "polar" },
-			]);
-			expect(await openCheckoutUrl(accountId)).toBeNull();
-
-			at(START + 11 * 60_000);
-			await sweepAt(START + 11 * 60_000);
-			expect(patches).toEqual([{ id: accountId, email }]);
-		});
-
 		expect(patches).toEqual([{ id: accountId, email: "retry@example.com" }]);
 		expect(await alerts()).toEqual([]);
 
@@ -1710,6 +1603,109 @@ describe("the provider's Customer keeps up with the Account's email address (iss
 		at(START + 60 * 60_000);
 		await sweepAt(START + 60 * 60_000);
 		expect(patches).toHaveLength(1);
+	});
+
+	/**
+	 * A D1 that takes the first transaction, then fails every billing statement: whatever an
+	 * email change writes after its own transaction is lost.
+	 */
+	function failsAfterTheChange(): { DB: D1Database } {
+		const db = env.DB;
+		let changed = false;
+		return {
+			DB: new Proxy(db, {
+				get(target, prop) {
+					if (prop === "prepare")
+						return (sql: string) => {
+							if (changed && /billing_/.test(sql)) throw new Error("D1 down");
+							return target.prepare(sql);
+						};
+					if (prop === "batch")
+						return async (statements: D1PreparedStatement[]) => {
+							const results = await target.batch(statements);
+							changed = true;
+							return results;
+						};
+					const value = Reflect.get(target, prop);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			}),
+		};
+	}
+
+	const owedRow = (accountId: string) =>
+		env.DB.prepare(
+			"SELECT provider FROM billing_email_syncs WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.all();
+	const openCheckoutUrl = async (accountId: string) =>
+		(
+			await env.DB.prepare(
+				"SELECT checkout_url FROM billing_customers WHERE account_id = ?1",
+			)
+				.bind(accountId)
+				.first<{ checkout_url: string | null }>()
+		)?.checkout_url;
+
+	it("owes the sync and forgets the open checkout in the change's own transaction (review S-L1)", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		expect(await openCheckoutUrl(accountId)).toBeTruthy();
+		const email = "kept@example.com";
+		await postJson("/api/auth/email-code", { email }, cookie);
+		const code = mail.at(-1)?.subject.match(/\d{6}/)?.[0];
+		const moved = await postJson(
+			"/api/auth/email-verify",
+			{ email, code },
+			cookie,
+			failsAfterTheChange(),
+		);
+		expect(moved.status).toBe(200);
+		expect(patches).toEqual([]);
+		expect((await owedRow(accountId)).results).toEqual([{ provider: "polar" }]);
+		expect(await openCheckoutUrl(accountId)).toBeNull();
+		// A fixed line, with no address.
+		expect(JSON.stringify(errors.mock.calls)).not.toContain("example.com");
+		expect(errors).toHaveBeenCalled();
+
+		at(START + 10 * 60_000);
+		await sweepAt(START + 10 * 60_000);
+		expect(patches).toEqual([{ id: accountId, email }]);
+	});
+
+	it("owes the sync and forgets the thief's open checkout in the undo's own transaction (review S-L1)", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		at(START);
+		const { cookie, accountId, email } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		const moved = await changeEmail(cookie, "thief2@example.com");
+		const revertToken = /email-revert#([\w-]+)/.exec(
+			mail.at(-1)?.text ?? "",
+		)?.[1];
+		// The thief opens a checkout under the address they moved the Account to.
+		const thief = (moved.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+		at(START + 60_000);
+		await postJson("/api/billing/checkout", { adult: true }, thief);
+		expect(await openCheckoutUrl(accountId)).toBeTruthy();
+		await env.DB.prepare("DELETE FROM billing_email_syncs").run();
+		patches = [];
+
+		const undone = await postJson(
+			"/api/auth/email-revert",
+			{ token: revertToken },
+			undefined,
+			failsAfterTheChange(),
+		);
+		expect(undone.status).toBe(200);
+		expect((await owedRow(accountId)).results).toEqual([{ provider: "polar" }]);
+		expect(await openCheckoutUrl(accountId)).toBeNull();
+
+		at(START + 11 * 60_000);
+		await sweepAt(START + 11 * 60_000);
+		expect(patches).toEqual([{ id: accountId, email }]);
 	});
 
 	it("gives a Customer Polar made after the change the new address", async () => {
