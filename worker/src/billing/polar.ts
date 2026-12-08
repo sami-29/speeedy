@@ -4,6 +4,7 @@ import { readCapped } from "../body";
 import {
 	type BillingEventKind,
 	type BillingProvider,
+	NotRevoked,
 	type ParsedWebhook,
 	ProviderError,
 	type SubscriptionState,
@@ -175,8 +176,8 @@ export function polarProvider(env: Env): BillingProvider {
 		);
 		// Already gone is revoked.
 		if (!response.ok && response.status !== 404) {
-			// The line is fixed, so a Workers Logs alert can match it: the owner revokes by hand
-			// if retries keep failing (a token without subscriptions:write, say).
+			// Billing alerts the owner, who revokes by hand if retries keep failing (a token
+			// without subscriptions:write, say). The line is for `wrangler tail`.
 			console.error(
 				"billing: could not revoke a refunded or charged-back subscription",
 				{
@@ -185,7 +186,7 @@ export function polarProvider(env: Env): BillingProvider {
 					status: response.status,
 				},
 			);
-			throw new ProviderError(`polar revoke: ${response.status}`);
+			throw new NotRevoked(accountId, subscriptionId, response.status);
 		}
 		return stateFrom({
 			...read,

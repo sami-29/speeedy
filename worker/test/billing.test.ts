@@ -214,6 +214,19 @@ async function signedDelivery(
 }
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * What the owner finds in D1's alert table (review S-H1: no Workers Logs, which would keep
+ * readers' IPs). Each test that reads it empties it first: D1 lives for the whole file.
+ */
+const alerts = async () =>
+	(
+		await env.DB.prepare(
+			"SELECT kind, provider, ref, account_id FROM billing_alerts ORDER BY kind, ref",
+		).all()
+	).results;
+const clearAlerts = () => env.DB.prepare("DELETE FROM billing_alerts").run();
+
 /** One of Customer State's active subscriptions. */
 const subscription = (
 	productId: string,
@@ -1095,8 +1108,9 @@ describe("billing sweep follow-ups (ticket 101)", () => {
 		]);
 	});
 
-	it("erases nothing for a customer whose subscription it cannot place, and logs only its ID (N2)", async () => {
+	it("erases nothing for a customer whose subscription it cannot place, and alerts with only its ID (N2)", async () => {
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		await clearAlerts();
 		at(START);
 		const unknown = await signedIn();
 		const reshaped = await signedIn();
@@ -1121,6 +1135,26 @@ describe("billing sweep follow-ups (ticket 101)", () => {
 		const logged = JSON.stringify(errors.mock.calls);
 		expect(logged).toContain("sub_polar_product_not_in_plans");
 		expect(logged).not.toContain("example.com");
+		const expected = [
+			{
+				kind: "unplaced",
+				provider: "polar",
+				ref: "sub_polar_product_not_in_plans",
+				account_id: unknown.accountId,
+			},
+			{
+				kind: "unreadable",
+				provider: "polar",
+				ref: reshaped.accountId,
+				account_id: reshaped.accountId,
+			},
+		];
+		expect(await alerts()).toEqual(expected);
+
+		// Kept, and looked at again an hour later: still one alert for each.
+		at(START + 8 * DAY + 61 * 60_000);
+		await sweepAt(START + 8 * DAY + 61 * 60_000);
+		expect(await alerts()).toEqual(expected);
 	});
 
 	it("keeps an Account whose reader opens a new checkout while the sweep is erasing the old one (N1)", async () => {
@@ -1393,8 +1427,9 @@ describe("billing sweep follow-ups (ticket 101)", () => {
 		expect(await planFor(renewed.cookie)).toBe("plus");
 	});
 
-	it("logs one fixed line, with no address, when someone pays for an Account that is gone (N6)", async () => {
+	it("alerts the owner, with no address, when someone pays for an Account that is gone (N6)", async () => {
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		await clearAlerts();
 		const gone = crypto.randomUUID();
 		polarState.set(gone, {
 			active_subscriptions: [subscription(ANNUAL, { id: "sub_orphan" })],
@@ -1407,6 +1442,14 @@ describe("billing sweep follow-ups (ticket 101)", () => {
 				"billing: paid subscription has no Account",
 				{ provider: "polar", subscription: "sub_orphan" },
 			],
+		]);
+		expect(await alerts()).toEqual([
+			{
+				kind: "no_account",
+				provider: "polar",
+				ref: "sub_orphan",
+				account_id: null,
+			},
 		]);
 	});
 });
@@ -1462,8 +1505,9 @@ describe("the provider's Customer keeps up with the Account's email address (iss
 		return postJson("/api/auth/email-verify", { email, code }, cookie);
 	}
 
-	it("tries a sync Polar refused again from the sweep, and logs a fixed line with no address", async () => {
+	it("tries a sync Polar refused again from the sweep, and alerts the owner until it goes through", async () => {
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		await clearAlerts();
 		at(START);
 		const { cookie, accountId } = await signedIn();
 		await postJson("/api/billing/checkout", { adult: true }, cookie);
@@ -1476,11 +1520,20 @@ describe("the provider's Customer keeps up with the Account's email address (iss
 				{ provider: "polar", account: accountId },
 			],
 		]);
+		expect(await alerts()).toEqual([
+			{
+				kind: "email_not_synced",
+				provider: "polar",
+				ref: accountId,
+				account_id: accountId,
+			},
+		]);
 
 		patchFails = false;
 		at(START + 10 * 60_000);
 		await sweepAt(START + 10 * 60_000);
 		expect(patches).toEqual([{ id: accountId, email: "retry@example.com" }]);
+		expect(await alerts()).toEqual([]);
 
 		// Taken: the next sweeps send nothing more.
 		at(START + 60 * 60_000);
@@ -1691,6 +1744,7 @@ describe("refunds and lost disputes end Plus (issue 100)", () => {
 
 	it("answers 502 and keeps Plus when Polar refuses the revoke, so the delivery is retried", async () => {
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		await clearAlerts();
 		const { cookie, accountId } = await plusReader();
 		network.use(
 			http.delete(`${POLAR}/subscriptions/:id`, () =>
@@ -1711,6 +1765,14 @@ describe("refunds and lost disputes end Plus (issue 100)", () => {
 				"billing: could not revoke a refunded or charged-back subscription",
 				{ provider: "polar", subscription: "sub_plus", status: 403 },
 			],
+		]);
+		expect(await alerts()).toEqual([
+			{
+				kind: "not_revoked",
+				provider: "polar",
+				ref: "sub_plus",
+				account_id: accountId,
+			},
 		]);
 	});
 

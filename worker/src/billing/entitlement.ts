@@ -1,5 +1,6 @@
 import type { Entitlement, PlanId, Provider } from "@speeedy/contracts";
 import { clock } from "../auth";
+import { raiseAlert } from "./alerts";
 import type { BillingEvent } from "./provider";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -114,14 +115,24 @@ export async function applyBillingEvent(
 		)
 			.bind(accountId)
 			.first();
-		// Someone is paying for an Account Speeedy no longer has: the owner must refund it.
-		// The line is fixed, so a Workers Logs alert can match it (wrangler.jsonc); the
-		// provider's subscription ID finds the payment, and no address is logged.
-		if (!account)
+		// Someone is paying for an Account Speeedy no longer has: the owner must refund it. The
+		// provider's subscription ID finds the payment, and no address is kept.
+		if (!account) {
 			console.error("billing: paid subscription has no Account", {
 				provider,
 				subscription: state.subscriptionId,
 			});
+			await raiseAlert(
+				env,
+				{
+					kind: "no_account",
+					provider,
+					ref: state.subscriptionId ?? accountId,
+					accountId: null,
+				},
+				clock.now(),
+			);
+		}
 	}
 }
 

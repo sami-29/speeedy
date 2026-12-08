@@ -4,11 +4,14 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-10-01",
 	"workers_dev": false,
-	// Workers Logs keep what the Worker logs, so the owner can find and alert on it (ticket
-	// 101). Two fixed lines need an alert in the dashboard: "billing: paid subscription has no
-	// Account" (a refund is owed) and "billing: kept a customer with subscriptions it cannot
-	// place" (a product ID to check). Neither carries an address.
-	"observability": { "enabled": true },
+	// Workers Logs stay off: their invocation logs keep each request's headers, client IP
+	// (`cf-connecting-ip`) included, and its `cf` geo data, and Cloudflare's docs do not say
+	// that console lines kept with invocation logs off carry none (review S-H1, read
+	// 2026-12-08: https://developers.cloudflare.com/workers/observability/logs/workers-logs/).
+	// The privacy policy says the IP is never stored. What the owner must act on is written to
+	// D1's `billing_alerts` instead (migrations/0006_billing_alerts.sql); console lines reach
+	// only a live `wrangler tail`.
+	"observability": { "enabled": false },
 	// The retention sweep (auth.sweepAuth): code hashes live 10 minutes, so it runs every minute.
 	"triggers": { "crons": ["* * * * *"] },
 	// Zone and host come from the domain ticket; speeedy.app is not registered yet.

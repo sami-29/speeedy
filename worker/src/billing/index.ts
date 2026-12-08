@@ -3,6 +3,7 @@ import { readJson } from "../body";
 import { json, notFound } from "../respond";
 import { refuseCrossSite } from "../same-site";
 import { createServerEvents } from "../server-events";
+import { alertStatement, raiseAlert } from "./alerts";
 import {
 	applyBillingEvent,
 	hasPaid,
@@ -13,7 +14,7 @@ import {
 	subscriptionProvider,
 } from "./entitlement";
 import { polarProvider } from "./polar";
-import { type BillingProvider, ProviderError } from "./provider";
+import { type BillingProvider, NotRevoked, ProviderError } from "./provider";
 
 export { entitlementOf, isActive } from "./entitlement";
 
@@ -96,14 +97,27 @@ async function syncCustomerEmail(
 		await provider.updateCustomerEmail(accountId, email);
 	} catch (error) {
 		if (!(error instanceof ProviderError)) throw error;
-		// The line is fixed so a log alert can match it, and it carries no address.
+		// The owner is alerted until a retry goes through; neither carries an address.
 		console.error(
 			"billing: provider did not take an Account's new email address",
 			{ provider: provider.name, account: accountId },
 		);
+		await raiseAlert(
+			env,
+			{
+				kind: "email_not_synced",
+				provider: provider.name,
+				ref: accountId,
+				accountId,
+			},
+			now,
+		);
 		return;
 	}
 	await env.DB.batch([
+		env.DB.prepare(
+			"DELETE FROM billing_alerts WHERE kind = 'email_not_synced' AND provider = ?1 AND ref = ?2",
+		).bind(provider.name, accountId),
 		env.DB.prepare(
 			"DELETE FROM billing_email_syncs WHERE account_id = ?1 AND provider = ?2",
 		).bind(accountId, provider.name),
@@ -134,6 +148,18 @@ async function webhook(
 		if (parsed.event) await applyBillingEvent(env, provider.name, parsed.event);
 		return json(202, { ok: true });
 	} catch (error) {
+		if (error instanceof NotRevoked)
+			await raiseAlert(
+				env,
+				{
+					kind: "not_revoked",
+					provider: provider.name,
+					ref: error.ref,
+					accountId: error.accountId,
+					status: error.status,
+				},
+				clock.now(),
+			);
 		if (error instanceof ProviderError)
 			return json(502, { error: "provider_failed" });
 		throw error;
@@ -312,11 +338,32 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 				continue;
 			}
 			if (state.unplaced.length > 0) {
-				// Erasing would cancel these. The owner looks them up in the provider by ID; the
-				// line is fixed so a log alert can match it, and it carries no address.
+				// Erasing would cancel these. The owner looks them up in the provider by ID; no
+				// address is kept.
 				console.error(
 					"billing: kept a customer with subscriptions it cannot place",
 					{ provider: provider.name, subscriptions: state.unplaced },
+				);
+				await env.DB.batch(
+					state.unplaced.map((ref) =>
+						alertStatement(
+							env,
+							ref === "unreadable"
+								? {
+										kind: "unreadable",
+										provider: provider.name,
+										ref: row.account_id,
+										accountId: row.account_id,
+									}
+								: {
+										kind: "unplaced",
+										provider: provider.name,
+										ref,
+										accountId: row.account_id,
+									},
+							now,
+						),
+					),
 				);
 				continue;
 			}

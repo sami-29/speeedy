@@ -93,3 +93,22 @@ export interface BillingProvider {
 
 /** A provider call that failed: the route answers 502 and nothing in D1 changes. */
 export class ProviderError extends Error {}
+
+/**
+ * A refunded or charged-back subscription the provider would not revoke: billing alerts the
+ * owner, who revokes it by hand.
+ */
+export class NotRevoked extends ProviderError {
+	readonly accountId: string;
+	/** The subscription's ID, or the order's when the order could not be read. */
+	readonly ref: string;
+	/** The provider's HTTP status. */
+	readonly status: number;
+
+	constructor(accountId: string, ref: string, status: number) {
+		super(`not revoked: ${status}`);
+		this.accountId = accountId;
+		this.ref = ref;
+		this.status = status;
+	}
+}
