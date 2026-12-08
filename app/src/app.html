@@ -30,14 +30,14 @@
 			} catch {}
 			// The Android app (TWA), as src/lib/visit.ts detects it, so a prerendered page can hide
 			// payment UI before it hydrates (/plus). Test: test/utility-pages.test.ts.
+			try {
+				if (document.referrer.startsWith("android-app://") || sessionStorage.getItem("speeedy:twa") === "1")
+					document.documentElement.dataset.surface = "twa";
+			} catch {}
 			// The TWA marker is ?ref=twa in the address (ticket 103; the launch URL carries it, ticket 68),
 			// read apart from the tab store so a blocked sessionStorage cannot hide it.
 			try {
 				if (new URLSearchParams(location.search).get("ref") === "twa")
-					document.documentElement.dataset.surface = "twa";
-			} catch {}
-			try {
-				if (document.referrer.startsWith("android-app://") || sessionStorage.getItem("speeedy:twa") === "1")
 					document.documentElement.dataset.surface = "twa";
 			} catch {}
 		</script>
