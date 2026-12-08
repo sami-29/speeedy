@@ -1048,17 +1048,101 @@ describe("undoing an email change from the old address (issue 104)", () => {
 		expect(await accountIdOf(await signInOn(old, "web"))).toBe(id);
 	});
 
-	it("changes nothing when another Account has taken the old address since", async () => {
+	it("deletes the empty Account that signing in with the old address made, and puts the owner's back", async () => {
+		clockAt(START);
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		const id = await accountIdOf(here);
+		const { token } = await move(here);
+		// The owner signs in with the old address before opening the link.
+		clockAt(START + MINUTE);
+		const empty = await signInOn(old, "web");
+		const emptyId = await accountIdOf(empty);
+		expect(emptyId).not.toBe(id);
+		const response = await post("email-revert", { token });
+		expect(response.status).toBe(200);
+		expect(await requireSession(requestWith(empty))).toBeNull();
+		expect(await accountIdOf(await signInOn(old, "web"))).toBe(id);
+	});
+
+	it("changes nothing when an Account that paid has taken the old address since", async () => {
+		clockAt(START);
 		const { email: old } = fresh();
 		const here = await signInOn(old, "web");
 		const { next, renewed, token } = await move(here);
-		await signInOn(old, "web");
+		clockAt(START + MINUTE);
+		const taker = await signInOn(old, "web");
+		await env.DB.prepare(
+			`INSERT INTO billing_entitlements (account_id, plan, status, provider, first_active_at, as_of)
+			 VALUES (?1, 'plus', 'active', 'polar', ?2, ?2)`,
+		)
+			.bind(await accountIdOf(taker), START + MINUTE)
+			.run();
 		const response = await post("email-revert", { token });
 		expect(response.status).toBe(409);
 		expect(await response.json()).toEqual({ error: "email_taken" });
 		expect((await requireSession(requestWith(renewed)))?.account.email).toBe(
 			next,
 		);
+		expect((await requireSession(requestWith(taker)))?.account.email).toBe(old);
+	});
+
+	it("changes nothing when the Account on the old address since has opened a checkout", async () => {
+		clockAt(START);
+		const { email: old } = fresh();
+		const { renewed, token } = await move(await signInOn(old, "web"));
+		clockAt(START + MINUTE);
+		const taker = await signInOn(old, "web");
+		await env.DB.prepare(
+			"INSERT INTO billing_customers (account_id, provider, checkout_at) VALUES (?1, 'polar', ?2)",
+		)
+			.bind(await accountIdOf(taker), START + MINUTE)
+			.run();
+		expect((await post("email-revert", { token })).status).toBe(409);
+		expect(await requireSession(requestWith(taker))).not.toBeNull();
+		expect(await requireSession(requestWith(renewed))).not.toBeNull();
+	});
+
+	it("deletes the Account on the old address when its Plus never ran", async () => {
+		clockAt(START);
+		const { email: old } = fresh();
+		const here = await signInOn(old, "web");
+		const id = await accountIdOf(here);
+		const { token } = await move(here);
+		clockAt(START + MINUTE);
+		const empty = await signInOn(old, "web");
+		await env.DB.prepare(
+			`INSERT INTO billing_entitlements (account_id, plan, status, provider, as_of)
+			 VALUES (?1, 'plus', 'ended', 'polar', ?2)`,
+		)
+			.bind(await accountIdOf(empty), START + MINUTE)
+			.run();
+		expect((await post("email-revert", { token })).status).toBe(200);
+		expect(await requireSession(requestWith(empty))).toBeNull();
+		expect(await accountIdOf(await signInOn(old, "web"))).toBe(id);
+	});
+
+	it("keeps an Account made before the link that has moved onto the old address", async () => {
+		clockAt(START);
+		const { email: old } = fresh();
+		const { email: elsewhere } = fresh();
+		const other = await signInOn(elsewhere, "web");
+		clockAt(START + MINUTE);
+		const { renewed, token } = await move(await signInOn(old, "web"));
+		// The holder of the old mailbox moves their other, older Account onto it.
+		clockAt(START + 2 * MINUTE);
+		await post("email-code", { email: old }, { cookie: other });
+		const onOld = cookieFrom(
+			await post(
+				"email-verify",
+				{ email: old, code: codeIn(sent.at(-1)) },
+				{ cookie: other },
+			),
+		);
+		expect((await requireSession(requestWith(onOld)))?.account.email).toBe(old);
+		expect((await post("email-revert", { token })).status).toBe(409);
+		expect((await requireSession(requestWith(onOld)))?.account.email).toBe(old);
+		expect(await requireSession(requestWith(renewed))).not.toBeNull();
 	});
 
 	/** The owner's Account, moved twice by a thief: owner → first → second, a minute apart. */
