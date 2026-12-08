@@ -342,7 +342,7 @@ async function verifyEmailChange(
 	const told = await sendMail(env, {
 		to: account.email,
 		subject: "Your Speeedy email address changed",
-		text: `The email address of your Speeedy Account was changed. Every device was signed out except the one that made the change.\n\nIf you did not do this, open this link within 7 days, before you sign in again with this address. It puts the Account back on this address and signs every device out:\n\n${link}\n\nThen write to privacy@speeedy.app.`,
+		text: `The email address of your Speeedy Account was changed. Every device was signed out except the one that made the change.\n\nIf you did not do this, open this link within 7 days. It puts the Account back on this address and signs every device out:\n\n${link}\n\nThen write to privacy@speeedy.app.`,
 	});
 	if (!told) return json(502, { error: "mail_failed" });
 	const surface = await env.DB.prepare(

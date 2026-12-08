@@ -838,7 +838,8 @@ describe("confirming the new email address (ticket 47)", () => {
 		expect(notice?.to).toBe(old);
 		// Whoever reads the old mailbox learns that it changed, not where it went.
 		expect(notice?.text).toMatch(/changed/);
-		expect(notice?.text).toMatch(/before you sign in again/);
+		// The undo link works after signing in again too (issue 107): no advice to wait.
+		expect(notice?.text).not.toMatch(/sign in again/);
 		expect(notice?.text).not.toContain(next);
 		// The old address no longer signs in to this Account: it would make a new one.
 		await signInOn(old, "web");
