@@ -122,7 +122,10 @@ export function polarProvider(env: Env): BillingProvider {
 			"GET",
 			`/customers/external/${encodeURIComponent(accountId)}/state`,
 		);
-		const ended = (unplaced: string[]): SubscriptionState => ({
+		const ended = (
+			unplaced: string[],
+			customerEmail: string | null,
+		): SubscriptionState => ({
 			plan: "plus",
 			status: "ended",
 			periodEnd: null,
@@ -130,15 +133,17 @@ export function polarProvider(env: Env): BillingProvider {
 			subscriptionId: null,
 			paying: false,
 			unplaced,
+			customerEmail,
 		});
 		// No customer: never bought, or erased.
-		if (response.status === 404) return ended([]);
-		const state = await ok<{ active_subscriptions?: unknown }>(
+		if (response.status === 404) return ended([], null);
+		const state = await ok<{ active_subscriptions?: unknown; email?: unknown }>(
 			response,
 			"customer state",
 		);
+		const customerEmail = typeof state.email === "string" ? state.email : null;
 		if (!Array.isArray(state.active_subscriptions))
-			return ended(["unreadable"]);
+			return ended(["unreadable"], customerEmail);
 		const listed = state.active_subscriptions as StateSubscription[];
 		const onPlusProduct = (sub: StateSubscription) =>
 			isRecord(sub) &&
@@ -150,7 +155,7 @@ export function polarProvider(env: Env): BillingProvider {
 				isRecord(sub) && typeof sub.id === "string" ? sub.id : "unreadable",
 			);
 		const plus = listed.find(onPlusProduct);
-		if (!plus) return ended(unplaced);
+		if (!plus) return ended(unplaced, customerEmail);
 		const periodEnd = Date.parse(String(plus.current_period_end));
 		return {
 			plan: "plus",
@@ -161,6 +166,7 @@ export function polarProvider(env: Env): BillingProvider {
 			// Customer State also lists trials; a trial gives Plus but is not a payment.
 			paying: plus.status === "active",
 			unplaced,
+			customerEmail,
 		};
 	}
 

@@ -57,6 +57,9 @@ export async function isActive(env: Env, accountId: string): Promise<boolean> {
  * handled out of order end in the newest state; a row is written even for an Account with
  * nothing running, so that newer read is there to win. Seeing Plus running marks the
  * Account as paid, whichever read is newer. An Account that no longer exists gets nothing.
+ * A Customer the provider holds under another address than the Account's (one made from a
+ * checkout opened before the Account's address changed) is owed a sync, which billing's
+ * sweep makes.
  */
 export async function applyBillingEvent(
 	env: Env,
@@ -65,6 +68,17 @@ export async function applyBillingEvent(
 ): Promise<void> {
 	const active = state.status === "active";
 	const paying = active && state.paying;
+	const owed =
+		state.customerEmail === null
+			? []
+			: [
+					env.DB.prepare(
+						`INSERT INTO billing_email_syncs (account_id, provider, next_try_at)
+						 SELECT id, ?2, ?3 FROM auth_accounts WHERE id = ?1 AND lower(email) != lower(?4)
+						 ON CONFLICT (account_id, provider) DO UPDATE
+						   SET next_try_at = MIN(next_try_at, excluded.next_try_at)`,
+					).bind(accountId, provider, asOf, state.customerEmail),
+				];
 	const [written] = await env.DB.batch([
 		env.DB.prepare(
 			`INSERT INTO billing_entitlements (account_id, plan, status, period_end,
@@ -92,6 +106,7 @@ export async function applyBillingEvent(
 			`UPDATE billing_entitlements SET first_active_at = ?2
 			 WHERE account_id = ?1 AND ?3 AND (first_active_at IS NULL OR first_active_at > ?2)`,
 		).bind(accountId, asOf, paying ? 1 : 0),
+		...owed,
 	]);
 	if (active && written?.meta.changes === 0) {
 		const account = await env.DB.prepare(

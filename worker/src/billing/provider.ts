@@ -17,6 +17,11 @@ export interface SubscriptionState {
 	 * sweep erases only on an empty list.
 	 */
 	unplaced: string[];
+	/**
+	 * The email address the provider's Customer has, or null when there is no Customer or the
+	 * adapter could not read one.
+	 */
+	customerEmail: string | null;
 }
 
 /**

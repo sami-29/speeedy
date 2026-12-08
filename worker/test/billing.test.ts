@@ -34,7 +34,10 @@ const fakeEmail = {
 };
 
 /** What Polar's Customer State says now, by external customer ID. */
-let polarState: Map<string, { active_subscriptions: unknown[] }>;
+let polarState: Map<
+	string,
+	{ email?: string; active_subscriptions: unknown[] }
+>;
 /** The bodies of the checkout sessions the Worker asked Polar for. */
 let checkouts: Record<string, unknown>[];
 /** Server events sent to PostHog. */
@@ -612,6 +615,7 @@ describe("Polar adapter (ticket 48)", () => {
 		const id = crypto.randomUUID();
 		const end = "2027-12-07T09:00:00.000Z";
 		polarState.set(id, {
+			email: "reader@example.com",
 			active_subscriptions: [
 				subscription("polar_supporter_product", {}),
 				subscription(ANNUAL, {
@@ -634,6 +638,7 @@ describe("Polar adapter (ticket 48)", () => {
 			paying: true,
 			// Not Plus, and not a product the adapter knows: an erase would cancel it.
 			unplaced: ["sub_polar_supporter_product"],
+			customerEmail: "reader@example.com",
 		});
 	});
 
@@ -1417,15 +1422,20 @@ describe("the provider's Customer keeps up with the Account's email address (iss
 	/** The email PATCHes Polar took, in order. */
 	let patches: { id: string; email: unknown }[];
 	let patchFails: boolean;
+	/** Accounts whose checkout Polar has made no Customer for yet. */
+	let noCustomer: Set<string>;
 	beforeEach(async () => {
 		patches = [];
 		patchFails = false;
+		noCustomer = new Set();
 		network.use(
 			http.patch(
 				`${POLAR}/customers/external/:id`,
 				async ({ params, request }) => {
 					if (patchFails)
 						return HttpResponse.json({ detail: "down" }, { status: 503 });
+					if (noCustomer.has(String(params.id)))
+						return HttpResponse.json({ detail: "Not found" }, { status: 404 });
 					const body = (await request.json()) as { email?: unknown };
 					patches.push({ id: String(params.id), email: body.email });
 					return HttpResponse.json({ id: "cus_1" });
@@ -1470,5 +1480,39 @@ describe("the provider's Customer keeps up with the Account's email address (iss
 		at(START + 60 * 60_000);
 		await sweepAt(START + 60 * 60_000);
 		expect(patches).toHaveLength(1);
+	});
+
+	it("gives a Customer Polar made after the change the new address", async () => {
+		at(START);
+		const { cookie, accountId, email } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		// The reader moves before paying: Polar has no Customer to update yet.
+		noCustomer.add(accountId);
+		expect((await changeEmail(cookie, "paid-later@example.com")).status).toBe(
+			200,
+		);
+		expect(patches).toEqual([]);
+
+		// The checkout opened under the old address is paid, and Polar makes the Customer with it.
+		noCustomer.delete(accountId);
+		polarState.set(accountId, {
+			email,
+			active_subscriptions: [subscription(ANNUAL)],
+		});
+		at(START + 2 * 60_000);
+		expect(
+			(
+				await polarWebhook(
+					"subscription.active",
+					{ customer: { external_id: accountId, email } },
+					{ at: START + 2 * 60_000 },
+				)
+			).status,
+		).toBe(202);
+
+		await sweepAt(START + 3 * 60_000);
+		expect(patches).toEqual([
+			{ id: accountId, email: "paid-later@example.com" },
+		]);
 	});
 });
