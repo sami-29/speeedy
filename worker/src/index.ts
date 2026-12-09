@@ -7,6 +7,7 @@ import { DAILY_CRON, runDailyLifecycle } from "./lifecycle";
 import { handleNewsletter } from "./newsletter";
 import { handlePlan } from "./plan";
 import { notFound } from "./respond";
+import { handleVoice } from "./voice";
 
 type Handler = (
 	request: Request,
@@ -42,6 +43,12 @@ export default {
 			segments.length === 3
 		)
 			return handleAccount(request, env, ctx, segments[2]);
+		if (
+			segments[0] === "api" &&
+			segments[1] === "voice" &&
+			segments.length === 3
+		)
+			return handleVoice(request, env, ctx, segments[2]);
 		if (segments[0] === "api" && segments[1] === "billing")
 			return handleBilling(request, env, ctx, segments.slice(2));
 		if (segments.length !== 2 || segments[0] !== "api") return notFound();

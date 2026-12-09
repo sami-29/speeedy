@@ -253,6 +253,28 @@ const DECLARED_EVENTS = {
 			page: { kind: "enum", values: NEWSLETTER_PAGES },
 		},
 	},
+	voice_request: {
+		origin: "server",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"A Server Voice request handled by the Worker. Carries only its outcome enum, never the sentence text, the voice or the Account.",
+		props: {
+			outcome: {
+				kind: "enum",
+				values: [
+					"ok",
+					"warm",
+					"budget_paused",
+					"quota_exceeded",
+					"rate_limited",
+					"timeout",
+					"upstream_error",
+					"bad_request",
+				],
+			},
+		},
+	},
 } as const satisfies EventRegistry;
 
 /** The `exp_<flag>` enums, one per declared flag, typed from `FLAGS`. */

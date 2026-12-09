@@ -191,6 +191,16 @@ Sent by: the server. Schema version 1.
 | `topic` | one of `speeedy`, `speeedy_building` | yes |
 | `page` | one of `home`, `stats`, `account`, `support`, `plus`, `about`, `changelog`, `other` | yes |
 
+## `voice_request`
+
+A Server Voice request handled by the Worker. Carries only its outcome enum, never the sentence text, the voice or the Account.
+
+Sent by: the server. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `outcome` | one of `ok`, `warm`, `budget_paused`, `quota_exceeded`, `rate_limited`, `timeout`, `upstream_error`, `bad_request` | yes |
+
 ## `$exception`
 
 An error report. It carries an error code and stack frames and nothing else: no error message, no variables, no source lines. A frame is one of the app's own bundle paths, a line, a column and a function name; code from anywhere else is a fixed `external` frame. It does not go through the registry above; it has its own fixed shape, and the server turns it into PostHog's `$exception` with an empty message, the code as the fingerprint and a fixed description per code.
