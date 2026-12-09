@@ -331,6 +331,12 @@ describe("the tables have a message behind every cell", () => {
 		expect(text("privacy_keep_revert_kept")).toMatch(/7 days/);
 	});
 
+	it("names the billing alerts kept for the owner (issue 108)", () => {
+		expect(RETENTION_ROWS).toContain("alerts");
+		expect(text("privacy_keep_alerts_data")).toMatch(/no email/i);
+		expect(text("privacy_keep_alerts_kept")).toMatch(/Account is deleted/i);
+	});
+
 	it("says which cookies sign-in brings (ticket 99)", () => {
 		const signIn = text("privacy_account_sign_in");
 		expect(signIn).toContain("the only cookie Speeedy itself sets");

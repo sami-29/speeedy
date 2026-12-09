@@ -54,6 +54,17 @@ interface CustomerRead {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null;
 
+/** Polar answers 403 AlreadyCanceledSubscription when a subscription is already canceled. */
+async function alreadyCanceled(response: Response): Promise<boolean> {
+	if (response.status !== 403) return false;
+	try {
+		const body: unknown = await response.json();
+		return isRecord(body) && body.error === "AlreadyCanceledSubscription";
+	} catch {
+		return false;
+	}
+}
+
 /** Which lifecycle step a Polar event is, or null for one Speeedy does not track. */
 function kindOf(
 	type: string,
@@ -190,8 +201,12 @@ export function polarProvider(env: Env): BillingProvider {
 			"DELETE",
 			`/subscriptions/${encodeURIComponent(subscriptionId)}`,
 		);
-		// Already gone is revoked.
-		if (!response.ok && response.status !== 404) {
+		// Already gone, or already set to cancel at period end, ends Plus locally.
+		if (
+			!response.ok &&
+			response.status !== 404 &&
+			!(await alreadyCanceled(response))
+		) {
 			// Billing alerts the owner, who revokes by hand if retries keep failing (a token
 			// without subscriptions:write, say). The line is for `wrangler tail`.
 			console.error(

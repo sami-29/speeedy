@@ -2114,4 +2114,29 @@ describe("refunds and lost disputes end Plus (issue 100)", () => {
 		expect(revoked).toEqual(["sub_plus"]);
 		expect(await planFor(cookie)).toBe("free");
 	});
+
+	it("ends Plus locally with no alert when Polar answers 403 AlreadyCanceledSubscription (issue 108)", async () => {
+		await clearAlerts();
+		const { cookie, accountId } = await plusReader();
+		network.use(
+			http.delete(`${POLAR}/subscriptions/:id`, () =>
+				HttpResponse.json(
+					{
+						error: "AlreadyCanceledSubscription",
+						detail: "This subscription is already canceled.",
+					},
+					{ status: 403 },
+				),
+			),
+		);
+		const response = await polarWebhook("order.refunded", {
+			id: "ord_1",
+			status: "refunded",
+			subscription_id: "sub_plus",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(await planFor(cookie)).toBe("free");
+		expect(await alerts()).toEqual([]);
+	});
 });

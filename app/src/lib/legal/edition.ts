@@ -25,6 +25,7 @@ const PLUS_ONLY_RETENTION = new Set<RetentionRow>([
 	"ended",
 	"deleted",
 	"payments",
+	"alerts",
 ]);
 /** Declared only once the Android app has sign-in and Sync (ticket 96). */
 const PLUS_ONLY_PLAY = new Set<PlayRow>(["email", "content"]);

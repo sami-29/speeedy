@@ -83,6 +83,7 @@ export const RETENTION_ROWS = [
 	"newsletter",
 	"analytics",
 	"payments",
+	"alerts",
 ] as const;
 
 /** The Android app's Data safety declarations, in the order the form lists them. */
