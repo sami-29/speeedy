@@ -22,6 +22,11 @@ export default defineConfig({
 					STRIPE_API_HOST: "https://stripe.test",
 					STRIPE_SECRET_KEY: "sk_test_0123456789",
 					STRIPE_WEBHOOK_SECRET: "whsec_stripe_test_secret_0123456789",
+					// A fake Modal voice server: test/voice.test.ts answers for it.
+					VOICE_SERVER_URL: "https://modal.test/speak",
+					MODAL_KEY: "modal_test_key",
+					MODAL_SECRET: "modal_test_secret",
+					OWNER_EMAIL: "owner@speeedy.app",
 					// Checkout open, as on a preview; test/billing.test.ts closes it to test the gate.
 					CHECKOUT_OPEN: "true",
 					POLAR_WEBHOOK_SECRET: `whsec_${Buffer.from("polar-webhook-test-key-0123456789").toString("base64")}`,
