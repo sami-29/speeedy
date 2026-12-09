@@ -3,6 +3,7 @@ import { handleAuth, sweepAuth } from "./auth";
 import { emailChangeHook, handleBilling, sweepBilling } from "./billing";
 import { handleE } from "./e";
 import { handleFlags } from "./flags";
+import { DAILY_CRON, runDailyLifecycle } from "./lifecycle";
 import { handleNewsletter } from "./newsletter";
 import { handlePlan } from "./plan";
 import { notFound } from "./respond";
@@ -47,8 +48,12 @@ export default {
 		const handler = modules.get(segments[1]);
 		return handler ? handler(request, env, ctx) : notFound();
 	},
-	// Every minute (wrangler.jsonc `triggers`): deletes what the privacy policy says expires.
+	// Minute sweep + daily lifecycle cron (wrangler.jsonc `triggers`).
 	async scheduled(controller, env): Promise<void> {
+		if (controller.cron === DAILY_CRON) {
+			await runDailyLifecycle(env, controller.scheduledTime);
+			return;
+		}
 		// Billing first: it decides which Accounts with a checkout auth may delete. Auth's sweep
 		// runs whatever billing's does (it leaves every Account billing holds alone); billing's
 		// failure is still thrown after it.

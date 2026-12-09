@@ -12,8 +12,8 @@
 	// D1's `billing_alerts` instead (migrations/0006_billing_alerts.sql); console lines reach
 	// only a live `wrangler tail`.
 	"observability": { "enabled": false },
-	// The retention sweep (auth.sweepAuth): code hashes live 10 minutes, so it runs every minute.
-	"triggers": { "crons": ["* * * * *"] },
+	// Minute sweep (auth + billing) and daily lifecycle cron at 03:00 UTC (ticket 51).
+	"triggers": { "crons": ["* * * * *", "0 3 * * *"] },
 	// Zone and host come from the domain ticket; speeedy.app is not registered yet.
 	// If a route cannot sit in front of the Pages custom domain, use api.speeedy.app
 	// as a Custom Domain instead. Auth expects one origin for the app and the Worker: the
