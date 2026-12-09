@@ -56,16 +56,38 @@ describe("the Android app is known before first paint (ticket 99 security gate)"
 	);
 	const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
 
-	function surfaceMark(referrer: string, tab: Record<string, string>) {
+	function surfaceMark(
+		referrer: string,
+		tab: Record<string, string>,
+		search = "",
+		tabBlocked = false,
+	) {
 		const dataset: Record<string, string> = {};
 		runInNewContext(script, {
 			localStorage: { getItem: () => null },
-			sessionStorage: { getItem: (key: string) => tab[key] ?? null },
+			sessionStorage: {
+				getItem: (key: string) => {
+					if (tabBlocked) throw new Error("SecurityError");
+					return tab[key] ?? null;
+				},
+			},
 			matchMedia: () => ({ matches: false }),
 			document: { documentElement: { dataset }, referrer },
+			location: { search },
+			URLSearchParams,
 		});
 		return dataset.surface;
 	}
+
+	it("marks a load whose address carries the TWA marker, with no referrer and the tab store blocked (ticket 103)", () => {
+		expect(surfaceMark("", {}, "?ref=twa", true)).toBe("twa");
+		expect(surfaceMark("", {}, "?x=1&ref=twa")).toBe("twa");
+	});
+
+	it("does not take another ref for the marker", () => {
+		expect(surfaceMark("", {}, "?ref=play")).toBeUndefined();
+		expect(surfaceMark("", {}, "?ref=TWA")).toBeUndefined();
+	});
 
 	it("marks a load from the Android app, and a reload in the same tab", () => {
 		expect(surfaceMark("android-app://app.speeedy.twa/", {})).toBe("twa");

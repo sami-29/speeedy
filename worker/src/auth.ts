@@ -265,7 +265,44 @@ const changeKey = (env: Env, accountId: string, email: string) =>
 	keyed(env, `change:${accountId}:${email}`);
 
 /** What auth tells the rest of the Worker when an Account's address changes. */
-export type EmailChanged = (accountId: string, email: string) => Promise<void>;
+export interface EmailChanged {
+	/**
+	 * Statements written in the change's own transaction, so neither is kept without the
+	 * other. Each must do nothing unless Account `accountId` has `email` by then: the change
+	 * itself may not go through.
+	 */
+	statements(
+		accountId: string,
+		email: string,
+		now: number,
+	): D1PreparedStatement[];
+	/** Runs after the change is committed and answered. */
+	after(accountId: string, email: string): Promise<void>;
+}
+
+const NOTHING_ELSE: EmailChanged = {
+	statements: () => [],
+	after: async () => {},
+};
+
+/**
+ * Runs `emailChanged.after` once the answer is out, never able to fail it. What must not be
+ * lost is already in the change's transaction; the line is fixed and carries no address.
+ */
+function afterEmailChange(
+	ctx: ExecutionContext,
+	emailChanged: EmailChanged,
+	accountId: string,
+	email: string,
+): void {
+	ctx.waitUntil(
+		emailChanged.after(accountId, email).catch(() => {
+			console.error("auth: the follow-up to an email change failed", {
+				account: accountId,
+			});
+		}),
+	);
+}
 
 /**
  * `POST /api/auth/email-verify`: the code from the new address moves the Account to it. Every
@@ -305,7 +342,7 @@ async function verifyEmailChange(
 	const told = await sendMail(env, {
 		to: account.email,
 		subject: "Your Speeedy email address changed",
-		text: `The email address of your Speeedy Account was changed. Every device was signed out except the one that made the change.\n\nIf you did not do this, open this link within 7 days, before you sign in again with this address. It puts the Account back on this address and signs every device out:\n\n${link}\n\nThen write to privacy@speeedy.app.`,
+		text: `The email address of your Speeedy Account was changed. Every device was signed out except the one that made the change.\n\nIf you did not do this, open this link within 7 days. It puts the Account back on this address and signs every device out:\n\n${link}\n\nThen write to privacy@speeedy.app.`,
 	});
 	if (!told) return json(502, { error: "mail_failed" });
 	const surface = await env.DB.prepare(
@@ -344,6 +381,7 @@ async function verifyEmailChange(
 				account.id,
 				email,
 			),
+			...emailChanged.statements(account.id, email, now),
 		]);
 	} catch (error) {
 		if (await accountWith(env, email))
@@ -351,9 +389,8 @@ async function verifyEmailChange(
 		throw error;
 	}
 	if (!moved[0]?.meta.changes) return json(401, { error: "signed_out" });
-	// After the answer, and never able to fail it: the change is made, and this browser's
-	// new cookie must reach it.
-	ctx.waitUntil(emailChanged(account.id, email).catch(() => {}));
+	// After the answer: the change is made, and this browser's new cookie must reach it.
+	afterEmailChange(ctx, emailChanged, account.id, email);
 	return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
 }
 
@@ -362,7 +399,8 @@ async function verifyEmailChange(
  * on that address and ends every Sign-in, the one that moved it included. It needs no
  * Sign-in: whoever moved the Account may hold them all. Using a link also kills every later
  * link of the Account, so a thief who moved it twice cannot undo the owner's undo; a later
- * link never kills an earlier one.
+ * link never kills an earlier one. An Account made on the old address since the link, and
+ * never paid, is deleted to make room.
  */
 async function revertEmail(
 	request: Request,
@@ -392,12 +430,24 @@ async function revertEmail(
 			leaving: string;
 		}>();
 	if (!revert) return json(400, { error: "invalid_link" });
+	const now = clock.now();
 	const live = "EXISTS (SELECT 1 FROM auth_email_reverts WHERE id = ?2)";
 	let undone: D1Result[];
 	try {
 		// One transaction, and each statement needs the link's row: two uses of one link
 		// cannot both get through.
 		undone = await env.DB.batch([
+			// Signing in with the old address after the move made an Account there. If it was
+			// made after this link and never paid, it goes: whoever holds the link proved the
+			// same mailbox that Account signed in with. Its Sign-ins go with it (ON DELETE CASCADE).
+			env.DB.prepare(
+				`DELETE FROM auth_accounts WHERE email = ?3 AND created_at > ?4 AND id != ?1
+				 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
+				   WHERE b.account_id = auth_accounts.id AND b.first_active_at IS NOT NULL)
+				 AND NOT EXISTS (SELECT 1 FROM billing_customers c
+				   WHERE c.account_id = auth_accounts.id)
+				 AND ${live}`,
+			).bind(revert.account_id, id, revert.old_email, revert.created_at),
 			env.DB.prepare(
 				`UPDATE auth_accounts SET email = ?3 WHERE id = ?1 AND ${live}`,
 			).bind(revert.account_id, id, revert.old_email),
@@ -407,17 +457,17 @@ async function revertEmail(
 			env.DB.prepare(
 				"DELETE FROM auth_email_reverts WHERE account_id = ?1 AND created_at >= ?2",
 			).bind(revert.account_id, revert.created_at),
+			...emailChanged.statements(revert.account_id, revert.old_email, now),
 		]);
 	} catch (error) {
-		// Another Account took the old address meanwhile; the link stays for privacy@ to use.
+		// An Account that paid, or was made before this link, took the old address meanwhile;
+		// the link stays for privacy@ to use.
 		if (await accountWith(env, revert.old_email))
 			return json(409, { error: "email_taken" });
 		throw error;
 	}
-	if (!undone[0]?.meta.changes) return json(400, { error: "invalid_link" });
-	ctx.waitUntil(
-		emailChanged(revert.account_id, revert.old_email).catch(() => {}),
-	);
+	if (!undone[1]?.meta.changes) return json(400, { error: "invalid_link" });
+	afterEmailChange(ctx, emailChanged, revert.account_id, revert.old_email);
 	// The address the Account leaves is told, without where it went: if the old mailbox was
 	// the stolen one, its owner learns of it. Never able to fail or hold up the undo.
 	if (revert.leaving !== revert.old_email)
@@ -652,7 +702,7 @@ export async function handleAuth(
 	env: Env,
 	ctx: ExecutionContext,
 	action: string | undefined,
-	emailChanged: EmailChanged = async () => {},
+	emailChanged: EmailChanged = NOTHING_ELSE,
 ): Promise<Response> {
 	if (action === "sign-ins")
 		return request.method === "GET"

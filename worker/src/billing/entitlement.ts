@@ -1,5 +1,6 @@
 import type { Entitlement, PlanId, Provider } from "@speeedy/contracts";
 import { clock } from "../auth";
+import { raiseAlert } from "./alerts";
 import type { BillingEvent } from "./provider";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -57,6 +58,9 @@ export async function isActive(env: Env, accountId: string): Promise<boolean> {
  * handled out of order end in the newest state; a row is written even for an Account with
  * nothing running, so that newer read is there to win. Seeing Plus running marks the
  * Account as paid, whichever read is newer. An Account that no longer exists gets nothing.
+ * A Customer the provider holds under another address than the Account's (one made from a
+ * checkout opened before the Account's address changed) is owed a sync, which billing's
+ * sweep makes. Billing compares addresses without regard to case, as here, everywhere.
  */
 export async function applyBillingEvent(
 	env: Env,
@@ -65,6 +69,17 @@ export async function applyBillingEvent(
 ): Promise<void> {
 	const active = state.status === "active";
 	const paying = active && state.paying;
+	const owed =
+		state.customerEmail === null
+			? []
+			: [
+					env.DB.prepare(
+						`INSERT INTO billing_email_syncs (account_id, provider, next_try_at)
+						 SELECT id, ?2, ?3 FROM auth_accounts WHERE id = ?1 AND lower(email) != lower(?4)
+						 ON CONFLICT (account_id, provider) DO UPDATE
+						   SET next_try_at = MIN(next_try_at, excluded.next_try_at)`,
+					).bind(accountId, provider, asOf, state.customerEmail),
+				];
 	const [written] = await env.DB.batch([
 		env.DB.prepare(
 			`INSERT INTO billing_entitlements (account_id, plan, status, period_end,
@@ -92,6 +107,7 @@ export async function applyBillingEvent(
 			`UPDATE billing_entitlements SET first_active_at = ?2
 			 WHERE account_id = ?1 AND ?3 AND (first_active_at IS NULL OR first_active_at > ?2)`,
 		).bind(accountId, asOf, paying ? 1 : 0),
+		...owed,
 	]);
 	if (active && written?.meta.changes === 0) {
 		const account = await env.DB.prepare(
@@ -99,16 +115,31 @@ export async function applyBillingEvent(
 		)
 			.bind(accountId)
 			.first();
-		// Someone is paying for an Account Speeedy no longer has: the owner must refund it.
-		// The provider's subscription ID finds it; no address is logged.
-		if (!account)
-			console.error(
-				`billing: ${provider} subscription ${state.subscriptionId} has no Account`,
+		// Someone is paying for an Account Speeedy no longer has: the owner must refund it. The
+		// provider's subscription ID finds the payment, and no address is kept.
+		if (!account) {
+			console.error("billing: paid subscription has no Account", {
+				provider,
+				subscription: state.subscriptionId,
+			});
+			await raiseAlert(
+				env,
+				{
+					kind: "no_account",
+					provider,
+					ref: state.subscriptionId ?? accountId,
+					accountId: null,
+				},
+				clock.now(),
 			);
+		}
 	}
 }
 
-/** Notes that the Account opened a checkout, so auth's sweep leaves it to billing's. */
+/**
+ * Notes that the Account is opening a checkout, so auth's sweep leaves it to billing's. Any
+ * checkout it had open is forgotten: the new one replaces it.
+ */
 export async function recordCheckout(
 	env: Env,
 	accountId: string,
@@ -117,10 +148,61 @@ export async function recordCheckout(
 ): Promise<void> {
 	await env.DB.prepare(
 		`INSERT INTO billing_customers (account_id, provider, checkout_at) VALUES (?1, ?2, ?3)
-		 ON CONFLICT (account_id) DO UPDATE SET provider = ?2, checkout_at = ?3`,
+		 ON CONFLICT (account_id) DO UPDATE SET provider = ?2, checkout_at = ?3,
+		   checkout_url = NULL, checkout_expires_at = NULL, checkout_launch = NULL`,
 	)
 		.bind(accountId, provider, now)
 		.run();
+}
+
+/**
+ * Keeps the checkout just opened, so the Account's next click gets it again. It is offered
+ * until `offerUntil`, and never past the checkout's hold. It is kept only while the Account
+ * still has `email`, the address the checkout was opened with: an email change meanwhile has
+ * forgotten it on purpose. The address itself is not kept.
+ */
+export async function rememberCheckout(
+	env: Env,
+	accountId: string,
+	checkoutAt: number,
+	checkout: { url: string; offerUntil: number; launch: boolean; email: string },
+): Promise<void> {
+	await env.DB.prepare(
+		`UPDATE billing_customers SET checkout_url = ?3, checkout_expires_at = ?4,
+		   checkout_launch = ?5
+		 WHERE account_id = ?1 AND checkout_at = ?2
+		   AND EXISTS (SELECT 1 FROM auth_accounts WHERE id = ?1 AND lower(email) = lower(?6))`,
+	)
+		.bind(
+			accountId,
+			checkoutAt,
+			checkout.url,
+			checkout.offerUntil,
+			checkout.launch ? 1 : 0,
+			checkout.email,
+		)
+		.run();
+}
+
+/**
+ * The checkout `rememberCheckout` kept for the Account, if it is still offered now with this
+ * provider and offer.
+ */
+export async function rememberedCheckout(
+	env: Env,
+	accountId: string,
+	provider: Provider,
+	launch: boolean,
+	now: number,
+): Promise<string | null> {
+	const row = await env.DB.prepare(
+		`SELECT checkout_url FROM billing_customers
+		 WHERE account_id = ?1 AND provider = ?2 AND checkout_launch = ?3
+		   AND checkout_expires_at > ?4`,
+	)
+		.bind(accountId, provider, launch ? 1 : 0, now)
+		.first<{ checkout_url: string | null }>();
+	return row?.checkout_url ?? null;
 }
 
 /** Whether the Account has ever had Plus running: it has paid. */

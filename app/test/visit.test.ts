@@ -79,6 +79,36 @@ describe("the Visit's surface", () => {
 		expect(context.surface).toBe("twa");
 	});
 
+	it("is twa when the address carries the TWA marker, with no referrer and no tab memory (ticket 103)", () => {
+		const { context } = web("https://speeedy.app/?ref=twa");
+		expect(context.surface).toBe("twa");
+		expect(context.ref).toBe("twa");
+	});
+
+	it("keeps the TWA marker in the address, so a reload with tab storage blocked stays twa (review S-L5)", () => {
+		const href = "https://speeedy.app/plus?ref=twa";
+		const first = web(href);
+		expect(first.context.surface).toBe("twa");
+		expect(first.cleanHref).toBeUndefined();
+		// The reload: no referrer, nothing remembered in the tab, the same address.
+		expect(web(first.cleanHref ?? href).context.surface).toBe("twa");
+	});
+
+	it("is twa on the marker even beside other parameters and in an installed window", () => {
+		expect(
+			web("https://speeedy.app/support?x=1&ref=twa#top", { standalone: true })
+				.context.surface,
+		).toBe("twa");
+	});
+
+	it("does not take another allowlisted ref, or a look-alike, for the marker", () => {
+		for (const ref of ["play", "hn", "TWA", "twa2", "other"]) {
+			expect(web(`https://speeedy.app/?ref=${ref}`).context.surface).toBe(
+				"web",
+			);
+		}
+	});
+
 	it("is share-link when the first page is a Share Link", () => {
 		expect(web("https://speeedy.app/s#1.abc").context.surface).toBe(
 			"share-link",

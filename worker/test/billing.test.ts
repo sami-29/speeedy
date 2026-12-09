@@ -34,8 +34,11 @@ const fakeEmail = {
 };
 
 /** What Polar's Customer State says now, by external customer ID. */
-let polarState: Map<string, { active_subscriptions: unknown[] }>;
-/** The bodies of the checkout sessions the Worker asked Polar for. */
+let polarState: Map<
+	string,
+	{ email?: string; active_subscriptions: unknown[] }
+>;
+/** The bodies of the checkouts the Worker asked Polar for. */
 let checkouts: Record<string, unknown>[];
 /** Server events sent to PostHog. */
 let events: { event: string; properties: Record<string, unknown> }[];
@@ -59,9 +62,12 @@ beforeEach(() => {
 		}),
 		http.post(`${POLAR}/checkouts/`, async ({ request }) => {
 			checkouts.push((await request.json()) as Record<string, unknown>);
+			const id = `chk_${checkouts.length}`;
+			// Polar's checkouts expire 24 hours after they open.
 			return HttpResponse.json({
-				id: "chk_1",
-				url: "https://sandbox.polar.sh/checkout/chk_1",
+				id,
+				url: `https://sandbox.polar.sh/checkout/${id}`,
+				expires_at: new Date(clock.now() + 24 * 60 * 60 * 1000).toISOString(),
 			});
 		}),
 		http.post("https://challenges.cloudflare.com/turnstile/v0/siteverify", () =>
@@ -105,6 +111,9 @@ async function call(
 		{
 			...env,
 			EMAIL: fakeEmail as unknown as SendEmail,
+			// One key for every Account: this file opens more checkouts in a minute than it
+			// allows, so it is open here and refused only where a test says so.
+			BILLING_GLOBAL_LIMITER: { limit: async () => ({ success: true }) },
 			...init.bindings,
 		} as Env,
 		ctx,
@@ -205,6 +214,19 @@ async function signedDelivery(
 }
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * What the owner finds in D1's alert table (review S-H1: no Workers Logs, which would keep
+ * readers' IPs). Each test that reads it empties it first: D1 lives for the whole file.
+ */
+const alerts = async () =>
+	(
+		await env.DB.prepare(
+			"SELECT kind, provider, ref, account_id FROM billing_alerts ORDER BY kind, ref",
+		).all()
+	).results;
+const clearAlerts = () => env.DB.prepare("DELETE FROM billing_alerts").run();
+
 /** One of Customer State's active subscriptions. */
 const subscription = (
 	productId: string,
@@ -549,6 +571,25 @@ describe("billing portal (ticket 48)", () => {
 		expect(sessions).toHaveLength(0);
 	});
 
+	it("opens the portal for a subscriber even when the flood limit for every Account is spent (review S-M1)", async () => {
+		const { cookie, accountId } = await signedIn();
+		polarState.set(accountId, {
+			active_subscriptions: [subscription(MONTHLY)],
+		});
+		await polarWebhook("subscription.active", {
+			customer: { external_id: accountId },
+		});
+		const response = await postJson("/api/billing/portal", {}, cookie, {
+			BILLING_GLOBAL_LIMITER: {
+				limit: async ({ key }: { key: string }) => ({
+					success: key !== "global",
+				}),
+			},
+		});
+		expect(response.status).toBe(200);
+		expect(sessions).toHaveLength(1);
+	});
+
 	it("has no portal for a reader who is signed out or never subscribed", async () => {
 		const { cookie } = await signedIn();
 		expect((await postJson("/api/billing/portal", {})).status).toBe(401);
@@ -606,6 +647,7 @@ describe("Polar adapter (ticket 48)", () => {
 		const id = crypto.randomUUID();
 		const end = "2027-12-07T09:00:00.000Z";
 		polarState.set(id, {
+			email: "reader@example.com",
 			active_subscriptions: [
 				subscription("polar_supporter_product", {}),
 				subscription(ANNUAL, {
@@ -626,6 +668,9 @@ describe("Polar adapter (ticket 48)", () => {
 			cancelAtPeriodEnd: true,
 			subscriptionId: "sub_9",
 			paying: true,
+			// Not Plus, and not a product the adapter knows: an erase would cancel it.
+			unplaced: [{ kind: "subscription", id: "sub_polar_supporter_product" }],
+			customerEmail: "reader@example.com",
 		});
 	});
 
@@ -736,7 +781,8 @@ describe("security gate fixes (ticket 48)", () => {
 			(await postJson("/api/billing/checkout", { adult: true }, cookie)).status,
 		);
 		expect(statuses).toEqual([200, 200, 200, 200, 404, 429]);
-		expect(checkouts).toHaveLength(4);
+		// One Polar checkout: the later clicks get it again (ticket 101 N4).
+		expect(checkouts).toHaveLength(1);
 	});
 });
 
@@ -913,9 +959,10 @@ describe("billing retention (ticket 48 security gate)", () => {
 		await sweepAt(START + 8 * DAY);
 		expect(await stillThere(cookie)).toBe(true);
 
+		// The sweep tries a row it could not settle again an hour later (ticket 101 N5).
 		eraseFails = false;
-		at(START + 8 * DAY + 60_000);
-		await sweepAt(START + 8 * DAY + 60_000);
+		at(START + 8 * DAY + 60 * 60_000);
+		await sweepAt(START + 8 * DAY + 60 * 60_000);
 		expect(erased).toEqual([accountId]);
 		expect(await stillThere(cookie)).toBe(false);
 	});
@@ -1049,5 +1096,1047 @@ describe("an Account's new email address reaches its provider (ticket 47)", () =
 			200,
 		);
 		expect(patches).toEqual([]);
+	});
+});
+
+describe("billing sweep follow-ups (ticket 101)", () => {
+	const START = Date.UTC(2027, 2, 1, 9, 0);
+	const sweepAt = (ms: number, sweepEnv: Env = env) =>
+		worker.scheduled(
+			createScheduledController({ scheduledTime: ms, cron: "* * * * *" }),
+			sweepEnv,
+		);
+	const at = (ms: number) => vi.spyOn(clock, "now").mockReturnValue(ms);
+	const stillThere = async (cookie: string) =>
+		(await requireSession(
+			new Request(`${SITE}/api/plan`, { headers: { cookie } }),
+		)) !== null;
+	let erased: string[];
+	beforeEach(async () => {
+		erased = [];
+		network.use(
+			http.delete(`${POLAR}/customers/external/:id`, ({ params }) => {
+				erased.push(String(params.id));
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		// D1 lives for the whole file: each sweep here sees only this test's billing rows.
+		await env.DB.batch([
+			env.DB.prepare("DELETE FROM billing_customers"),
+			env.DB.prepare("DELETE FROM billing_entitlements"),
+		]);
+	});
+
+	it("erases nothing for a customer whose subscription it cannot place, and alerts with only its ID (N2)", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		await clearAlerts();
+		at(START);
+		const unknown = await signedIn();
+		const reshaped = await signedIn();
+		for (const { cookie } of [unknown, reshaped])
+			await postJson("/api/billing/checkout", { adult: true }, cookie);
+		// A product Speeedy does not know, perhaps a Plus product missing from PLANS.
+		polarState.set(unknown.accountId, {
+			active_subscriptions: [subscription("polar_product_not_in_plans")],
+		});
+		// A Customer State whose list is not where the adapter looks for it.
+		network.use(
+			http.get(`${POLAR}/customers/external/${reshaped.accountId}/state`, () =>
+				HttpResponse.json({ subscriptions: [] }),
+			),
+		);
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		expect(erased).toEqual([]);
+		expect(await stillThere(unknown.cookie)).toBe(true);
+		expect(await stillThere(reshaped.cookie)).toBe(true);
+		const logged = JSON.stringify(errors.mock.calls);
+		expect(logged).toContain("sub_polar_product_not_in_plans");
+		expect(logged).not.toContain("example.com");
+		const expected = [
+			{
+				kind: "unplaced",
+				provider: "polar",
+				ref: "sub_polar_product_not_in_plans",
+				account_id: unknown.accountId,
+			},
+			{
+				kind: "unreadable",
+				provider: "polar",
+				ref: reshaped.accountId,
+				account_id: reshaped.accountId,
+			},
+		];
+		expect(await alerts()).toEqual(expected);
+
+		// Kept, and looked at again an hour later: still one alert for each.
+		at(START + 8 * DAY + 61 * 60_000);
+		await sweepAt(START + 8 * DAY + 61 * 60_000);
+		expect(await alerts()).toEqual(expected);
+	});
+
+	it("keeps an Account whose reader opens a new checkout while the sweep is erasing the old one (N1)", async () => {
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		polarState.set(accountId, { active_subscriptions: [] });
+		// The reader comes back between the sweep's read of Polar and its delete.
+		network.use(
+			http.delete(`${POLAR}/customers/external/:id`, async ({ params }) => {
+				erased.push(String(params.id));
+				at(START + 8 * DAY + 5_000);
+				await postJson("/api/billing/checkout", { adult: true }, cookie);
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		expect(erased).toEqual([accountId]);
+		expect(checkouts).toHaveLength(2);
+		expect(await stillThere(cookie)).toBe(true);
+	});
+
+	it("erases no customer at Polar for a reader who opened a new checkout while the sweep read Polar (review Spec (c)1)", async () => {
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		// The reader comes back while the sweep is still reading Customer State.
+		network.use(
+			http.get(
+				`${POLAR}/customers/external/${accountId}/state`,
+				async () => {
+					at(START + 8 * DAY + 5_000);
+					await postJson("/api/billing/checkout", { adult: true }, cookie);
+					return HttpResponse.json({ active_subscriptions: [] });
+				},
+				{ once: true },
+			),
+		);
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		expect(checkouts).toHaveLength(2);
+		expect(erased).toEqual([]);
+		expect(await stillThere(cookie)).toBe(true);
+	});
+
+	it("runs auth's sweep even when billing's fails, and still reports the failure (N3)", async () => {
+		at(START);
+		const unpaid = await signedIn();
+		// D1 fails every statement on billing's tables; auth's still work.
+		const db = env.DB;
+		const failing = {
+			...env,
+			DB: new Proxy(db, {
+				get(target, prop) {
+					if (prop === "prepare")
+						return (sql: string) => {
+							if (
+								/^\s*(SELECT|INSERT INTO billing_|UPDATE billing_|DELETE FROM billing_)/.test(
+									sql,
+								)
+							)
+								throw new Error("D1 down");
+							return target.prepare(sql);
+						};
+					const value = Reflect.get(target, prop);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			}),
+		} as Env;
+
+		at(START + 8 * DAY);
+		await expect(sweepAt(START + 8 * DAY, failing)).rejects.toThrow("D1 down");
+		expect(await stillThere(unpaid.cookie)).toBe(false);
+	});
+
+	it("takes a 2xx from Polar that is not JSON as a failed read, and goes on to the next row (N3)", async () => {
+		at(START);
+		const garbled = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, garbled.cookie);
+		at(START + 60_000);
+		const next = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, next.cookie);
+		polarState.set(next.accountId, { active_subscriptions: [] });
+		network.use(
+			http.get(
+				`${POLAR}/customers/external/${garbled.accountId}/state`,
+				() => new HttpResponse("<html>maintenance</html>", { status: 200 }),
+			),
+		);
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		expect(erased).toEqual([next.accountId]);
+		expect(await stillThere(garbled.cookie)).toBe(true);
+		expect(await stillThere(next.cookie)).toBe(false);
+	});
+
+	it("gives up on a Polar call that hangs, and goes on to the next row (N3)", async () => {
+		// Polar's timeout, shortened so the test does not wait it out.
+		const timeout = AbortSignal.timeout.bind(AbortSignal);
+		const timeouts = vi
+			.spyOn(AbortSignal, "timeout")
+			.mockImplementation(() => timeout(100));
+		at(START);
+		const hung = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, hung.cookie);
+		at(START + 60_000);
+		const next = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, next.cookie);
+		polarState.set(next.accountId, { active_subscriptions: [] });
+		network.use(
+			http.get(
+				`${POLAR}/customers/external/${hung.accountId}/state`,
+				() => new Promise<Response>(() => {}),
+			),
+		);
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		expect(timeouts).toHaveBeenCalled();
+		expect(erased).toEqual([next.accountId]);
+		expect(await stillThere(hung.cookie)).toBe(true);
+	});
+
+	it("gives an Account its open checkout again instead of a new one, until an hour before it expires (N4)", async () => {
+		at(START);
+		const { cookie } = await signedIn();
+		const urls: unknown[] = [];
+		for (const minutes of [0, 1, 22 * 60]) {
+			at(START + minutes * 60_000);
+			const response = await postJson(
+				"/api/billing/checkout",
+				{ adult: true },
+				cookie,
+			);
+			expect(response.status).toBe(200);
+			urls.push(((await response.json()) as { url: unknown }).url);
+		}
+		expect(urls[1]).toBe(urls[0]);
+		expect(checkouts).toHaveLength(1);
+
+		// Polar's checkout expires 24 hours after it opened: within the last hour, a new one.
+		at(START + 23 * 60 * 60_000 + 60_000);
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		expect(checkouts).toHaveLength(2);
+	});
+
+	it("opens a new checkout when the offer or the Account's email address has changed since (N4)", async () => {
+		const inWindow = {
+			LAUNCH_DISCOUNT_UNTIL: new Date(Date.now() + DAY).toISOString(),
+		};
+		const { cookie } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		await postJson("/api/billing/checkout", { adult: true }, cookie, inWindow);
+		expect(checkouts).toHaveLength(2);
+		expect(checkouts[1]?.discount_id).toBe(
+			"polar_plus_annual_launch_placeholder",
+		);
+
+		network.use(
+			http.patch(`${POLAR}/customers/external/:id`, () =>
+				HttpResponse.json({ id: "cus_1" }),
+			),
+		);
+		await postJson(
+			"/api/auth/email-code",
+			{ email: "moved-before-paying@example.com" },
+			cookie,
+		);
+		const code = mail.at(-1)?.subject.match(/\d{6}/)?.[0];
+		const moved = await postJson(
+			"/api/auth/email-verify",
+			{ email: "moved-before-paying@example.com", code },
+			cookie,
+		);
+		// This browser gets a fresh Sign-in.
+		const fresh = (moved.headers.get("set-cookie") ?? "").split(";")[0];
+		await postJson("/api/billing/checkout", { adult: true }, fresh, inWindow);
+		expect(checkouts).toHaveLength(3);
+		expect(checkouts[2]?.customer_email).toBe(
+			"moved-before-paying@example.com",
+		);
+	});
+
+	it("does not keep a checkout opened under the address the Account moved away from while Polar made it (review S-L2)", async () => {
+		at(START);
+		const { cookie } = await signedIn();
+		let fresh = "";
+		// The Account moves to another address while Polar is still making the checkout.
+		network.use(
+			http.post(
+				`${POLAR}/checkouts/`,
+				async ({ request }) => {
+					checkouts.push((await request.json()) as Record<string, unknown>);
+					const email = "moved-mid-checkout@example.com";
+					await postJson("/api/auth/email-code", { email }, cookie);
+					const code = mail.at(-1)?.subject.match(/\d{6}/)?.[0];
+					const moved = await postJson(
+						"/api/auth/email-verify",
+						{ email, code },
+						cookie,
+					);
+					fresh = (moved.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+					return HttpResponse.json({
+						url: "https://sandbox.polar.sh/checkout/chk_old_address",
+						expires_at: new Date(START + DAY).toISOString(),
+					});
+				},
+				{ once: true },
+			),
+		);
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		expect(checkouts[0]?.customer_email).not.toBe(
+			"moved-mid-checkout@example.com",
+		);
+
+		at(START + 60_000);
+		const again = await postJson(
+			"/api/billing/checkout",
+			{ adult: true },
+			fresh,
+		);
+		expect(((await again.json()) as { url: string }).url).not.toBe(
+			"https://sandbox.polar.sh/checkout/chk_old_address",
+		);
+		expect(checkouts).toHaveLength(2);
+		expect(checkouts[1]?.customer_email).toBe("moved-mid-checkout@example.com");
+	});
+
+	it("opens no new checkout past the flood limit for every Account together, but still gives back an open one (N4)", async () => {
+		const opened = await signedIn();
+		const first = await postJson(
+			"/api/billing/checkout",
+			{ adult: true },
+			opened.cookie,
+		);
+		const full = {
+			BILLING_GLOBAL_LIMITER: {
+				limit: async ({ key }: { key: string }) => ({
+					success: key !== "global",
+				}),
+			},
+		};
+		const again = await postJson(
+			"/api/billing/checkout",
+			{ adult: true },
+			opened.cookie,
+			full,
+		);
+		expect(again.status).toBe(200);
+		expect(await again.json()).toEqual(await first.json());
+
+		const other = await signedIn();
+		expect(
+			(
+				await postJson(
+					"/api/billing/checkout",
+					{ adult: true },
+					other.cookie,
+					full,
+				)
+			).status,
+		).toBe(429);
+		expect(checkouts).toHaveLength(1);
+	});
+
+	it("moves checkouts it cannot settle behind the rest, so they block no one (N5)", async () => {
+		at(START);
+		const stuck = [];
+		for (let i = 0; i < 10; i++) stuck.push(await signedIn());
+		// Ten unpaid checkouts Polar cannot be asked about, opened first.
+		for (const { accountId } of stuck) {
+			await env.DB.prepare(
+				`INSERT INTO billing_customers (account_id, provider, checkout_at)
+				 VALUES (?1, 'polar', ?2)`,
+			)
+				.bind(accountId, START)
+				.run();
+			network.use(
+				http.get(`${POLAR}/customers/external/${accountId}/state`, () =>
+					HttpResponse.json({ detail: "down" }, { status: 503 }),
+				),
+			);
+		}
+		const behind = await signedIn();
+		at(START + 60_000);
+		expect(
+			(await postJson("/api/billing/checkout", { adult: true }, behind.cookie))
+				.status,
+		).toBe(200);
+		polarState.set(behind.accountId, { active_subscriptions: [] });
+
+		at(START + 8 * DAY);
+		await sweepAt(START + 8 * DAY);
+		at(START + 8 * DAY + 60_000);
+		await sweepAt(START + 8 * DAY + 60_000);
+		expect(erased).toEqual([behind.accountId]);
+		expect(await stillThere(behind.cookie)).toBe(false);
+		for (const { cookie } of stuck) expect(await stillThere(cookie)).toBe(true);
+	});
+
+	it("moves Plus it cannot re-read behind the rest, so a renewal behind it is still seen (N5)", async () => {
+		at(START);
+		const periodEnd = START + 30 * DAY;
+		const stuck = [];
+		for (let i = 0; i < 10; i++) stuck.push(await signedIn());
+		const renewed = await signedIn();
+		for (const [i, { accountId }] of [...stuck, renewed].entries())
+			await env.DB.prepare(
+				`INSERT INTO billing_entitlements (account_id, plan, status, period_end,
+				   provider, first_active_at, as_of)
+				 VALUES (?1, 'plus', 'active', ?2, 'polar', ?3, ?3)`,
+			)
+				.bind(accountId, periodEnd + i, START)
+				.run();
+		for (const { accountId } of stuck)
+			network.use(
+				http.get(`${POLAR}/customers/external/${accountId}/state`, () =>
+					HttpResponse.json({ detail: "down" }, { status: 503 }),
+				),
+			);
+		// Renewed in Polar; the webhook was lost.
+		polarState.set(renewed.accountId, {
+			active_subscriptions: [
+				subscription(MONTHLY, {
+					current_period_end: new Date(START + 60 * DAY).toISOString(),
+				}),
+			],
+		});
+
+		at(START + 31 * DAY);
+		await sweepAt(START + 31 * DAY);
+		at(START + 31 * DAY + 60_000);
+		await sweepAt(START + 31 * DAY + 60_000);
+		at(START + 34 * DAY);
+		expect(await planFor(renewed.cookie)).toBe("plus");
+	});
+
+	it("alerts the owner, with no address, when someone pays for an Account that is gone (N6)", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		await clearAlerts();
+		const gone = crypto.randomUUID();
+		polarState.set(gone, {
+			active_subscriptions: [subscription(ANNUAL, { id: "sub_orphan" })],
+		});
+		await polarWebhook("subscription.active", {
+			customer: { external_id: gone, email: "orphan@example.com" },
+		});
+		expect(errors.mock.calls).toEqual([
+			[
+				"billing: paid subscription has no Account",
+				{ provider: "polar", subscription: "sub_orphan" },
+			],
+		]);
+		expect(await alerts()).toEqual([
+			{
+				kind: "no_account",
+				provider: "polar",
+				ref: "sub_orphan",
+				account_id: null,
+			},
+		]);
+	});
+});
+
+describe("the provider's Customer keeps up with the Account's email address (issue 106)", () => {
+	const START = Date.UTC(2027, 3, 1, 9, 0);
+	const sweepAt = (ms: number) =>
+		worker.scheduled(
+			createScheduledController({ scheduledTime: ms, cron: "* * * * *" }),
+			env,
+		);
+	const at = (ms: number) => vi.spyOn(clock, "now").mockReturnValue(ms);
+	/** The email PATCHes Polar took, in order. */
+	let patches: { id: string; email: unknown }[];
+	let patchFails: boolean;
+	/** Accounts whose checkout Polar has made no Customer for yet. */
+	let noCustomer: Set<string>;
+	/** Runs while Polar is still taking the next PATCH, before it answers. */
+	let whilePolarWorks: (() => Promise<unknown>) | null;
+	beforeEach(async () => {
+		patches = [];
+		patchFails = false;
+		noCustomer = new Set();
+		whilePolarWorks = null;
+		network.use(
+			http.patch(
+				`${POLAR}/customers/external/:id`,
+				async ({ params, request }) => {
+					if (patchFails)
+						return HttpResponse.json({ detail: "down" }, { status: 503 });
+					if (noCustomer.has(String(params.id)))
+						return HttpResponse.json({ detail: "Not found" }, { status: 404 });
+					const body = (await request.json()) as { email?: unknown };
+					const meanwhile = whilePolarWorks;
+					whilePolarWorks = null;
+					await meanwhile?.();
+					patches.push({ id: String(params.id), email: body.email });
+					return HttpResponse.json({ id: "cus_1" });
+				},
+			),
+		);
+		// D1 lives for the whole file: each sweep here sees only this test's billing rows.
+		await env.DB.batch([
+			env.DB.prepare("DELETE FROM billing_customers"),
+			env.DB.prepare("DELETE FROM billing_entitlements"),
+			env.DB.prepare("DELETE FROM billing_email_syncs"),
+		]);
+	});
+
+	async function changeEmail(cookie: string, email: string) {
+		await postJson("/api/auth/email-code", { email }, cookie);
+		const code = mail.at(-1)?.subject.match(/\d{6}/)?.[0];
+		return postJson("/api/auth/email-verify", { email, code }, cookie);
+	}
+
+	it("tries a sync Polar refused again from the sweep, and alerts the owner until it goes through", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		await clearAlerts();
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		patchFails = true;
+		expect((await changeEmail(cookie, "retry@example.com")).status).toBe(200);
+		expect(patches).toEqual([]);
+		expect(errors.mock.calls).toEqual([
+			[
+				"billing: provider did not take an Account's new email address",
+				{ provider: "polar", account: accountId },
+			],
+		]);
+		expect(await alerts()).toEqual([
+			{
+				kind: "email_not_synced",
+				provider: "polar",
+				ref: accountId,
+				account_id: accountId,
+			},
+		]);
+
+		patchFails = false;
+		at(START + 10 * 60_000);
+		await sweepAt(START + 10 * 60_000);
+		expect(patches).toEqual([{ id: accountId, email: "retry@example.com" }]);
+		expect(await alerts()).toEqual([]);
+
+		// Taken: the next sweeps send nothing more.
+		at(START + 60 * 60_000);
+		await sweepAt(START + 60 * 60_000);
+		expect(patches).toHaveLength(1);
+	});
+
+	/**
+	 * A D1 that takes the first transaction, then fails every billing statement: whatever an
+	 * email change writes after its own transaction is lost.
+	 */
+	function failsAfterTheChange(): { DB: D1Database } {
+		const db = env.DB;
+		let changed = false;
+		return {
+			DB: new Proxy(db, {
+				get(target, prop) {
+					if (prop === "prepare")
+						return (sql: string) => {
+							if (changed && /billing_/.test(sql)) throw new Error("D1 down");
+							return target.prepare(sql);
+						};
+					if (prop === "batch")
+						return async (statements: D1PreparedStatement[]) => {
+							const results = await target.batch(statements);
+							changed = true;
+							return results;
+						};
+					const value = Reflect.get(target, prop);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			}),
+		};
+	}
+
+	const owedRow = (accountId: string) =>
+		env.DB.prepare(
+			"SELECT provider FROM billing_email_syncs WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.all();
+	const openCheckoutUrl = async (accountId: string) =>
+		(
+			await env.DB.prepare(
+				"SELECT checkout_url FROM billing_customers WHERE account_id = ?1",
+			)
+				.bind(accountId)
+				.first<{ checkout_url: string | null }>()
+		)?.checkout_url;
+
+	it("owes the sync and forgets the open checkout in the change's own transaction (review S-L1)", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		expect(await openCheckoutUrl(accountId)).toBeTruthy();
+		const email = "kept@example.com";
+		await postJson("/api/auth/email-code", { email }, cookie);
+		const code = mail.at(-1)?.subject.match(/\d{6}/)?.[0];
+		const moved = await postJson(
+			"/api/auth/email-verify",
+			{ email, code },
+			cookie,
+			failsAfterTheChange(),
+		);
+		expect(moved.status).toBe(200);
+		expect(patches).toEqual([]);
+		expect((await owedRow(accountId)).results).toEqual([{ provider: "polar" }]);
+		expect(await openCheckoutUrl(accountId)).toBeNull();
+		// A fixed line, with no address.
+		expect(JSON.stringify(errors.mock.calls)).not.toContain("example.com");
+		expect(errors).toHaveBeenCalled();
+
+		at(START + 10 * 60_000);
+		await sweepAt(START + 10 * 60_000);
+		expect(patches).toEqual([{ id: accountId, email }]);
+	});
+
+	it("owes the sync and forgets the thief's open checkout in the undo's own transaction (review S-L1)", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		at(START);
+		const { cookie, accountId, email } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		const moved = await changeEmail(cookie, "thief2@example.com");
+		const revertToken = /email-revert#([\w-]+)/.exec(
+			mail.at(-1)?.text ?? "",
+		)?.[1];
+		// The thief opens a checkout under the address they moved the Account to.
+		const thief = (moved.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+		at(START + 60_000);
+		await postJson("/api/billing/checkout", { adult: true }, thief);
+		expect(await openCheckoutUrl(accountId)).toBeTruthy();
+		await env.DB.prepare("DELETE FROM billing_email_syncs").run();
+		patches = [];
+
+		const undone = await postJson(
+			"/api/auth/email-revert",
+			{ token: revertToken },
+			undefined,
+			failsAfterTheChange(),
+		);
+		expect(undone.status).toBe(200);
+		expect((await owedRow(accountId)).results).toEqual([{ provider: "polar" }]);
+		expect(await openCheckoutUrl(accountId)).toBeNull();
+
+		at(START + 11 * 60_000);
+		await sweepAt(START + 11 * 60_000);
+		expect(patches).toEqual([{ id: accountId, email }]);
+	});
+
+	it("gives a Customer Polar made after the change the new address", async () => {
+		at(START);
+		const { cookie, accountId, email } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		// The reader moves before paying: Polar has no Customer to update yet.
+		noCustomer.add(accountId);
+		expect((await changeEmail(cookie, "paid-later@example.com")).status).toBe(
+			200,
+		);
+		expect(patches).toEqual([]);
+
+		// The checkout opened under the old address is paid, and Polar makes the Customer with it.
+		noCustomer.delete(accountId);
+		polarState.set(accountId, {
+			email,
+			active_subscriptions: [subscription(ANNUAL)],
+		});
+		at(START + 2 * 60_000);
+		expect(
+			(
+				await polarWebhook(
+					"subscription.active",
+					{ customer: { external_id: accountId, email } },
+					{ at: START + 2 * 60_000 },
+				)
+			).status,
+		).toBe(202);
+
+		await sweepAt(START + 3 * 60_000);
+		expect(patches).toEqual([
+			{ id: accountId, email: "paid-later@example.com" },
+		]);
+	});
+
+	it("owes nothing, and logs nothing, while Polar has no Customer for the Account", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		at(START);
+		const { cookie, accountId } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		noCustomer.add(accountId);
+		expect((await changeEmail(cookie, "never-paid@example.com")).status).toBe(
+			200,
+		);
+		// The checkout is never paid: no Customer ever appears, and the sweeps let it be.
+		for (const minutes of [10, 20, 30]) await sweepAt(START + minutes * 60_000);
+		expect(errors.mock.calls).toEqual([]);
+	});
+
+	it("sends the Account's address again when an older one reached Polar last", async () => {
+		at(START);
+		const { cookie, accountId, email } = await signedIn();
+		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		// The owner undoes the move from the old mailbox while Polar is still taking it.
+		whilePolarWorks = async () => {
+			const token = /email-revert#([\w-]+)/.exec(mail.at(-1)?.text ?? "")?.[1];
+			expect((await postJson("/api/auth/email-revert", { token })).status).toBe(
+				200,
+			);
+		};
+		expect((await changeEmail(cookie, "thief@example.com")).status).toBe(200);
+		expect(patches).toEqual([
+			{ id: accountId, email },
+			{ id: accountId, email: "thief@example.com" },
+		]);
+
+		await sweepAt(START + 60_000);
+		expect(patches.at(-1)).toEqual({ id: accountId, email });
+	});
+});
+
+describe("refunds and lost disputes end Plus (issue 100)", () => {
+	/** The subscriptions the Worker asked Polar to revoke, by ID. */
+	let revoked: string[];
+	/** What Polar says each order is, by order ID. */
+	let orders: Map<string, Record<string, unknown>>;
+
+	beforeEach(() => {
+		revoked = [];
+		orders = new Map();
+		network.use(
+			// Polar's revoke ends the subscription at once: Customer State stops listing it.
+			http.delete(`${POLAR}/subscriptions/:id`, ({ params }) => {
+				const id = String(params.id);
+				revoked.push(id);
+				for (const [account, state] of polarState)
+					polarState.set(account, {
+						active_subscriptions: state.active_subscriptions.filter(
+							(sub) => (sub as { id: string }).id !== id,
+						),
+					});
+				return HttpResponse.json({ id, status: "canceled" });
+			}),
+			http.get(`${POLAR}/orders/:id`, ({ params }) => {
+				const order = orders.get(String(params.id));
+				return order
+					? HttpResponse.json(order)
+					: HttpResponse.json({ detail: "Not found" }, { status: 404 });
+			}),
+		);
+	});
+
+	/** A reader with annual Plus running, as Polar and Speeedy both see it. */
+	async function plusReader() {
+		const reader = await signedIn();
+		polarState.set(reader.accountId, {
+			active_subscriptions: [subscription(ANNUAL, { id: "sub_plus" })],
+		});
+		await polarWebhook("subscription.active", {
+			customer: { external_id: reader.accountId },
+		});
+		expect(await planFor(reader.cookie)).toBe("plus");
+		return reader;
+	}
+
+	it("revokes the subscription of a fully refunded Plus order, and the Account drops to free", async () => {
+		const { cookie, accountId } = await plusReader();
+		const response = await polarWebhook("order.refunded", {
+			id: "ord_1",
+			status: "refunded",
+			subscription_id: "sub_plus",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(revoked).toEqual(["sub_plus"]);
+		expect(await planFor(cookie)).toBe("free");
+	});
+
+	it("revokes only for a refunded order of the current period; a lost dispute revokes for any (review S-L6)", async () => {
+		const periodStart = Date.UTC(2027, 0, 10);
+		const { cookie, accountId } = await plusReader();
+		polarState.set(accountId, {
+			active_subscriptions: [
+				subscription(ANNUAL, {
+					id: "sub_plus",
+					current_period_start: new Date(periodStart).toISOString(),
+				}),
+			],
+		});
+		const refunded = (id: string, createdAt: number) =>
+			polarWebhook("order.refunded", {
+				id,
+				status: "refunded",
+				created_at: new Date(createdAt).toISOString(),
+				subscription_id: "sub_plus",
+				customer: { external_id: accountId },
+			});
+
+		// Last year's renewal, refunded as goodwill: the period being used stays paid for.
+		expect(
+			(await refunded("ord_last_year", periodStart - 365 * DAY)).status,
+		).toBe(202);
+		expect(revoked).toEqual([]);
+		expect(await planFor(cookie)).toBe("plus");
+
+		// A lost dispute on that old order still ends Plus.
+		orders.set("ord_last_year", {
+			id: "ord_last_year",
+			subscription_id: "sub_plus",
+		});
+		expect(
+			(
+				await polarWebhook("dispute.updated", {
+					id: "dsp_1",
+					status: "lost",
+					order_id: "ord_last_year",
+					customer: { external_id: accountId },
+				})
+			).status,
+		).toBe(202);
+		expect(revoked).toEqual(["sub_plus"]);
+	});
+
+	it("revokes for a refunded order made at the start of the current period (review S-L6)", async () => {
+		const periodStart = Date.UTC(2027, 0, 10);
+		const { cookie, accountId } = await plusReader();
+		polarState.set(accountId, {
+			active_subscriptions: [
+				subscription(ANNUAL, {
+					id: "sub_plus",
+					current_period_start: new Date(periodStart).toISOString(),
+				}),
+			],
+		});
+		// The first order can be stamped a moment before the period it pays for.
+		const response = await polarWebhook("order.refunded", {
+			id: "ord_this_year",
+			status: "refunded",
+			created_at: new Date(periodStart - 2_000).toISOString(),
+			subscription_id: "sub_plus",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(revoked).toEqual(["sub_plus"]);
+		expect(await planFor(cookie)).toBe("free");
+	});
+
+	it("keeps Plus on a partial refund", async () => {
+		const { cookie, accountId } = await plusReader();
+		const response = await polarWebhook("order.refunded", {
+			id: "ord_1",
+			status: "partially_refunded",
+			subscription_id: "sub_plus",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(revoked).toEqual([]);
+		expect(await planFor(cookie)).toBe("plus");
+	});
+
+	it("revokes nothing for a refunded order of another subscription than the Account's Plus", async () => {
+		const { cookie, accountId } = await plusReader();
+		polarState.set(accountId, {
+			active_subscriptions: [
+				subscription(ANNUAL, { id: "sub_plus" }),
+				subscription("polar_supporter_product", { id: "sub_supporter" }),
+			],
+		});
+		for (const subscriptionId of ["sub_supporter", null])
+			expect(
+				(
+					await polarWebhook("order.refunded", {
+						id: "ord_2",
+						status: "refunded",
+						subscription_id: subscriptionId,
+						customer: { external_id: accountId },
+					})
+				).status,
+			).toBe(202);
+		expect(revoked).toEqual([]);
+		expect(await planFor(cookie)).toBe("plus");
+	});
+
+	it("revokes the subscription of the order behind a lost dispute", async () => {
+		const { cookie, accountId } = await plusReader();
+		orders.set("ord_7", { id: "ord_7", subscription_id: "sub_plus" });
+		const response = await polarWebhook("dispute.updated", {
+			id: "dsp_1",
+			status: "lost",
+			order_id: "ord_7",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(revoked).toEqual(["sub_plus"]);
+		expect(await planFor(cookie)).toBe("free");
+	});
+
+	it("keeps Plus while a dispute is open, won or prevented", async () => {
+		const { cookie, accountId } = await plusReader();
+		orders.set("ord_7", { id: "ord_7", subscription_id: "sub_plus" });
+		for (const [type, status] of [
+			["dispute.created", "needs_response"],
+			["dispute.updated", "early_warning"],
+			["dispute.updated", "under_review"],
+			["dispute.updated", "won"],
+			["dispute.updated", "prevented"],
+		] as const)
+			expect(
+				(
+					await polarWebhook(type, {
+						id: "dsp_1",
+						status,
+						order_id: "ord_7",
+						customer: { external_id: accountId },
+					})
+				).status,
+			).toBe(202);
+		expect(revoked).toEqual([]);
+		expect(await planFor(cookie)).toBe("plus");
+	});
+
+	it("answers 202, keeps Plus and alerts the owner when Polar refuses the revoke for good (review S-L3)", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		for (const status of [401, 403]) {
+			await clearAlerts();
+			errors.mockClear();
+			const { cookie, accountId } = await plusReader();
+			network.use(
+				http.delete(`${POLAR}/subscriptions/:id`, () =>
+					HttpResponse.json({ detail: "insufficient_scope" }, { status }),
+				),
+			);
+			const response = await polarWebhook("order.refunded", {
+				id: "ord_1",
+				status: "refunded",
+				subscription_id: "sub_plus",
+				customer: { external_id: accountId },
+			});
+			// A retry cannot get through: the owner revokes by hand.
+			expect(response.status).toBe(202);
+			expect(await planFor(cookie)).toBe("plus");
+			expect(errors.mock.calls).toEqual([
+				[
+					"billing: could not revoke a refunded or charged-back subscription",
+					{ provider: "polar", subscription: "sub_plus", status },
+				],
+			]);
+			expect(await alerts()).toEqual([
+				{
+					kind: "not_revoked",
+					provider: "polar",
+					ref: "sub_plus",
+					account_id: accountId,
+				},
+			]);
+		}
+	});
+
+	it("answers 502 when the revoke may go through on a retry (review S-L3)", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		for (const status of [409, 503]) {
+			const { cookie, accountId } = await plusReader();
+			network.use(
+				http.delete(`${POLAR}/subscriptions/:id`, () =>
+					HttpResponse.json({ detail: "SubscriptionLocked" }, { status }),
+				),
+			);
+			const response = await polarWebhook("order.refunded", {
+				id: "ord_1",
+				status: "refunded",
+				subscription_id: "sub_plus",
+				customer: { external_id: accountId },
+			});
+			expect(response.status).toBe(502);
+			expect(await planFor(cookie)).toBe("plus");
+		}
+	});
+
+	it("answers 202 and alerts the owner when Polar will not show a lost dispute's order (review S-L3)", async () => {
+		await clearAlerts();
+		const { cookie, accountId } = await plusReader();
+		network.use(
+			http.get(`${POLAR}/orders/:id`, () =>
+				HttpResponse.json({ detail: "insufficient_scope" }, { status: 403 }),
+			),
+		);
+		const lost = () =>
+			polarWebhook("dispute.updated", {
+				id: "dsp_1",
+				status: "lost",
+				order_id: "ord_7",
+				customer: { external_id: accountId },
+			});
+		expect((await lost()).status).toBe(202);
+		expect(revoked).toEqual([]);
+		expect(await planFor(cookie)).toBe("plus");
+		expect(await alerts()).toEqual([
+			{
+				kind: "not_revoked",
+				provider: "polar",
+				ref: "ord_7",
+				account_id: accountId,
+			},
+		]);
+
+		// Polar down: a retry may get through.
+		network.use(
+			http.get(`${POLAR}/orders/:id`, () =>
+				HttpResponse.json({ detail: "down" }, { status: 503 }),
+			),
+		);
+		expect((await lost()).status).toBe(502);
+	});
+
+	it("takes a subscription Polar no longer has as already revoked", async () => {
+		const { cookie, accountId } = await plusReader();
+		network.use(
+			http.delete(`${POLAR}/subscriptions/:id`, ({ params }) => {
+				polarState.set(accountId, { active_subscriptions: [] });
+				revoked.push(String(params.id));
+				return HttpResponse.json({ detail: "Not found" }, { status: 404 });
+			}),
+		);
+		const response = await polarWebhook("order.refunded", {
+			id: "ord_1",
+			status: "refunded",
+			subscription_id: "sub_plus",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(revoked).toEqual(["sub_plus"]);
+		expect(await planFor(cookie)).toBe("free");
+	});
+
+	it("ends Plus locally with no alert when Polar answers 403 AlreadyCanceledSubscription (issue 108)", async () => {
+		await clearAlerts();
+		const { cookie, accountId } = await plusReader();
+		network.use(
+			http.delete(`${POLAR}/subscriptions/:id`, () =>
+				HttpResponse.json(
+					{
+						error: "AlreadyCanceledSubscription",
+						detail: "This subscription is already canceled.",
+					},
+					{ status: 403 },
+				),
+			),
+		);
+		const response = await polarWebhook("order.refunded", {
+			id: "ord_1",
+			status: "refunded",
+			subscription_id: "sub_plus",
+			customer: { external_id: accountId },
+		});
+		expect(response.status).toBe(202);
+		expect(await planFor(cookie)).toBe("free");
+		expect(await alerts()).toEqual([]);
 	});
 });

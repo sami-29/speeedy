@@ -886,6 +886,8 @@
 	"privacy_keep_analytics_kept": "As long as PostHog keeps them under our plan",
 	"privacy_keep_payments_data": "Payment records",
 	"privacy_keep_payments_kept": "At the provider, as tax law requires",
+	"privacy_keep_alerts_data": "Billing alerts (Account and payment-provider IDs, no email address)",
+	"privacy_keep_alerts_kept": "Until handled or the Account is deleted",
 	"privacy_rights_title": "Your rights.",
 	"privacy_rights_download": "Download everything we hold from the account page (\"Download my data\").",
 	"privacy_rights_delete_before": "Delete the Account and its server data at",

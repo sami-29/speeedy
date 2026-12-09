@@ -1,5 +1,5 @@
 import { handleAuth, sweepAuth } from "./auth";
-import { customerEmailChanged, handleBilling, sweepBilling } from "./billing";
+import { emailChangeHook, handleBilling, sweepBilling } from "./billing";
 import { handleE } from "./e";
 import { handleFlags } from "./flags";
 import { handleNewsletter } from "./newsletter";
@@ -33,9 +33,7 @@ export default {
 			segments[1] === "auth" &&
 			segments.length === 3
 		)
-			return handleAuth(request, env, ctx, segments[2], (id, email) =>
-				customerEmailChanged(env, id, email),
-			);
+			return handleAuth(request, env, ctx, segments[2], emailChangeHook(env));
 		if (segments[0] === "api" && segments[1] === "billing")
 			return handleBilling(request, env, ctx, segments.slice(2));
 		if (segments.length !== 2 || segments[0] !== "api") return notFound();
@@ -44,8 +42,13 @@ export default {
 	},
 	// Every minute (wrangler.jsonc `triggers`): deletes what the privacy policy says expires.
 	async scheduled(controller, env): Promise<void> {
-		// Billing first: it decides which Accounts with a checkout auth may delete.
-		await sweepBilling(env, controller.scheduledTime);
-		await sweepAuth(env, controller.scheduledTime);
+		// Billing first: it decides which Accounts with a checkout auth may delete. Auth's sweep
+		// runs whatever billing's does (it leaves every Account billing holds alone); billing's
+		// failure is still thrown after it.
+		try {
+			await sweepBilling(env, controller.scheduledTime);
+		} finally {
+			await sweepAuth(env, controller.scheduledTime);
+		}
 	},
 } satisfies ExportedHandler<Env>;
