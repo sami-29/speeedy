@@ -6,6 +6,7 @@ import { m } from "#lib/paraglide/messages.js";
 import { plusOffer } from "#lib/support.ts";
 import { visitContext } from "#lib/visit.ts";
 import {
+	ACCOUNT_EXPORT_PATH,
 	type AccountResult,
 	confirmEmailChange,
 	type EmailChangeResult,
@@ -216,6 +217,13 @@ async function manageBilling() {
 				>
 			</div>
 		{/if}
+
+		<div class="part">
+			<a class="link" href={ACCOUNT_EXPORT_PATH} download="speeedy-data.json"
+				>{m.account_export()}</a
+			>
+			<a class="link" href="/account/delete">{m.account_delete_link()}</a>
+		</div>
 
 		<div aria-live="assertive">
 			{#if problem}

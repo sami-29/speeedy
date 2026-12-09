@@ -24,6 +24,28 @@ import { stripeProvider } from "./stripe";
 
 export { entitlementOf, isActive } from "./entitlement";
 
+/**
+ * Erases this Account's Customer at every provider that holds a billing row for it (ticket 50,
+ * ticket 51, issue 101). Ends any running subscription at the provider and deletes or
+ * anonymizes the customer record. Throws `ProviderError` if a provider call fails so the caller
+ * does not orphan a live paid subscription.
+ */
+export async function eraseAccountProviders(
+	env: Env,
+	accountId: string,
+): Promise<void> {
+	const { results } = await env.DB.prepare(
+		`SELECT provider FROM billing_customers WHERE account_id = ?1
+		 UNION SELECT provider FROM billing_entitlements WHERE account_id = ?1`,
+	)
+		.bind(accountId)
+		.all<{ provider: string }>();
+	for (const { provider: name } of results) {
+		const provider = providerNamed(env, name);
+		if (provider) await provider.eraseCustomer(accountId);
+	}
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** An unpaid checkout is given up this long after it was opened (auth's 7 days, again). */
 const CHECKOUT_HOLD_MS = 7 * DAY_MS;
