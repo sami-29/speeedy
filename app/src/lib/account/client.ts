@@ -183,7 +183,11 @@ export async function waitForPlus(
 }
 
 /** Account pages sign-in may return to. Anything else goes to `/account`. */
-const NEXT_PAGES = new Set(["/account", "/account/checkout"]);
+const NEXT_PAGES = new Set([
+	"/account",
+	"/account/checkout",
+	"/account/delete",
+]);
 
 /** Where to go after signing in: one of Speeedy's own account pages, never another site. */
 export function nextAfterSignIn(next: string | null): string {
@@ -320,6 +324,36 @@ export async function confirmEmailChange(
 			return "rate_limited";
 		case 401:
 			return "signed_out";
+		default:
+			return "failed";
+	}
+}
+
+/** Same-origin streaming export endpoint ("Download my data", ticket 50). */
+export const ACCOUNT_EXPORT_PATH = "/api/account/export";
+
+export type DeleteAccountResult =
+	| "deleted"
+	| "signed_out"
+	| "rate_limited"
+	| "failed";
+
+/** Deletes the signed-in Account and all server data after confirmation (ticket 50). */
+export async function deleteAccount(
+	fetcher: typeof fetch = fetch,
+): Promise<DeleteAccountResult> {
+	const response = await post(
+		"/api/account/delete",
+		{ confirm: true },
+		fetcher,
+	);
+	switch (response?.status) {
+		case 200:
+			return "deleted";
+		case 401:
+			return "signed_out";
+		case 429:
+			return "rate_limited";
 		default:
 			return "failed";
 	}

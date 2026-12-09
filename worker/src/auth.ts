@@ -501,7 +501,7 @@ const sessionCookie = (token: string) =>
 	`${SESSION_COOKIE}=${token}; Max-Age=${SESSION_MAX_AGE_S}; Path=/; Secure; HttpOnly; SameSite=Lax`;
 
 /** Tells the browser to drop the session cookie. Device data is the app's, and stays. */
-const CLEARED_COOKIE = `${SESSION_COOKIE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax`;
+export const CLEARED_COOKIE = `${SESSION_COOKIE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax`;
 
 async function verify(request: Request, env: Env): Promise<Response> {
 	if (!(await env.VERIFY_LIMITER.limit({ key: ipOf(request) })).success)

@@ -1,7 +1,9 @@
 import { planSnapshot } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	ACCOUNT_EXPORT_PATH,
 	confirmEmailChange,
+	deleteAccount,
 	nextAfterSignIn,
 	openPortal,
 	readAccount,
@@ -209,6 +211,7 @@ describe("coming back from checkout (ticket 99)", () => {
 describe("where sign-in goes next (ticket 99)", () => {
 	it("returns only to Speeedy's own account pages", () => {
 		expect(nextAfterSignIn("/account/checkout")).toBe("/account/checkout");
+		expect(nextAfterSignIn("/account/delete")).toBe("/account/delete");
 		expect(nextAfterSignIn(null)).toBe("/account");
 		for (const bad of [
 			"https://evil.example/",
@@ -346,5 +349,25 @@ describe("undoing an email change from the old address (issue 104)", () => {
 		expect(await outcome(409, { error: "email_taken" })).toBe("taken");
 		expect(await outcome(429)).toBe("rate_limited");
 		expect(await outcome(500)).toBe("failed");
+	});
+});
+
+describe("deleting the Account and downloading data (ticket 50)", () => {
+	it("points export at the same-origin streaming route", () => {
+		expect(ACCOUNT_EXPORT_PATH).toBe("/api/account/export");
+	});
+
+	it("posts confirmation to /api/account/delete and classifies outcomes", async () => {
+		const { fetcher, calls } = fakeWorker([200, { ok: true }]);
+		expect(await deleteAccount(fetcher)).toBe("deleted");
+		expect(calls[0]?.url).toBe("/api/account/delete");
+		expect(calls[0]?.body).toEqual({ confirm: true });
+		expect(calls[0]?.init.credentials).toBe("same-origin");
+
+		const outcome = (status: number) =>
+			deleteAccount(fakeWorker([status, {}]).fetcher);
+		expect(await outcome(401)).toBe("signed_out");
+		expect(await outcome(429)).toBe("rate_limited");
+		expect(await outcome(502)).toBe("failed");
 	});
 });

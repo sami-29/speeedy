@@ -1,3 +1,4 @@
+import { handleAccount } from "./account";
 import { handleAuth, sweepAuth } from "./auth";
 import { emailChangeHook, handleBilling, sweepBilling } from "./billing";
 import { handleE } from "./e";
@@ -34,6 +35,12 @@ export default {
 			segments.length === 3
 		)
 			return handleAuth(request, env, ctx, segments[2], emailChangeHook(env));
+		if (
+			segments[0] === "api" &&
+			segments[1] === "account" &&
+			segments.length === 3
+		)
+			return handleAccount(request, env, ctx, segments[2]);
 		if (segments[0] === "api" && segments[1] === "billing")
 			return handleBilling(request, env, ctx, segments.slice(2));
 		if (segments.length !== 2 || segments[0] !== "api") return notFound();
