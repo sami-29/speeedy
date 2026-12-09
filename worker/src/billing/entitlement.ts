@@ -83,14 +83,23 @@ export async function applyBillingEvent(
 	const [written] = await env.DB.batch([
 		env.DB.prepare(
 			`INSERT INTO billing_entitlements (account_id, plan, status, period_end,
-			   cancel_at_period_end, provider, provider_subscription_id, first_active_at, as_of)
-			 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM auth_accounts WHERE id = ?1
+			   cancel_at_period_end, provider, provider_subscription_id, first_active_at, as_of, ended_at)
+			 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11 FROM auth_accounts WHERE id = ?1
 			 ON CONFLICT (account_id) DO UPDATE SET
 			   plan = excluded.plan, status = excluded.status, period_end = excluded.period_end,
 			   cancel_at_period_end = excluded.cancel_at_period_end,
 			   provider = excluded.provider,
 			   provider_subscription_id = excluded.provider_subscription_id,
-			   as_of = excluded.as_of
+			   as_of = excluded.as_of,
+			   ended_at = CASE
+			     WHEN excluded.status = 'active' THEN NULL
+			     WHEN billing_entitlements.first_active_at IS NOT NULL THEN COALESCE(billing_entitlements.ended_at, excluded.as_of)
+			     ELSE billing_entitlements.ended_at
+			   END,
+			   ended_notified_at = CASE WHEN excluded.status = 'active' THEN NULL ELSE billing_entitlements.ended_notified_at END,
+			   final_notified_at = CASE WHEN excluded.status = 'active' THEN NULL ELSE billing_entitlements.final_notified_at END,
+			   switch_notified_at = CASE WHEN excluded.provider != billing_entitlements.provider THEN NULL ELSE billing_entitlements.switch_notified_at END,
+			   switch_final_notified_at = CASE WHEN excluded.provider != billing_entitlements.provider THEN NULL ELSE billing_entitlements.switch_final_notified_at END
 			 WHERE excluded.as_of >= billing_entitlements.as_of
 			   AND (
 			     excluded.provider = billing_entitlements.provider
@@ -114,6 +123,7 @@ export async function applyBillingEvent(
 			paying ? asOf : null,
 			asOf,
 			PERIOD_GRACE_MS,
+			null,
 		),
 		env.DB.prepare(
 			`UPDATE billing_entitlements SET first_active_at = ?2
