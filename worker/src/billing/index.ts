@@ -20,6 +20,7 @@ import {
 } from "./entitlement";
 import { polarProvider } from "./polar";
 import { type BillingProvider, NotRevoked, ProviderError } from "./provider";
+import { stripeProvider } from "./stripe";
 
 export { entitlementOf, isActive } from "./entitlement";
 
@@ -40,6 +41,7 @@ const EMAIL_RETRY_MS = 10 * 60 * 1000;
 
 const PROVIDERS = new Map<string, (env: Env) => BillingProvider>([
 	["polar", polarProvider],
+	["stripe", stripeProvider],
 ]);
 
 function providerNamed(

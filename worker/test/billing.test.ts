@@ -558,16 +558,31 @@ describe("billing portal (ticket 48)", () => {
 
 	it("opens the portal of the provider that holds the subscription, never Polar's for another's (ADR 0002)", async () => {
 		const { cookie, accountId } = await signedIn();
-		// A subscriber from after a switch to Stripe, which has no adapter yet.
+		// A subscriber from after a switch to Stripe opens Stripe's portal, never Polar's.
 		await env.DB.prepare(
 			`INSERT INTO billing_entitlements (account_id, plan, status, provider, as_of)
 			 VALUES (?1, 'plus', 'active', 'stripe', ?2)`,
 		)
 			.bind(accountId, Date.now())
 			.run();
+		network.use(
+			http.get("https://stripe.test/v1/customers/search", () =>
+				HttpResponse.json({
+					data: [{ id: "cus_stripe_1", metadata: { account_id: accountId } }],
+				}),
+			),
+			http.post("https://stripe.test/v1/billing_portal/sessions", () =>
+				HttpResponse.json({
+					id: "bps_1",
+					url: "https://billing.stripe.com/p/session/bps_1",
+				}),
+			),
+		);
 		const response = await postJson("/api/billing/portal", {}, cookie);
-		expect(response.status).toBe(503);
-		expect(await response.json()).toEqual({ error: "provider_unavailable" });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			url: "https://billing.stripe.com/p/session/bps_1",
+		});
 		expect(sessions).toHaveLength(0);
 	});
 
@@ -1014,7 +1029,7 @@ describe("which provider sells Plus (ADR 0002; code review Standards 1)", () => 
 			"/api/billing/checkout",
 			{ adult: true },
 			cookie,
-			{ BILLING_PROVIDER: "stripe" },
+			{ BILLING_PROVIDER: "paddle" },
 		);
 		expect(response.status).toBe(503);
 		expect(await response.json()).toEqual({ error: "provider_unavailable" });

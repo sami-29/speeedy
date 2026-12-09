@@ -18,6 +18,10 @@ export default defineConfig({
 					// A fake Polar: test/billing.test.ts answers for it.
 					POLAR_API_HOST: "https://polar.test",
 					POLAR_ACCESS_TOKEN: "polar_test_token",
+					// A fake Stripe: test/billing-contract.test.ts answers for it.
+					STRIPE_API_HOST: "https://stripe.test",
+					STRIPE_SECRET_KEY: "sk_test_0123456789",
+					STRIPE_WEBHOOK_SECRET: "whsec_stripe_test_secret_0123456789",
 					// Checkout open, as on a preview; test/billing.test.ts closes it to test the gate.
 					CHECKOUT_OPEN: "true",
 					POLAR_WEBHOOK_SECRET: `whsec_${Buffer.from("polar-webhook-test-key-0123456789").toString("base64")}`,
