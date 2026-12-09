@@ -18,11 +18,16 @@ export type StripeEnv = Env & {
 };
 
 // Stripe API version pinned to a release that supports Managed Payments.
+// Under 2025-03-31.basil:
+// - subscription period bounds live on `subscription.items.data[i].current_period_{start,end}`
+// - invoice subscription lives on `invoice.parent.subscription_details.subscription`
+// - charges link to invoices via `payment_intent` + `/v1/invoice_payments` (not `charge.invoice`)
 const API_VERSION = "2025-03-31.basil";
 // Stripe-Signature: a delivery older or newer than this is refused as a replay.
 const TOLERANCE_S = 5 * 60;
 // Signatures tried per delivery: a rotation sends two, so a long list is only an attack.
 const MAX_SIGNATURES = 5;
+const MAX_SIGNATURE_HEADER_LEN = 1024;
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 // Same slack as Polar: an order stamped just before its period opened still pays for it.
 const PERIOD_START_SLACK_MS = 24 * 60 * 60 * 1000;
@@ -38,10 +43,15 @@ const PLUS_PRICES = new Set<string>([
 const encoder = new TextEncoder();
 
 interface StripeCustomer {
-	id?: unknown;
-	email?: unknown;
-	deleted?: unknown;
-	metadata?: unknown;
+	id: string;
+	email: string | null;
+	metadata?: Record<string, unknown>;
+}
+
+interface StripeSubscriptionItem {
+	price?: unknown;
+	current_period_start?: unknown;
+	current_period_end?: unknown;
 }
 
 interface StripeSubscription {
@@ -69,6 +79,21 @@ function fromHex(hex: string): Uint8Array | null {
 		out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
 	}
 	return out;
+}
+
+/** Stripe returns 400 when DELETE /subscriptions/:id races with an earlier cancellation. */
+async function alreadyCanceled(response: Response): Promise<boolean> {
+	if (response.status !== 400) return false;
+	try {
+		const body: unknown = await response.json();
+		if (!isRecord(body) || !isRecord(body.error)) return false;
+		const code = body.error.code;
+		const msg =
+			typeof body.error.message === "string" ? body.error.message : "";
+		return code === "resource_missing" || /already\s+cancel/i.test(msg);
+	} catch {
+		return false;
+	}
 }
 
 /** Which lifecycle step a Stripe event is, or null for one Speeedy does not track. */
@@ -102,6 +127,15 @@ function kindOf(
 function accountIdFromObject(obj: Record<string, unknown>): string | null {
 	if (isRecord(obj.metadata) && typeof obj.metadata.account_id === "string")
 		return obj.metadata.account_id;
+	// Basil invoice shape: `invoice.parent.subscription_details.metadata.account_id`.
+	if (
+		isRecord(obj.parent) &&
+		isRecord(obj.parent.subscription_details) &&
+		isRecord(obj.parent.subscription_details.metadata) &&
+		typeof obj.parent.subscription_details.metadata.account_id === "string"
+	)
+		return obj.parent.subscription_details.metadata.account_id;
+	// Fallback for pre-Basil invoice payloads.
 	if (
 		isRecord(obj.subscription_details) &&
 		isRecord(obj.subscription_details.metadata) &&
@@ -111,11 +145,41 @@ function accountIdFromObject(obj: Record<string, unknown>): string | null {
 	return null;
 }
 
-function priceIdOf(sub: StripeSubscription): string | null {
-	if (!isRecord(sub.items) || !Array.isArray(sub.items.data)) return null;
-	const first = sub.items.data[0];
-	if (!isRecord(first) || !isRecord(first.price)) return null;
-	return typeof first.price.id === "string" ? first.price.id : null;
+function itemsOf(sub: StripeSubscription): StripeSubscriptionItem[] {
+	if (!isRecord(sub.items) || !Array.isArray(sub.items.data)) return [];
+	return sub.items.data.filter(isRecord) as StripeSubscriptionItem[];
+}
+
+function plusItemOf(sub: StripeSubscription): StripeSubscriptionItem | null {
+	for (const item of itemsOf(sub)) {
+		if (
+			isRecord(item.price) &&
+			typeof item.price.id === "string" &&
+			PLUS_PRICES.has(item.price.id)
+		)
+			return item;
+	}
+	return null;
+}
+
+function periodBoundMs(
+	sub: StripeSubscription,
+	item: StripeSubscriptionItem | null,
+	field: "current_period_start" | "current_period_end",
+): number | null {
+	// Under 2025-03-31.basil, period bounds live on the subscription item.
+	const raw = item?.[field] ?? sub[field];
+	return typeof raw === "number" && Number.isFinite(raw) ? raw * 1000 : null;
+}
+
+function toCustomer(raw: unknown): StripeCustomer | null {
+	if (!isRecord(raw) || typeof raw.id !== "string" || raw.deleted === true)
+		return null;
+	return {
+		id: raw.id,
+		email: typeof raw.email === "string" ? raw.email : null,
+		metadata: isRecord(raw.metadata) ? raw.metadata : undefined,
+	};
 }
 
 /**
@@ -130,12 +194,14 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 		method: string,
 		path: string,
 		form?: Record<string, string>,
+		extraHeaders?: Record<string, string>,
 	): Promise<Response> {
 		if (!env.STRIPE_SECRET_KEY)
 			throw new ProviderError("stripe: missing secret key");
 		const headers: Record<string, string> = {
 			authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
 			"stripe-version": API_VERSION,
+			...extraHeaders,
 		};
 		let body: string | undefined;
 		if (form) {
@@ -164,10 +230,9 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 		}
 	}
 
-	async function findCustomer(
-		accountId: string,
-	): Promise<StripeCustomer | null> {
-		if (!SAFE_ACCOUNT_ID.test(accountId)) return null;
+	/** All live Stripe Customers for this Account (handles Search duplicates cleanly). */
+	async function findCustomers(accountId: string): Promise<StripeCustomer[]> {
+		if (!SAFE_ACCOUNT_ID.test(accountId)) return [];
 		const query = `metadata['account_id']:'${accountId}'`;
 		const res = await ok<{ data?: unknown }>(
 			await api("GET", `/customers/search?query=${encodeURIComponent(query)}`),
@@ -175,24 +240,38 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 		);
 		if (!Array.isArray(res.data))
 			throw new ProviderError("stripe customer search: invalid data");
-		const live = res.data.find(
-			(item): item is StripeCustomer =>
-				isRecord(item) && typeof item.id === "string" && item.deleted !== true,
+		return res.data
+			.map(toCustomer)
+			.filter((c): c is StripeCustomer => c !== null);
+	}
+
+	async function getCustomer(
+		customerId: string,
+	): Promise<StripeCustomer | null> {
+		const response = await api(
+			"GET",
+			`/customers/${encodeURIComponent(customerId)}`,
 		);
-		return live ?? null;
+		if (response.status === 404) return null;
+		return toCustomer(await ok<unknown>(response, "customer"));
 	}
 
 	async function findOrCreateCustomer(
 		accountId: string,
 		email: string,
 	): Promise<string> {
-		const existing = await findCustomer(accountId);
-		if (existing && typeof existing.id === "string") return existing.id;
+		const existing = await findCustomers(accountId);
+		if (existing[0]) return existing[0].id;
 		const created = await ok<{ id?: unknown }>(
-			await api("POST", "/customers", {
-				email,
-				"metadata[account_id]": accountId,
-			}),
+			await api(
+				"POST",
+				"/customers",
+				{
+					email,
+					"metadata[account_id]": accountId,
+				},
+				{ "idempotency-key": `customer-${accountId}` },
+			),
 			"customer create",
 		);
 		if (typeof created.id !== "string")
@@ -200,39 +279,44 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 		return created.id;
 	}
 
-	async function accountIdOfCustomer(
-		customerId: unknown,
-	): Promise<string | null> {
-		if (typeof customerId !== "string" || !customerId) return null;
-		const response = await api(
-			"GET",
-			`/customers/${encodeURIComponent(customerId)}`,
-		);
-		if (response.status === 404) return null;
-		const customer = await ok<StripeCustomer>(response, "customer");
-		return isRecord(customer.metadata) &&
-			typeof customer.metadata.account_id === "string"
-			? customer.metadata.account_id
-			: null;
-	}
-
-	async function listedFor(accountId: string): Promise<CustomerRead> {
-		const customer = await findCustomer(accountId);
-		if (!customer || typeof customer.id !== "string")
-			return { listed: [], email: null };
+	async function subscriptionsOfCustomer(
+		customerId: string,
+	): Promise<StripeSubscription[] | null> {
 		const subs = await ok<{ data?: unknown }>(
 			await api(
 				"GET",
-				`/subscriptions?customer=${encodeURIComponent(customer.id)}&status=active`,
+				`/subscriptions?customer=${encodeURIComponent(customerId)}&status=active`,
 			),
 			"subscriptions",
 		);
-		return {
-			listed: Array.isArray(subs.data)
-				? (subs.data as StripeSubscription[])
-				: null,
-			email: typeof customer.email === "string" ? customer.email : null,
-		};
+		return Array.isArray(subs.data)
+			? (subs.data as StripeSubscription[])
+			: null;
+	}
+
+	/**
+	 * Reads subscriptions directly from `directCustomerId` when a webhook already names it
+	 * (avoiding Stripe Search's eventual-consistency lag), falling back to `findCustomers`.
+	 */
+	async function listedFor(
+		accountId: string,
+		directCustomerId?: string | null,
+	): Promise<CustomerRead> {
+		let customers: StripeCustomer[];
+		if (directCustomerId) {
+			const direct = await getCustomer(directCustomerId);
+			customers = direct ? [direct] : await findCustomers(accountId);
+		} else {
+			customers = await findCustomers(accountId);
+		}
+		if (customers.length === 0) return { listed: [], email: null };
+		const all: StripeSubscription[] = [];
+		for (const cust of customers) {
+			const subs = await subscriptionsOfCustomer(cust.id);
+			if (subs === null) return { listed: null, email: customers[0].email };
+			all.push(...subs);
+		}
+		return { listed: all, email: customers[0].email };
 	}
 
 	function stateFrom({ listed, email }: CustomerRead): SubscriptionState {
@@ -247,28 +331,21 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 			customerEmail: email,
 		});
 		if (listed === null) return ended([{ kind: "unreadable" }]);
-		const onPlus = (sub: StripeSubscription) => {
-			const priceId = priceIdOf(sub);
-			return priceId !== null && PLUS_PRICES.has(priceId);
-		};
 		const unplaced = listed
-			.filter((sub) => !onPlus(sub))
+			.filter((sub) => plusItemOf(sub) === null)
 			.map(
 				(sub): Unplaced =>
 					isRecord(sub) && typeof sub.id === "string" && sub.id
 						? { kind: "subscription", id: sub.id }
 						: { kind: "unreadable" },
 			);
-		const plus = listed.find(onPlus);
+		const plus = listed.find((sub) => plusItemOf(sub) !== null);
 		if (!plus) return ended(unplaced);
-		const endS =
-			typeof plus.current_period_end === "number"
-				? plus.current_period_end
-				: Number.NaN;
+		const item = plusItemOf(plus);
 		return {
 			plan: "plus",
 			status: "active",
-			periodEnd: Number.isFinite(endS) ? endS * 1000 : null,
+			periodEnd: periodBoundMs(plus, item, "current_period_end"),
 			cancelAtPeriodEnd: plus.cancel_at_period_end === true,
 			subscriptionId: typeof plus.id === "string" ? plus.id : null,
 			paying: plus.status !== "trialing",
@@ -277,14 +354,17 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 		};
 	}
 
-	async function stateOf(accountId: string): Promise<SubscriptionState> {
-		return stateFrom(await listedFor(accountId));
+	async function stateOf(
+		accountId: string,
+		directCustomerId?: string | null,
+	): Promise<SubscriptionState> {
+		return stateFrom(await listedFor(accountId, directCustomerId));
 	}
 
 	async function subscriptionOfInvoice(
 		accountId: string,
 		invoiceId: unknown,
-	): Promise<unknown> {
+	): Promise<string | null> {
 		if (typeof invoiceId !== "string" || !invoiceId) return null;
 		const response = await api(
 			"GET",
@@ -293,14 +373,46 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 		if (response.status === 404) return null;
 		if (response.status === 401 || response.status === 403)
 			throw new NotRevoked(accountId, invoiceId, response.status);
-		const invoice = await ok<{ subscription?: unknown }>(response, "invoice");
-		return invoice.subscription;
+		const invoice = await ok<Record<string, unknown>>(response, "invoice");
+		// Basil: `invoice.parent.subscription_details.subscription`; fallback: `invoice.subscription`.
+		const basilSub =
+			isRecord(invoice.parent) &&
+			isRecord(invoice.parent.subscription_details) &&
+			typeof invoice.parent.subscription_details.subscription === "string"
+				? invoice.parent.subscription_details.subscription
+				: null;
+		if (basilSub) return basilSub;
+		return typeof invoice.subscription === "string"
+			? invoice.subscription
+			: null;
 	}
 
-	async function subscriptionOfCharge(
+	/** Basil maps PaymentIntent → Invoice via `/v1/invoice_payments`. */
+	async function invoiceOfPaymentIntent(
 		accountId: string,
+		paymentIntentId: unknown,
+	): Promise<string | null> {
+		if (typeof paymentIntentId !== "string" || !paymentIntentId) return null;
+		const response = await api(
+			"GET",
+			`/invoice_payments?payment[type]=payment_intent&payment[payment_intent]=${encodeURIComponent(paymentIntentId)}`,
+		);
+		if (response.status === 404) return null;
+		if (response.status === 401 || response.status === 403)
+			throw new NotRevoked(accountId, paymentIntentId, response.status);
+		const list = await ok<{ data?: unknown }>(response, "invoice payments");
+		if (!Array.isArray(list.data)) return null;
+		for (const entry of list.data) {
+			if (isRecord(entry) && typeof entry.invoice === "string")
+				return entry.invoice;
+		}
+		return null;
+	}
+
+	async function fetchCharge(
+		refAccountId: string,
 		chargeId: unknown,
-	): Promise<unknown> {
+	): Promise<Record<string, unknown> | null> {
 		if (typeof chargeId !== "string" || !chargeId) return null;
 		const response = await api(
 			"GET",
@@ -308,32 +420,35 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 		);
 		if (response.status === 404) return null;
 		if (response.status === 401 || response.status === 403)
-			throw new NotRevoked(accountId, chargeId, response.status);
-		const charge = await ok<{ invoice?: unknown }>(response, "charge");
-		return subscriptionOfInvoice(accountId, charge.invoice);
+			throw new NotRevoked(refAccountId, chargeId, response.status);
+		return ok<Record<string, unknown>>(response, "charge");
 	}
 
 	async function revokePlus(
 		accountId: string,
-		subscriptionId: unknown,
+		subscriptionId: string | null,
+		ref: string,
+		directCustomerId?: string | null,
 		orderMadeAtMs?: number,
 	): Promise<SubscriptionState> {
-		const read = await listedFor(accountId);
+		const read = await listedFor(accountId, directCustomerId);
 		const state = stateFrom(read);
-		if (
-			typeof subscriptionId !== "string" ||
-			state.subscriptionId !== subscriptionId
-		)
-			return state;
+		if (state.status !== "active") return state;
+		if (!subscriptionId) {
+			// A full refund or lost dispute on an active Plus Account could not be mapped to a
+			// subscription ID: alert the owner instead of silently leaving Plus running.
+			throw new NotRevoked(accountId, ref, 404);
+		}
+		if (state.subscriptionId !== subscriptionId) return state;
 		const plus = read.listed?.find(
 			(sub) => isRecord(sub) && sub.id === subscriptionId,
 		);
-		const periodStartMs =
-			typeof plus?.current_period_start === "number"
-				? plus.current_period_start * 1000
-				: Number.NaN;
+		const periodStartMs = plus
+			? periodBoundMs(plus, plusItemOf(plus), "current_period_start")
+			: null;
 		if (
 			orderMadeAtMs !== undefined &&
+			periodStartMs !== null &&
 			orderMadeAtMs < periodStartMs - PERIOD_START_SLACK_MS
 		)
 			return state;
@@ -341,7 +456,11 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 			"DELETE",
 			`/subscriptions/${encodeURIComponent(subscriptionId)}`,
 		);
-		if (!response.ok && response.status !== 404) {
+		if (
+			!response.ok &&
+			response.status !== 404 &&
+			!(await alreadyCanceled(response))
+		) {
 			console.error(
 				"billing: could not revoke a refunded or charged-back subscription",
 				{
@@ -364,7 +483,7 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 		const secret = env.STRIPE_WEBHOOK_SECRET;
 		if (!secret) return false;
 		const header = request.headers.get("stripe-signature");
-		if (!header) return false;
+		if (!header || header.length > MAX_SIGNATURE_HEADER_LEN) return false;
 		let timestamp: string | null = null;
 		const v1s: string[] = [];
 		for (const part of header.split(",")) {
@@ -372,8 +491,12 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 			if (eq <= 0) continue;
 			const k = part.slice(0, eq).trim();
 			const v = part.slice(eq + 1).trim();
-			if (k === "t") timestamp = v;
-			else if (k === "v1") v1s.push(v);
+			if (k === "t") {
+				if (timestamp !== null) return false;
+				timestamp = v;
+			} else if (k === "v1") {
+				v1s.push(v);
+			}
 		}
 		if (!timestamp || !/^\d+$/.test(timestamp) || v1s.length === 0)
 			return false;
@@ -438,12 +561,11 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 		},
 
 		async openPortal(accountId, returnUrl) {
-			const customer = await findCustomer(accountId);
-			if (!customer || typeof customer.id !== "string")
-				throw new ProviderError("stripe portal: no customer");
+			const customers = await findCustomers(accountId);
+			if (!customers[0]) throw new ProviderError("stripe portal: no customer");
 			const session = await ok<{ url?: unknown }>(
 				await api("POST", "/billing_portal/sessions", {
-					customer: customer.id,
+					customer: customers[0].id,
 					return_url: returnUrl,
 				}),
 				"portal",
@@ -469,48 +591,91 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 			const obj = isRecord(data.object) ? data.object : {};
 			const kind = kindOf(payload.type, obj);
 			if (!kind) return { verified: true, event: null };
-			const accountId =
-				accountIdFromObject(obj) ?? (await accountIdOfCustomer(obj.customer));
+
+			// Disputes carry `charge` / `payment_intent`, not `customer` or `metadata.account_id`.
+			let customerId = typeof obj.customer === "string" ? obj.customer : null;
+			let paymentIntentId =
+				typeof obj.payment_intent === "string" ? obj.payment_intent : null;
+			let invoiceId = typeof obj.invoice === "string" ? obj.invoice : null;
+			let accountId = accountIdFromObject(obj);
+
+			if (kind === "charged_back" && (!customerId || !paymentIntentId)) {
+				const charge = await fetchCharge(accountId ?? "unknown", obj.charge);
+				if (charge) {
+					if (!customerId && typeof charge.customer === "string")
+						customerId = charge.customer;
+					if (!paymentIntentId && typeof charge.payment_intent === "string")
+						paymentIntentId = charge.payment_intent;
+					if (!invoiceId && typeof charge.invoice === "string")
+						invoiceId = charge.invoice;
+				}
+			}
+
+			if (!accountId && customerId) {
+				const customer = await getCustomer(customerId);
+				if (
+					customer?.metadata &&
+					typeof customer.metadata.account_id === "string"
+				)
+					accountId = customer.metadata.account_id;
+			}
 			if (!accountId) return { verified: true, event: null };
+
 			const asOf = clock.now();
 			let state: SubscriptionState;
 			if (kind === "refunded" && obj.refunded === true) {
-				const subId = await subscriptionOfInvoice(accountId, obj.invoice);
+				const resolvedInvoice =
+					invoiceId ??
+					(await invoiceOfPaymentIntent(accountId, paymentIntentId));
+				const subId = await subscriptionOfInvoice(accountId, resolvedInvoice);
 				const madeAtMs =
 					typeof obj.created === "number" ? obj.created * 1000 : undefined;
-				state = await revokePlus(accountId, subId, madeAtMs);
+				const ref =
+					typeof obj.id === "string" ? obj.id : (paymentIntentId ?? accountId);
+				state = await revokePlus(accountId, subId, ref, customerId, madeAtMs);
 			} else if (kind === "charged_back") {
-				const subId = await subscriptionOfCharge(accountId, obj.charge);
-				state = await revokePlus(accountId, subId);
+				const resolvedInvoice =
+					invoiceId ??
+					(await invoiceOfPaymentIntent(accountId, paymentIntentId));
+				const subId = await subscriptionOfInvoice(accountId, resolvedInvoice);
+				const ref =
+					typeof obj.id === "string"
+						? obj.id
+						: typeof obj.charge === "string"
+							? obj.charge
+							: accountId;
+				state = await revokePlus(accountId, subId, ref, customerId);
 			} else {
-				state = await stateOf(accountId);
+				state = await stateOf(accountId, customerId);
 			}
 			return { verified: true, event: { kind, accountId, state, asOf } };
 		},
 
-		readState: stateOf,
+		readState: (accountId) => stateOf(accountId),
 
 		async updateCustomerEmail(accountId, email) {
-			const customer = await findCustomer(accountId);
-			if (!customer || typeof customer.id !== "string") return;
-			const response = await api(
-				"POST",
-				`/customers/${encodeURIComponent(customer.id)}`,
-				{ email },
-			);
-			if (response.status === 404 || response.ok) return;
-			throw new ProviderError(`stripe customer email: ${response.status}`);
+			const customers = await findCustomers(accountId);
+			for (const customer of customers) {
+				const response = await api(
+					"POST",
+					`/customers/${encodeURIComponent(customer.id)}`,
+					{ email },
+				);
+				if (response.status === 404 || response.ok) continue;
+				throw new ProviderError(`stripe customer email: ${response.status}`);
+			}
 		},
 
 		async eraseCustomer(accountId) {
-			const customer = await findCustomer(accountId);
-			if (!customer || typeof customer.id !== "string") return;
-			const response = await api(
-				"DELETE",
-				`/customers/${encodeURIComponent(customer.id)}`,
-			);
-			if (response.status === 404 || response.ok) return;
-			throw new ProviderError(`stripe erase: ${response.status}`);
+			const customers = await findCustomers(accountId);
+			for (const customer of customers) {
+				const response = await api(
+					"DELETE",
+					`/customers/${encodeURIComponent(customer.id)}`,
+				);
+				if (response.status === 404 || response.ok) continue;
+				throw new ProviderError(`stripe erase: ${response.status}`);
+			}
 		},
 	};
 }

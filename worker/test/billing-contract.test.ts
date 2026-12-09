@@ -365,6 +365,11 @@ function makeStripeHarness(): AdapterHarness {
 	let erased: string[] = [];
 	let emails: { accountId: string; email: string }[] = [];
 	const invoiceSubs = new Map<string, string>();
+	const paymentIntentInvoices = new Map<string, string>();
+	const chargeCustomers = new Map<
+		string,
+		{ customer: string; paymentIntent: string }
+	>();
 	const plusProductId = PLANS.plus.prices.stripe.annual.productId;
 	const launchDiscountId = PLANS.plus.prices.stripe.annualLaunch.discountId;
 
@@ -380,6 +385,8 @@ function makeStripeHarness(): AdapterHarness {
 			erased = [];
 			emails = [];
 			invoiceSubs.clear();
+			paymentIntentInvoices.clear();
+			chargeCustomers.clear();
 			network.use(
 				http.get(`${STRIPE}/customers/search`, ({ request }) => {
 					const query = new URL(request.url).searchParams.get("query") ?? "";
@@ -491,14 +498,19 @@ function makeStripeHarness(): AdapterHarness {
 					const found = customersById.get(customerId);
 					const subs = found?.customer.subscriptions ?? [];
 					return HttpResponse.json({
+						// 2025-03-31.basil: period bounds live on items.data[0], not top-level.
 						data: subs.map((s) => ({
 							id: s.id,
 							status: "active",
-							current_period_start: Math.floor(s.periodStart / 1000),
-							current_period_end: Math.floor(s.periodEnd / 1000),
 							cancel_at_period_end: s.cancelAtPeriodEnd,
 							items: {
-								data: [{ price: { id: s.productId } }],
+								data: [
+									{
+										price: { id: s.productId },
+										current_period_start: Math.floor(s.periodStart / 1000),
+										current_period_end: Math.floor(s.periodEnd / 1000),
+									},
+								],
 							},
 						})),
 					});
@@ -516,17 +528,37 @@ function makeStripeHarness(): AdapterHarness {
 				http.get(`${STRIPE}/invoices/:id`, ({ params }) => {
 					const subId = invoiceSubs.get(String(params.id));
 					return subId
-						? HttpResponse.json({ id: params.id, subscription: subId })
+						? HttpResponse.json({
+								id: params.id,
+								// 2025-03-31.basil: subscription lives under parent.subscription_details.
+								parent: { subscription_details: { subscription: subId } },
+							})
 						: HttpResponse.json(
 								{ error: { message: "Not found" } },
 								{ status: 404 },
 							);
 				}),
-				http.get(`${STRIPE}/charges/:id`, ({ params }) => {
+				http.get(`${STRIPE}/invoice_payments`, ({ request }) => {
+					const pi =
+						new URL(request.url).searchParams.get("payment[payment_intent]") ??
+						"";
+					const invoice = paymentIntentInvoices.get(pi);
 					return HttpResponse.json({
-						id: params.id,
-						invoice: "in_dispute_1",
+						data: invoice ? [{ invoice }] : [],
 					});
+				}),
+				http.get(`${STRIPE}/charges/:id`, ({ params }) => {
+					const info = chargeCustomers.get(String(params.id));
+					return info
+						? HttpResponse.json({
+								id: params.id,
+								customer: info.customer,
+								payment_intent: info.paymentIntent,
+							})
+						: HttpResponse.json(
+								{ error: { message: "Not found" } },
+								{ status: 404 },
+							);
 				}),
 			);
 		},
@@ -576,7 +608,9 @@ function makeStripeHarness(): AdapterHarness {
 								id: "in_1",
 								customer: customerId,
 								billing_reason: "subscription_cycle",
-								subscription_details: { metadata: { account_id: accountId } },
+								parent: {
+									subscription_details: { metadata: { account_id: accountId } },
+								},
 							},
 						},
 					};
@@ -610,13 +644,14 @@ function makeStripeHarness(): AdapterHarness {
 					break;
 				case "refunded":
 					invoiceSubs.set("in_ref_1", subscriptionId);
+					paymentIntentInvoices.set("pi_ref_1", "in_ref_1");
 					payload = {
 						type: "charge.refunded",
 						data: {
 							object: {
 								id: "ch_ref_1",
 								customer: customerId,
-								invoice: "in_ref_1",
+								payment_intent: "pi_ref_1",
 								refunded: true,
 								created: nowS,
 							},
@@ -625,13 +660,14 @@ function makeStripeHarness(): AdapterHarness {
 					break;
 				case "refunded_partial":
 					invoiceSubs.set("in_ref_1", subscriptionId);
+					paymentIntentInvoices.set("pi_ref_1", "in_ref_1");
 					payload = {
 						type: "charge.refunded",
 						data: {
 							object: {
 								id: "ch_ref_2",
 								customer: customerId,
-								invoice: "in_ref_1",
+								payment_intent: "pi_ref_1",
 								refunded: false,
 								amount_refunded: 500,
 								created: nowS,
@@ -641,6 +677,12 @@ function makeStripeHarness(): AdapterHarness {
 					break;
 				case "charged_back":
 					invoiceSubs.set("in_dispute_1", subscriptionId);
+					paymentIntentInvoices.set("pi_dispute_1", "in_dispute_1");
+					chargeCustomers.set("ch_dispute_1", {
+						customer: customerId,
+						paymentIntent: "pi_dispute_1",
+					});
+					// Real Stripe Dispute carries charge + payment_intent, never customer or account metadata.
 					payload = {
 						type: "charge.dispute.closed",
 						data: {
@@ -648,7 +690,7 @@ function makeStripeHarness(): AdapterHarness {
 								id: "dp_1",
 								status: "lost",
 								charge: "ch_dispute_1",
-								metadata: { account_id: accountId },
+								payment_intent: "pi_dispute_1",
 							},
 						},
 					};
@@ -1205,5 +1247,143 @@ describe("forced switch from Polar to Stripe (ticket 49)", () => {
 		const req = await stripe.fixtureWebhook("started", { accountId: "acc_1" });
 		const res = await dispatch(req, { STRIPE_WEBHOOK_SECRET: "" });
 		expect(res.status).toBe(403);
+	});
+
+	it("prevents cross-provider webhooks from overwriting an active entitlement or hijacking portal routing (security gate)", async () => {
+		// Subscriber A has an active Polar subscription.
+		const a = await signIn("cross-polar@example.com");
+		polar.seedCustomer(a.accountId, {
+			email: "cross-polar@example.com",
+			subscriptions: [
+				{
+					id: "sub_polar_a",
+					productId: polar.plusProductId,
+					periodStart: NOW,
+					periodEnd: PERIOD_END,
+					cancelAtPeriodEnd: false,
+				},
+			],
+		});
+		expect(
+			(
+				await dispatch(
+					await polar.fixtureWebhook("started", {
+						accountId: a.accountId,
+						subscriptionId: "sub_polar_a",
+					}),
+				)
+			).status,
+		).toBe(202);
+		expect(await planFor(a.cookie)).toBe("plus");
+
+		// A verified Stripe ended webhook arrives for the same Account at a newer timestamp:
+		// it must NOT terminate Polar's Plus or switch portal routing to Stripe.
+		vi.spyOn(clock, "now").mockReturnValue(NOW + 10_000);
+		stripe.seedCustomer(a.accountId, {
+			email: "cross-polar@example.com",
+			subscriptions: [],
+		});
+		expect(
+			(
+				await dispatch(
+					await stripe.fixtureWebhook("ended", {
+						accountId: a.accountId,
+						subscriptionId: "sub_stripe_old",
+					}),
+					{ BILLING_PROVIDER: "stripe" },
+				)
+			).status,
+		).toBe(202);
+		expect(await planFor(a.cookie, { BILLING_PROVIDER: "stripe" })).toBe(
+			"plus",
+		);
+		const portal = await call("/api/billing/portal", {
+			method: "POST",
+			cookie: a.cookie,
+			headers: { "content-type": "application/json" },
+			bindings: { BILLING_PROVIDER: "stripe" },
+		});
+		expect(portal.status).toBe(200);
+		expect(((await portal.json()) as { url: string }).url).toContain(
+			"polar.sh/portal",
+		);
+	});
+
+	it("rejects duplicate t= parameters in Stripe-Signature and handles 400 already-canceled + duplicate customer erasure (security gate)", async () => {
+		const provider = stripe.provider();
+		const nowS = Math.floor(NOW / 1000);
+		const req = await signStripe(
+			JSON.stringify({ type: "product.updated", data: { object: {} } }),
+			nowS,
+		);
+		const origSig = req.headers.get("stripe-signature") ?? "";
+		const dupHeaders = new Headers(req.headers);
+		dupHeaders.set("stripe-signature", `t=${nowS},${origSig}`);
+		expect(
+			await provider.parseWebhook(
+				new Request(req.url, {
+					method: "POST",
+					headers: dupHeaders,
+					body: await req.text(),
+				}),
+			),
+		).toEqual({ verified: false });
+
+		// Duplicate customers returned by Search are all deleted by eraseCustomer.
+		const deletedIds: string[] = [];
+		network.use(
+			http.get(`${STRIPE}/customers/search`, () =>
+				HttpResponse.json({
+					data: [
+						{ id: "cus_dup_1", email: "a@example.com" },
+						{ id: "cus_dup_2", email: "a@example.com" },
+					],
+				}),
+			),
+			http.delete(`${STRIPE}/customers/:id`, ({ params }) => {
+				deletedIds.push(String(params.id));
+				return HttpResponse.json({ id: params.id, deleted: true });
+			}),
+		);
+		await provider.eraseCustomer("acc_dup");
+		expect(deletedIds).toEqual(["cus_dup_1", "cus_dup_2"]);
+
+		// 400 already-canceled race on DELETE /subscriptions/:id ends Plus cleanly.
+		stripe.setup();
+		stripe.seedCustomer("acc_race", {
+			email: "race@example.com",
+			subscriptions: [
+				{
+					id: "sub_race",
+					productId: stripe.plusProductId,
+					periodStart: NOW,
+					periodEnd: PERIOD_END,
+					cancelAtPeriodEnd: false,
+				},
+			],
+		});
+		network.use(
+			http.delete(`${STRIPE}/subscriptions/:id`, () =>
+				HttpResponse.json(
+					{
+						error: {
+							type: "invalid_request_error",
+							message: "This subscription is already canceled.",
+						},
+					},
+					{ status: 400 },
+				),
+			),
+		);
+		const res = await provider.parseWebhook(
+			await stripe.fixtureWebhook("refunded", {
+				accountId: "acc_race",
+				subscriptionId: "sub_race",
+			}),
+		);
+		expect(res).toMatchObject({
+			verified: true,
+			event: { kind: "refunded", state: { status: "ended" } },
+		});
 	});
 });
