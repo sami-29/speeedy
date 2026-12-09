@@ -91,7 +91,18 @@ export async function applyBillingEvent(
 			   provider = excluded.provider,
 			   provider_subscription_id = excluded.provider_subscription_id,
 			   as_of = excluded.as_of
-			 WHERE excluded.as_of >= billing_entitlements.as_of`,
+			 WHERE excluded.as_of >= billing_entitlements.as_of
+			   AND (
+			     excluded.provider = billing_entitlements.provider
+			     OR (
+			       excluded.status = 'active'
+			       AND (
+			         billing_entitlements.status != 'active'
+			         OR (billing_entitlements.period_end IS NOT NULL
+			             AND billing_entitlements.period_end + ?10 <= excluded.as_of)
+			       )
+			     )
+			   )`,
 		).bind(
 			accountId,
 			state.plan,
@@ -102,6 +113,7 @@ export async function applyBillingEvent(
 			state.subscriptionId,
 			paying ? asOf : null,
 			asOf,
+			PERIOD_GRACE_MS,
 		),
 		env.DB.prepare(
 			`UPDATE billing_entitlements SET first_active_at = ?2

@@ -27,6 +27,10 @@
 		// Polar's API. Staging points this at https://sandbox-api.polar.sh, whose tokens,
 		// product IDs and discount IDs are separate from production's.
 		"POLAR_API_HOST": "https://api.polar.sh",
+		// Stripe's API (fallback adapter, ticket 49). Kept off while BILLING_PROVIDER is "polar".
+		// When switching to Stripe, set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET via
+		// `wrangler secret put` and change BILLING_PROVIDER to "stripe".
+		"STRIPE_API_HOST": "https://api.stripe.com",
 		// The last moment (ISO 8601) of the $40 first-year launch price. Empty: no launch
 		// price. The window runs from Plus's on-sale day to 30 days after it, or to 30 days
 		// after announce day if Plus goes on sale first; the owner sets it then.
