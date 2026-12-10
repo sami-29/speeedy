@@ -8,6 +8,7 @@ export const APP_ROUTES = [
 	"/training",
 	"/s",
 	"/account",
+	"/move",
 ] as const;
 
 export const isAppPath = (pathname: string): boolean =>
