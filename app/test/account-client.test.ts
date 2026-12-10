@@ -20,7 +20,6 @@ import {
 	isDummySiteKey,
 	TURNSTILE_SITE_KEY,
 } from "../src/lib/account/turnstile.ts";
-import { PLUS_ON_SALE } from "../src/lib/legal/status.ts";
 
 interface Call {
 	url: string;
@@ -237,11 +236,10 @@ describe("the Turnstile site key (ticket 99 security gate)", () => {
 		expect(isDummySiteKey("0x4AAAAAAABkMYinukE8nzY")).toBe(false);
 	});
 
-	it("is a real key by the time Plus goes on sale", () => {
+	it("is a real key", () => {
 		// A dummy token's siteverify answer names example.com and no action, so the Worker's
 		// hostname and action check refuses every code it sends.
-		if (PLUS_ON_SALE) expect(isDummySiteKey(TURNSTILE_SITE_KEY)).toBe(false);
-		else expect(isDummySiteKey(TURNSTILE_SITE_KEY)).toBe(true);
+		expect(isDummySiteKey(TURNSTILE_SITE_KEY)).toBe(false);
 	});
 });
 

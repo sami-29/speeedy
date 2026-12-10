@@ -1,14 +1,11 @@
 import { TURNSTILE_ACTION } from "@speeedy/contracts";
 
 /**
- * The Turnstile widget's site key: Cloudflare's always-pass dummy key until the production
- * domain and its widget exist (ticket 71). Sign-in cannot work with it on any host, whatever
- * secret the Worker has: siteverify answers a dummy token with `hostname: "example.com"` and
- * no action, and the Worker's hostname and action check (worker/src/auth.ts) refuses that, as
- * it should. Replace the key; never loosen that check. A test fails if Plus goes on sale with
- * a dummy key still here.
+ * The site key of the Turnstile widget for speeedy.app. It is public; the widget's secret is
+ * the Worker's TURNSTILE_SECRET_KEY. The widget accepts speeedy.app only, so sign-in works on
+ * no other host, and the Worker checks siteverify's hostname and action (worker/src/auth.ts).
  */
-export const TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
+export const TURNSTILE_SITE_KEY = "0x4AAAAAAGp_j3YSWZ05VUEJ";
 
 /** Cloudflare's dummy site keys: 1x, 2x or 3x, then zeros and two letters. */
 export function isDummySiteKey(key: string): boolean {
