@@ -37,6 +37,7 @@ function prerenderedPublicPaths(): string[] {
 		"/s",
 		"/account",
 		"/classic",
+		"/move",
 	];
 	return paths
 		.filter((p) => !app.some((a) => p === a || p.startsWith(`${a}/`)))
