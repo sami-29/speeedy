@@ -21,6 +21,9 @@ https://*.speeedy.pages.dev/*
 /s
   X-Robots-Tag: noindex
   Referrer-Policy: no-referrer
+# /move receives the 1.x pages.dev Library handoff popup (ticket 34): noindex and never COOP same-origin.
+/move
+  X-Robots-Tag: noindex
 # The account page, sign-in and checkout are never framed by another site (clickjacking).
 # `/account/*` does not match `/account` itself, so it has its own rule.
 /account

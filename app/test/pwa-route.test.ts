@@ -46,6 +46,13 @@ describe("routeFor", () => {
 		expect(route("/account/billing", { mode: "navigate" })).toBe("page");
 	});
 
+	it("keeps /move and /sw.js outside the SW navigation fallback", () => {
+		expect(route("/move", { mode: "navigate" })).toBe("network");
+		expect(route("/move/", { mode: "navigate" })).toBe("network");
+		expect(route("/sw.js", { mode: "navigate" })).toBe("network");
+		expect(route("/sw.js")).toBe("network");
+	});
+
 	it("leaves everything else to the network: other files, other origins, other methods", () => {
 		expect(route("/_app/immutable/workers/chunks/IIIIIIII.js")).toBe("network");
 		expect(

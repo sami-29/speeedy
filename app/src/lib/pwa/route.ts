@@ -31,6 +31,14 @@ export function routeFor(
 	if (context.precached.has(cacheKeyFor(url))) return "precache";
 	if (VOICE_FILES.test(url.pathname)) return "voice";
 	if (READING_FONTS.test(url.pathname)) return "font";
+	// `/move` (1.x pages.dev handoff) and `/sw.js` stay outside the SW navigation fallback.
+	if (
+		url.pathname === "/move" ||
+		url.pathname.startsWith("/move/") ||
+		url.pathname === "/sw.js"
+	) {
+		return "network";
+	}
 	// Anything else that is not a page (a PDF chunk, `version.json`) is never cached here, so
 	// it always comes from the network.
 	return request.mode === "navigate" ? "page" : "network";
