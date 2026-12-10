@@ -9,10 +9,9 @@
  */
 
 import {
-	type Block,
-	blockText,
 	clampPosition,
 	type Document,
+	hashDocument,
 	isPosition,
 	isSessionLanguage,
 	normalizeLanguageTag,
@@ -336,33 +335,8 @@ function isMeta(value: unknown): value is DocumentMeta {
 	);
 }
 
-/**
- * What the content hash covers: each block's kind, heading level, list depth and order, and
- * text. Emphasis and image sizes are left out, so a re-parse that only restyles the same
- * text still matches.
- */
-function hashedStructure(block: Block): unknown[] {
-	switch (block.kind) {
-		case "heading":
-			return [block.kind, block.level, block.text];
-		case "list-item":
-			return [block.kind, block.depth, block.ordered, block.text];
-		default:
-			return [block.kind, blockText(block)];
-	}
-}
-
-/** The key Sync merges on and the backup file is checked against. */
-export async function hashDocument(document: Document): Promise<string> {
-	const text = JSON.stringify(document.blocks.map(hashedStructure));
-	const digest = await crypto.subtle.digest(
-		"SHA-256",
-		new TextEncoder().encode(text),
-	);
-	return Array.from(new Uint8Array(digest), (byte) =>
-		byte.toString(16).padStart(2, "0"),
-	).join("");
-}
+/** The key Sync merges on and the backup file is checked against (shared from @speeedy/contracts). */
+export { hashDocument };
 
 function checkLanguage(language: string): void {
 	if (!LANGUAGE_TAG.test(language)) {
