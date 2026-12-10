@@ -154,11 +154,18 @@ describe("startHandoffReceiver", () => {
 		const { win, opener, posted, dispatch } = makeWindow(true);
 		const storage = memoryStorage();
 		const statuses: HandoffStatus[] = [];
+		let resolveDone!: () => void;
+		const finished = new Promise<void>((r) => {
+			resolveDone = r;
+		});
 
 		startHandoffReceiver({
 			win,
 			deps: { library, storage, parse: parseLegacyText },
-			onStatus: (s) => statuses.push(s),
+			onStatus: (s) => {
+				statuses.push(s);
+				if (s.state === "done" || s.state === "error") resolveDone();
+			},
 		});
 
 		dispatch(PAGES_DEV_ORIGIN, opener, {
@@ -184,7 +191,7 @@ describe("startHandoffReceiver", () => {
 			},
 		});
 
-		await new Promise((r) => setTimeout(r, 40));
+		await finished;
 		const docs = await library.list();
 		expect(docs).toHaveLength(1);
 		expect(docs[0]?.title).toBe("First");
