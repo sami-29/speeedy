@@ -78,6 +78,34 @@ export function blockText(block: Block): string {
 	return block.kind === "image-placeholder" ? block.alt : block.text;
 }
 
+/**
+ * What the content hash covers: each block's kind, heading level, list depth and order, and
+ * text. Emphasis and image sizes are left out, so a re-parse that only restyles the same
+ * text still matches. Shared by the device and the Worker (ticket 53).
+ */
+function hashedStructure(block: Block): unknown[] {
+	switch (block.kind) {
+		case "heading":
+			return [block.kind, block.level, block.text];
+		case "list-item":
+			return [block.kind, block.depth, block.ordered, block.text];
+		default:
+			return [block.kind, blockText(block)];
+	}
+}
+
+/** The structural SHA-256 hash Sync merges on and the backup file is checked against. */
+export async function hashDocument(document: Document): Promise<string> {
+	const text = JSON.stringify(document.blocks.map(hashedStructure));
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(text),
+	);
+	return Array.from(new Uint8Array(digest), (byte) =>
+		byte.toString(16).padStart(2, "0"),
+	).join("");
+}
+
 type Failure = string;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => {

@@ -486,6 +486,9 @@ importers:
       '@speeedy/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
+      '@speeedy/sync':
+        specifier: workspace:*
+        version: link:../packages/sync
       posthog-node:
         specifier: 5.57.2
         version: 5.57.2

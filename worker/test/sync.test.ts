@@ -1,0 +1,535 @@
+import {
+	createExecutionContext,
+	waitOnExecutionContext,
+} from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import {
+	type Document,
+	hashDocument,
+	parseBackup,
+	TURNSTILE_ACTION,
+} from "@speeedy/contracts";
+import { HttpResponse, http } from "msw";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../src";
+import { clock, requireSession } from "../src/auth";
+import { clearStaleUploads, SYNC_PROTOCOL_CURRENT } from "../src/sync";
+import { network } from "./network";
+
+const SITE = "https://speeedy.app";
+const NOW = Date.UTC(2026, 11, 10, 12, 0, 0);
+const PERIOD_END = Date.UTC(2027, 0, 10, 12, 0, 0);
+
+let mail: { subject?: string; text?: string }[];
+let ipCounter = 0;
+
+const fakeEmail = {
+	async send(message: { subject?: string; text?: string }) {
+		mail.push(message);
+		return { messageId: `m${mail.length}` };
+	},
+};
+
+async function call(
+	path: string,
+	init: RequestInit & {
+		cookie?: string;
+		protocol?: number | null;
+		bindings?: Record<string, unknown>;
+	} = {},
+) {
+	const { cookie, protocol = SYNC_PROTOCOL_CURRENT, bindings, ...rest } = init;
+	const headers = new Headers(rest.headers);
+	if (rest.method && rest.method !== "GET" && !headers.has("origin")) {
+		headers.set("origin", SITE);
+		headers.set("sec-fetch-site", "same-origin");
+	}
+	if (protocol !== null && !headers.has("x-sync-protocol")) {
+		headers.set("x-sync-protocol", String(protocol));
+	}
+	if (cookie) headers.set("cookie", cookie);
+	if (!headers.has("cf-connecting-ip")) {
+		ipCounter += 1;
+		headers.set("cf-connecting-ip", `198.51.100.${(ipCounter % 250) + 1}`);
+	}
+	const ctx = createExecutionContext();
+	const res = await worker.fetch(
+		new Request(`${SITE}${path}`, { ...rest, headers }) as Parameters<
+			typeof worker.fetch
+		>[0],
+		{ ...env, EMAIL: fakeEmail, ...bindings } as unknown as Env,
+		ctx,
+	);
+	await waitOnExecutionContext(ctx);
+	return res;
+}
+
+async function signIn(email: string, withPlus = true) {
+	await call("/api/auth/code", {
+		method: "POST",
+		protocol: null,
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ email, turnstile: "ok" }),
+	});
+	const code = mail.at(-1)?.subject?.match(/\d{6}/)?.[0] ?? "";
+	const res = await call("/api/auth/verify", {
+		method: "POST",
+		protocol: null,
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ email, code, surface: "web" }),
+	});
+	const cookie = res.headers.get("set-cookie")?.split(";")[0] ?? "";
+	const session = await requireSession(
+		new Request(`${SITE}/api/plan`, { headers: { cookie } }),
+	);
+	if (!session) throw new Error("sign-in failed");
+	if (withPlus) {
+		await env.DB.prepare(
+			`INSERT INTO billing_entitlements (account_id, plan, status, provider, period_end, first_active_at, as_of)
+			 VALUES (?1, 'plus', 'active', 'polar', ?2, ?3, ?3)`,
+		)
+			.bind(session.account.id, PERIOD_END, NOW)
+			.run();
+	}
+	return { cookie, accountId: session.account.id };
+}
+
+function sampleDoc(text: string): Document {
+	return {
+		version: 1,
+		blocks: [{ kind: "paragraph", text, spans: [] }],
+	};
+}
+
+beforeEach(async () => {
+	mail = [];
+	vi.spyOn(clock, "now").mockReturnValue(NOW);
+	await env.DB.batch([
+		env.DB.prepare("DELETE FROM auth_accounts"),
+		env.DB.prepare("DELETE FROM pending_r2_erasures"),
+	]);
+	network.use(
+		http.post("https://posthog.test/batch/", () =>
+			HttpResponse.json({ status: 1 }),
+		),
+		http.post("https://challenges.cloudflare.com/turnstile/v0/siteverify", () =>
+			HttpResponse.json({
+				success: true,
+				hostname: "speeedy.app",
+				action: TURNSTILE_ACTION,
+			}),
+		),
+	);
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("Sync server: /api/sync/* (ticket 53)", () => {
+	it("enforces protocol version (accepts current & previous, refuses older), session, and Plus", async () => {
+		const free = await signIn("free-sync@example.com", false);
+		expect(
+			(await call("/api/sync/pull", { cookie: free.cookie, protocol: 0 }))
+				.status,
+		).toBe(426);
+		expect(
+			(await call("/api/sync/pull", { cookie: free.cookie, protocol: 1 }))
+				.status,
+		).toBe(403);
+		expect((await call("/api/sync/pull", { protocol: 2 })).status).toBe(401);
+	});
+
+	it("runs announce -> upload (with shared hashDocument check) -> pull -> download -> export", async () => {
+		const { cookie } = await signIn("sync-reader@example.com");
+		const doc = sampleDoc("Hello synced world.");
+		const contentHash = await hashDocument(doc);
+		const docBytes = new TextEncoder().encode(JSON.stringify(doc));
+
+		// Over 100 MB is refused for device-only.
+		const tooBig = await call("/api/sync/announce", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				document: {
+					id: "doc_big",
+					contentHash,
+					language: "en",
+					title: "Huge",
+					titleChangedAt: NOW,
+					languageOverride: null,
+					languageOverrideChangedAt: 0,
+					position: { block: 0, offset: 0 },
+					progress: 0,
+					positionChangedAt: NOW,
+				},
+				byteSize: 101_000_000,
+			}),
+		});
+		expect(tooBig.status).toBe(413);
+
+		// Announce valid document.
+		const ann = await call("/api/sync/announce", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				document: {
+					id: "doc_1",
+					contentHash,
+					language: "en",
+					title: "Synced Book",
+					titleChangedAt: NOW,
+					languageOverride: null,
+					languageOverrideChangedAt: 0,
+					position: { block: 0, offset: 0 },
+					progress: 0,
+					positionChangedAt: NOW,
+				},
+				byteSize: docBytes.byteLength,
+			}),
+		});
+		expect(ann.status).toBe(200);
+		expect(await ann.json()).toEqual({ status: "upload", id: "doc_1" });
+
+		// Pending document cannot be downloaded before upload goes live.
+		expect((await call("/api/sync/documents/doc_1", { cookie })).status).toBe(
+			404,
+		);
+
+		// Hash mismatch is refused.
+		const badUpload = await call("/api/sync/documents/doc_1", {
+			method: "PUT",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(sampleDoc("Tampered text!")),
+		});
+		expect(badUpload.status).toBe(400);
+
+		// Valid upload goes live and bumps cursor.
+		const upload = await call("/api/sync/documents/doc_1", {
+			method: "PUT",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(doc),
+		});
+		expect(upload.status).toBe(200);
+		const { cursor } = (await upload.json()) as { cursor: string };
+		expect(cursor).toMatch(/\.1$/);
+
+		// Re-announcing same text under a new ID answers "already in your account as doc_1".
+		const dup = await call("/api/sync/announce", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				document: {
+					id: "doc_2",
+					contentHash,
+					language: "en",
+					title: "Same Text",
+					titleChangedAt: NOW,
+					languageOverride: null,
+					languageOverrideChangedAt: 0,
+					position: { block: 0, offset: 0 },
+					progress: 0,
+					positionChangedAt: NOW,
+				},
+				byteSize: docBytes.byteLength,
+			}),
+		});
+		expect(dup.status).toBe(200);
+		expect(await dup.json()).toEqual({ status: "exists", existingId: "doc_1" });
+
+		// Download serves the live R2 object.
+		const dl = await call("/api/sync/documents/doc_1", { cookie });
+		expect(dl.status).toBe(200);
+		expect(await dl.json()).toEqual(doc);
+
+		// Pull returns the document and advances cursor.
+		const pulled = await call("/api/sync/pull", { cookie });
+		expect(pulled.status).toBe(200);
+		const pullBody = (await pulled.json()) as {
+			cursor: string;
+			documents: { id: string }[];
+		};
+		expect(pullBody.documents.map((d) => d.id)).toEqual(["doc_1"]);
+
+		// Export ("Download my data") now includes the live synced document from D1 + R2!
+		const exported = await call("/api/account/export", {
+			cookie,
+			protocol: null,
+		});
+		expect(exported.status).toBe(200);
+		const parsed = parseBackup(await exported.text());
+		expect(parsed.ok).toBe(true);
+		if (parsed.ok) {
+			expect(parsed.backup.documents).toHaveLength(1);
+			expect(parsed.backup.documents[0]?.id).toBe("doc_1");
+		}
+	});
+
+	it("tombstone deletes only when contentHash matches, subtracts used_bytes, and wipe rotates generation", async () => {
+		const { cookie, accountId } = await signIn("tomb@example.com");
+		const doc = sampleDoc("Delete only on matching hash.");
+		const contentHash = await hashDocument(doc);
+		const docBytes = new TextEncoder().encode(JSON.stringify(doc));
+
+		await call("/api/sync/announce", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				document: {
+					id: "doc_t",
+					contentHash,
+					language: "en",
+					title: "T",
+					titleChangedAt: NOW,
+					languageOverride: null,
+					languageOverrideChangedAt: 0,
+					position: { block: 0, offset: 0 },
+					progress: 0,
+					positionChangedAt: NOW,
+				},
+				byteSize: docBytes.byteLength,
+			}),
+		});
+		await call("/api/sync/documents/doc_t", {
+			method: "PUT",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(doc),
+		});
+
+		// Tombstone with wrong contentHash does NOT delete the live document!
+		await call("/api/sync/push", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				tombstones: [
+					{ id: "doc_t", contentHash: "b".repeat(64), deletedAt: NOW + 1000 },
+				],
+			}),
+		});
+		expect((await call("/api/sync/documents/doc_t", { cookie })).status).toBe(
+			200,
+		);
+
+		// Tombstone with matching contentHash deletes the document and subtracts used_bytes.
+		await call("/api/sync/push", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				tombstones: [{ id: "doc_t", contentHash, deletedAt: NOW + 2000 }],
+			}),
+		});
+		expect((await call("/api/sync/documents/doc_t", { cookie })).status).toBe(
+			404,
+		);
+		const meter = await env.DB.prepare(
+			"SELECT used_bytes FROM sync_accounts WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.first<{ used_bytes: number }>();
+		expect(meter?.used_bytes).toBe(0);
+
+		// Wipe rotates generation and purges R2 prefix.
+		const beforePull = (await (
+			await call("/api/sync/pull", { cookie })
+		).json()) as { generation: string };
+		const wiped = await call("/api/sync/wipe", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(wiped.status).toBe(200);
+		const { generation: afterGen } = (await wiped.json()) as {
+			generation: string;
+		};
+		expect(afterGen).not.toBe(beforePull.generation);
+
+		// Stale pending announcements older than 24h are cleared by clearStaleUploads.
+		await env.DB.prepare(
+			`INSERT INTO sync_documents (
+			   account_id, id, content_hash, language, title, byte_size, status, announced_at, seq
+			 ) VALUES (?1, 'doc_stale', ?2, 'en', 'Stale', 100, 'pending', ?3, 0)`,
+		)
+			.bind(accountId, "c".repeat(64), NOW - 2 * 86_400_000)
+			.run();
+		expect(await clearStaleUploads(env, NOW - 86_400_000)).toBe(1);
+	});
+
+	it("blocks 1 GB quota bypass on losing upload, prevents duplicate tombstone meter drain, and paginates pull without skipping across tables (security gate)", async () => {
+		const { cookie, accountId } = await signIn("sec-sync@example.com");
+		const doc1 = sampleDoc("First doc.");
+		const h1 = await hashDocument(doc1);
+		const doc2 = sampleDoc("Second doc that exceeds cap.");
+		const h2 = await hashDocument(doc2);
+
+		// Upload doc1 cleanly.
+		await call("/api/sync/announce", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				document: {
+					id: "d1",
+					contentHash: h1,
+					language: "en",
+					title: "D1",
+					titleChangedAt: NOW,
+					languageOverride: null,
+					languageOverrideChangedAt: 0,
+					position: { block: 0, offset: 0 },
+					progress: 0,
+					positionChangedAt: NOW,
+				},
+				byteSize: 100,
+			}),
+		});
+		expect(
+			(
+				await call("/api/sync/documents/d1", {
+					method: "PUT",
+					cookie,
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(doc1),
+				})
+			).status,
+		).toBe(200);
+
+		// C1: Announce d2, then saturate used_bytes near 1 GB before PUT so PUT loses the race.
+		// d2 must stay 'pending' (NOT 'live') and return 413.
+		await call("/api/sync/announce", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				document: {
+					id: "d2",
+					contentHash: h2,
+					language: "en",
+					title: "D2",
+					titleChangedAt: NOW,
+					languageOverride: null,
+					languageOverrideChangedAt: 0,
+					position: { block: 0, offset: 0 },
+					progress: 0,
+					positionChangedAt: NOW,
+				},
+				byteSize: 100,
+			}),
+		});
+		await env.DB.prepare(
+			"UPDATE sync_accounts SET used_bytes = 999999990 WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.run();
+		expect(
+			(
+				await call("/api/sync/documents/d2", {
+					method: "PUT",
+					cookie,
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(doc2),
+				})
+			).status,
+		).toBe(413);
+		const d2Row = await env.DB.prepare(
+			"SELECT status FROM sync_documents WHERE account_id = ?1 AND id = 'd2'",
+		)
+			.bind(accountId)
+			.first<{ status: string }>();
+		expect(d2Row?.status).toBe("pending");
+
+		// C2: Duplicate tombstones in one push cannot drain used_bytes below the live docs' sum.
+		await env.DB.prepare(
+			"UPDATE sync_accounts SET used_bytes = (SELECT SUM(byte_size) FROM sync_documents WHERE account_id = ?1 AND status = 'live') WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.run();
+		const dupTombRes = await call("/api/sync/push", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				tombstones: [
+					{ id: "d1", contentHash: h1, deletedAt: NOW + 1000 },
+					{ id: "d1", contentHash: h1, deletedAt: NOW + 1000 },
+					{ id: "d1", contentHash: h1, deletedAt: NOW + 1000 },
+				],
+			}),
+		});
+		expect(dupTombRes.status).toBe(200);
+		const afterMeter = await env.DB.prepare(
+			"SELECT used_bytes FROM sync_accounts WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.first<{ used_bytes: number }>();
+		expect(afterMeter?.used_bytes).toBe(0);
+
+		// H3: Push 2 sessions + 1 goal change, then pull with limit=1: page 1 must NOT skip session 2!
+		await call("/api/sync/push", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				sessions: [
+					{
+						id: "s1",
+						documentId: null,
+						date: "2026-12-10",
+						startedAt: NOW,
+						activeMs: 60000,
+						wordsRead: 200,
+						wpm: 200,
+					},
+					{
+						id: "s2",
+						documentId: null,
+						date: "2026-12-10",
+						startedAt: NOW + 1000,
+						activeMs: 60000,
+						wordsRead: 200,
+						wpm: 200,
+					},
+				],
+				dailyGoalChanges: [
+					{
+						id: "g1",
+						minutes: 15,
+						effectiveDate: "2026-12-10",
+						changedAt: NOW,
+					},
+				],
+			}),
+		});
+		const p1 = (await (
+			await call("/api/sync/pull?limit=1", { cookie })
+		).json()) as {
+			cursor: string;
+			hasMore: boolean;
+			sessions: { id: string }[];
+			dailyGoalChanges: { id: string }[];
+		};
+		expect(p1.hasMore).toBe(true);
+		expect(p1.sessions.map((s) => s.id)).toEqual(["s1"]);
+		expect(p1.dailyGoalChanges).toEqual([]);
+		const p2 = (await (
+			await call(
+				`/api/sync/pull?limit=1&cursor=${encodeURIComponent(p1.cursor)}`,
+				{
+					cookie,
+				},
+			)
+		).json()) as {
+			hasMore: boolean;
+			sessions: { id: string }[];
+			dailyGoalChanges: { id: string }[];
+		};
+		expect(p2.sessions.map((s) => s.id)).toEqual(["s2"]);
+		expect(p2.dailyGoalChanges.map((g) => g.id)).toEqual(["g1"]);
+	});
+});

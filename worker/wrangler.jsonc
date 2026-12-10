@@ -96,24 +96,41 @@
 			"name": "BILLING_GLOBAL_LIMITER",
 			"namespace_id": "1006",
 			"simple": { "limit": 500, "period": 60 }
+		},
+		// Sync requests, per Account: 10 a minute (~600 an hour, ticket 53).
+		{
+			"name": "SYNC_LIMITER",
+			"namespace_id": "1007",
+			"simple": { "limit": 10, "period": 60 }
 		}
 	],
-	// One EU D1 for every module; each owns its prefixed tables (auth_*). No id yet: the
-	// staging and deploy tickets create the database in the EU jurisdiction and record it.
+	// One EU D1 for every module; each owns its prefixed tables.
 	"d1_databases": [
 		{
 			"binding": "DB",
 			"database_name": "speeedy",
+			"database_id": "014192b3-39d1-4ec6-9bc2-024cc60dab72",
 			"migrations_dir": "migrations"
+		}
+	],
+	// EU R2 bucket for synced document text objects (ADR 0004, ticket 53).
+	"r2_buckets": [
+		{
+			"binding": "SYNC_BUCKET",
+			"bucket_name": "speeedy-sync"
 		}
 	],
 	// Cloudflare Email Service. Message previews are turned off in the dashboard, and the
 	// MAIL_FROM domain is onboarded there, before the first real code goes out.
 	"send_email": [{ "name": "EMAIL" }],
 	// The remote config of feature flags lives in KV so the owner can change it without a
-	// deploy: write the `config` key. No id yet; the deploy ticket creates the namespace
-	// (or Wrangler provisions it) and records the id. Locally this is an in-memory store.
-	"kv_namespaces": [{ "binding": "FLAGS_KV" }],
+	// deploy: write the `config` key.
+	"kv_namespaces": [
+		{
+			"binding": "FLAGS_KV",
+			"id": "9a1d022c1cba4ba1b399f58c553f0285"
+		}
+	],
 	// Set for real with `wrangler secret put` by the deploy ticket. Locally it lives in
 	// worker/.dev.vars, which is gitignored.
 	// BUTTONDOWN_API_TOKEN is the same: the owner creates it in Buttondown.

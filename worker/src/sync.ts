@@ -1,0 +1,1355 @@
+import {
+	hasFeature,
+	hashDocument,
+	limit,
+	validateDocument,
+} from "@speeedy/contracts";
+import {
+	type DailyGoalChange,
+	mergeDocument,
+	mergeInsertOnce,
+	mergeSession,
+	mergeSettings,
+	mergeTombstone,
+	type Refusal,
+	type SettingEntry,
+	SYNCED_SETTINGS,
+	type SyncDocument,
+	type SyncSession,
+	type SyncTombstone,
+	type TrainingResult,
+} from "@speeedy/sync";
+import {
+	type AccountEnv,
+	accountR2Prefix,
+	type ExportSource,
+	purgeR2Prefix,
+} from "./account";
+import { clock, requireSession } from "./auth";
+import { entitlementOf } from "./billing/entitlement";
+import { readJson } from "./body";
+import { json, notFound } from "./respond";
+import { refuseCrossSite } from "./same-site";
+
+/** Current Sync protocol version; current and previous (1, 2) are accepted. */
+export const SYNC_PROTOCOL_CURRENT = 2;
+const SUPPORTED_PROTOCOLS = new Set([1, 2]);
+const MAX_PUSH_BYTES = 1_000_000;
+const MAX_ANNOUNCE_BYTES = 16_384;
+const PULL_PAGE_DEFAULT = 100;
+const PULL_PAGE_MAX = 200;
+const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const SAFE_HASH = /^[0-9a-f]{64}$/;
+const ALLOWED_SETTINGS = new Set(SYNCED_SETTINGS);
+
+/** Generation-scoped R2 prefix so a post-wipe re-sync cannot be deleted by an old wipe purge. */
+export const generationR2Prefix = (accountId: string, generation: string) =>
+	`${accountR2Prefix(accountId)}${generation}/`;
+
+export const documentR2Key = (
+	accountId: string,
+	generation: string,
+	docId: string,
+) => `${generationR2Prefix(accountId, generation)}${docId}.json`;
+
+/** Reads a request body as bytes, cancelling and returning null if it exceeds `maxBytes`. */
+async function readCappedBytes(
+	request: Request,
+	maxBytes: number,
+): Promise<Uint8Array | null> {
+	const declared = request.headers.get("content-length");
+	if (declared !== null) {
+		const n = Number(declared);
+		if (Number.isFinite(n) && n > maxBytes) return null;
+	}
+	if (!request.body) return new Uint8Array(0);
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (!value || value.byteLength === 0) continue;
+			total += value.byteLength;
+			if (total > maxBytes) {
+				await reader.cancel().catch(() => {});
+				return null;
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	const out = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		out.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return out;
+}
+
+function checkProtocol(request: Request): Response | null {
+	const raw = request.headers.get("x-sync-protocol");
+	const version = raw === null ? Number.NaN : Number(raw);
+	if (!Number.isInteger(version) || !SUPPORTED_PROTOCOLS.has(version)) {
+		return json(426, {
+			error: "protocol_unsupported",
+			current: SYNC_PROTOCOL_CURRENT,
+			supported: [...SUPPORTED_PROTOCOLS],
+		});
+	}
+	return null;
+}
+
+interface SyncGateOk {
+	ok: true;
+	accountId: string;
+	cookie: string;
+	maxTotalBytes: number;
+	maxDocBytes: number;
+	now: number;
+}
+
+async function gateSync(
+	request: Request,
+	env: AccountEnv,
+	mutating: boolean,
+): Promise<SyncGateOk | { ok: false; response: Response }> {
+	if (mutating) {
+		const refused = refuseCrossSite(request);
+		if (refused) return { ok: false, response: refused };
+	} else if (request.headers.get("sec-fetch-site") === "cross-site") {
+		return { ok: false, response: json(403, { error: "cross_site" }) };
+	}
+	const protoErr = checkProtocol(request);
+	if (protoErr) return { ok: false, response: protoErr };
+	const signedIn = await requireSession(request);
+	if (!signedIn)
+		return { ok: false, response: json(401, { error: "signed_out" }) };
+	const now = clock.now();
+	const entitlement = await entitlementOf(env, signedIn.account.id, now);
+	const account = entitlement ? { entitlement } : null;
+	if (!hasFeature(account, "sync")) {
+		return { ok: false, response: json(403, { error: "plus_inactive" }) };
+	}
+	const limited = await env.SYNC_LIMITER.limit({
+		key: `sync:${signedIn.account.id}`,
+	});
+	if (!limited.success) {
+		return { ok: false, response: json(429, { error: "rate_limited" }) };
+	}
+	return {
+		ok: true,
+		accountId: signedIn.account.id,
+		cookie: signedIn.cookie,
+		maxTotalBytes: limit(account, "syncBytes"),
+		maxDocBytes: limit(account, "syncDocumentBytes"),
+		now,
+	};
+}
+
+interface SyncAccountRow {
+	generation: string;
+	counter: number;
+	used_bytes: number;
+}
+
+async function ensureSyncAccount(
+	env: Env,
+	accountId: string,
+): Promise<SyncAccountRow> {
+	await env.DB.prepare(
+		"INSERT OR IGNORE INTO sync_accounts (account_id, generation, counter, used_bytes) VALUES (?1, ?2, 0, 0)",
+	)
+		.bind(accountId, crypto.randomUUID())
+		.run();
+	const row = await env.DB.prepare(
+		"SELECT generation, counter, used_bytes FROM sync_accounts WHERE account_id = ?1",
+	)
+		.bind(accountId)
+		.first<SyncAccountRow>();
+	if (!row) throw new Error("sync_accounts row missing");
+	return row;
+}
+
+interface DocRow {
+	id: string;
+	content_hash: string;
+	language: string;
+	title: string;
+	title_changed_at: number;
+	language_override: string | null;
+	language_override_changed_at: number;
+	pos_block: number;
+	pos_offset: number;
+	progress: number;
+	position_changed_at: number;
+	byte_size: number;
+	status: string;
+	seq: number;
+}
+
+function rowToDoc(row: DocRow): SyncDocument {
+	return {
+		id: row.id,
+		contentHash: row.content_hash,
+		language: row.language,
+		title: row.title,
+		titleChangedAt: row.title_changed_at,
+		languageOverride: row.language_override,
+		languageOverrideChangedAt: row.language_override_changed_at,
+		position: { block: row.pos_block, offset: row.pos_offset },
+		progress: row.progress,
+		positionChangedAt: row.position_changed_at,
+	};
+}
+
+function parseCursor(raw: string | null): {
+	generation: string;
+	counter: number;
+} | null {
+	if (!raw) return null;
+	const dot = raw.lastIndexOf(".");
+	if (dot <= 0) return null;
+	const generation = raw.slice(0, dot);
+	const counter = Number(raw.slice(dot + 1));
+	if (!Number.isSafeInteger(counter) || counter < 0) return null;
+	return { generation, counter };
+}
+
+const isFiniteNum = (v: unknown): v is number =>
+	typeof v === "number" && Number.isFinite(v);
+
+function validSyncDoc(doc: unknown): doc is SyncDocument {
+	if (!doc || typeof doc !== "object") return false;
+	const d = doc as Partial<SyncDocument>;
+	return (
+		typeof d.id === "string" &&
+		SAFE_ID.test(d.id) &&
+		typeof d.contentHash === "string" &&
+		SAFE_HASH.test(d.contentHash) &&
+		typeof d.title === "string" &&
+		d.title.trim().length > 0 &&
+		d.title.length <= 1000 &&
+		typeof d.language === "string" &&
+		d.language.length > 0 &&
+		d.language.length <= 35 &&
+		isFiniteNum(d.titleChangedAt) &&
+		(d.languageOverride === null ||
+			(typeof d.languageOverride === "string" &&
+				d.languageOverride.length <= 35)) &&
+		isFiniteNum(d.languageOverrideChangedAt) &&
+		typeof d.position === "object" &&
+		d.position !== null &&
+		Number.isSafeInteger(d.position.block) &&
+		d.position.block >= 0 &&
+		Number.isSafeInteger(d.position.offset) &&
+		d.position.offset >= 0 &&
+		isFiniteNum(d.progress) &&
+		d.progress >= 0 &&
+		d.progress <= 1 &&
+		isFiniteNum(d.positionChangedAt)
+	);
+}
+
+function validTombstone(t: unknown): t is SyncTombstone {
+	if (!t || typeof t !== "object") return false;
+	const x = t as Partial<SyncTombstone>;
+	return (
+		typeof x.id === "string" &&
+		SAFE_ID.test(x.id) &&
+		typeof x.contentHash === "string" &&
+		SAFE_HASH.test(x.contentHash) &&
+		isFiniteNum(x.deletedAt)
+	);
+}
+
+function validSession(s: unknown): s is SyncSession {
+	if (!s || typeof s !== "object") return false;
+	const x = s as Partial<SyncSession>;
+	return (
+		typeof x.id === "string" &&
+		SAFE_ID.test(x.id) &&
+		(x.documentId === null ||
+			(typeof x.documentId === "string" && SAFE_ID.test(x.documentId))) &&
+		typeof x.date === "string" &&
+		/^\d{4}-\d{2}-\d{2}$/.test(x.date) &&
+		isFiniteNum(x.startedAt) &&
+		isFiniteNum(x.activeMs) &&
+		x.activeMs >= 0 &&
+		Number.isSafeInteger(x.wordsRead) &&
+		(x.wordsRead as number) >= 0 &&
+		isFiniteNum(x.wpm) &&
+		x.wpm >= 0 &&
+		(x.language === undefined ||
+			(typeof x.language === "string" &&
+				x.language.length > 0 &&
+				x.language.length <= 35))
+	);
+}
+
+function validGoalChange(g: unknown): g is DailyGoalChange {
+	if (!g || typeof g !== "object") return false;
+	const x = g as Partial<DailyGoalChange>;
+	return (
+		typeof x.id === "string" &&
+		SAFE_ID.test(x.id) &&
+		Number.isSafeInteger(x.minutes) &&
+		(x.minutes as number) >= 1 &&
+		(x.minutes as number) <= 1440 &&
+		typeof x.effectiveDate === "string" &&
+		/^\d{4}-\d{2}-\d{2}$/.test(x.effectiveDate) &&
+		isFiniteNum(x.changedAt)
+	);
+}
+
+function validTrainingResult(t: unknown): t is TrainingResult {
+	if (!t || typeof t !== "object") return false;
+	const x = t as Partial<TrainingResult>;
+	return (
+		typeof x.id === "string" &&
+		SAFE_ID.test(x.id) &&
+		typeof x.kind === "string" &&
+		x.kind.length > 0 &&
+		x.kind.length <= 100 &&
+		isFiniteNum(x.completedAt) &&
+		typeof x.scores === "object" &&
+		x.scores !== null &&
+		!Array.isArray(x.scores) &&
+		Object.values(x.scores).every(isFiniteNum)
+	);
+}
+
+/** `GET /api/sync/pull?cursor=<gen>.<seq>&limit=<n>` */
+async function pull(request: Request, env: AccountEnv): Promise<Response> {
+	const gate = await gateSync(request, env, false);
+	if (!gate.ok) return gate.response;
+	const { accountId, cookie } = gate;
+	const state = await ensureSyncAccount(env, accountId);
+	const url = new URL(request.url);
+	const parsed = parseCursor(url.searchParams.get("cursor"));
+	const reset = !parsed || parsed.generation !== state.generation;
+	const afterSeq = reset ? 0 : parsed.counter;
+	const rawLimit = Number(url.searchParams.get("limit"));
+	const pageLimit =
+		Number.isSafeInteger(rawLimit) && rawLimit > 0
+			? Math.min(rawLimit, PULL_PAGE_MAX)
+			: PULL_PAGE_DEFAULT;
+
+	const [docs, tombs, sess, sets, goals, train] = await Promise.all([
+		env.DB.prepare(
+			`SELECT * FROM sync_documents
+			 WHERE account_id = ?1 AND status = 'live' AND seq > ?2
+			 ORDER BY seq ASC LIMIT ?3`,
+		)
+			.bind(accountId, afterSeq, pageLimit + 1)
+			.all<DocRow>(),
+		env.DB.prepare(
+			`SELECT id, content_hash, deleted_at, seq FROM sync_tombstones
+			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
+		)
+			.bind(accountId, afterSeq, pageLimit + 1)
+			.all<{
+				id: string;
+				content_hash: string;
+				deleted_at: number;
+				seq: number;
+			}>(),
+		env.DB.prepare(
+			`SELECT * FROM sync_sessions
+			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
+		)
+			.bind(accountId, afterSeq, pageLimit + 1)
+			.all<{
+				id: string;
+				document_id: string | null;
+				date: string;
+				started_at: number;
+				active_ms: number;
+				words_read: number;
+				wpm: number;
+				finished: number;
+				language: string | null;
+				seq: number;
+			}>(),
+		env.DB.prepare(
+			`SELECT key, value_json, changed_at, seq FROM sync_settings
+			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
+		)
+			.bind(accountId, afterSeq, pageLimit + 1)
+			.all<{
+				key: string;
+				value_json: string;
+				changed_at: number;
+				seq: number;
+			}>(),
+		env.DB.prepare(
+			`SELECT id, minutes, effective_date, changed_at, seq FROM sync_daily_goals
+			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
+		)
+			.bind(accountId, afterSeq, pageLimit + 1)
+			.all<{
+				id: string;
+				minutes: number;
+				effective_date: string;
+				changed_at: number;
+				seq: number;
+			}>(),
+		env.DB.prepare(
+			`SELECT id, kind, completed_at, scores_json, seq FROM sync_training_results
+			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
+		)
+			.bind(accountId, afterSeq, pageLimit + 1)
+			.all<{
+				id: string;
+				kind: string;
+				completed_at: number;
+				scores_json: string;
+				seq: number;
+			}>(),
+	]);
+
+	// When any table is truncated, cap the page at the minimum last-included seq across all
+	// truncated tables so no table's remaining rows are ever skipped by a higher seq in another.
+	const allTables: { seq: number }[][] = [
+		docs.results,
+		tombs.results,
+		sess.results,
+		sets.results,
+		goals.results,
+		train.results,
+	];
+	const truncatedLastSeqs = allTables
+		.filter((rows) => rows.length > pageLimit)
+		.map((rows) => rows[pageLimit - 1]?.seq ?? afterSeq);
+	const hasMore = truncatedLastSeqs.length > 0;
+	const cutoffSeq = hasMore ? Math.min(...truncatedLastSeqs) : state.counter;
+
+	const withinCutoff = <T extends { seq: number }>(rows: T[]) =>
+		rows.slice(0, pageLimit).filter((r) => r.seq <= cutoffSeq);
+
+	const sliceDocs = withinCutoff(docs.results);
+	const sliceTombs = withinCutoff(tombs.results);
+	const sliceSess = withinCutoff(sess.results);
+	const sliceSets = withinCutoff(sets.results);
+	const sliceGoals = withinCutoff(goals.results);
+	const sliceTrain = withinCutoff(train.results);
+
+	const settings: Record<string, SettingEntry> = {};
+	for (const r of sliceSets) {
+		settings[r.key] = {
+			value: JSON.parse(r.value_json),
+			changedAt: r.changed_at,
+		};
+	}
+
+	return json(
+		200,
+		{
+			generation: state.generation,
+			cursor: `${state.generation}.${cutoffSeq}`,
+			reset,
+			hasMore,
+			usedBytes: state.used_bytes,
+			documents: sliceDocs.map(rowToDoc),
+			tombstones: sliceTombs.map(
+				(r): SyncTombstone => ({
+					id: r.id,
+					contentHash: r.content_hash,
+					deletedAt: r.deleted_at,
+				}),
+			),
+			sessions: sliceSess.map((r): SyncSession => {
+				const out: SyncSession = {
+					id: r.id,
+					documentId: r.document_id,
+					date: r.date,
+					startedAt: r.started_at,
+					activeMs: r.active_ms,
+					wordsRead: r.words_read,
+					wpm: r.wpm,
+				};
+				if (r.finished === 1) out.finished = true;
+				if (r.language !== null) out.language = r.language;
+				return out;
+			}),
+			settings,
+			dailyGoalChanges: sliceGoals.map(
+				(r): DailyGoalChange => ({
+					id: r.id,
+					minutes: r.minutes,
+					effectiveDate: r.effective_date,
+					changedAt: r.changed_at,
+				}),
+			),
+			trainingResults: sliceTrain.map(
+				(r): TrainingResult => ({
+					id: r.id,
+					kind: r.kind,
+					completedAt: r.completed_at,
+					scores: JSON.parse(r.scores_json) as Record<string, number>,
+				}),
+			),
+		},
+		{ "set-cookie": cookie },
+	);
+}
+
+/** `POST /api/sync/announce`: checks 100 MB doc cap, duplicate contentHash, and 1 GB cap. */
+async function announce(request: Request, env: AccountEnv): Promise<Response> {
+	const gate = await gateSync(request, env, true);
+	if (!gate.ok) return gate.response;
+	const { accountId, cookie, maxTotalBytes, maxDocBytes, now } = gate;
+	const body = (await readJson(request, MAX_ANNOUNCE_BYTES)) as
+		| { document?: unknown; byteSize?: unknown }
+		| undefined;
+	const doc = body?.document;
+	const byteSize = body?.byteSize;
+	if (
+		!validSyncDoc(doc) ||
+		typeof byteSize !== "number" ||
+		!Number.isSafeInteger(byteSize) ||
+		byteSize <= 0
+	) {
+		return json(400, { error: "invalid_request" });
+	}
+	if (byteSize > maxDocBytes) {
+		return json(413, { error: "document_too_large" }, { "set-cookie": cookie });
+	}
+
+	const state = await ensureSyncAccount(env, accountId);
+
+	const twin = await env.DB.prepare(
+		"SELECT id FROM sync_documents WHERE account_id = ?1 AND content_hash = ?2 AND status = 'live' LIMIT 1",
+	)
+		.bind(accountId, doc.contentHash)
+		.first<{ id: string }>();
+	if (twin) {
+		return json(
+			200,
+			{ status: "exists", existingId: twin.id },
+			{ "set-cookie": cookie },
+		);
+	}
+
+	const sameId = await env.DB.prepare(
+		"SELECT id, content_hash, status FROM sync_documents WHERE account_id = ?1 AND id = ?2",
+	)
+		.bind(accountId, doc.id)
+		.first<{ id: string; content_hash: string; status: string }>();
+	if (sameId && sameId.content_hash !== doc.contentHash) {
+		return json(
+			409,
+			{ error: "id_conflict", existingId: sameId.id },
+			{ "set-cookie": cookie },
+		);
+	}
+
+	if (state.used_bytes + byteSize > maxTotalBytes) {
+		return json(413, { error: "library_full" }, { "set-cookie": cookie });
+	}
+
+	await env.DB.prepare(
+		`INSERT INTO sync_documents (
+		   account_id, id, content_hash, language, title, title_changed_at,
+		   language_override, language_override_changed_at,
+		   pos_block, pos_offset, progress, position_changed_at,
+		   byte_size, status, announced_at, seq
+		 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'pending', ?14, 0)
+		 ON CONFLICT (account_id, id) DO UPDATE SET
+		   byte_size = excluded.byte_size, announced_at = excluded.announced_at
+		 WHERE sync_documents.status = 'pending' AND sync_documents.content_hash = excluded.content_hash`,
+	)
+		.bind(
+			accountId,
+			doc.id,
+			doc.contentHash,
+			doc.language,
+			doc.title,
+			doc.titleChangedAt,
+			doc.languageOverride,
+			doc.languageOverrideChangedAt,
+			doc.position.block,
+			doc.position.offset,
+			doc.progress,
+			doc.positionChangedAt,
+			byteSize,
+			now,
+		)
+		.run();
+
+	return json(200, { status: "upload", id: doc.id }, { "set-cookie": cookie });
+}
+
+/** `PUT /api/sync/documents/<id>`: validates Document + shared hashDocument, writes R2, commits go-live. */
+async function uploadDocument(
+	request: Request,
+	env: AccountEnv,
+	docId: string,
+): Promise<Response> {
+	const gate = await gateSync(request, env, true);
+	if (!gate.ok) return gate.response;
+	const { accountId, cookie, maxTotalBytes, maxDocBytes } = gate;
+	if (!SAFE_ID.test(docId)) return json(400, { error: "invalid_request" });
+	if (!env.SYNC_BUCKET) return json(503, { error: "sync_unavailable" });
+
+	const stateBefore = await ensureSyncAccount(env, accountId);
+	const pending = await env.DB.prepare(
+		"SELECT content_hash, status FROM sync_documents WHERE account_id = ?1 AND id = ?2",
+	)
+		.bind(accountId, docId)
+		.first<{ content_hash: string; status: string }>();
+	if (!pending) return json(404, { error: "not_announced" });
+	if (pending.status === "live") {
+		return json(
+			200,
+			{ ok: true, cursor: `${stateBefore.generation}.${stateBefore.counter}` },
+			{ "set-cookie": cookie },
+		);
+	}
+
+	const rawBytes = await readCappedBytes(request, maxDocBytes);
+	if (rawBytes === null) {
+		return json(413, { error: "document_too_large" }, { "set-cookie": cookie });
+	}
+	if (rawBytes.byteLength === 0) {
+		return json(400, { error: "invalid_document" });
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(new TextDecoder().decode(rawBytes));
+	} catch {
+		return json(400, { error: "invalid_document" });
+	}
+	const checked = validateDocument(parsed);
+	if (!checked.ok) return json(400, { error: "invalid_document" });
+
+	// Shared content hash from @speeedy/contracts (same function the device runs).
+	const computedHash = await hashDocument(checked.document);
+	if (computedHash !== pending.content_hash) {
+		return json(400, { error: "hash_mismatch" });
+	}
+
+	const key = documentR2Key(accountId, stateBefore.generation, docId);
+	await env.SYNC_BUCKET.put(key, rawBytes, {
+		httpMetadata: { contentType: "application/json; charset=utf-8" },
+	});
+
+	// Atomic go-live + 1 GB meter + duplicate-hash guard (C1, L1):
+	// Statement 1 promotes the document ONLY if still pending, within 1 GB, generation unchanged,
+	// and no live twin with the same content_hash exists. Statement 2 bumps used_bytes & counter
+	// ONLY if Statement 1 promoted the row to live at `counter + 1`.
+	const [promoted] = await env.DB.batch([
+		env.DB.prepare(
+			`UPDATE sync_documents
+			 SET status = 'live', byte_size = ?3,
+			     seq = (SELECT counter + 1 FROM sync_accounts WHERE account_id = ?1)
+			 WHERE account_id = ?1 AND id = ?2 AND status = 'pending'
+			   AND EXISTS (
+			     SELECT 1 FROM sync_accounts
+			     WHERE account_id = ?1 AND generation = ?6 AND used_bytes + ?3 <= ?4
+			   )
+			   AND NOT EXISTS (
+			     SELECT 1 FROM sync_documents
+			     WHERE account_id = ?1 AND content_hash = ?5 AND status = 'live'
+			   )`,
+		).bind(
+			accountId,
+			docId,
+			rawBytes.byteLength,
+			maxTotalBytes,
+			pending.content_hash,
+			stateBefore.generation,
+		),
+		env.DB.prepare(
+			`UPDATE sync_accounts
+			 SET used_bytes = used_bytes + ?2, counter = counter + 1
+			 WHERE account_id = ?1
+			   AND EXISTS (
+			     SELECT 1 FROM sync_documents
+			     WHERE account_id = ?1 AND id = ?3 AND status = 'live' AND seq = sync_accounts.counter + 1
+			   )`,
+		).bind(accountId, rawBytes.byteLength, docId),
+	]);
+
+	if ((promoted?.meta.changes ?? 0) === 0) {
+		// H1: If a concurrent duplicate PUT already made this exact docId live, keep R2 intact!
+		const nowRow = await env.DB.prepare(
+			"SELECT status FROM sync_documents WHERE account_id = ?1 AND id = ?2",
+		)
+			.bind(accountId, docId)
+			.first<{ status: string }>();
+		if (nowRow?.status === "live") {
+			const latest = await ensureSyncAccount(env, accountId);
+			return json(
+				200,
+				{ ok: true, cursor: `${latest.generation}.${latest.counter}` },
+				{ "set-cookie": cookie },
+			);
+		}
+		// Losing racer filled the 1 GB cap or a twin went live: delete our R2 object immediately.
+		await env.SYNC_BUCKET.delete(key).catch(() => {});
+		return json(413, { error: "library_full" }, { "set-cookie": cookie });
+	}
+
+	const stateAfter = await ensureSyncAccount(env, accountId);
+	return json(
+		200,
+		{ ok: true, cursor: `${stateAfter.generation}.${stateAfter.counter}` },
+		{ "set-cookie": cookie },
+	);
+}
+
+/** `GET /api/sync/documents/<id>`: serves R2 object only when a live D1 row exists. */
+async function downloadDocument(
+	request: Request,
+	env: AccountEnv,
+	docId: string,
+): Promise<Response> {
+	const gate = await gateSync(request, env, false);
+	if (!gate.ok) return gate.response;
+	const { accountId, cookie } = gate;
+	if (!SAFE_ID.test(docId)) return json(400, { error: "invalid_request" });
+	if (!env.SYNC_BUCKET) return json(503, { error: "sync_unavailable" });
+
+	const state = await ensureSyncAccount(env, accountId);
+	const live = await env.DB.prepare(
+		"SELECT 1 FROM sync_documents WHERE account_id = ?1 AND id = ?2 AND status = 'live'",
+	)
+		.bind(accountId, docId)
+		.first();
+	if (!live) return notFound();
+
+	const object = await env.SYNC_BUCKET.get(
+		documentR2Key(accountId, state.generation, docId),
+	);
+	if (!object) return notFound();
+
+	return new Response(object.body, {
+		status: 200,
+		headers: {
+			"content-type": "application/json; charset=utf-8",
+			"cache-control": "no-store",
+			"x-content-type-options": "nosniff",
+			"set-cookie": cookie,
+		},
+	});
+}
+
+/** `POST /api/sync/push`: merges metadata, tombstones, sessions, settings, goals, and training. */
+async function push(
+	request: Request,
+	env: AccountEnv,
+	ctx: ExecutionContext,
+): Promise<Response> {
+	const gate = await gateSync(request, env, true);
+	if (!gate.ok) return gate.response;
+	const { accountId, cookie } = gate;
+
+	const body = (await readJson(request, MAX_PUSH_BYTES)) as
+		| {
+				documents?: unknown[];
+				tombstones?: unknown[];
+				sessions?: unknown[];
+				settings?: Record<string, unknown>;
+				dailyGoalChanges?: unknown[];
+				trainingResults?: unknown[];
+		  }
+		| undefined;
+	if (!body || typeof body !== "object")
+		return json(400, { error: "invalid_request" });
+
+	// M1: Validate every incoming record up front before touching D1.
+	const rawDocs = body.documents ?? [];
+	const rawTombs = body.tombstones ?? [];
+	const rawSess = body.sessions ?? [];
+	const rawGoals = body.dailyGoalChanges ?? [];
+	const rawTrain = body.trainingResults ?? [];
+	if (
+		!Array.isArray(rawDocs) ||
+		!Array.isArray(rawTombs) ||
+		!Array.isArray(rawSess) ||
+		!Array.isArray(rawGoals) ||
+		!Array.isArray(rawTrain) ||
+		!rawDocs.every(validSyncDoc) ||
+		!rawTombs.every(validTombstone) ||
+		!rawSess.every(validSession) ||
+		!rawGoals.every(validGoalChange) ||
+		!rawTrain.every(validTrainingResult)
+	) {
+		return json(400, { error: "invalid_request" });
+	}
+
+	const state = await ensureSyncAccount(env, accountId);
+	const statements: D1PreparedStatement[] = [];
+	const r2ToDelete: string[] = [];
+	const refused: Refusal[] = [];
+
+	// M3: Guard every write against concurrent wipe by checking `sync_accounts.generation = ?`.
+	const sameGen =
+		"EXISTS (SELECT 1 FROM sync_accounts WHERE account_id = ?1 AND generation = ?2)";
+	const bumpSeq = () =>
+		statements.push(
+			env.DB.prepare(
+				"UPDATE sync_accounts SET counter = counter + 1 WHERE account_id = ?1 AND generation = ?2",
+			).bind(accountId, state.generation),
+		);
+	const curSeqSub = "(SELECT counter FROM sync_accounts WHERE account_id = ?1)";
+
+	// C2: Deduplicate incoming tombstones by `id` before processing.
+	const dedupedTombs = new Map<string, SyncTombstone>();
+	for (const tomb of rawTombs) {
+		const prev = dedupedTombs.get(tomb.id);
+		dedupedTombs.set(tomb.id, prev ? mergeTombstone(prev, tomb) : tomb);
+	}
+
+	let deletedAnyDoc = false;
+	for (const tomb of dedupedTombs.values()) {
+		const existingTomb = await env.DB.prepare(
+			"SELECT id, content_hash, deleted_at FROM sync_tombstones WHERE account_id = ?1 AND id = ?2",
+		)
+			.bind(accountId, tomb.id)
+			.first<{ id: string; content_hash: string; deleted_at: number }>();
+		const merged = existingTomb
+			? mergeTombstone(
+					{
+						id: existingTomb.id,
+						contentHash: existingTomb.content_hash,
+						deletedAt: existingTomb.deleted_at,
+					},
+					tomb,
+				)
+			: tomb;
+		bumpSeq();
+		statements.push(
+			env.DB.prepare(
+				`INSERT INTO sync_tombstones (account_id, id, content_hash, deleted_at, seq)
+				 SELECT ?1, ?3, ?4, ?5, ${curSeqSub} WHERE ${sameGen}
+				 ON CONFLICT (account_id, id) DO UPDATE SET
+				   content_hash = excluded.content_hash,
+				   deleted_at = excluded.deleted_at,
+				   seq = excluded.seq`,
+			).bind(
+				accountId,
+				state.generation,
+				merged.id,
+				merged.contentHash,
+				merged.deletedAt,
+			),
+		);
+
+		const liveDoc = await env.DB.prepare(
+			"SELECT content_hash, status FROM sync_documents WHERE account_id = ?1 AND id = ?2",
+		)
+			.bind(accountId, tomb.id)
+			.first<{ content_hash: string; status: string }>();
+		if (liveDoc && liveDoc.content_hash === tomb.contentHash) {
+			statements.push(
+				env.DB.prepare(
+					`DELETE FROM sync_documents
+					 WHERE account_id = ?1 AND id = ?3 AND content_hash = ?4 AND ${sameGen}`,
+				).bind(accountId, state.generation, tomb.id, tomb.contentHash),
+			);
+			deletedAnyDoc = true;
+			if (liveDoc.status === "live") {
+				r2ToDelete.push(documentR2Key(accountId, state.generation, tomb.id));
+			}
+		}
+	}
+
+	// C2: Recompute `used_bytes` from live rows so duplicate/concurrent tombstones can never drain it.
+	if (deletedAnyDoc) {
+		statements.push(
+			env.DB.prepare(
+				`UPDATE sync_accounts
+				 SET used_bytes = COALESCE(
+				   (SELECT SUM(byte_size) FROM sync_documents WHERE account_id = ?1 AND status = 'live'),
+				   0
+				 )
+				 WHERE account_id = ?1 AND generation = ?2`,
+			).bind(accountId, state.generation),
+		);
+	}
+
+	// 2. Document metadata merges (for existing live documents).
+	for (const doc of rawDocs) {
+		const existing = await env.DB.prepare(
+			"SELECT * FROM sync_documents WHERE account_id = ?1 AND id = ?2 AND status = 'live'",
+		)
+			.bind(accountId, doc.id)
+			.first<DocRow>();
+		if (!existing) {
+			const twin = await env.DB.prepare(
+				"SELECT id FROM sync_documents WHERE account_id = ?1 AND content_hash = ?2 AND status = 'live' LIMIT 1",
+			)
+				.bind(accountId, doc.contentHash)
+				.first<{ id: string }>();
+			if (twin) refused.push({ id: doc.id, existingId: twin.id });
+			continue;
+		}
+		if (existing.content_hash !== doc.contentHash) {
+			refused.push({ id: doc.id, existingId: existing.id });
+			continue;
+		}
+		const merged = mergeDocument(rowToDoc(existing), doc);
+		bumpSeq();
+		statements.push(
+			env.DB.prepare(
+				`UPDATE sync_documents SET
+				   title = ?4, title_changed_at = ?5,
+				   language_override = ?6, language_override_changed_at = ?7,
+				   pos_block = ?8, pos_offset = ?9, progress = ?10, position_changed_at = ?11,
+				   seq = ${curSeqSub}
+				 WHERE account_id = ?1 AND id = ?3 AND status = 'live' AND ${sameGen}`,
+			).bind(
+				accountId,
+				state.generation,
+				merged.id,
+				merged.title,
+				merged.titleChangedAt,
+				merged.languageOverride,
+				merged.languageOverrideChangedAt,
+				merged.position.block,
+				merged.position.offset,
+				merged.progress,
+				merged.positionChangedAt,
+			),
+		);
+	}
+
+	// 3. Sessions (localOnly sessions never enter the server).
+	for (const sess of rawSess) {
+		if (sess.localOnly === true) continue;
+		const existing = await env.DB.prepare(
+			"SELECT * FROM sync_sessions WHERE account_id = ?1 AND id = ?2",
+		)
+			.bind(accountId, sess.id)
+			.first<{
+				id: string;
+				document_id: string | null;
+				date: string;
+				started_at: number;
+				active_ms: number;
+				words_read: number;
+				wpm: number;
+				finished: number;
+				language: string | null;
+			}>();
+		const merged = existing
+			? mergeSession(
+					{
+						id: existing.id,
+						documentId: existing.document_id,
+						date: existing.date,
+						startedAt: existing.started_at,
+						activeMs: existing.active_ms,
+						wordsRead: existing.words_read,
+						wpm: existing.wpm,
+						...(existing.finished === 1 ? { finished: true as const } : {}),
+						...(existing.language !== null
+							? { language: existing.language }
+							: {}),
+					},
+					sess,
+				)
+			: sess;
+		bumpSeq();
+		statements.push(
+			env.DB.prepare(
+				`INSERT INTO sync_sessions (
+				   account_id, id, document_id, date, started_at, active_ms,
+				   words_read, wpm, finished, language, seq
+				 ) SELECT ?1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ${curSeqSub} WHERE ${sameGen}
+				 ON CONFLICT (account_id, id) DO UPDATE SET
+				   active_ms = excluded.active_ms, words_read = excluded.words_read,
+				   wpm = excluded.wpm, finished = excluded.finished,
+				   language = excluded.language, seq = excluded.seq`,
+			).bind(
+				accountId,
+				state.generation,
+				merged.id,
+				merged.documentId,
+				merged.date,
+				merged.startedAt,
+				merged.activeMs,
+				merged.wordsRead,
+				merged.wpm,
+				merged.finished ? 1 : 0,
+				merged.language ?? null,
+			),
+		);
+	}
+
+	// 4. Settings (only allowlisted SYNCED_SETTINGS keys).
+	if (body.settings && typeof body.settings === "object") {
+		const { results: currentRows } = await env.DB.prepare(
+			"SELECT key, value_json, changed_at FROM sync_settings WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.all<{ key: string; value_json: string; changed_at: number }>();
+		const current: Record<string, SettingEntry> = {};
+		for (const r of currentRows) {
+			current[r.key] = {
+				value: JSON.parse(r.value_json),
+				changedAt: r.changed_at,
+			};
+		}
+		const incoming: Record<string, SettingEntry> = {};
+		for (const [k, raw] of Object.entries(body.settings)) {
+			if (!ALLOWED_SETTINGS.has(k)) continue;
+			if (
+				!raw ||
+				typeof raw !== "object" ||
+				!Object.hasOwn(raw, "value") ||
+				!isFiniteNum((raw as SettingEntry).changedAt)
+			) {
+				return json(400, { error: "invalid_request" });
+			}
+			incoming[k] = raw as SettingEntry;
+		}
+		const merged = mergeSettings(current, incoming);
+		for (const [k, entry] of Object.entries(merged)) {
+			if (!Object.hasOwn(incoming, k)) continue;
+			bumpSeq();
+			statements.push(
+				env.DB.prepare(
+					`INSERT INTO sync_settings (account_id, key, value_json, changed_at, seq)
+					 SELECT ?1, ?3, ?4, ?5, ${curSeqSub} WHERE ${sameGen}
+					 ON CONFLICT (account_id, key) DO UPDATE SET
+					   value_json = excluded.value_json, changed_at = excluded.changed_at, seq = excluded.seq`,
+				).bind(
+					accountId,
+					state.generation,
+					k,
+					JSON.stringify(entry.value),
+					entry.changedAt,
+				),
+			);
+		}
+	}
+
+	// 5. Daily goal changes (insert-once via mergeInsertOnce).
+	if (rawGoals.length > 0) {
+		const { results: existingRows } = await env.DB.prepare(
+			"SELECT id, minutes, effective_date, changed_at FROM sync_daily_goals WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.all<{
+				id: string;
+				minutes: number;
+				effective_date: string;
+				changed_at: number;
+			}>();
+		const existingIds = new Set(existingRows.map((r) => r.id));
+		const merged = mergeInsertOnce(
+			existingRows.map((r) => ({
+				id: r.id,
+				minutes: r.minutes,
+				effectiveDate: r.effective_date,
+				changedAt: r.changed_at,
+			})),
+			rawGoals,
+		);
+		for (const g of merged) {
+			if (existingIds.has(g.id)) continue;
+			bumpSeq();
+			statements.push(
+				env.DB.prepare(
+					`INSERT OR IGNORE INTO sync_daily_goals (account_id, id, minutes, effective_date, changed_at, seq)
+					 SELECT ?1, ?3, ?4, ?5, ?6, ${curSeqSub} WHERE ${sameGen}`,
+				).bind(
+					accountId,
+					state.generation,
+					g.id,
+					g.minutes,
+					g.effectiveDate,
+					g.changedAt,
+				),
+			);
+		}
+	}
+
+	// 6. Training results (insert-once via mergeInsertOnce).
+	if (rawTrain.length > 0) {
+		const { results: existingRows } = await env.DB.prepare(
+			"SELECT id, kind, completed_at, scores_json FROM sync_training_results WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.all<{
+				id: string;
+				kind: string;
+				completed_at: number;
+				scores_json: string;
+			}>();
+		const existingIds = new Set(existingRows.map((r) => r.id));
+		const merged = mergeInsertOnce(
+			existingRows.map((r) => ({
+				id: r.id,
+				kind: r.kind,
+				completedAt: r.completed_at,
+				scores: JSON.parse(r.scores_json) as Record<string, number>,
+			})),
+			rawTrain,
+		);
+		for (const t of merged) {
+			if (existingIds.has(t.id)) continue;
+			bumpSeq();
+			statements.push(
+				env.DB.prepare(
+					`INSERT OR IGNORE INTO sync_training_results (account_id, id, kind, completed_at, scores_json, seq)
+					 SELECT ?1, ?3, ?4, ?5, ?6, ${curSeqSub} WHERE ${sameGen}`,
+				).bind(
+					accountId,
+					state.generation,
+					t.id,
+					t.kind,
+					t.completedAt,
+					JSON.stringify(t.scores),
+				),
+			);
+		}
+	}
+
+	if (statements.length > 0) {
+		await env.DB.batch(statements);
+	}
+
+	if (r2ToDelete.length > 0 && env.SYNC_BUCKET) {
+		const bucket = env.SYNC_BUCKET;
+		ctx.waitUntil(bucket.delete(r2ToDelete).catch(() => {}));
+	}
+
+	const after = await ensureSyncAccount(env, accountId);
+	return json(
+		200,
+		{ cursor: `${after.generation}.${after.counter}`, refused },
+		{ "set-cookie": cookie },
+	);
+}
+
+/**
+ * `POST /api/sync/wipe`: turns Sync off and wipes the server copy. Commits in D1 first
+ * (rotating generation so every device runs First sync if Sync is turned back on) and purges
+ * only the old generation's R2 prefix in `waitUntil` (M2).
+ */
+async function wipe(
+	request: Request,
+	env: AccountEnv,
+	ctx: ExecutionContext,
+): Promise<Response> {
+	const gate = await gateSync(request, env, true);
+	if (!gate.ok) return gate.response;
+	const { accountId, cookie, now } = gate;
+	const before = await ensureSyncAccount(env, accountId);
+	const newGen = crypto.randomUUID();
+	const oldPrefix = generationR2Prefix(accountId, before.generation);
+	await env.DB.batch([
+		env.DB.prepare(
+			`INSERT INTO sync_accounts (account_id, generation, counter, used_bytes)
+			 VALUES (?1, ?2, 0, 0)
+			 ON CONFLICT (account_id) DO UPDATE SET generation = excluded.generation, counter = 0, used_bytes = 0`,
+		).bind(accountId, newGen),
+		env.DB.prepare("DELETE FROM sync_documents WHERE account_id = ?1").bind(
+			accountId,
+		),
+		env.DB.prepare("DELETE FROM sync_tombstones WHERE account_id = ?1").bind(
+			accountId,
+		),
+		env.DB.prepare("DELETE FROM sync_sessions WHERE account_id = ?1").bind(
+			accountId,
+		),
+		env.DB.prepare("DELETE FROM sync_settings WHERE account_id = ?1").bind(
+			accountId,
+		),
+		env.DB.prepare("DELETE FROM sync_daily_goals WHERE account_id = ?1").bind(
+			accountId,
+		),
+		env.DB.prepare(
+			"DELETE FROM sync_training_results WHERE account_id = ?1",
+		).bind(accountId),
+		env.DB.prepare(
+			"INSERT OR REPLACE INTO pending_r2_erasures (prefix, created_at) VALUES (?1, ?2)",
+		).bind(oldPrefix, now),
+	]);
+	ctx.waitUntil(purgeR2Prefix(env, oldPrefix).catch(() => {}));
+	return json(200, { ok: true, generation: newGen }, { "set-cookie": cookie });
+}
+
+/** Clears announced-but-never-uploaded sync documents older than `cutoffMs` (ticket 51 / 53). */
+export async function clearStaleUploads(
+	env: AccountEnv,
+	cutoffMs: number,
+): Promise<number> {
+	const res = await env.DB.prepare(
+		"DELETE FROM sync_documents WHERE status = 'pending' AND announced_at <= ?1",
+	)
+		.bind(cutoffMs)
+		.run();
+	return res.meta.changes ?? 0;
+}
+
+/** Live D1 + R2 export source for `GET /api/account/export` (ticket 50 + ticket 53). */
+export function d1SyncExportSource(env: AccountEnv): ExportSource {
+	return {
+		async documents(accountId, cursor, pageLimit) {
+			const acc = await env.DB.prepare(
+				"SELECT generation FROM sync_accounts WHERE account_id = ?1",
+			)
+				.bind(accountId)
+				.first<{ generation: string }>();
+			if (!acc) return [];
+			const { results } = await env.DB.prepare(
+				`SELECT * FROM sync_documents
+				 WHERE account_id = ?1 AND status = 'live' AND (?2 IS NULL OR id > ?2)
+				 ORDER BY id ASC LIMIT ?3`,
+			)
+				.bind(accountId, cursor, pageLimit)
+				.all<DocRow>();
+			return results.map((r) => ({
+				cursor: r.id,
+				meta: rowToDoc(r) as unknown as Record<string, unknown>,
+				async openBody() {
+					if (!env.SYNC_BUCKET) return null;
+					const obj = await env.SYNC_BUCKET.get(
+						documentR2Key(accountId, acc.generation, r.id),
+					);
+					return obj?.body ?? null;
+				},
+			}));
+		},
+		async sessions(accountId, cursor, pageLimit) {
+			const { results } = await env.DB.prepare(
+				`SELECT * FROM sync_sessions
+				 WHERE account_id = ?1 AND (?2 IS NULL OR id > ?2)
+				 ORDER BY id ASC LIMIT ?3`,
+			)
+				.bind(accountId, cursor, pageLimit)
+				.all<{
+					id: string;
+					document_id: string | null;
+					date: string;
+					started_at: number;
+					active_ms: number;
+					words_read: number;
+					wpm: number;
+					finished: number;
+					language: string | null;
+				}>();
+			return results.map((r) => ({
+				cursor: r.id,
+				row: {
+					id: r.id,
+					documentId: r.document_id,
+					date: r.date,
+					startedAt: r.started_at,
+					activeMs: r.active_ms,
+					wordsRead: r.words_read,
+					wpm: r.wpm,
+					...(r.finished === 1 ? { finished: true } : {}),
+					...(r.language !== null ? { language: r.language } : {}),
+				},
+			}));
+		},
+		async trainingResults(accountId, cursor, pageLimit) {
+			const { results } = await env.DB.prepare(
+				`SELECT id, kind, completed_at, scores_json FROM sync_training_results
+				 WHERE account_id = ?1 AND (?2 IS NULL OR id > ?2)
+				 ORDER BY id ASC LIMIT ?3`,
+			)
+				.bind(accountId, cursor, pageLimit)
+				.all<{
+					id: string;
+					kind: string;
+					completed_at: number;
+					scores_json: string;
+				}>();
+			return results.map((r) => ({
+				cursor: r.id,
+				row: {
+					id: r.id,
+					kind: r.kind,
+					completedAt: r.completed_at,
+					scores: JSON.parse(r.scores_json),
+				},
+			}));
+		},
+		async dailyGoalChanges(accountId, cursor, pageLimit) {
+			const { results } = await env.DB.prepare(
+				`SELECT id, minutes, effective_date, changed_at FROM sync_daily_goals
+				 WHERE account_id = ?1 AND (?2 IS NULL OR id > ?2)
+				 ORDER BY id ASC LIMIT ?3`,
+			)
+				.bind(accountId, cursor, pageLimit)
+				.all<{
+					id: string;
+					minutes: number;
+					effective_date: string;
+					changed_at: number;
+				}>();
+			return results.map((r) => ({
+				cursor: r.id,
+				row: {
+					id: r.id,
+					minutes: r.minutes,
+					effectiveDate: r.effective_date,
+					changedAt: r.changed_at,
+				},
+			}));
+		},
+		async settings(accountId, cursor, pageLimit) {
+			const { results } = await env.DB.prepare(
+				`SELECT key, value_json, changed_at FROM sync_settings
+				 WHERE account_id = ?1 AND (?2 IS NULL OR key > ?2)
+				 ORDER BY key ASC LIMIT ?3`,
+			)
+				.bind(accountId, cursor, pageLimit)
+				.all<{ key: string; value_json: string; changed_at: number }>();
+			return results.map((r) => ({
+				cursor: r.key,
+				row: {
+					key: r.key,
+					value: JSON.parse(r.value_json),
+					changedAt: r.changed_at,
+				},
+			}));
+		},
+	};
+}
+
+/** `/api/sync/*`: Sync server routes (ticket 53). */
+export async function handleSync(
+	request: Request,
+	env: AccountEnv,
+	ctx: ExecutionContext,
+	rest: string[],
+): Promise<Response> {
+	const [action, id] = rest;
+	if (action === "pull" && rest.length === 1) {
+		return request.method === "GET"
+			? pull(request, env)
+			: json(405, { error: "method_not_allowed" }, { allow: "GET" });
+	}
+	if (action === "push" && rest.length === 1) {
+		return request.method === "POST"
+			? push(request, env, ctx)
+			: json(405, { error: "method_not_allowed" }, { allow: "POST" });
+	}
+	if (action === "announce" && rest.length === 1) {
+		return request.method === "POST"
+			? announce(request, env)
+			: json(405, { error: "method_not_allowed" }, { allow: "POST" });
+	}
+	if (action === "wipe" && rest.length === 1) {
+		return request.method === "POST"
+			? wipe(request, env, ctx)
+			: json(405, { error: "method_not_allowed" }, { allow: "POST" });
+	}
+	if (action === "documents" && rest.length === 2 && id) {
+		if (request.method === "PUT") return uploadDocument(request, env, id);
+		if (request.method === "GET") return downloadDocument(request, env, id);
+		return json(405, { error: "method_not_allowed" }, { allow: "GET, PUT" });
+	}
+	return notFound();
+}

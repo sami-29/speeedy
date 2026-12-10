@@ -7,6 +7,7 @@ import { DAILY_CRON, runDailyLifecycle } from "./lifecycle";
 import { handleNewsletter } from "./newsletter";
 import { handlePlan } from "./plan";
 import { notFound } from "./respond";
+import { clearStaleUploads, d1SyncExportSource, handleSync } from "./sync";
 import { handleVoice } from "./voice";
 
 type Handler = (
@@ -42,7 +43,15 @@ export default {
 			segments[1] === "account" &&
 			segments.length === 3
 		)
-			return handleAccount(request, env, ctx, segments[2]);
+			return handleAccount(
+				request,
+				env,
+				ctx,
+				segments[2],
+				d1SyncExportSource(env),
+			);
+		if (segments[0] === "api" && segments[1] === "sync")
+			return handleSync(request, env, ctx, segments.slice(2));
 		if (
 			segments[0] === "api" &&
 			segments[1] === "voice" &&
@@ -58,7 +67,9 @@ export default {
 	// Minute sweep + daily lifecycle cron (wrangler.jsonc `triggers`).
 	async scheduled(controller, env): Promise<void> {
 		if (controller.cron === DAILY_CRON) {
-			await runDailyLifecycle(env, controller.scheduledTime);
+			await runDailyLifecycle(env, controller.scheduledTime, {
+				clearStaleAnnouncements: clearStaleUploads,
+			});
 			return;
 		}
 		// Billing first: it decides which Accounts with a checkout auth may delete. Auth's sweep

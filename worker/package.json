@@ -11,6 +11,7 @@
 	},
 	"dependencies": {
 		"@speeedy/contracts": "workspace:*",
+		"@speeedy/sync": "workspace:*",
 		"posthog-node": "5.57.2"
 	},
 	"devDependencies": {
