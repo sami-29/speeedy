@@ -5,7 +5,7 @@ import { NEWSLETTER_PAGES, type NewsletterPage } from "@speeedy/contracts";
  * has one every submit fails, so the form stays off every page. Set this to true the day the
  * token is on the Worker, and the footer form and the full blocks return with it.
  */
-export const NEWSLETTER_OPEN = false;
+export const NEWSLETTER_OPEN = true;
 
 /**
  * The reading surfaces: routes that put a reader in front of text, and the Library, where

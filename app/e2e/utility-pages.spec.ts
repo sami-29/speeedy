@@ -12,7 +12,7 @@ const PAGES = [
 	{
 		path: "/plus",
 		h1: "Plus.",
-		title: "Speeedy Plus: Sync and Server Voices",
+		title: "Speeedy Plus: Sync and Server Voices (Waitlist)",
 		copy: true,
 	},
 	{
