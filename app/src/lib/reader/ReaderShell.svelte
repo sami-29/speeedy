@@ -209,6 +209,18 @@ function wake() {
 	}, WAKE_MS);
 }
 
+// A video player's rule: any pointer movement brings the whole chrome back at once, and it
+// steps out again a moment after the pointer stops. The per-element `:hover` in app.css
+// revealed one control at a time while the words played, which is disorienting to read over.
+// Keys and taps already wake it; this adds the pointer.
+onMount(() => {
+	const wakeOnPointer = () => {
+		if (running) wake();
+	};
+	window.addEventListener("pointermove", wakeOnPointer, { passive: true });
+	return () => window.removeEventListener("pointermove", wakeOnPointer);
+});
+
 // Where the reader is, in words, and how long the rest takes. It shows while paused, so it
 // is worked out when the reader stops or moves, never while the words play.
 let place = $state.raw<Remaining>({ word: 0, words: 0, ms: 0 });

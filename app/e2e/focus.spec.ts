@@ -285,3 +285,42 @@ test.describe("focus state", () => {
 		});
 	}
 });
+
+test("moving the pointer brings the whole chrome back, and it steps out again", async ({
+	page,
+}) => {
+	// The chrome hides by opacity, which Playwright still calls visible, so the signals are the
+	// root marker and the computed opacity rather than toBeHidden().
+	const headerOpacity = () =>
+		page.locator("header").evaluate((node) => getComputedStyle(node).opacity);
+	await start(page);
+	await expect(page.locator("html")).toHaveAttribute(
+		"data-reading",
+		"playing",
+		{
+			timeout: 8000,
+		},
+	);
+	await expect.poll(headerOpacity, { timeout: 8000 }).toBe("0");
+
+	// One pointer movement reveals every control at once, not one under the cursor at a time.
+	await page.mouse.move(360, 240);
+	await page.mouse.move(372, 248);
+	await expect(page.locator("html")).not.toHaveAttribute(
+		"data-reading",
+		"playing",
+	);
+	await expect.poll(headerOpacity).toBe("1");
+	await expect(controls(page)).toBeVisible();
+	await expect(page.getByTestId("wpm")).toBeVisible();
+
+	// It steps out again once the pointer stops (the reader wakes for 2.5 s).
+	await expect(page.locator("html")).toHaveAttribute(
+		"data-reading",
+		"playing",
+		{
+			timeout: 8000,
+		},
+	);
+	await expect.poll(headerOpacity, { timeout: 8000 }).toBe("0");
+});
