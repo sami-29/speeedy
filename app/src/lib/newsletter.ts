@@ -1,6 +1,13 @@
 import { NEWSLETTER_PAGES, type NewsletterPage } from "@speeedy/contracts";
 
 /**
+ * Whether a signup can actually go through. The Worker needs a real Buttondown token; until it
+ * has one every submit fails, so the form stays off every page. Set this to true the day the
+ * token is on the Worker, and the footer form and the full blocks return with it.
+ */
+export const NEWSLETTER_OPEN = false;
+
+/**
  * The reading surfaces: routes that put a reader in front of text, and the Library, where
  * reading starts (ADR 0001 counts it as one). The newsletter form never appears on them,
  * as a footer or as anything else.
@@ -28,6 +35,7 @@ const under = (pathname: string, route: string): boolean =>
 
 /** Whether the layout shows the compact footer form on this path (no locale prefix). */
 export const showsFooterForm = (pathname: string): boolean =>
+	NEWSLETTER_OPEN &&
 	![...READING_ROUTES, ...FULL_BLOCK_ROUTES].some((route) =>
 		under(pathname, route),
 	);

@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
+	NEWSLETTER_OPEN,
 	newsletterPageFor,
 	sendSignup,
 	showsFooterForm,
 } from "../src/lib/newsletter.ts";
 
 describe("where the footer form shows", () => {
-	it("shows on non-reading pages", () => {
+	it("shows on non-reading pages, while signups can go through", () => {
 		for (const path of ["/", "/stats", "/account", "/account/email"])
-			assert.equal(showsFooterForm(path), true, path);
+			assert.equal(showsFooterForm(path), NEWSLETTER_OPEN, path);
 	});
 
 	it("never shows on a reading surface", () => {

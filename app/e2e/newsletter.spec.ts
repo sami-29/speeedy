@@ -1,5 +1,13 @@
 import { expect, type Page, test } from "@playwright/test";
+import { NEWSLETTER_OPEN } from "#lib/newsletter.ts";
 import { openHydrated } from "./hydrated.ts";
+
+// Closed until the Worker holds a real Buttondown token, so the form is not on any page and
+// these cannot run. The flag is the only switch: set it true and the whole file comes back.
+test.skip(
+	!NEWSLETTER_OPEN,
+	"signup is closed until the Worker holds a real Buttondown token",
+);
 
 const EMAIL = "canary.reader@example.com";
 const ENDPOINT = "**/api/newsletter";

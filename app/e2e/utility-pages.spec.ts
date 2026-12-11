@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { PLANS } from "@speeedy/contracts";
+import { NEWSLETTER_OPEN } from "#lib/newsletter.ts";
 import { settled } from "./motion.ts";
 
 // Ticket 65: /plus, /support, /share-link and /changelog. Which links the Android app hides
@@ -116,9 +117,10 @@ const fullNewsletterBlock = async (
 	path: string,
 ) => {
 	await page.goto(path);
+	// The block is rendered only while signups can go through (`NEWSLETTER_OPEN`).
 	await expect(
 		page.locator('main .newsletter[data-variant="full"]'),
-	).toHaveCount(1);
+	).toHaveCount(NEWSLETTER_OPEN ? 1 : 0);
 	await expect(page.locator('.newsletter[data-variant="compact"]')).toHaveCount(
 		0,
 	);

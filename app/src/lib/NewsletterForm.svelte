@@ -1,6 +1,10 @@
 <script lang="ts">
 import type { NewsletterPage } from "@speeedy/contracts";
-import { type SignupResult, sendSignup } from "#lib/newsletter.ts";
+import {
+	NEWSLETTER_OPEN,
+	type SignupResult,
+	sendSignup,
+} from "#lib/newsletter.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 // `compact` is the footer form. `full` is the block for /support, About and the changelog.
@@ -28,7 +32,11 @@ async function submit(event: SubmitEvent) {
 }
 </script>
 
-<div class="newsletter" data-variant={variant}>
+<!-- Closed until the Worker holds a real Buttondown token: a form that fails on submit is
+     worse than no form. Every page that carries the block renders this component, so the
+     check lives here once. -->
+{#if NEWSLETTER_OPEN}
+	<div class="newsletter" data-variant={variant}>
 	<h2 class={variant === "full" ? "title" : "label"} id="{uid}-heading">{m.newsletter_heading()}</h2>
 	<form
 		method="post"
@@ -148,3 +156,4 @@ async function submit(event: SubmitEvent) {
 		overflow: hidden;
 	}
 </style>
+{/if}

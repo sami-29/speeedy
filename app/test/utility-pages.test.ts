@@ -3,7 +3,11 @@ import { runInNewContext } from "node:vm";
 import { SURFACES } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import { parseChangelog } from "../src/lib/changelog.ts";
-import { newsletterPageFor, showsFooterForm } from "../src/lib/newsletter.ts";
+import {
+	NEWSLETTER_OPEN,
+	newsletterPageFor,
+	showsFooterForm,
+} from "../src/lib/newsletter.ts";
 import { plusOffer, supportLinks } from "../src/lib/support.ts";
 import { withThemeTable } from "../src/lib/theme-inline.ts";
 
@@ -116,7 +120,7 @@ describe("the newsletter block on the utility pages (tickets 61 and 65)", () => 
 		for (const path of ["/plus", "/support", "/changelog"]) {
 			expect(showsFooterForm(path), path).toBe(false);
 		}
-		expect(showsFooterForm("/share-link")).toBe(true);
+		expect(showsFooterForm("/share-link")).toBe(NEWSLETTER_OPEN);
 	});
 
 	it("tags a signup from /plus as page plus, to count who waits for checkout", () => {
