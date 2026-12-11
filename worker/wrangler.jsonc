@@ -14,7 +14,7 @@
 	"observability": { "enabled": false },
 	// Minute sweep (auth + billing) and daily lifecycle cron at 03:00 UTC (ticket 51).
 	"triggers": { "crons": ["* * * * *", "0 3 * * *"] },
-	// Zone and host come from the domain ticket; speeedy.app is not registered yet.
+	// speeedy.app's zone and its Pages project are on the same Cloudflare account as this Worker.
 	// If a route cannot sit in front of the Pages custom domain, use api.speeedy.app
 	// as a Custom Domain instead. Auth expects one origin for the app and the Worker: the
 	// cross-site guard compares Origin, and Turnstile's hostname, with the Worker's own host.
@@ -117,7 +117,8 @@
 	"r2_buckets": [
 		{
 			"binding": "SYNC_BUCKET",
-			"bucket_name": "speeedy-sync"
+			"bucket_name": "speeedy-sync",
+			"jurisdiction": "eu"
 		}
 	],
 	// Cloudflare Email Service. Message previews are turned off in the dashboard, and the

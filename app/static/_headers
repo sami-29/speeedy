@@ -3,6 +3,11 @@
 # Unverified until a preview is deployed: that the wildcard matches branch preview hosts.
 https://*.speeedy.pages.dev/*
   X-Robots-Tag: noindex
+# The gmail account's project, whose production host is speeedy.app.
+https://speeedy-13e.pages.dev/*
+  X-Robots-Tag: noindex
+https://*.speeedy-13e.pages.dev/*
+  X-Robots-Tag: noindex
 
 # App routes are client-only and noindex. Robots.txt must not block them: crawlers have to
 # fetch the page to see this header and the matching <meta name="robots">.
