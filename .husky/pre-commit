@@ -1,4 +1,5 @@
-# Biome on the staged files, then the same typecheck and unit tests CI runs (about 2 minutes).
+# Biome on the staged files, a full typecheck, then the unit suites for the packages this commit
+# touches only (.husky/precommit-tests.mjs). CI runs the rest on every push to main and 2.0.
 pnpm exec lint-staged
 pnpm typecheck
-pnpm test:unit
+node .husky/precommit-tests.mjs
