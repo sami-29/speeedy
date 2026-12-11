@@ -190,7 +190,6 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 		<div class="rule-heavy grid gap-s-3 pt-s-4">
 			{#if showForm}
 				<NewsletterForm page={newsletterPageFor(path)} />
-				<p class="caption text-ink-3">{m.newsletter_address()}</p>
 			{/if}
 			<FeedbackButton />
 		</div>
