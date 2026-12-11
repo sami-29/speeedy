@@ -9,12 +9,19 @@ https://speeedy-13e.pages.dev/*
 https://*.speeedy-13e.pages.dev/*
   X-Robots-Tag: noindex
 
+# Every page of the site: HTTPS only, no MIME sniffing, never framed by another site. One rule
+# for the whole site rather than one per page, because Pages drops a path declared twice and a
+# repeated header name buys nothing.
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY
+
 # App routes are client-only and noindex. Robots.txt must not block them: crawlers have to
 # fetch the page to see this header and the matching <meta name="robots">.
 # /s also sends no Referer: a Share Link's text lives in the fragment, which browsers already
 # strip from referrers, so this is a second guard.
-/reader
-  X-Robots-Tag: noindex
 /library
   X-Robots-Tag: noindex
 /stats
@@ -29,16 +36,15 @@ https://*.speeedy-13e.pages.dev/*
 # /move receives the 1.x pages.dev Library handoff popup (ticket 34): noindex and never COOP same-origin.
 /move
   X-Robots-Tag: noindex
-# The account page, sign-in and checkout are never framed by another site (clickjacking).
-# `/account/*` does not match `/account` itself, so it has its own rule.
+# The 404 page, prerendered to 404.html and served for every address that matches nothing.
+/404
+  X-Robots-Tag: noindex
+# The account page, sign-in and checkout are never indexed. They are never framed either, but
+# that now comes from the site-wide rule: a second rule for the same header would be dropped.
 /account
   X-Robots-Tag: noindex
-  Content-Security-Policy: frame-ancestors 'none'
-  X-Frame-Options: DENY
 /account/*
   X-Robots-Tag: noindex
-  Content-Security-Policy: frame-ancestors 'none'
-  X-Frame-Options: DENY
 # Speeedy Classic, the frozen 1.x app at /classic/ (the `classic` package, copied into static/classic
 # at build time). It is a second copy of the app, so it is not indexed; its page says noindex too.
 /classic
@@ -47,8 +53,11 @@ https://*.speeedy-13e.pages.dev/*
   X-Robots-Tag: noindex
 
 # Cross-origin isolation, only where the on-device voice runs threaded WASM. Never on other
-# pages: handoff, checkout return and share flows need their window opener.
+# pages: handoff, checkout return and share flows need their window opener. /reader is noindex
+# here rather than in a block of its own: Pages drops a path declared twice, and with it every
+# header in both blocks (measured on speeedy.app, 2026-12-11).
 /reader
+  X-Robots-Tag: noindex
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: credentialless
 /reader/*

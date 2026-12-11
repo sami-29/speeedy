@@ -1,3 +1,4 @@
 # /account/* (sign-in, delete, email change) has no fixed list of URLs, so it is not
 # prerendered. Serve the SvelteKit fallback page for it with a 200 (a rewrite, not a redirect).
-/account/* /200.html 200
+# Every other miss falls through to 404.html, which Pages answers with a 404.
+/account/* /shell 200

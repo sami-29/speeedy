@@ -48,9 +48,18 @@ export function headersFor(
 	return headers;
 }
 
-/** Serve `_headers` from the dev and preview servers. */
-export function staticHeaders(file: string): Plugin {
+/**
+ * Serve `_headers` from the dev and preview servers. `preview` normally points at the build's
+ * own copy: `scripts/csp-headers.ts` writes the CSP hashes into it once the HTML exists, and a
+ * preview that read the checked-in file would serve a policy without them.
+ */
+export function staticHeaders(
+	files: string | { dev: string; preview: string },
+): Plugin {
+	const fileFor = (server: "dev" | "preview") =>
+		typeof files === "string" ? files : files[server];
 	const apply = (
+		file: string,
 		url: string | undefined,
 		setHeader: (name: string, value: string) => void,
 	) => {
@@ -63,7 +72,9 @@ export function staticHeaders(file: string): Plugin {
 		name: "speeedy-static-headers",
 		configureServer(server) {
 			server.middlewares.use((req, res, next) => {
-				apply(req.url, (name, value) => res.setHeader(name, value));
+				apply(fileFor("dev"), req.url, (name, value) =>
+					res.setHeader(name, value),
+				);
 				// The dev server serves workers from their source path with `?worker_file`, not
 				// from /_app/immutable/workers/, so they miss that rule and the isolated reader
 				// refuses to load them. Give them the same embedder policy.
@@ -74,7 +85,9 @@ export function staticHeaders(file: string): Plugin {
 		},
 		configurePreviewServer(server) {
 			server.middlewares.use((req, res, next) => {
-				apply(req.url, (name, value) => res.setHeader(name, value));
+				apply(fileFor("preview"), req.url, (name, value) =>
+					res.setHeader(name, value),
+				);
 				next();
 			});
 		},

@@ -5,6 +5,7 @@ import { PUBLIC_PAGES } from "../src/lib/seo/pages.ts";
 import { buildRobots } from "../src/lib/seo/robots.ts";
 import { DEFAULT_SITE_ORIGIN, resolveSiteOrigin } from "../src/lib/seo/site.ts";
 import { buildSitemap } from "../src/lib/seo/sitemap.ts";
+import { buildWebApplication, renderJsonLd } from "../src/lib/seo/web-app.ts";
 
 // A placeholder host: nothing here may depend on a real domain resolving.
 const ORIGIN = "https://example.test";
@@ -238,5 +239,43 @@ describe("noindex headers", () => {
 			expect(noindexFor(`https://speeedy.app${path}`), path).toBe(false);
 			expect(noindexFor(`https://speeedy.pages.dev${path}`), path).toBe(false);
 		}
+	});
+});
+
+describe("the home page's structured data", () => {
+	const data = buildWebApplication(ORIGIN, {
+		name: "Speeedy",
+		description: "A speed-reading app in the browser.",
+	});
+
+	it("describes the reader as a free web application", () => {
+		expect(data["@context"]).toBe("https://schema.org");
+		expect(data["@type"]).toBe("WebApplication");
+		expect(data.name).toBe("Speeedy");
+		expect(data.url).toBe(`${ORIGIN}/`);
+		expect(data.description).toBe("A speed-reading app in the browser.");
+		expect(data.isAccessibleForFree).toBe(true);
+		expect(data.offers).toEqual({
+			"@type": "Offer",
+			price: "0",
+			priceCurrency: "USD",
+		});
+	});
+
+	it("claims nothing it cannot back: no rating, no review count, no second price", () => {
+		expect(JSON.stringify(data)).not.toMatch(
+			/aggregateRating|reviewCount|ratingValue|ratingCount/,
+		);
+	});
+
+	it("escapes < so a string cannot close the script element early", () => {
+		const rendered = renderJsonLd({
+			name: "</script><script>alert(1)</script>",
+		});
+		expect(rendered.split("</script>")).toHaveLength(2);
+		expect(rendered).toContain("\\u003c/script>");
+		expect(rendered.startsWith('<script type="application/ld+json">')).toBe(
+			true,
+		);
 	});
 });

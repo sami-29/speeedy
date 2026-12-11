@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { paraglideVitePlugin } from "@inlang/paraglide-js";
 import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
@@ -48,7 +48,12 @@ export default defineConfig(({ command }) => ({
 		sveltekit({
 			// Public routes prerender. App routes are prerendered as empty client-only shells
 			// (see src/routes/(app)); the fallback serves `/account/*`, which has no fixed list.
-			adapter: adapter({ fallback: "200.html" }),
+			// It must not be called `200.html`: Pages treats a root `200.html` as the answer to
+			// every miss and sends it with a 200, so a typo'd address would answer 200 instead of
+			// the 404 that `404.html` exists to give it. It sits in a directory because a rewrite
+			// destination ending in `.html` is normalised to a clean URL, which would redirect
+			// `/account/sign-in` to `/spa` and lose the address the app has to boot with.
+			adapter: adapter({ fallback: "shell.html" }),
 			// A link to a public page that a later ticket builds must not stop the build.
 			prerender: { handleHttpError: handlePrerenderError },
 			// Runes mode for our own code only. A global `runes: true` would also force
@@ -57,7 +62,13 @@ export default defineConfig(({ command }) => ({
 				filename.includes("/node_modules/") ? undefined : { runes: true },
 		}),
 		// `static/_headers` on the dev and preview servers too, so e2e sees production headers.
-		staticHeaders("./static/_headers"),
+		// Preview reads the build's copy, where `scripts/csp-headers.ts` put the script hashes.
+		staticHeaders({
+			dev: "./static/_headers",
+			preview: existsSync("./build/_headers")
+				? "./build/_headers"
+				: "./static/_headers",
+		}),
 	],
 	optimizeDeps: { exclude: ["onnxruntime-web"] },
 }));

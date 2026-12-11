@@ -27,7 +27,7 @@ export const SHELL_PAGES = [
 /**
  * SvelteKit's fallback page, which draws any other route in the browser. `static/_redirects`
  * serves it for every `/account/*` address, so this is a URL that returns it on any host
- * (`/200.html` itself is not served the same way everywhere, and the preview server 404s it).
+ * (`/spa.html` itself is not served the same way everywhere, and the preview server 404s it).
  */
 export const FALLBACK_PAGE = "/account/offline";
 

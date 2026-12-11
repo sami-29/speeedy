@@ -67,6 +67,41 @@ describe("framing (ticket 99 security gate)", () => {
 	});
 });
 
+describe("the site-wide block", () => {
+	it("sends HSTS, refuses MIME sniffing and never allows framing, on public and app pages alike", () => {
+		for (const path of [
+			"/",
+			"/learn",
+			"/privacy",
+			"/plus",
+			"/reader",
+			"/account/sign-in",
+			"/classic/",
+		]) {
+			expect(at(path)["strict-transport-security"], path).toBe(
+				"max-age=31536000; includeSubDomains",
+			);
+			expect(at(path)["x-content-type-options"], path).toBe("nosniff");
+			expect(at(path)["content-security-policy"], path).toBe(
+				"frame-ancestors 'none'",
+			);
+		}
+	});
+});
+
+// Measured on speeedy.app on 2026-12-11: `/reader` was declared in two blocks, one for its
+// noindex and one for the COOP/COEP the on-device voice needs, and the live host sent neither
+// header. A merged list here cannot see that, so the file itself is checked for repeats.
+describe("what Pages answers silently", () => {
+	it("declares no path twice, which drops every header in both blocks", () => {
+		const counts = new Map<string, number>();
+		for (const rule of rules)
+			counts.set(rule.pattern, (counts.get(rule.pattern) ?? 0) + 1);
+		const repeated = [...counts].filter(([, count]) => count > 1);
+		expect(repeated).toEqual([]);
+	});
+});
+
 describe("parseHeaders", () => {
 	it("reads Cloudflare's _headers format: exact paths, splats and comments", () => {
 		const parsed = parseHeaders(

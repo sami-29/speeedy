@@ -9,6 +9,8 @@ import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { startDemo, startReader } from "#lib/reader/start.ts";
 import Seo from "#lib/Seo.svelte";
+import { SITE_ORIGIN } from "#lib/seo/site.ts";
+import { buildWebApplication, renderJsonLd } from "#lib/seo/web-app.ts";
 import { goto } from "$app/navigation";
 
 // The front door never sends anyone on by itself. A reader who has a text in the Library
@@ -55,6 +57,17 @@ onMount(() => {
 </script>
 
 <Seo title={m.home_title()} description={m.home_description()} path="/" />
+
+<!-- What the home page is, for a search engine: the reader app itself, free to use. The same
+     words as the page's description, so the two never drift apart. -->
+<svelte:head>
+	{@html renderJsonLd(
+		buildWebApplication(SITE_ORIGIN, {
+			name: m.site_name(),
+			description: m.home_description(),
+		}),
+	)}
+</svelte:head>
 
 <section class="page-column pt-s-5 pb-s-6">
 	<h1 class="headline enter">{m.home_headline()}</h1>
