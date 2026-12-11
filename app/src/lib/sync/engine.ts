@@ -1,0 +1,150 @@
+import {
+	type DeviceState,
+	type FirstSyncAnswer,
+	type LocalWrite,
+	SYNCED_SETTINGS,
+	type SyncDocument,
+	syncDevice,
+} from "@speeedy/sync";
+import {
+	announceDocument,
+	downloadText,
+	isSyncFailure,
+	pullAll,
+	pushSync,
+	uploadText,
+} from "./transport.ts";
+
+// One pass of Sync: read what this device holds, ask the account, let the shared merge rules
+// (packages/sync) decide, then upload texts, push, apply and download. Nothing here keeps
+// state of its own: the Library and the device's cursor are the state, so a pass can be
+// re-run from scratch after any failure.
+
+/**
+ * What the engine needs from the device. The Library implements it in `library/port.ts`;
+ * tests implement it over arrays, which is why no IndexedDB appears in this file.
+ */
+export type SyncPort = {
+	/** Everything this device holds that Sync looks at. */
+	readDevice(generation: string | null): Promise<DeviceState>;
+	/** Applies the merge's writes, in order. */
+	applyWrites(writes: readonly LocalWrite[]): Promise<void>;
+	/** A document's text on this device, or null when it holds none. */
+	textOf(id: string): Promise<string | null>;
+	/** Stores a document downloaded from the account, with its text. */
+	receive(document: SyncDocument, text: string): Promise<void>;
+	/** A fresh document ID, for a document that has to be uploaded again. */
+	newId(): string;
+	now(): number;
+};
+
+export type SyncOutcome =
+	| { status: "question"; documents: number }
+	| {
+			status: "synced";
+			cursor: string;
+			writes: number;
+			uploaded: number;
+			downloaded: number;
+			/** Documents the server would not take this pass; the next pass re-runs them. */
+			refused: number;
+	  }
+	| {
+			status: "unavailable";
+			reason: "offline" | "signed-out" | "not-plus" | "error";
+			detail?: string;
+	  };
+
+export type SyncPass = {
+	port: SyncPort;
+	fetcher?: typeof fetch;
+	/** The generation-and-counter the last successful push returned, or null before the first. */
+	cursor: string | null;
+	/** The reader's answer to First sync's one question, when they gave one. */
+	firstSyncAnswer?: FirstSyncAnswer;
+	syncedSettings?: readonly string[];
+};
+
+export async function runSync({
+	port,
+	fetcher = fetch,
+	cursor,
+	firstSyncAnswer,
+	syncedSettings = SYNCED_SETTINGS,
+}: SyncPass): Promise<SyncOutcome> {
+	const server = await pullAll(fetcher, cursor);
+	if (isSyncFailure(server)) return unavailable(server);
+
+	const device = await port.readDevice(server.generation);
+	const merged = syncDevice({
+		device,
+		server,
+		now: port.now(),
+		newId: () => port.newId(),
+		firstSyncAnswer,
+		syncedSettings,
+	});
+	if (merged.status === "question")
+		return { status: "question", documents: merged.documents };
+
+	// Texts go up before the records that name them: the server refuses a document whose text
+	// it does not hold yet, and accepts the push only once the hashes line up.
+	let uploaded = 0;
+	for (const id of merged.push.uploads) {
+		const text = await port.textOf(id);
+		if (text === null) continue;
+		const document = merged.device.documents.find((each) => each.id === id);
+		if (!document) continue;
+		const announced = await announceDocument(
+			fetcher,
+			document,
+			new TextEncoder().encode(text).length,
+		);
+		if (isSyncFailure(announced)) return unavailable(announced);
+		if (announced.status !== "upload") continue;
+		const put = await uploadText(fetcher, id, text);
+		if (put !== true) return unavailable(put);
+		uploaded++;
+	}
+
+	const pushed = await pushSync(fetcher, merged.push);
+	if (isSyncFailure(pushed)) return unavailable(pushed);
+
+	await port.applyWrites(merged.writes);
+
+	// Downloads come last: the records are already in the Library, so an interrupted download
+	// leaves a document without text (which the next pass fills) rather than a lost record.
+	let downloaded = 0;
+	const documents = new Map(
+		merged.server.documents.map((document) => [document.id, document]),
+	);
+	for (const id of merged.downloads) {
+		const document = documents.get(id);
+		if (!document) continue;
+		const text = await downloadText(fetcher, id);
+		if (text === null) continue;
+		await port.receive(document, text);
+		downloaded++;
+	}
+
+	return {
+		status: "synced",
+		cursor: pushed.cursor,
+		writes: merged.writes.length,
+		uploaded,
+		downloaded,
+		refused: pushed.refused.length,
+	};
+}
+
+function unavailable(failure: {
+	kind: "offline" | "signed-out" | "not-plus" | "error";
+	status?: number;
+	error?: string;
+}): SyncOutcome {
+	const detail =
+		failure.kind === "error"
+			? `${failure.status ?? "?"} ${failure.error ?? ""}`.trim()
+			: undefined;
+	return { status: "unavailable", reason: failure.kind, detail };
+}

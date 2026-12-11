@@ -1,0 +1,243 @@
+import type {
+	DeviceState,
+	LocalWrite,
+	ServerState,
+	SyncDocument,
+} from "@speeedy/sync";
+import { describe, expect, it } from "vitest";
+import { runSync, type SyncPort } from "../src/lib/sync/engine.ts";
+
+// A Worker that answers like worker/src/sync.ts, and a Library that is two arrays. Neither
+// touches the network or IndexedDB, so a whole Sync pass runs in milliseconds.
+
+const DOC: SyncDocument = {
+	id: "doc-1",
+	contentHash: "hash-1",
+	language: "en",
+	title: "A document",
+	titleChangedAt: 0,
+	languageOverride: null,
+	languageOverrideChangedAt: 0,
+	position: { block: 0, offset: 0 },
+	progress: 0,
+	positionChangedAt: 0,
+};
+
+const deviceState = (over: Partial<DeviceState> = {}): DeviceState => ({
+	generation: null,
+	documents: [],
+	tombstones: [],
+	sessions: [],
+	settings: {},
+	dailyGoalChanges: [],
+	trainingResults: [],
+	...over,
+});
+
+const serverState = (over: Partial<ServerState> = {}): ServerState => ({
+	generation: "gen-1",
+	documents: [],
+	tombstones: [],
+	sessions: [],
+	settings: {},
+	dailyGoalChanges: [],
+	trainingResults: [],
+	...over,
+});
+
+type Calls = {
+	pull: string[];
+	push: unknown[];
+	announce: unknown[];
+	put: { id: string; text: string }[];
+	get: string[];
+};
+
+function fakeWorker(options: {
+	server?: ServerState;
+	pullStatus?: number;
+	offline?: boolean;
+	text?: string;
+}): { fetcher: typeof fetch; calls: Calls } {
+	const calls: Calls = {
+		pull: [],
+		push: [],
+		announce: [],
+		put: [],
+		get: [],
+	};
+	const json = (body: unknown, status = 200) =>
+		new Response(JSON.stringify(body), {
+			status,
+			headers: { "content-type": "application/json" },
+		});
+	const server = options.server ?? serverState();
+	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		if (options.offline) throw new TypeError("network down");
+		const url = String(input);
+		const method = init?.method ?? "GET";
+		if (url.startsWith("/api/sync/pull")) {
+			calls.pull.push(url);
+			if (options.pullStatus) return json({ error: "no" }, options.pullStatus);
+			return json({
+				...server,
+				cursor: `${server.generation}.9`,
+				reset: false,
+				hasMore: false,
+				usedBytes: 0,
+			});
+		}
+		if (url === "/api/sync/push") {
+			calls.push.push(JSON.parse(String(init?.body)));
+			return json({ cursor: `${server.generation}.10`, refused: [] });
+		}
+		if (url === "/api/sync/announce") {
+			calls.announce.push(JSON.parse(String(init?.body)));
+			return json({ status: "upload", id: DOC.id });
+		}
+		if (url.startsWith("/api/sync/documents/")) {
+			const id = decodeURIComponent(url.split("/").pop() ?? "");
+			if (method === "PUT") {
+				calls.put.push({ id, text: String(init?.body) });
+				return json({ ok: true });
+			}
+			calls.get.push(id);
+			return new Response(options.text ?? "", { status: 200 });
+		}
+		return json({ error: "not_found" }, 404);
+	}) as typeof fetch;
+	return { fetcher, calls };
+}
+
+function fakePort(
+	device: DeviceState,
+	options: { texts?: Record<string, string> } = {},
+): { port: SyncPort; writes: LocalWrite[]; received: string[] } {
+	const writes: LocalWrite[] = [];
+	const received: string[] = [];
+	const texts = options.texts ?? {};
+	const port: SyncPort = {
+		readDevice: async () => device,
+		applyWrites: async (applied) => {
+			writes.push(...applied);
+		},
+		textOf: async (id) => texts[id] ?? null,
+		receive: async (document) => {
+			received.push(document.id);
+		},
+		newId: () => "new-id",
+		now: () => 1_000,
+	};
+	return { port, writes, received };
+}
+
+describe("one Sync pass", () => {
+	it("does nothing on two empty sides, and still records the cursor", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const { port, writes } = fakePort(deviceState());
+		const outcome = await runSync({ port, fetcher, cursor: null });
+		expect(outcome).toEqual({
+			status: "synced",
+			cursor: "gen-1.10",
+			writes: 0,
+			uploaded: 0,
+			downloaded: 0,
+			refused: 0,
+		});
+		expect(calls.pull).toHaveLength(1);
+		expect(calls.push).toEqual([
+			{
+				documents: [],
+				tombstones: [],
+				sessions: [],
+				settings: {},
+				dailyGoalChanges: [],
+				trainingResults: [],
+				uploads: [],
+			},
+		]);
+		expect(writes).toEqual([]);
+	});
+
+	it("uploads the text before pushing the record that names it", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port } = fakePort(device, { texts: { [DOC.id]: "the text" } });
+		const outcome = await runSync({ port, fetcher, cursor: null });
+		expect(outcome.status).toBe("synced");
+		if (outcome.status !== "synced") return;
+		expect(outcome.uploaded).toBe(1);
+		expect(calls.announce).toHaveLength(1);
+		expect(calls.put).toEqual([{ id: DOC.id, text: "the text" }]);
+		const pushed = calls.push[0] as { uploads: string[] };
+		// The push names the text it uploaded, so the server can check the hash it stored.
+		expect(pushed.uploads).toEqual([DOC.id]);
+	});
+
+	it("downloads a document the account has and this device does not", async () => {
+		const { fetcher, calls } = fakeWorker({
+			server: serverState({ documents: [DOC] }),
+			text: "from the account",
+		});
+		const { port, received } = fakePort(deviceState());
+		const outcome = await runSync({ port, fetcher, cursor: null });
+		expect(outcome.status).toBe("synced");
+		if (outcome.status !== "synced") return;
+		expect(outcome.downloaded).toBe(1);
+		expect(calls.get).toEqual([DOC.id]);
+		expect(received).toEqual([DOC.id]);
+	});
+
+	it("asks First sync's one question when both sides hold documents", async () => {
+		const { fetcher } = fakeWorker({
+			server: serverState({
+				documents: [{ ...DOC, id: "doc-server", contentHash: "hash-2" }],
+			}),
+		});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port } = fakePort(device, { texts: { [DOC.id]: "mine" } });
+		const outcome = await runSync({ port, fetcher, cursor: null });
+		expect(outcome).toEqual({ status: "question", documents: 1 });
+	});
+
+	it("sends the cursor it was given, so the server answers with changes only", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const { port } = fakePort(deviceState());
+		await runSync({ port, fetcher, cursor: "gen-1.4" });
+		expect(calls.pull[0]).toContain("cursor=gen-1.4");
+	});
+
+	it("reports a signed-out session rather than throwing", async () => {
+		const { fetcher } = fakeWorker({ pullStatus: 401 });
+		const { port } = fakePort(deviceState());
+		expect(await runSync({ port, fetcher, cursor: null })).toEqual({
+			status: "unavailable",
+			reason: "signed-out",
+			detail: undefined,
+		});
+	});
+
+	it("reports an account without Plus as not-plus", async () => {
+		const { fetcher } = fakeWorker({ pullStatus: 403 });
+		const { port } = fakePort(deviceState());
+		expect(await runSync({ port, fetcher, cursor: null })).toEqual({
+			status: "unavailable",
+			reason: "not-plus",
+			detail: undefined,
+		});
+	});
+
+	it("reports a dead network as offline", async () => {
+		const { fetcher } = fakeWorker({ offline: true });
+		const { port } = fakePort(deviceState());
+		expect(await runSync({ port, fetcher, cursor: null })).toEqual({
+			status: "unavailable",
+			reason: "offline",
+			detail: undefined,
+		});
+	});
+});
