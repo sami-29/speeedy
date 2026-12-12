@@ -19,7 +19,7 @@ import {
 	validateDocument,
 } from "@speeedy/contracts";
 import type { SessionRecord } from "@speeedy/engine";
-import { pickLatest } from "@speeedy/sync";
+import { type LocalWrite, pickLatest, type SyncDocument } from "@speeedy/sync";
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 
 /** Bump with a new `upgrade` step whenever a table changes shape. */
@@ -114,6 +114,16 @@ export type LibrarySnapshot = {
 	trainingResults: TrainingResult[];
 	settings: Record<string, SettingEntry>;
 	dailyGoalChanges: DailyGoalChange[];
+};
+
+/** Everything Sync reads of the Library, at one moment. Texts are never read here. */
+export type SyncRecords = {
+	documents: DocumentMeta[];
+	tombstones: Tombstone[];
+	sessions: StoredSession[];
+	settings: Record<string, SettingEntry>;
+	dailyGoalChanges: DailyGoalChange[];
+	trainingResults: TrainingResult[];
 };
 
 /** What a restore sees of the Library, read inside its transaction. */
@@ -264,6 +274,20 @@ export type LibraryStore = {
 		scores: Record<string, number>;
 	}): Promise<TrainingResult>;
 	trainingResults(): Promise<TrainingResult[]>;
+
+	/** Everything Sync reads, at one moment. */
+	syncRecords(): Promise<SyncRecords>;
+	/**
+	 * Apply the writes a Sync merge made, in order and in one transaction. `add-document` is
+	 * left to `receiveDocument`, which brings the text with the record; a write naming a
+	 * document this Library no longer holds is skipped.
+	 */
+	applySync(writes: readonly LocalWrite[]): Promise<void>;
+	/**
+	 * Keep a document downloaded from the account, under the account's ID. False when its
+	 * text does not hash to the record's, or when this Library already holds that ID or text.
+	 */
+	receiveDocument(record: SyncDocument, document: Document): Promise<boolean>;
 
 	/** Everything the backup file carries, read at one moment. */
 	backupSnapshot(): Promise<LibrarySnapshot>;
@@ -840,6 +864,220 @@ export function createLibraryStore(
 		async trainingResults() {
 			const db = await database();
 			return db.getAllFromIndex("trainingResults", "byCompletedAt");
+		},
+
+		async syncRecords() {
+			const db = await database();
+			const tx = db.transaction(
+				[
+					"documents",
+					"tombstones",
+					"sessions",
+					"settings",
+					"dailyGoalChanges",
+					"trainingResults",
+				],
+				"readonly",
+			);
+			const [documents, tombstones, sessions, settings, goals, training] =
+				await Promise.all([
+					tx.objectStore("documents").getAll(),
+					tx.objectStore("tombstones").getAll(),
+					tx.objectStore("sessions").getAll(),
+					tx.objectStore("settings").getAll(),
+					tx.objectStore("dailyGoalChanges").getAll(),
+					tx.objectStore("trainingResults").getAll(),
+				]);
+			await tx.done;
+			return {
+				documents: documents.filter(isMeta),
+				tombstones,
+				sessions: sessions.filter(isSession),
+				settings: Object.fromEntries(
+					settings.map(({ key, value, changedAt }) => [
+						key,
+						{ value, changedAt },
+					]),
+				),
+				dailyGoalChanges: goals,
+				trainingResults: training,
+			};
+		},
+
+		async applySync(writes) {
+			if (writes.length === 0) return;
+			const db = await database();
+			const tx = db.transaction(
+				[
+					"documents",
+					"contents",
+					"sessions",
+					"tombstones",
+					"settings",
+					"dailyGoalChanges",
+					"trainingResults",
+					"meta",
+				],
+				"readwrite",
+			);
+			const documents = tx.objectStore("documents");
+			const contents = tx.objectStore("contents");
+			const sessions = tx.objectStore("sessions");
+			const meta = tx.objectStore("meta");
+
+			/** Rewrites every Session of document `from` through `change`. */
+			const moveSessions = async (
+				from: string,
+				change: (session: StoredSession) => StoredSession,
+			) => {
+				let cursor = await sessions.openCursor();
+				while (cursor) {
+					const session = cursor.value;
+					if (isSession(session) && session.documentId === from) {
+						const next = change(session);
+						if (next !== session) await cursor.update(next);
+					}
+					cursor = await cursor.continue();
+				}
+			};
+
+			for (const write of writes) {
+				switch (write.kind) {
+					case "add-document":
+						break;
+					case "update-document": {
+						const held = await documents.get(write.document.id);
+						if (!isMeta(held)) break;
+						const theirs = write.document;
+						await documents.put({
+							...held,
+							title: theirs.title,
+							titleChangedAt: theirs.titleChangedAt,
+							languageOverride: theirs.languageOverride,
+							languageOverrideChangedAt: theirs.languageOverrideChangedAt,
+							position: theirs.position,
+							progress: theirs.progress,
+							positionChangedAt: theirs.positionChangedAt,
+							lastReadAt:
+								theirs.positionChangedAt > 0
+									? Math.max(held.lastReadAt ?? 0, theirs.positionChangedAt)
+									: held.lastReadAt,
+						});
+						break;
+					}
+					case "rekey-document": {
+						const held = await documents.get(write.from);
+						if (!isMeta(held) || write.from === write.to) break;
+						if (isMeta(await documents.get(write.to))) break;
+						const content = await contents.get(write.from);
+						await documents.delete(write.from);
+						await documents.put({ ...held, id: write.to });
+						if (content) {
+							await contents.delete(write.from);
+							await contents.put({ ...content, id: write.to });
+						}
+						await moveSessions(write.from, (session) => ({
+							...session,
+							documentId: write.to,
+						}));
+						const current = await meta.get(CURRENT_KEY);
+						if (current?.value === write.from)
+							await meta.put({ key: CURRENT_KEY, value: write.to });
+						break;
+					}
+					case "remove-document": {
+						const held = await documents.get(write.id);
+						if (!isMeta(held)) break;
+						// As a delete here: its Sessions keep the language it was read in.
+						const language = languageReadIn(held);
+						await moveSessions(write.id, (session) => {
+							if ((session.language ?? null) === language) return session;
+							const { language: _recorded, ...rest } = session;
+							return language === null ? rest : { ...rest, language };
+						});
+						await documents.delete(write.id);
+						await contents.delete(write.id);
+						const current = await meta.get(CURRENT_KEY);
+						if (current?.value === write.id) await meta.delete(CURRENT_KEY);
+						break;
+					}
+					case "set-device-only": {
+						const held = await documents.get(write.id);
+						if (!isMeta(held)) break;
+						await documents.put({
+							...held,
+							deviceOnly: true,
+							deviceOnlyChangedAt: write.at,
+						});
+						break;
+					}
+					case "drop-tombstone":
+						await tx.objectStore("tombstones").delete(write.id);
+						break;
+					case "put-session":
+						if (isSession(write.session)) await sessions.put(write.session);
+						break;
+					case "put-setting":
+						await tx.objectStore("settings").put({
+							key: write.key,
+							value: write.entry.value,
+							changedAt: write.entry.changedAt,
+						});
+						break;
+					case "put-goal-change":
+						await tx.objectStore("dailyGoalChanges").put(write.change);
+						break;
+					case "put-training-result":
+						await tx.objectStore("trainingResults").put(write.result);
+						break;
+				}
+			}
+			await tx.done;
+		},
+
+		async receiveDocument(record, document) {
+			const checked = validateDocument(document);
+			if (!checked.ok) return false;
+			// Hash before the transaction opens: a transaction closes if it waits on anything else.
+			if ((await hashDocument(checked.document)) !== record.contentHash)
+				return false;
+			const db = await database();
+			const tx = db.transaction(["documents", "contents"], "readwrite");
+			const documents = tx.objectStore("documents");
+			const taken =
+				(await documents.get(record.id)) !== undefined ||
+				(await documents.index("byHash").get(record.contentHash)) !== undefined;
+			if (taken) {
+				await tx.done;
+				return false;
+			}
+			const meta: DocumentMeta = {
+				id: record.id,
+				title: record.title,
+				titleChangedAt: record.titleChangedAt,
+				language: record.language,
+				languageOverride: record.languageOverride,
+				languageOverrideChangedAt: record.languageOverrideChangedAt,
+				contentHash: record.contentHash,
+				source: "own",
+				// The account never holds one: it stays on the device that kept the page.
+				sourceUrl: null,
+				position: record.position,
+				positionChangedAt: record.positionChangedAt,
+				progress: record.progress,
+				createdAt: now(),
+				lastReadAt:
+					record.positionChangedAt > 0 ? record.positionChangedAt : null,
+				deviceOnly: false,
+				deviceOnlyChangedAt: 0,
+				sync: { pending: false, remoteId: record.id },
+			};
+			await documents.put(meta);
+			await tx
+				.objectStore("contents")
+				.put({ id: meta.id, document: checked.document });
+			await tx.done;
+			return true;
 		},
 
 		async backupSnapshot() {
