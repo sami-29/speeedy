@@ -117,7 +117,7 @@ function fakePort(
 	const received: string[] = [];
 	const texts = options.texts ?? {};
 	const port: SyncPort = {
-		readDevice: async () => device,
+		readDevice: async (generation) => ({ ...device, generation }),
 		applyWrites: async (applied) => {
 			writes.push(...applied);
 		},
@@ -204,11 +204,55 @@ describe("one Sync pass", () => {
 		expect(outcome).toEqual({ status: "question", documents: 1 });
 	});
 
-	it("sends the cursor it was given, so the server answers with changes only", async () => {
+	it("pulls the whole account whatever cursor it holds, since the merge needs all of it", async () => {
 		const { fetcher, calls } = fakeWorker({});
 		const { port } = fakePort(deviceState());
 		await runSync({ port, fetcher, cursor: "gen-1.4" });
-		expect(calls.pull[0]).toContain("cursor=gen-1.4");
+		expect(calls.pull[0]).not.toContain("cursor=");
+	});
+
+	it("sends a delete the account knows of, though nothing changed there since the cursor", async () => {
+		const { fetcher, calls } = fakeWorker({
+			server: serverState({ documents: [DOC] }),
+		});
+		const device = deviceState({
+			tombstones: [
+				{ id: DOC.id, contentHash: DOC.contentHash, deletedAt: 500 },
+			],
+		});
+		const { port } = fakePort(device);
+		const outcome = await runSync({ port, fetcher, cursor: "gen-1.9" });
+		expect(outcome.status).toBe("synced");
+		const push = calls.push[0] as { tombstones: { id: string }[] };
+		expect(push.tombstones.map((each) => each.id)).toEqual([DOC.id]);
+	});
+
+	it("runs First sync again when the account was wiped since this device last synced", async () => {
+		const { fetcher } = fakeWorker({
+			server: serverState({
+				documents: [{ ...DOC, id: "doc-server", contentHash: "hash-2" }],
+			}),
+		});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port } = fakePort(device, { texts: { [DOC.id]: "mine" } });
+		const outcome = await runSync({ port, fetcher, cursor: "gen-0.5" });
+		expect(outcome).toEqual({ status: "question", documents: 1 });
+	});
+
+	it("asks nothing of a device already synced with this generation", async () => {
+		const { fetcher } = fakeWorker({
+			server: serverState({
+				documents: [{ ...DOC, id: "doc-server", contentHash: "hash-2" }],
+			}),
+		});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port } = fakePort(device, { texts: { [DOC.id]: "mine" } });
+		const outcome = await runSync({ port, fetcher, cursor: "gen-1.9" });
+		expect(outcome.status).toBe("synced");
 	});
 
 	it("reports a signed-out session rather than throwing", async () => {

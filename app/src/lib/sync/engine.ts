@@ -25,7 +25,10 @@ import {
  * tests implement it over arrays, which is why no IndexedDB appears in this file.
  */
 export type SyncPort = {
-	/** Everything this device holds that Sync looks at. */
+	/**
+	 * Everything this device holds that Sync looks at, as of `generation`: the server
+	 * generation this device last synced with, or null before its first sync.
+	 */
 	readDevice(generation: string | null): Promise<DeviceState>;
 	/** Applies the merge's writes, in order. */
 	applyWrites(writes: readonly LocalWrite[]): Promise<void>;
@@ -58,7 +61,10 @@ export type SyncOutcome =
 export type SyncPass = {
 	port: SyncPort;
 	fetcher?: typeof fetch;
-	/** The generation-and-counter the last successful push returned, or null before the first. */
+	/**
+	 * The `generation.counter` the last successful push returned, or null before the first.
+	 * Only its generation is used: it tells the merge whether this is a First sync.
+	 */
 	cursor: string | null;
 	/** The reader's answer to First sync's one question, when they gave one. */
 	firstSyncAnswer?: FirstSyncAnswer;
@@ -72,10 +78,13 @@ export async function runSync({
 	firstSyncAnswer,
 	syncedSettings = SYNCED_SETTINGS,
 }: SyncPass): Promise<SyncOutcome> {
-	const server = await pullAll(fetcher, cursor);
+	// The merge reads the server's side as the whole account: a document or delete missing
+	// from it counts as unknown there. So every pass pulls everything (records only, never
+	// texts), and the cursor serves only to say which generation this device last saw.
+	const server = await pullAll(fetcher, null);
 	if (isSyncFailure(server)) return unavailable(server);
 
-	const device = await port.readDevice(server.generation);
+	const device = await port.readDevice(generationOf(cursor));
 	const merged = syncDevice({
 		device,
 		server,
@@ -135,6 +144,13 @@ export async function runSync({
 		downloaded,
 		refused: pushed.refused.length,
 	};
+}
+
+/** `gen-1` from `gen-1.42`; null before the first sync. */
+export function generationOf(cursor: string | null): string | null {
+	if (!cursor) return null;
+	const dot = cursor.lastIndexOf(".");
+	return dot > 0 ? cursor.slice(0, dot) : null;
 }
 
 function unavailable(failure: {
