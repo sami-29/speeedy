@@ -5,7 +5,8 @@ import { library } from "./instance.ts";
 import { LANGUAGES, languageName } from "./languages.ts";
 import { type DocumentMeta, LibraryError } from "./store.ts";
 
-// Rename a document or set its language. The cards and the table share it.
+// Rename a document, set its language, or keep it on this device only. The cards and the table
+// share it. Keeping it here is a Library write Sync pushes, so the account's copy is deleted.
 let {
 	doc,
 	onsaved,
@@ -16,6 +17,7 @@ let {
 // A form edits the document it was opened on.
 let title = $state(untrack(() => doc.title));
 let language = $state(untrack(() => doc.languageOverride ?? ""));
+let deviceOnly = $state(untrack(() => doc.deviceOnly));
 let error = $state("");
 
 async function save(event: SubmitEvent) {
@@ -30,6 +32,8 @@ async function save(event: SubmitEvent) {
 		if (language !== (doc.languageOverride ?? "")) {
 			await store.setLanguageOverride(doc.id, language || null);
 		}
+		if (deviceOnly !== doc.deviceOnly)
+			await store.setDeviceOnly(doc.id, deviceOnly);
 		await onsaved();
 	} catch (failure) {
 		error =
@@ -75,6 +79,19 @@ const choices = $derived<string[]>(
 			{/each}
 		</select>
 	</div>
+	<div>
+		<label class="check label">
+			<input
+				type="checkbox"
+				bind:checked={deviceOnly}
+				aria-describedby="device-only-note-{doc.id}"
+			/>
+			<span>{m.library_field_device_only()}</span>
+		</label>
+		<p id="device-only-note-{doc.id}" class="caption text-ink-2">
+			{m.library_device_only_note()}
+		</p>
+	</div>
 	{#if error}
 		<p role="alert" class="label text-red-ink">{error}</p>
 	{/if}
@@ -85,3 +102,21 @@ const choices = $derived<string[]>(
 		>
 	</div>
 </form>
+
+<style>
+	.check {
+		display: flex;
+		align-items: center;
+		gap: var(--spacing-s-1);
+		min-height: 44px;
+		cursor: pointer;
+	}
+
+	.check input {
+		flex: none;
+		width: 24px;
+		height: 24px;
+		margin: 0;
+		accent-color: var(--color-ink);
+	}
+</style>

@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { type Answer, fakeApi } from "./fake-api.ts";
+import { openHydrated } from "./hydrated.ts";
 
 // Ticket 54: the Sync consent screen, once per Account after the first checkout, and First
 // sync's one question. The Worker does not run under `vite preview`, so each test answers
@@ -226,5 +227,125 @@ test.describe("First sync on a device another Account synced on (review M3)", ()
 		await expect.poll(() => calls).toContain("POST /api/sync/push");
 		expect(calls).not.toContain("POST /api/sync/announce");
 		expect((await storedDocument(page)).deviceOnly).toBe(true);
+	});
+});
+
+test.describe("Keep on this device only (review M2)", () => {
+	test("a document's edit form keeps it here, and Sync deletes the account's copy", async ({
+		page,
+	}) => {
+		await readHere(page, "A document synced, then kept on this device only.");
+		const doc = await storedDocument(page);
+		const held = {
+			id: doc.id,
+			contentHash: doc.contentHash,
+			language: "en",
+			title: "Synced",
+			titleChangedAt: 1,
+			languageOverride: null,
+			languageOverrideChangedAt: 0,
+			position: { block: 0, offset: 0 },
+			progress: 0,
+			positionChangedAt: 1,
+		};
+		await fakeSync(
+			page,
+			[[200, { sync: true, consent: "on", account: "acct-1" }]],
+			{ ...EMPTY_ACCOUNT, documents: [held] },
+		);
+		const pushes: { tombstones?: unknown[] }[] = [];
+		page.on("request", (request) => {
+			if (new URL(request.url()).pathname === "/api/sync/push")
+				pushes.push(request.postDataJSON());
+		});
+		await page.goto("/library");
+		await expect.poll(() => pushes.length).toBeGreaterThan(0);
+		expect(pushes.at(-1)?.tombstones).toEqual([]);
+
+		await page.getByRole("button", { name: /^Edit / }).click();
+		const kept = page.getByRole("checkbox", {
+			name: "Keep on this device only",
+		});
+		await expect(kept).not.toBeChecked();
+		const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		expect(results.violations).toEqual([]);
+		await kept.check();
+		await page.getByRole("button", { name: "Save" }).click();
+
+		await expect
+			.poll(() => pushes.at(-1)?.tombstones)
+			.toEqual([
+				expect.objectContaining({
+					id: doc.id,
+					contentHash: doc.contentHash,
+				}),
+			]);
+		expect((await storedDocument(page)).deviceOnly).toBe(true);
+	});
+});
+
+test.describe("Turn Sync off on the account page (review M2)", () => {
+	test("deletes the server copy, stops Sync, and offers to turn it back on", async ({
+		page,
+	}) => {
+		await fakeApi(page, "/api/auth/sign-ins", [
+			200,
+			{
+				email: "reader@example.com",
+				signIns: [{ id: "here", surface: "web", lastUsedAt: 1, current: true }],
+			},
+		]);
+		let consent: "on" | "off" = "on";
+		const posted: unknown[] = [];
+		await page.route("**/api/sync/consent", async (route) => {
+			if (route.request().method() === "POST") {
+				const body = route.request().postDataJSON() as {
+					consent: "on" | "off";
+				};
+				posted.push(body);
+				consent = body.consent;
+				await route.fulfill({ json: { consent } });
+			} else {
+				await route.fulfill({
+					json: { sync: true, consent, account: "acct-1" },
+				});
+			}
+		});
+		const pulls: string[] = [];
+		page.on("request", (request) => {
+			if (new URL(request.url()).pathname === "/api/sync/pull")
+				pulls.push(consent);
+		});
+		await fakeApi(page, "/api/sync/pull", [200, EMPTY_ACCOUNT]);
+		await fakeApi(page, "/api/sync/push", [
+			200,
+			{ cursor: "gen-1.1", refused: [] },
+		]);
+		await openHydrated(page, "/account");
+
+		const part = page.getByTestId("account-sync");
+		await expect(part.getByRole("heading", { name: "Sync" })).toBeVisible();
+		await expect(part.getByRole("status")).toHaveText(/Sync is on/);
+		const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+		expect(results.violations).toEqual([]);
+
+		await part.getByRole("button", { name: "Turn Sync off" }).click();
+		await expect(part.getByRole("status")).toHaveText(
+			"Sync is off, and the server copy is deleted. Your Library stays on this device.",
+		);
+		expect(posted).toEqual([{ consent: "off" }]);
+		// Stopped: showing the tab again pulls nothing once Sync is off.
+		await page.evaluate(() =>
+			document.dispatchEvent(new Event("visibilitychange")),
+		);
+		await page.waitForTimeout(300);
+		expect(pulls).not.toContain("off");
+		const pullsWhileOff = pulls.length;
+
+		await part.getByRole("button", { name: "Turn Sync back on" }).click();
+		await expect(part.getByRole("status")).toHaveText(/Sync is on/);
+		expect(posted).toEqual([{ consent: "off" }, { consent: "on" }]);
+		// Started again: it pulls.
+		await expect.poll(() => pulls.length).toBeGreaterThan(pullsWhileOff);
 	});
 });
