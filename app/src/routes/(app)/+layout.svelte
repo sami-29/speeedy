@@ -6,6 +6,7 @@ import { headerEnd } from "#lib/header-end.svelte.ts";
 import { deLocalizeUrl } from "#lib/paraglide/runtime.js";
 import Avatar from "#lib/profile/Avatar.svelte";
 import { watchAchievements } from "#lib/profile/state.svelte.ts";
+import SyncPrompts from "#lib/sync/SyncPrompts.svelte";
 import { page } from "$app/state";
 
 let { children } = $props();
@@ -50,3 +51,5 @@ onMount(() => {
 {/snippet}
 
 {@render children()}
+
+<SyncPrompts />

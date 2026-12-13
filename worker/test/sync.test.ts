@@ -91,6 +91,12 @@ async function signIn(email: string, withPlus = true) {
 			.bind(session.account.id, PERIOD_END, NOW)
 			.run();
 	}
+	// These tests are about the routes once Sync is on; sync-consent.test.ts covers the answer.
+	await env.DB.prepare(
+		"INSERT INTO sync_consent (account_id, consent, changed_at) VALUES (?1, 'on', ?2)",
+	)
+		.bind(session.account.id, NOW)
+		.run();
 	return { cookie, accountId: session.account.id };
 }
 

@@ -1,4 +1,3 @@
-import { readPlan, snapshotHasFeature } from "@speeedy/contracts";
 import type { FirstSyncAnswer } from "@speeedy/sync";
 import { deviceStorage, readJson, writeJson } from "../device-storage.ts";
 import { library } from "../library/instance.ts";
@@ -11,6 +10,7 @@ import {
 	type SyncGate,
 } from "./controller.ts";
 import { runSync, type SyncOutcome } from "./engine.ts";
+import { emitSync as emit } from "./events.ts";
 import { readConsent } from "./transport.ts";
 
 // The page's one Sync. The (app) layout starts it; it reads the plan and the Account's consent
@@ -20,29 +20,15 @@ import { readConsent } from "./transport.ts";
 /** The cursor of this device's last successful pass. Written only after one. */
 export const SYNC_CURSOR_KEY = "speeedy.sync-cursor";
 
-export type SyncEvent =
-	| { kind: "gate"; gate: SyncGate }
-	| { kind: "question"; documents: number }
-	| { kind: "outcome"; outcome: SyncOutcome };
-
-const listeners = new Set<(event: SyncEvent) => void>();
-const emit = (event: SyncEvent) => {
-	for (const listener of listeners) listener(event);
-};
-
-/** Hears the gate, First sync's question and every pass. Returns a function that stops. */
-export function onSync(listener: (event: SyncEvent) => void): () => void {
-	listeners.add(listener);
-	return () => listeners.delete(listener);
-}
-
-/** Signed in, Plus includes Sync, and the Account's answer to the consent screen. */
+/**
+ * Signed in, Plus includes Sync, and the Account's answer to the consent screen, in one
+ * request. Signed out, offline or on Free, Sync stays off.
+ */
 export async function readGate(fetcher: typeof fetch): Promise<SyncGate> {
-	const plan = await readPlan((path) => fetcher(path));
-	if (!snapshotHasFeature(plan, "sync")) return "off";
-	const consent = await readConsent(fetcher);
-	if (consent === "on") return "on";
-	return consent === null ? "ask" : "off";
+	const status = await readConsent(fetcher);
+	if (typeof status === "string" || !status.sync) return "off";
+	if (status.consent === "on") return "on";
+	return status.consent === null ? "ask" : "off";
 }
 
 const browserPage: PageEvents = {

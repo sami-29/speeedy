@@ -207,6 +207,86 @@ describe("one Sync pass", () => {
 		expect(outcome).toEqual({ status: "question", documents: 1 });
 	});
 
+	it("honours 'Add them to my account': the device's document goes up, the account's comes down", async () => {
+		const theirs = { ...DOC, id: "doc-server", contentHash: "hash-2" };
+		const { fetcher, calls } = fakeWorker({
+			server: serverState({ documents: [theirs] }),
+			text: "from the account",
+		});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port, received, writes } = fakePort(device, {
+			texts: { [DOC.id]: "mine" },
+		});
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			firstSyncAnswer: "add",
+		});
+		expect(outcome).toMatchObject({
+			status: "synced",
+			uploaded: 1,
+			downloaded: 1,
+		});
+		expect(calls.put.map((each) => each.id)).toEqual([DOC.id]);
+		expect(received).toEqual([theirs.id]);
+		expect(writes.some((write) => write.kind === "set-device-only")).toBe(
+			false,
+		);
+	});
+
+	it("honours 'Keep them on this device only': nothing of the device's goes up", async () => {
+		const theirs = { ...DOC, id: "doc-server", contentHash: "hash-2" };
+		const { fetcher, calls } = fakeWorker({
+			server: serverState({ documents: [theirs] }),
+			text: "from the account",
+		});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+			sessions: [
+				{
+					id: "session-here",
+					documentId: DOC.id,
+					date: "2026-12-13",
+					startedAt: 5,
+					activeMs: 60_000,
+					wordsRead: 300,
+					wpm: 300,
+				},
+			],
+		});
+		const { port, received, writes } = fakePort(device, {
+			texts: { [DOC.id]: "mine" },
+		});
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			firstSyncAnswer: "keep",
+		});
+		expect(outcome).toMatchObject({
+			status: "synced",
+			uploaded: 0,
+			downloaded: 1,
+		});
+		expect(calls.announce).toEqual([]);
+		expect(calls.put).toEqual([]);
+		const pushed = calls.push[0] as {
+			documents: unknown[];
+			sessions: unknown[];
+		};
+		expect(pushed.documents).toEqual([]);
+		expect(pushed.sessions).toEqual([]);
+		expect(writes).toContainEqual({
+			kind: "set-device-only",
+			id: DOC.id,
+			at: 1_000,
+		});
+		expect(received).toEqual([theirs.id]);
+	});
+
 	it("pulls the whole account whatever cursor it holds, since the merge needs all of it", async () => {
 		const { fetcher, calls } = fakeWorker({});
 		const { port } = fakePort(deviceState());

@@ -1223,5 +1223,19 @@
 	"sound_unlock_blips": "Set blips",
 	"sound_unlock_blips_note": "Two blips in your Sound Set, a fifth apart.",
 	"sound_sweep": "Tick the sweep",
-	"sound_sweep_note": "The badge's ticks sound too, rising as they light."
+	"sound_sweep_note": "The badge's ticks sound too, rising as they light.",
+	"sync_consent_title": "Turn on Sync?",
+	"sync_consent_lead": "Your Library, your place in each document and your reading history stay the same on every device you sign in on.",
+	"sync_consent_server": "The text of synced documents is stored on Speeedy's servers in the EU. It's encrypted on disk but not end-to-end, so Speeedy could technically read it. We only use it for Sync.",
+	"sync_consent_files": "Your original files never leave this device.",
+	"sync_consent_history": "Your reading history shows what times of day you read.",
+	"sync_consent_device_only": "Any document can be kept on this device only. Sync holds up to {size} of text.",
+	"sync_consent_turn_off": "Turn Sync off whenever you like on your account page, and the server copy is deleted.",
+	"sync_consent_on": "Turn on Sync",
+	"sync_consent_not_now": "Not now",
+	"sync_consent_failed": "Couldn't save your answer. Check your connection and try again.",
+	"sync_question": "This device has {count} documents and reading history that aren't in your account",
+	"sync_question_one": "This device has 1 document and reading history that aren't in your account",
+	"sync_question_add": "Add them to my account",
+	"sync_question_keep": "Keep them on this device only"
 }

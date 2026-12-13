@@ -61,17 +61,19 @@ describe("Sync's requests", () => {
 });
 
 describe("Sync consent", () => {
-	it("reads the Account's answer, and none for a missing or broken answer", async () => {
+	it("reads whether Sync may run and the Account's answer, and nothing from a broken answer", async () => {
 		for (const [body, status, expected] of [
-			[{ consent: "on" }, 200, "on"],
-			[{ consent: "off" }, 200, "off"],
-			[{ consent: null }, 200, null],
-			[{ consent: "maybe" }, 200, "failed"],
+			[{ sync: true, consent: "on" }, 200, { sync: true, consent: "on" }],
+			[{ sync: true, consent: "off" }, 200, { sync: true, consent: "off" }],
+			[{ sync: true, consent: null }, 200, { sync: true, consent: null }],
+			[{ sync: false, consent: null }, 200, { sync: false, consent: null }],
+			[{ sync: true, consent: "maybe" }, 200, "failed"],
+			[{ consent: "on" }, 200, "failed"],
 			[{}, 401, "signed-out"],
 			[{}, 500, "failed"],
 		] as const) {
 			const { seen, fetcher } = recorder(() => Response.json(body, { status }));
-			expect(await readConsent(fetcher)).toBe(expected);
+			expect(await readConsent(fetcher)).toEqual(expected);
 			expect(seen[0].path).toBe("/api/sync/consent");
 		}
 		const offline = (async () => {
@@ -88,5 +90,23 @@ describe("Sync consent", () => {
 		expect(JSON.parse(String(seen[0].init.body))).toEqual({ consent: "on" });
 		const refused = recorder(() => Response.json({}, { status: 401 }));
 		expect(await saveConsent(refused.fetcher, "off")).toBe(false);
+	});
+});
+
+describe("the gate Sync starts behind", () => {
+	it("is on only for a signed-in Account with Sync in its plan that agreed", async () => {
+		const { readGate } = await import("../src/lib/sync/instance.ts");
+		for (const [status, body, gate] of [
+			[200, { sync: true, consent: "on" }, "on"],
+			[200, { sync: true, consent: null }, "ask"],
+			[200, { sync: true, consent: "off" }, "off"],
+			[200, { sync: false, consent: "on" }, "off"],
+			[200, { sync: false, consent: null }, "off"],
+			[401, { error: "signed_out" }, "off"],
+			[500, {}, "off"],
+		] as const) {
+			const { fetcher } = recorder(() => Response.json(body, { status }));
+			expect(await readGate(fetcher), JSON.stringify(body)).toBe(gate);
+		}
 	});
 });

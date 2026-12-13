@@ -112,10 +112,15 @@ interface SyncGateOk {
 	now: number;
 }
 
+/**
+ * The checks every Sync route runs: same site, protocol, a session, Plus, and (unless
+ * `needsConsent` is false, as for turning Sync off) the Account's consent to Sync.
+ */
 async function gateSync(
 	request: Request,
 	env: AccountEnv,
 	mutating: boolean,
+	needsConsent = true,
 ): Promise<SyncGateOk | { ok: false; response: Response }> {
 	if (mutating) {
 		const refused = refuseCrossSite(request);
@@ -133,6 +138,10 @@ async function gateSync(
 	const account = entitlement ? { entitlement } : null;
 	if (!hasFeature(account, "sync")) {
 		return { ok: false, response: json(403, { error: "plus_inactive" }) };
+	}
+	if (needsConsent && (await consentOf(env, signedIn.account.id)) !== "on") {
+		// Nothing is stored or served until the Account has agreed on the consent screen.
+		return { ok: false, response: json(403, { error: "sync_off" }) };
 	}
 	const limited = await env.SYNC_LIMITER.limit({
 		key: `sync:${signedIn.account.id}`,
@@ -1130,18 +1139,16 @@ async function push(
 }
 
 /**
- * `POST /api/sync/wipe`: turns Sync off and wipes the server copy. Commits in D1 first
- * (rotating generation so every device runs First sync if Sync is turned back on) and purges
- * only the old generation's R2 prefix in `waitUntil` (M2).
+ * Deletes the Account's server copy and records Sync as off, in one D1 batch. The
+ * generation rotates, so every device runs First sync if Sync is turned back on, and only
+ * the old generation's R2 prefix is purged, in `waitUntil` (M2).
  */
-async function wipe(
-	request: Request,
+async function wipeServerCopy(
 	env: AccountEnv,
 	ctx: ExecutionContext,
-): Promise<Response> {
-	const gate = await gateSync(request, env, true);
-	if (!gate.ok) return gate.response;
-	const { accountId, cookie, now } = gate;
+	accountId: string,
+	now: number,
+): Promise<string> {
 	const before = await ensureSyncAccount(env, accountId);
 	const newGen = crypto.randomUUID();
 	const oldPrefix = generationR2Prefix(accountId, before.generation);
@@ -1172,9 +1179,104 @@ async function wipe(
 		env.DB.prepare(
 			"INSERT OR REPLACE INTO pending_r2_erasures (prefix, created_at) VALUES (?1, ?2)",
 		).bind(oldPrefix, now),
+		upsertConsent(env, accountId, "off", now),
 	]);
 	ctx.waitUntil(purgeR2Prefix(env, oldPrefix).catch(() => {}));
-	return json(200, { ok: true, generation: newGen }, { "set-cookie": cookie });
+	return newGen;
+}
+
+/** `POST /api/sync/wipe`: turns Sync off and wipes the server copy. */
+async function wipe(
+	request: Request,
+	env: AccountEnv,
+	ctx: ExecutionContext,
+): Promise<Response> {
+	const gate = await gateSync(request, env, true, false);
+	if (!gate.ok) return gate.response;
+	const { accountId, cookie, now } = gate;
+	const generation = await wipeServerCopy(env, ctx, accountId, now);
+	return json(200, { ok: true, generation }, { "set-cookie": cookie });
+}
+
+type Consent = "on" | "off";
+
+/** The Account's answer to the consent screen, or null before it has answered. */
+async function consentOf(
+	env: AccountEnv,
+	accountId: string,
+): Promise<Consent | null> {
+	const row = await env.DB.prepare(
+		"SELECT consent FROM sync_consent WHERE account_id = ?1",
+	)
+		.bind(accountId)
+		.first<{ consent: Consent }>();
+	return row?.consent ?? null;
+}
+
+function upsertConsent(
+	env: AccountEnv,
+	accountId: string,
+	consent: Consent,
+	now: number,
+) {
+	return env.DB.prepare(
+		`INSERT INTO sync_consent (account_id, consent, changed_at) VALUES (?1, ?2, ?3)
+		 ON CONFLICT (account_id) DO UPDATE SET consent = excluded.consent, changed_at = excluded.changed_at`,
+	).bind(accountId, consent, now);
+}
+
+/**
+ * `GET /api/sync/consent`: whether the Account's plan includes Sync, and its answer (`on`,
+ * `off` or null), so the app learns in one request whether to start Sync or ask. `POST` with
+ * `{ consent }` records one; `off` after `on` turns Sync off, which deletes the server copy.
+ * Needs a session but not Plus: the answer belongs to the Account, whatever its plan.
+ */
+async function consent(
+	request: Request,
+	env: AccountEnv,
+	ctx: ExecutionContext,
+): Promise<Response> {
+	if (request.method === "POST") {
+		const refused = refuseCrossSite(request);
+		if (refused) return refused;
+	} else if (request.method === "GET") {
+		if (request.headers.get("sec-fetch-site") === "cross-site")
+			return json(403, { error: "cross_site" });
+	} else {
+		return json(405, { error: "method_not_allowed" }, { allow: "GET, POST" });
+	}
+	const signedIn = await requireSession(request);
+	if (!signedIn) return json(401, { error: "signed_out" });
+	const accountId = signedIn.account.id;
+	const cookie = { "set-cookie": signedIn.cookie };
+
+	// A read on every app open, like /api/plan: it does not spend the Sync requests a pass needs.
+	if (request.method === "GET") {
+		const entitlement = await entitlementOf(env, accountId, clock.now());
+		return json(
+			200,
+			{
+				sync: hasFeature(entitlement ? { entitlement } : null, "sync"),
+				consent: await consentOf(env, accountId),
+			},
+			cookie,
+		);
+	}
+	const limited = await env.SYNC_LIMITER.limit({ key: `sync:${accountId}` });
+	if (!limited.success) return json(429, { error: "rate_limited" });
+	const body = (await readJson(request, 1024)) as
+		| { consent?: unknown }
+		| undefined;
+	const answer = body?.consent;
+	if (answer !== "on" && answer !== "off")
+		return json(400, { error: "invalid_request" });
+	const now = clock.now();
+	if (answer === "off" && (await consentOf(env, accountId)) === "on") {
+		await wipeServerCopy(env, ctx, accountId, now);
+	} else {
+		await upsertConsent(env, accountId, answer, now).run();
+	}
+	return json(200, { consent: answer }, cookie);
 }
 
 /** Clears announced-but-never-uploaded sync documents older than `cutoffMs` (ticket 51 / 53). */
@@ -1340,6 +1442,9 @@ export async function handleSync(
 		return request.method === "POST"
 			? announce(request, env)
 			: json(405, { error: "method_not_allowed" }, { allow: "POST" });
+	}
+	if (action === "consent" && rest.length === 1) {
+		return consent(request, env, ctx);
 	}
 	if (action === "wipe" && rest.length === 1) {
 		return request.method === "POST"
