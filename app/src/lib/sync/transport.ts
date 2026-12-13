@@ -40,6 +40,8 @@ async function call(
 	init: RequestInit,
 ): Promise<Response | SyncFailure> {
 	try {
+		// Asserted, not annotated: the Worker's own RequestInit (its tests run this file
+		// against the real handlers) has no `credentials`.
 		return await fetcher(path, {
 			...init,
 			credentials: "same-origin",
@@ -48,7 +50,7 @@ async function call(
 				"x-sync-protocol": String(SYNC_PROTOCOL),
 				...init.headers,
 			},
-		});
+		} as RequestInit);
 	} catch {
 		return { kind: "offline" };
 	}

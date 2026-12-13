@@ -1,3 +1,4 @@
+import type { Position } from "@speeedy/contracts";
 import {
 	type DeviceState,
 	type FirstSyncAnswer,
@@ -41,6 +42,12 @@ export type SyncPort = {
 	now(): number;
 };
 
+/** Where a document was read to, and how far through it that is. */
+export type Place = { position: Position; progress: number };
+
+/** A document whose Position this pass moved: read further (or back) on another device. */
+export type PositionMove = { id: string; from: Place; to: Place };
+
 export type SyncOutcome =
 	| { status: "question"; documents: number }
 	| {
@@ -51,6 +58,8 @@ export type SyncOutcome =
 			downloaded: number;
 			/** Documents the server would not take this pass; the next pass re-runs them. */
 			refused: number;
+			/** Positions another device moved, so an open document can say so. */
+			moved: PositionMove[];
 	  }
 	| {
 			status: "unavailable";
@@ -120,6 +129,7 @@ export async function runSync({
 	if (isSyncFailure(pushed)) return unavailable(pushed);
 
 	await port.applyWrites(merged.writes);
+	const moved = positionMoves(device, merged.writes);
 
 	// Downloads come last: the records are already in the Library, so an interrupted download
 	// leaves a document without text (which the next pass fills) rather than a lost record.
@@ -143,7 +153,39 @@ export async function runSync({
 		uploaded,
 		downloaded,
 		refused: pushed.refused.length,
+		moved,
 	};
+}
+
+/** The documents whose Position the writes change, from where this device had them. */
+export function positionMoves(
+	device: DeviceState,
+	writes: readonly LocalWrite[],
+): PositionMove[] {
+	const held = new Map(device.documents.map((doc) => [doc.id, doc]));
+	const moves: PositionMove[] = [];
+	for (const write of writes) {
+		if (write.kind === "rekey-document") {
+			const doc = held.get(write.from);
+			if (doc) held.set(write.to, { ...doc, id: write.to });
+			continue;
+		}
+		if (write.kind !== "update-document") continue;
+		const before = held.get(write.document.id);
+		const after = write.document;
+		if (
+			!before ||
+			(before.position.block === after.position.block &&
+				before.position.offset === after.position.offset)
+		)
+			continue;
+		moves.push({
+			id: after.id,
+			from: { position: before.position, progress: before.progress },
+			to: { position: after.position, progress: after.progress },
+		});
+	}
+	return moves;
 }
 
 /** `gen-1` from `gen-1.42`; null before the first sync. */

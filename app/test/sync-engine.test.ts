@@ -146,6 +146,7 @@ describe("one Sync pass", () => {
 			uploaded: 0,
 			downloaded: 0,
 			refused: 0,
+			moved: [],
 		});
 		expect(calls.pull).toHaveLength(1);
 		expect(calls.push).toEqual([
@@ -285,6 +286,65 @@ describe("one Sync pass", () => {
 			at: 1_000,
 		});
 		expect(received).toEqual([theirs.id]);
+	});
+
+	it("says which open document another device moved, and from where", async () => {
+		const further = {
+			...DOC,
+			position: { block: 3, offset: 12 },
+			progress: 0.5,
+			positionChangedAt: 9_000,
+		};
+		const { fetcher } = fakeWorker({
+			server: serverState({ documents: [further] }),
+		});
+		const here = {
+			...DOC,
+			position: { block: 1, offset: 0 },
+			progress: 0.2,
+			positionChangedAt: 5_000,
+			deviceOnly: false,
+			deviceOnlyChangedAt: 0,
+		};
+		const { port } = fakePort(deviceState({ documents: [here] }));
+		const outcome = await runSync({ port, fetcher, cursor: "gen-1.3" });
+		expect(outcome).toMatchObject({
+			status: "synced",
+			moved: [
+				{
+					id: DOC.id,
+					from: { position: { block: 1, offset: 0 }, progress: 0.2 },
+					to: { position: { block: 3, offset: 12 }, progress: 0.5 },
+				},
+			],
+		});
+	});
+
+	it("moves nothing when this device read later, or only a title changed", async () => {
+		const { fetcher } = fakeWorker({
+			server: serverState({
+				documents: [
+					{
+						...DOC,
+						position: { block: 3, offset: 12 },
+						positionChangedAt: 1_000,
+						title: "Renamed elsewhere",
+						titleChangedAt: 9_000,
+					},
+				],
+			}),
+		});
+		const here = {
+			...DOC,
+			position: { block: 1, offset: 0 },
+			positionChangedAt: 5_000,
+			deviceOnly: false,
+			deviceOnlyChangedAt: 0,
+		};
+		const { port, writes } = fakePort(deviceState({ documents: [here] }));
+		const outcome = await runSync({ port, fetcher, cursor: "gen-1.3" });
+		expect(outcome).toMatchObject({ status: "synced", moved: [] });
+		expect(writes.map((write) => write.kind)).toEqual(["update-document"]);
 	});
 
 	it("pulls the whole account whatever cursor it holds, since the merge needs all of it", async () => {
