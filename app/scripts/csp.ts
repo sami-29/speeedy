@@ -35,18 +35,28 @@ export function inlineScriptHashes(html: string): string[] {
 	return [...hashes];
 }
 
+/** Pages drops any `_headers` line longer than this, silently. */
+export const PAGES_LINE_LIMIT = 2000;
+
 /**
- * The policy for every page. Same-origin throughout, except the Turnstile widget (its script,
- * the frame it draws and the calls it makes) and the on-device voice's downloads. `'wasm-unsafe-eval'` is the on-device voice, whose
- * runtime instantiates WebAssembly; `'unsafe-inline'` covers inline `style` attributes only.
+ * The policies for every page, as two `Content-Security-Policy` lines. One line could not hold
+ * them: the build's script hashes alone come close to Pages' 2,000-character line limit, and a
+ * longer line is dropped with nothing in its place. A browser enforces every policy it gets, so
+ * splitting changes nothing about what runs: the first allows scripts only by 'self', hash, the
+ * Turnstile origin and 'wasm-unsafe-eval' (the on-device voice's WebAssembly); the second holds
+ * the rest, with a script-src that defers to the first. Same-origin throughout, except the
+ * Turnstile widget (its script, frame and calls) and the on-device voice's downloads.
+ * `'unsafe-inline'` in style-src covers inline `style` attributes only.
  */
-export function contentSecurityPolicy(hashes: readonly string[]): string {
-	const script = ["'self'", ...hashes, "'wasm-unsafe-eval'", TURNSTILE].join(
+export function contentSecurityPolicies(
+	hashes: readonly string[],
+): [scripts: string, rest: string] {
+	const scripts = ["'self'", ...hashes, "'wasm-unsafe-eval'", TURNSTILE].join(
 		" ",
 	);
-	return [
+	const rest = [
 		"default-src 'self'",
-		`script-src ${script}`,
+		`script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' ${TURNSTILE}`,
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data: blob:",
 		"font-src 'self'",
@@ -59,14 +69,27 @@ export function contentSecurityPolicy(hashes: readonly string[]): string {
 		"form-action 'self'",
 		"frame-ancestors 'none'",
 	].join("; ");
+	return [`script-src ${scripts}`, rest];
 }
 
 /**
- * Rewrites the `/*` block of a `_headers` file to carry `policy`, and returns the new text. It
- * replaces that block's own `Content-Security-Policy` line rather than adding a second `/*`
- * block: Pages drops a path declared twice, and every header in both blocks with it.
+ * Rewrites the `/*` block of a `_headers` file to carry `policies`, one line each, and returns
+ * the new text. It replaces that block's own `Content-Security-Policy` lines rather than adding
+ * a second `/*` block: Pages drops a path declared twice, and every header in both blocks with
+ * it. Pages joins the repeated header with a comma, which browsers read as separate policies.
  */
-export function withPolicy(headers: string, policy: string): string {
+export function withPolicies(
+	headers: string,
+	policies: readonly string[],
+): string {
+	const policyLines = policies.map(
+		(policy) => `  Content-Security-Policy: ${policy}`,
+	);
+	for (const line of policyLines)
+		if (line.length > PAGES_LINE_LIMIT)
+			throw new Error(
+				`csp: a ${line.length}-character policy line; Pages drops any over ${PAGES_LINE_LIMIT} characters`,
+			);
 	const lines = headers.split(/\r?\n/);
 	const start = lines.findIndex((line) => line.trim() === "/*");
 	if (start < 0)
@@ -74,18 +97,15 @@ export function withPolicy(headers: string, policy: string): string {
 	let end = lines.length;
 	for (let i = start + 1; i < lines.length; i++) {
 		const line = lines[i] ?? "";
-		if (line.trim() === "" || line.startsWith("#")) break;
-		if (!/^\s/.test(line)) {
+		// A blank line, a comment or the next path ends the block.
+		if (line.trim() === "" || line.startsWith("#") || !/^\s/.test(line)) {
 			end = i;
 			break;
 		}
 	}
-	const block = lines.slice(start, end);
-	const policyLine = `  Content-Security-Policy: ${policy}`;
-	const at = block.findIndex((line) =>
-		/^\s*Content-Security-Policy:/i.test(line),
-	);
-	if (at < 0) block.push(policyLine);
-	else block[at] = policyLine;
+	const block = lines
+		.slice(start, end)
+		.filter((line) => !/^\s*Content-Security-Policy:/i.test(line));
+	block.push(...policyLines);
 	return [...lines.slice(0, start), ...block, ...lines.slice(end)].join("\n");
 }

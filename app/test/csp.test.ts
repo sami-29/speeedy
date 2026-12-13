@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-	contentSecurityPolicy,
+	contentSecurityPolicies,
 	inlineScriptHashes,
-	withPolicy,
+	PAGES_LINE_LIMIT,
+	withPolicies,
 } from "../scripts/csp.ts";
 
 const PAGE = `<!doctype html><html><head>
@@ -36,69 +37,102 @@ describe("inlineScriptHashes", () => {
 	});
 });
 
-describe("contentSecurityPolicy", () => {
-	const policy = contentSecurityPolicy(HASHES);
+describe("contentSecurityPolicies", () => {
+	const [scripts, rest] = contentSecurityPolicies(HASHES);
+	const both = `${scripts}, ${rest}`;
 
 	it("allows the build's inline scripts by hash, never by 'unsafe-inline'", () => {
-		const script = policy
-			.split("; ")
-			.find((part) => part.startsWith("script-src"));
-		expect(script).toContain("'self'");
-		for (const hash of HASHES) expect(script).toContain(hash);
-		expect(script).not.toContain("'unsafe-inline'");
-		expect(script).toContain("'wasm-unsafe-eval'");
+		// A browser enforces every policy it gets: a script runs only if both allow it, so the
+		// hashes in the first decide, whatever the second says about scripts.
+		expect(scripts.startsWith("script-src ")).toBe(true);
+		expect(scripts).not.toContain(";");
+		expect(scripts).toContain("'self'");
+		for (const hash of HASHES) expect(scripts).toContain(hash);
+		expect(scripts).not.toContain("'unsafe-inline'");
+		expect(scripts).toContain("'wasm-unsafe-eval'");
+		expect(scripts).toContain("https://challenges.cloudflare.com");
+	});
+
+	it("keeps the hashes out of the second policy, which still lets those scripts through", () => {
+		for (const hash of HASHES) expect(rest).not.toContain(hash);
+		expect(rest).toContain(
+			"script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://challenges.cloudflare.com",
+		);
 	});
 
 	it("reaches nothing but the site, the Turnstile widget and the voice's pinned downloads", () => {
-		expect(policy).toContain("default-src 'self'");
+		expect(rest).toContain("default-src 'self'");
 		// The on-device voice fetches its model from Hugging Face, which redirects to its CDN
 		// (us.aws.cdn.hf.co), and its lexicon from GitHub (packages/kokoro/src/assets.ts).
-		expect(policy).toContain(
+		expect(rest).toContain(
 			"connect-src 'self' https://challenges.cloudflare.com https://huggingface.co https://*.hf.co https://raw.githubusercontent.com",
 		);
-		expect(policy).toContain("frame-src https://challenges.cloudflare.com");
-		expect(policy).toContain("script-src 'self'");
+		expect(rest).toContain("frame-src https://challenges.cloudflare.com");
 	});
 
 	it("refuses plugins, a foreign base and posting a form elsewhere", () => {
-		expect(policy).toContain("object-src 'none'");
-		expect(policy).toContain("base-uri 'self'");
-		expect(policy).toContain("form-action 'self'");
-		expect(policy).toContain("frame-ancestors 'none'");
+		for (const directive of [
+			"object-src 'none'",
+			"base-uri 'self'",
+			"form-action 'self'",
+			"frame-ancestors 'none'",
+		])
+			expect(both).toContain(directive);
+	});
+
+	it("fits each policy on one Pages _headers line with the build's hashes and room to grow", () => {
+		// Pages drops a _headers line over 2,000 characters without a word; on 2026-12-14 a
+		// 2,064-character policy left speeedy.app with none at all.
+		const many = Array.from(
+			{ length: 30 },
+			(_, i) => `'sha256-${String(i).padStart(43, "A")}='`,
+		);
+		for (const policy of contentSecurityPolicies(many))
+			expect(`  Content-Security-Policy: ${policy}`.length).toBeLessThanOrEqual(
+				PAGES_LINE_LIMIT,
+			);
 	});
 });
 
-describe("withPolicy", () => {
-	const policy = contentSecurityPolicy(HASHES);
+describe("withPolicies", () => {
+	const policies = contentSecurityPolicies(HASHES);
+	const policyLines = (text: string) =>
+		text.split("\n").filter((line) => /Content-Security-Policy:/i.test(line));
 
 	it("replaces the /* block's own policy instead of adding a second /* block", () => {
 		const headers =
 			"# site\n/*\n  X-Content-Type-Options: nosniff\n  Content-Security-Policy: frame-ancestors 'none'\n/account\n  X-Robots-Tag: noindex\n";
-		const patched = withPolicy(headers, policy);
+		const patched = withPolicies(headers, policies);
 		expect(
 			patched.split("\n").filter((line) => line.trim() === "/*"),
 		).toHaveLength(1);
-		expect(
-			patched
-				.split("\n")
-				.filter((line) => /Content-Security-Policy:/i.test(line)),
-		).toHaveLength(1);
+		expect(policyLines(patched)).toEqual(
+			policies.map((policy) => `  Content-Security-Policy: ${policy}`),
+		);
 		expect(patched).toContain("X-Content-Type-Options: nosniff");
 		expect(patched).toContain("/account\n  X-Robots-Tag: noindex");
 	});
 
-	it("adds the policy to a /* block that has none", () => {
-		const patched = withPolicy(
+	it("adds the policies to a /* block that has none", () => {
+		const patched = withPolicies(
 			"/*\n  X-Content-Type-Options: nosniff\n",
-			policy,
+			policies,
 		);
-		expect(patched).toContain(`Content-Security-Policy: ${policy}`);
+		for (const policy of policies)
+			expect(patched).toContain(`Content-Security-Policy: ${policy}`);
 	});
 
 	it("refuses a file with no /* block, rather than writing a policy nothing serves", () => {
 		expect(() =>
-			withPolicy("/account\n  X-Robots-Tag: noindex\n", policy),
+			withPolicies("/account\n  X-Robots-Tag: noindex\n", policies),
 		).toThrow();
+	});
+
+	it("refuses a policy line Pages would drop", () => {
+		const long = `default-src 'self' ${"x".repeat(PAGES_LINE_LIMIT)}`;
+		expect(() =>
+			withPolicies("/*\n  X-Content-Type-Options: nosniff\n", [long]),
+		).toThrow(/2000|2,000|characters/);
 	});
 
 	it("patches the real _headers and keeps its host and app rules", () => {
@@ -106,7 +140,7 @@ describe("withPolicy", () => {
 			join(import.meta.dirname, "../static/_headers"),
 			"utf8",
 		);
-		const patched = withPolicy(real, policy);
+		const patched = withPolicies(real, policies);
 		for (const kept of [
 			"https://*.speeedy-13e.pages.dev/*",
 			"/account/*",
@@ -115,10 +149,15 @@ describe("withPolicy", () => {
 		]) {
 			expect(patched, kept).toContain(kept);
 		}
-		expect(
-			patched
-				.split("\n")
-				.filter((line) => /Content-Security-Policy:/i.test(line)),
-		).toHaveLength(1);
+		expect(policyLines(patched)).toHaveLength(2);
+		// Both lines belong to the /* block: the rule above each is /*, not the file's last path.
+		const lines = patched.split("\n");
+		for (const line of policyLines(patched)) {
+			const ruleAbove = lines
+				.slice(0, lines.indexOf(line))
+				.filter((l) => l.trim() !== "" && !l.startsWith("#") && !/^\s/.test(l))
+				.at(-1);
+			expect(ruleAbove).toBe("/*");
+		}
 	});
 });

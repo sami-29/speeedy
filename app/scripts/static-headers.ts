@@ -43,7 +43,9 @@ export function headersFor(
 	const headers: Record<string, string> = {};
 	for (const rule of rules) {
 		if (!matches(rule.pattern, path)) continue;
-		for (const [name, value] of rule.headers) headers[name] = value;
+		// Pages joins a header set twice with a comma; for a CSP that means two policies.
+		for (const [name, value] of rule.headers)
+			headers[name] = name in headers ? `${headers[name]}, ${value}` : value;
 	}
 	return headers;
 }
