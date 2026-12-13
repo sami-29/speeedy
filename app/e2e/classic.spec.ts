@@ -96,9 +96,9 @@ test.describe("Speeedy Classic at /classic/", () => {
 			name: "Back to Speeedy 2.0",
 		});
 		await expect(link).toBeVisible();
-		await expect(link).toHaveAttribute("href", "/");
+		await expect(link).toHaveAttribute("href", "/library");
 		await link.click();
-		await expect(page).toHaveURL(/\/$/);
+		await expect(page).toHaveURL(/\/library$/);
 		await expect(page).not.toHaveURL(/classic/);
 	});
 

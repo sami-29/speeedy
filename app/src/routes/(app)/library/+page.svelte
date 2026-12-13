@@ -6,6 +6,7 @@ import Icon from "#lib/Icon.svelte";
 import { TRUSTED_ORIGINS } from "#lib/launcher/config.ts";
 import { startLauncherReceiver } from "#lib/launcher/receiver.ts";
 import { saveLauncherPage } from "#lib/launcher/save.ts";
+import { PAGES_DEV_MOVE_URL } from "#lib/legacy-import/handoff.ts";
 import { startLegacyImport } from "#lib/legacy-import/start.ts";
 import BackupPanel from "#lib/library/BackupPanel.svelte";
 import DocumentEditForm from "#lib/library/DocumentEditForm.svelte";
@@ -422,6 +423,14 @@ async function undo() {
 					{/each}
 				</tbody>
 			</table>
+		{/if}
+
+		{#if loaded}
+			<!-- The Move (ADR 0006): 1.x readers on speeedy.pages.dev bring their Library over from there. -->
+			<p data-testid="library-move" class="label mt-s-3">
+				{m.library_move_lead()}
+				<a class="underline" href={PAGES_DEV_MOVE_URL} data-sveltekit-reload>{m.library_move_link()}</a>
+			</p>
 		{/if}
 	</div>
 

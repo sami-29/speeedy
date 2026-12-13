@@ -45,11 +45,11 @@ beforeEach(async () => {
 afterEach(() => banner.remove());
 
 describe("the Classic banner", () => {
-	it("links back to the 2.0 front door", () => {
+	it("links back to the 2.0 Library", () => {
 		const link = [...banner.querySelectorAll("a")].find((a) =>
 			/back to speeedy 2\.0/i.test(a.textContent ?? ""),
 		);
-		expect(link?.getAttribute("href")).toBe("/");
+		expect(link?.getAttribute("href")).toBe("/library");
 	});
 
 	it("offers 'Tell us what's missing' as a link, with no form showing yet", () => {

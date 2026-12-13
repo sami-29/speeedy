@@ -261,6 +261,8 @@
 	"library_field_language": "Language",
 	"library_language_detected": "Detected automatically ({language})",
 	"library_language_unknown": "Detected automatically",
+	"library_move_lead": "Used Speeedy before at speeedy.pages.dev?",
+	"library_move_link": "Bring your Library over",
 	"library_empty_lead": "Paste or drop a text above and it stays here, with your place in it. Or try a sample.",
 	"library_samples_label": "Samples",
 	"library_sample_read": "Read sample: {title}",

@@ -5,6 +5,9 @@ import type { LegacyImportResult, LegacyPayload } from "./types.ts";
 /** The exact 1.x pages.dev origin allowed to hand off a Library to `/move`. */
 export const PAGES_DEV_ORIGIN = "https://speeedy.pages.dev";
 
+/** Where a reader starts the Move: the 1.x build shows its one-click screen on `?move`. */
+export const PAGES_DEV_MOVE_URL = `${PAGES_DEV_ORIGIN}/?move`;
+
 export const HANDOFF_VERSION = 1 as const;
 
 export type HandoffReadyMessage = {

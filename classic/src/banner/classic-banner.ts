@@ -143,7 +143,7 @@ export class ClassicBanner extends LitElement {
 		return html`
       <div class="border-b border-base-200/80 bg-base-200/30 px-4 py-1.5 text-center text-sm" role="region" aria-label="Speeedy Classic">
         <p>
-          <a href="/" class="underline underline-offset-2">Back to Speeedy 2.0</a>
+          <a href="/library" class="underline underline-offset-2">Back to Speeedy 2.0</a>
           <span aria-hidden="true">·</span>
           <a href="#classic-missing-title" class="underline underline-offset-2" aria-haspopup="dialog" @click=${this.show}>Tell us what's missing</a>
         </p>

@@ -93,6 +93,19 @@ test.describe("resume", () => {
 });
 
 test.describe("the Library", () => {
+	test("offers a 1.x reader the Move from speeedy.pages.dev", async ({
+		page,
+	}) => {
+		await page.goto("/library");
+		const move = page.getByTestId("library-move");
+		await expect(move).toContainText(
+			"Used Speeedy before at speeedy.pages.dev?",
+		);
+		await expect(
+			move.getByRole("link", { name: "Bring your Library over" }),
+		).toHaveAttribute("href", "https://speeedy.pages.dev/?move");
+	});
+
 	test("shows sample documents to a first-time reader and opens one as a demo", async ({
 		page,
 	}) => {
