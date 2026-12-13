@@ -54,7 +54,7 @@ export type SyncOutcome =
 	  }
 	| {
 			status: "unavailable";
-			reason: "offline" | "signed-out" | "not-plus" | "error";
+			reason: "offline" | "signed-out" | "not-plus" | "sync-off" | "error";
 			detail?: string;
 	  };
 
@@ -154,7 +154,7 @@ export function generationOf(cursor: string | null): string | null {
 }
 
 function unavailable(failure: {
-	kind: "offline" | "signed-out" | "not-plus" | "error";
+	kind: "offline" | "signed-out" | "not-plus" | "sync-off" | "error";
 	status?: number;
 	error?: string;
 }): SyncOutcome {

@@ -56,6 +56,8 @@ type Calls = {
 function fakeWorker(options: {
 	server?: ServerState;
 	pullStatus?: number;
+	/** The `error` the failed pull answers with, as worker/src/sync.ts names it. */
+	pullError?: string;
 	offline?: boolean;
 	text?: string;
 }): { fetcher: typeof fetch; calls: Calls } {
@@ -78,7 +80,8 @@ function fakeWorker(options: {
 		const method = init?.method ?? "GET";
 		if (url.startsWith("/api/sync/pull")) {
 			calls.pull.push(url);
-			if (options.pullStatus) return json({ error: "no" }, options.pullStatus);
+			if (options.pullStatus)
+				return json({ error: options.pullError ?? "no" }, options.pullStatus);
 			return json({
 				...server,
 				cursor: `${server.generation}.9`,
@@ -266,7 +269,10 @@ describe("one Sync pass", () => {
 	});
 
 	it("reports an account without Plus as not-plus", async () => {
-		const { fetcher } = fakeWorker({ pullStatus: 403 });
+		const { fetcher } = fakeWorker({
+			pullStatus: 403,
+			pullError: "plus_inactive",
+		});
 		const { port } = fakePort(deviceState());
 		expect(await runSync({ port, fetcher, cursor: null })).toEqual({
 			status: "unavailable",

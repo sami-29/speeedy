@@ -1,0 +1,197 @@
+import type { FirstSyncAnswer } from "@speeedy/sync";
+import type { SyncOutcome } from "./engine.ts";
+import {
+	createSyncQueue,
+	type DirtyReason,
+	type QueueTimers,
+} from "./queue.ts";
+
+// When Sync runs on this device (ticket 54). Nothing runs, and nothing is stored, until the
+// gate says the reader is signed in to an Account with Plus that has agreed to Sync. Then:
+// - a change the reader makes flags the device and pushes, except a Position saved while
+//   playing, which only flags: the pause that follows pushes it;
+// - the page hiding or going away pushes whatever is flagged;
+// - the app opening, a document opening and the tab showing again pull.
+// A pass always does both (pull, merge, push), so "push" and "pull" differ only in what
+// asks for one. Every changed record the merge finds newer than the account's goes up in
+// that one pass, so ten Position saves become one upload of the latest.
+
+/**
+ * `on`: signed in, Plus includes Sync, and the Account agreed to it. `ask`: signed in with
+ * Plus, and the Account has never answered the consent screen. `off`: anything else.
+ */
+export type SyncGate = "on" | "ask" | "off";
+
+/** A record changed. `position` is a Position saved while reading, which only flags. */
+export type ChangeReason = DirtyReason | "position";
+
+/** The page's comings and goings, so a test can stand in for `document` and `window`. */
+export type PageEvents = {
+	/** Watches the page; returns a function that stops watching. */
+	watch(handlers: { hidden(): void; visible(): void }): () => void;
+};
+
+export type SyncControllerOptions = {
+	gate: () => Promise<SyncGate>;
+	/** One pass of the engine, from this cursor, with First sync's answer when there is one. */
+	pass: (input: {
+		cursor: string | null;
+		firstSyncAnswer?: FirstSyncAnswer;
+	}) => Promise<SyncOutcome>;
+	/** Where the device keeps the cursor of its last successful pass. */
+	cursor: { read(): string | null; write(cursor: string): void };
+	timers: QueueTimers;
+	page: PageEvents;
+	/** First sync found documents the account lacks: the reader is asked what to do. */
+	onQuestion?: (documents: number) => void;
+	onOutcome?: (outcome: SyncOutcome) => void;
+};
+
+export type SyncController = {
+	/** Reads the gate once; when it is `on`, watches the page and pulls. */
+	start(): Promise<SyncGate>;
+	changed(reason: ChangeReason): void;
+	/** Pulls now (a document opened), or joins the pass already running. */
+	pull(): Promise<SyncOutcome | null>;
+	/**
+	 * Holds every push until the returned function is called, except the one the page sends
+	 * as it goes away. The Library's Undo holds a delete this way for its 5 seconds.
+	 */
+	hold(): () => void;
+	/** The reader's answer to First sync's question: runs the pass with it. */
+	answer(answer: FirstSyncAnswer): Promise<SyncOutcome | null>;
+	stop(): void;
+};
+
+export function createSyncController(
+	options: SyncControllerOptions,
+): SyncController {
+	let starting: Promise<SyncGate> | undefined;
+	let active = false;
+	let stopped = false;
+	/** A change since the last pass read the Library. */
+	let flagged = false;
+	let running = false;
+	let holds = 0;
+	/** A push asked for while held. */
+	let deferred = false;
+	/** First sync asked its question and the reader has not answered. */
+	let asking = false;
+	let firstSyncAnswer: FirstSyncAnswer | undefined;
+	let unwatch: (() => void) | undefined;
+
+	const run = async (): Promise<SyncOutcome> => {
+		running = true;
+		// The pass reads the Library from here on: a change after this is flagged again.
+		flagged = false;
+		let outcome: SyncOutcome;
+		try {
+			outcome = await options.pass({
+				cursor: options.cursor.read(),
+				...(firstSyncAnswer ? { firstSyncAnswer } : {}),
+			});
+		} catch (error) {
+			outcome = {
+				status: "unavailable",
+				reason: "error",
+				detail: error instanceof Error ? error.message : String(error),
+			};
+		} finally {
+			running = false;
+		}
+		if (outcome.status === "synced") {
+			options.cursor.write(outcome.cursor);
+			firstSyncAnswer = undefined;
+		} else {
+			// Nothing reached the account: whatever was flagged still is.
+			flagged = true;
+			if (outcome.status === "question") {
+				asking = true;
+				options.onQuestion?.(outcome.documents);
+			}
+		}
+		options.onOutcome?.(outcome);
+		return outcome;
+	};
+
+	const queue = createSyncQueue({ run, timers: options.timers });
+	const live = () => active && !stopped;
+
+	const push = (reason: DirtyReason) => {
+		if (!live() || asking) return;
+		if (holds > 0) {
+			deferred = true;
+			return;
+		}
+		queue.markDirty(reason);
+	};
+
+	const pull = async (): Promise<SyncOutcome | null> => {
+		if (!live() || asking) return null;
+		if (holds > 0) {
+			deferred = true;
+			return null;
+		}
+		return queue.flush();
+	};
+
+	const hidden = () => {
+		// The page may not come back: send what is flagged now, held or not.
+		if (!live() || asking || !flagged) return;
+		queue.markDirty("pagehide");
+	};
+
+	return {
+		start() {
+			starting ??= options.gate().then((gate) => {
+				if (gate !== "on" || stopped) return gate;
+				active = true;
+				unwatch = options.page.watch({
+					hidden,
+					visible: () => void pull(),
+				});
+				void pull();
+				return gate;
+			});
+			return starting;
+		},
+		changed(reason) {
+			if (!live()) return;
+			flagged = true;
+			if (reason === "position") {
+				// Saved while playing: the pause pushes it. A pass reading the Library right
+				// now may have missed it, so that one runs again.
+				if (running) queue.markDirty("pause");
+				return;
+			}
+			push(reason);
+		},
+		pull,
+		hold() {
+			holds++;
+			let released = false;
+			return () => {
+				if (released) return;
+				released = true;
+				holds--;
+				if (holds === 0 && deferred) {
+					deferred = false;
+					push("delete");
+				}
+			};
+		},
+		async answer(answer) {
+			if (!live()) return null;
+			firstSyncAnswer = answer;
+			asking = false;
+			return queue.flush();
+		},
+		stop() {
+			stopped = true;
+			active = false;
+			queue.stop();
+			unwatch?.();
+			unwatch = undefined;
+		},
+	};
+}

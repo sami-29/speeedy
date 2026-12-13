@@ -25,6 +25,12 @@ onMount(() => {
 	};
 });
 
+// Sync starts with the app, once it has shown: it reads the plan and the Account's consent,
+// and pulls only for a signed-in Account with Plus that agreed to it.
+onMount(() => {
+	void import("#lib/sync/instance.ts").then(({ startSync }) => startSync());
+});
+
 // Buttons, links and switches make a short sound inside the app, and never on a public page.
 // The audio system is its own chunk, fetched once the app has shown, so no public page and
 // no app page's first paint waits for it; a press before it arrives sounds when it does.

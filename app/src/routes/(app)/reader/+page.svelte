@@ -30,6 +30,8 @@ import ReaderShell from "#lib/reader/ReaderShell.svelte";
 import { type Reading, startReading } from "#lib/reader/reading.ts";
 import { type ReaderSettings, withPreset } from "#lib/reader/settings.ts";
 import { startSurveys } from "#lib/surveys/instance.ts";
+import { libraryChanged } from "#lib/sync/changes.ts";
+import { pullSync } from "#lib/sync/instance.ts";
 import { goto, replaceState } from "$app/navigation";
 import { navigating, page } from "$app/state";
 
@@ -89,7 +91,13 @@ function show(
 			save: (position, progress) => store.savePosition(id, position, progress),
 			progress: progressTracker(document),
 			keeper: createPositionKeeper(deviceStorage(), id),
+			// A pause's Position is in the Library: Sync pushes it.
+			onSaved: (final) => {
+				if (final) libraryChanged("pause");
+			},
 		});
+		// A document opened: Sync pulls, in case it was read further on another device.
+		void pullSync();
 	}
 	failed = false;
 	const chapters = chapterList(document);
