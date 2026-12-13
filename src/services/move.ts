@@ -282,7 +282,7 @@ function showScreen(payload: MovePayload): void {
 	const confirmFresh = () =>
 		render(
 			`<h1>Start without your Library?</h1>
-			<p>Nothing is deleted: your Library stays safe here at speeedy.pages.dev. You can bring it over any time from Settings on speeedy.app.</p>
+			<p>Nothing is deleted: your Library stays safe here at speeedy.pages.dev. To bring it over later, open speeedy.pages.dev/?move in this browser.</p>
 			<div class="move-actions">
 				<button class="move-primary" data-act="back">Bring my Library after all</button>
 				<button data-act="go">Start fresh</button>
