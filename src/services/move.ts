@@ -88,7 +88,7 @@ export function handOver(options: {
 	payload: MovePayload;
 	timeoutMs?: number;
 }): Promise<HandOverResult> {
-	const { win, popup, payload, timeoutMs = 60_000 } = options;
+	const { win, popup, payload, timeoutMs = 180_000 } = options;
 	return new Promise((resolve) => {
 		let sent = false;
 		const finish = (result: HandOverResult) => {
@@ -133,12 +133,7 @@ export function handOver(options: {
 }
 
 /** The 1.x Library as it is, read-only. Records are checked on speeedy.app, not here. */
-export async function readLibrary(): Promise<MovePayload> {
-	const empty: MovePayload = {
-		documents: [],
-		profile: null,
-		lastDocumentId: null,
-	};
+export async function readLibrary(): Promise<MovePayload | null> {
 	let lastDocumentId: string | null = null;
 	try {
 		lastDocumentId = localStorage.getItem(LAST_DOC_KEY) || null;
@@ -155,7 +150,8 @@ export async function readLibrary(): Promise<MovePayload> {
 			resolve(null);
 		}
 	});
-	if (!db) return { ...empty, lastDocumentId };
+	if (!db) return null;
+	let failed = false;
 	const read = <T>(store: string, run: (s: IDBObjectStore) => IDBRequest<T>) =>
 		new Promise<T | null>((resolve) => {
 			if (!db.objectStoreNames.contains(store)) return resolve(null);
@@ -164,8 +160,12 @@ export async function readLibrary(): Promise<MovePayload> {
 					db.transaction(store, "readonly").objectStore(store),
 				);
 				request.onsuccess = () => resolve(request.result);
-				request.onerror = () => resolve(null);
+				request.onerror = () => {
+					failed = true;
+					resolve(null);
+				};
 			} catch {
+				failed = true;
 				resolve(null);
 			}
 		});
@@ -174,6 +174,7 @@ export async function readLibrary(): Promise<MovePayload> {
 		read("profile", (s) => s.get("user-profile")),
 	]);
 	db.close();
+	if (failed) return null;
 	return {
 		documents: documents ?? [],
 		profile: profile ?? null,
@@ -205,6 +206,10 @@ function remember(value: Remembered): void {
 export async function startMove(): Promise<boolean> {
 	if (location.hostname !== PAGES_DEV_HOST) return true;
 	const payload = await readLibrary();
+	if (!payload) {
+		showScreen(null);
+		return false;
+	}
 	const decision = decideMove({
 		host: location.hostname,
 		search: location.search,
@@ -233,15 +238,13 @@ const STYLE = `
 .move button:focus-visible,.move a:focus-visible{outline:2px solid var(--move-accent);outline-offset:2px}
 `;
 
-function showScreen(payload: MovePayload): void {
+function showScreen(data: MovePayload | null): void {
 	const style = document.createElement("style");
 	style.textContent = STYLE;
 	document.head.append(style);
 	const root = document.createElement("main");
 	root.className = "move";
 	document.body.replaceChildren(root);
-	const count = payload.documents.length;
-	const has = hasLibrary(payload);
 
 	const render = (html: string, wire: (scope: HTMLElement) => void) => {
 		root.innerHTML = `<div class="move-card" role="region" aria-live="polite">${html}</div>`;
@@ -249,6 +252,21 @@ function showScreen(payload: MovePayload): void {
 		root.querySelector<HTMLElement>("button, a")?.focus();
 	};
 
+	if (!data) {
+		render(
+			`<h1>We couldn’t open your Library</h1>
+ <p>Nothing was deleted. Close other Speeedy tabs, check that this browser allows site storage, then try again.</p>
+ <div class="move-actions"><button class="move-primary">Try again</button><a class="move-button" href="https://speeedy.app/">Open Speeedy without moving</a></div>`,
+			(scope) =>
+				scope
+					.querySelector("button")
+					?.addEventListener("click", () => location.reload()),
+		);
+		return;
+	}
+	const payload = data;
+	const count = payload.documents.length;
+	const has = hasLibrary(payload);
 	const offer = () =>
 		render(
 			`<h1>Speeedy has moved to speeedy.app</h1>

@@ -4,6 +4,7 @@ import {
 	handOver,
 	hasLibrary,
 	type MoveWindow,
+	readLibrary,
 	SPEEEDY_APP,
 	targetUrl,
 } from "./move.js";
@@ -206,5 +207,25 @@ describe("handing the Library over", () => {
 		});
 		await done;
 		expect(listeners.size).toBe(0);
+	});
+});
+
+describe("unavailable storage", () => {
+	it("keeps a failed read distinct from an empty Library", async () => {
+		const original = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+		Object.defineProperty(globalThis, "indexedDB", {
+			configurable: true,
+			value: {
+				open() {
+					throw new Error("Storage unavailable");
+				},
+			},
+		});
+		try {
+			expect(await readLibrary()).toBe(null);
+		} finally {
+			if (original) Object.defineProperty(globalThis, "indexedDB", original);
+			else Reflect.deleteProperty(globalThis, "indexedDB");
+		}
 	});
 });
