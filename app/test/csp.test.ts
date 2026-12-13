@@ -49,10 +49,12 @@ describe("contentSecurityPolicy", () => {
 		expect(script).toContain("'wasm-unsafe-eval'");
 	});
 
-	it("reaches nothing but the site and the Turnstile widget", () => {
+	it("reaches nothing but the site, the Turnstile widget and the voice's pinned downloads", () => {
 		expect(policy).toContain("default-src 'self'");
+		// The on-device voice fetches its model from Hugging Face, which redirects to its CDN
+		// (us.aws.cdn.hf.co), and its lexicon from GitHub (packages/kokoro/src/assets.ts).
 		expect(policy).toContain(
-			"connect-src 'self' https://challenges.cloudflare.com",
+			"connect-src 'self' https://challenges.cloudflare.com https://huggingface.co https://*.hf.co https://raw.githubusercontent.com",
 		);
 		expect(policy).toContain("frame-src https://challenges.cloudflare.com");
 		expect(policy).toContain("script-src 'self'");
