@@ -77,6 +77,8 @@ export type SyncPass = {
 	cursor: string | null;
 	/** The reader's answer to First sync's one question, when they gave one. */
 	firstSyncAnswer?: FirstSyncAnswer;
+	/** This device last synced with another Account: First sync asks even of an empty one. */
+	otherAccount?: boolean;
 	syncedSettings?: readonly string[];
 };
 
@@ -85,6 +87,7 @@ export async function runSync({
 	fetcher = fetch,
 	cursor,
 	firstSyncAnswer,
+	otherAccount = false,
 	syncedSettings = SYNCED_SETTINGS,
 }: SyncPass): Promise<SyncOutcome> {
 	// The merge reads the server's side as the whole account: a document or delete missing
@@ -100,6 +103,7 @@ export async function runSync({
 		now: port.now(),
 		newId: () => port.newId(),
 		firstSyncAnswer,
+		otherAccount,
 		syncedSettings,
 	});
 	if (merged.status === "question")

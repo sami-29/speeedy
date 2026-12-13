@@ -55,12 +55,14 @@ const withdrawnMidRequest = (
 	},
 });
 
+/** The consent read, without the Account ID it always carries (asserted on its own). */
 const read = async (cookie: string) => {
 	const res = await call("/api/sync/consent", { cookie });
-	return {
-		status: res.status,
-		body: (await res.json()) as { consent?: unknown },
+	const { account: _, ...body } = (await res.json()) as {
+		consent?: unknown;
+		account?: unknown;
 	};
+	return { status: res.status, body };
 };
 
 describe("the Account's Sync consent", () => {
@@ -78,12 +80,29 @@ describe("the Account's Sync consent", () => {
 	});
 
 	it("tells the app when the plan has no Sync, so it neither starts nor asks", async () => {
-		const { cookie } = await signIn("free@example.com", {
+		const { cookie, accountId } = await signIn("free@example.com", {
 			plus: false,
 			consent: null,
 		});
 		const res = await call("/api/sync/consent", { cookie });
-		expect(await res.json()).toEqual({ sync: false, consent: null });
+		expect(await res.json()).toEqual({
+			sync: false,
+			consent: null,
+			account: accountId,
+		});
+	});
+
+	it("names the signed-in Account, so a shared device keeps two Accounts apart", async () => {
+		const a = await signIn("a@example.com");
+		const b = await signIn("b@example.com");
+		const accountOf = async (cookie: string) =>
+			(
+				(await (await call("/api/sync/consent", { cookie })).json()) as {
+					account?: unknown;
+				}
+			).account;
+		expect(await accountOf(a.cookie)).toBe(a.accountId);
+		expect(await accountOf(b.cookie)).toBe(b.accountId);
 	});
 
 	it("keeps 'Not now' on the Account, so another device does not ask again", async () => {

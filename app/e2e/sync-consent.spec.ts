@@ -51,7 +51,7 @@ test.describe("the Sync consent screen (ticket 54)", () => {
 		page,
 	}) => {
 		const { calls, answers } = await fakeSync(page, [
-			[200, { sync: true, consent: null }],
+			[200, { sync: true, consent: null, account: "acct-1" }],
 			[200, { consent: "off" }],
 		]);
 		await page.goto("/library");
@@ -78,9 +78,9 @@ test.describe("the Sync consent screen (ticket 54)", () => {
 
 	test("[Turn on Sync] saves the answer and starts Sync", async ({ page }) => {
 		const { calls, answers } = await fakeSync(page, [
-			[200, { sync: true, consent: null }],
+			[200, { sync: true, consent: null, account: "acct-1" }],
 			[200, { consent: "on" }],
-			[200, { sync: true, consent: "on" }],
+			[200, { sync: true, consent: "on", account: "acct-1" }],
 		]);
 		await page.goto("/library");
 		await consentScreen(page)
@@ -91,7 +91,7 @@ test.describe("the Sync consent screen (ticket 54)", () => {
 		expect(answers).toContainEqual({ consent: "on" });
 		expect(
 			await page.evaluate(() => localStorage.getItem("speeedy.sync-cursor")),
-		).toBe(JSON.stringify("gen-1.1"));
+		).toBe(JSON.stringify({ account: "acct-1", cursor: "gen-1.1" }));
 	});
 
 	test("asks nothing and syncs nothing for a reader who is signed out, on Free or said no", async ({
@@ -99,8 +99,8 @@ test.describe("the Sync consent screen (ticket 54)", () => {
 	}) => {
 		for (const answer of [
 			[401, { error: "signed_out" }],
-			[200, { sync: false, consent: null }],
-			[200, { sync: true, consent: "off" }],
+			[200, { sync: false, consent: null, account: "acct-1" }],
+			[200, { sync: true, consent: "off", account: "acct-1" }],
 		] as Answer[]) {
 			await page.unrouteAll();
 			const { calls } = await fakeSync(page, [answer]);
@@ -118,7 +118,9 @@ test.describe("First sync's question (ticket 54)", () => {
 		page,
 	}) => {
 		// A document on this device first, with Sync off.
-		await fakeSync(page, [[200, { sync: false, consent: null }]]);
+		await fakeSync(page, [
+			[200, { sync: false, consent: null, account: "acct-1" }],
+		]);
 		await page.goto("/reader");
 		await page
 			.getByRole("textbox", { name: "Text to read" })
@@ -141,7 +143,7 @@ test.describe("First sync's question (ticket 54)", () => {
 		};
 		const { calls } = await fakeSync(
 			page,
-			[[200, { sync: true, consent: "on" }]],
+			[[200, { sync: true, consent: "on", account: "acct-1" }]],
 			{ ...EMPTY_ACCOUNT, documents: [elsewhere] },
 		);
 		await page.goto("/library");
@@ -160,5 +162,69 @@ test.describe("First sync's question (ticket 54)", () => {
 		await expect.poll(() => calls).toContain("POST /api/sync/push");
 		// Kept on this device: nothing of it was announced or uploaded.
 		expect(calls).not.toContain("POST /api/sync/announce");
+	});
+});
+
+/** Reads the one document this device holds, as the Library stored it. */
+const storedDocument = (page: Page) =>
+	page.evaluate(
+		() =>
+			new Promise<{ id: string; contentHash: string; deviceOnly: boolean }>(
+				(resolve, reject) => {
+					const open = indexedDB.open("speeedy-library");
+					open.onerror = () => reject(open.error);
+					open.onsuccess = () => {
+						const all = open.result
+							.transaction("documents")
+							.objectStore("documents")
+							.getAll();
+						all.onsuccess = () => resolve(all.result[0]);
+						all.onerror = () => reject(all.error);
+					};
+				},
+			),
+	);
+
+/** Reads a document into this device's Library with Sync off. */
+async function readHere(page: Page, text: string) {
+	await fakeSync(page, [
+		[200, { sync: false, consent: null, account: "acct-1" }],
+	]);
+	await page.goto("/reader");
+	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
+	await page.getByRole("button", { name: "Start" }).click();
+	await expect(page.getByTestId("word")).toHaveText(/\S/);
+	await page.unrouteAll();
+}
+
+test.describe("First sync on a device another Account synced on (review M3)", () => {
+	test("asks even of an empty account, with Keep on this device only first", async ({
+		page,
+	}) => {
+		await readHere(page, "A document another Account read on this device.");
+		await page.evaluate(() =>
+			localStorage.setItem(
+				"speeedy.sync-cursor",
+				JSON.stringify({ account: "acct-other", cursor: "gen-other.4" }),
+			),
+		);
+		const { calls } = await fakeSync(page, [
+			[200, { sync: true, consent: "on", account: "acct-1" }],
+		]);
+		await page.goto("/library");
+		const question = page.getByRole("dialog", {
+			name: "This device has 1 document and reading history that aren't in your account",
+		});
+		await expect(question).toBeVisible();
+		const keep = question.getByRole("button", {
+			name: "Keep them on this device only",
+		});
+		await expect(keep).toBeFocused();
+		expect(calls).not.toContain("POST /api/sync/push");
+
+		await keep.click();
+		await expect.poll(() => calls).toContain("POST /api/sync/push");
+		expect(calls).not.toContain("POST /api/sync/announce");
+		expect((await storedDocument(page)).deviceOnly).toBe(true);
 	});
 });

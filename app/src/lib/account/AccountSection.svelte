@@ -39,6 +39,10 @@ onMount(async () => {
 	account = await readAccount();
 });
 
+/** Sync reads the gate again: it stops once the Account is signed out. */
+const restartSync = () =>
+	void import("#lib/sync/instance.ts").then((sync) => sync.restartSync());
+
 const SURFACE_NAMES: Record<Surface, () => string> = {
 	web: m.account_surface_web,
 	pwa: m.account_surface_pwa,
@@ -51,6 +55,7 @@ const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 function signedOut() {
 	account = { kind: "signed_out" };
 	note = m.account_signed_out();
+	restartSync();
 }
 
 async function end(item: SignInItem) {

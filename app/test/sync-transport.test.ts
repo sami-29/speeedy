@@ -63,12 +63,30 @@ describe("Sync's requests", () => {
 describe("Sync consent", () => {
 	it("reads whether Sync may run and the Account's answer, and nothing from a broken answer", async () => {
 		for (const [body, status, expected] of [
-			[{ sync: true, consent: "on" }, 200, { sync: true, consent: "on" }],
-			[{ sync: true, consent: "off" }, 200, { sync: true, consent: "off" }],
-			[{ sync: true, consent: null }, 200, { sync: true, consent: null }],
-			[{ sync: false, consent: null }, 200, { sync: false, consent: null }],
-			[{ sync: true, consent: "maybe" }, 200, "failed"],
-			[{ consent: "on" }, 200, "failed"],
+			[
+				{ sync: true, consent: "on", account: "a1" },
+				200,
+				{ sync: true, consent: "on", account: "a1" },
+			],
+			[
+				{ sync: true, consent: "off", account: "a1" },
+				200,
+				{ sync: true, consent: "off", account: "a1" },
+			],
+			[
+				{ sync: true, consent: null, account: "a1" },
+				200,
+				{ sync: true, consent: null, account: "a1" },
+			],
+			[
+				{ sync: false, consent: null, account: "a1" },
+				200,
+				{ sync: false, consent: null, account: "a1" },
+			],
+			[{ sync: true, consent: "maybe", account: "a1" }, 200, "failed"],
+			[{ consent: "on", account: "a1" }, 200, "failed"],
+			// Without the Account it is for, a device could not keep two Accounts apart.
+			[{ sync: true, consent: "on" }, 200, "failed"],
 			[{}, 401, "signed-out"],
 			[{}, 500, "failed"],
 		] as const) {
@@ -96,17 +114,20 @@ describe("Sync consent", () => {
 describe("the gate Sync starts behind", () => {
 	it("is on only for a signed-in Account with Sync in its plan that agreed", async () => {
 		const { readGate } = await import("../src/lib/sync/instance.ts");
-		for (const [status, body, gate] of [
-			[200, { sync: true, consent: "on" }, "on"],
-			[200, { sync: true, consent: null }, "ask"],
-			[200, { sync: true, consent: "off" }, "off"],
-			[200, { sync: false, consent: "on" }, "off"],
-			[200, { sync: false, consent: null }, "off"],
-			[401, { error: "signed_out" }, "off"],
-			[500, {}, "off"],
+		for (const [status, body, gate, account] of [
+			[200, { sync: true, consent: "on", account: "a1" }, "on", "a1"],
+			[200, { sync: true, consent: null, account: "a1" }, "ask", "a1"],
+			[200, { sync: true, consent: "off", account: "a1" }, "off", "a1"],
+			[200, { sync: false, consent: "on", account: "a1" }, "off", "a1"],
+			[200, { sync: false, consent: null, account: "a1" }, "off", "a1"],
+			[401, { error: "signed_out" }, "off", null],
+			[500, {}, "off", null],
 		] as const) {
 			const { fetcher } = recorder(() => Response.json(body, { status }));
-			expect(await readGate(fetcher), JSON.stringify(body)).toBe(gate);
+			expect(await readGate(fetcher), JSON.stringify(body)).toEqual({
+				gate,
+				account,
+			});
 		}
 	});
 });

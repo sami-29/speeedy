@@ -6,7 +6,7 @@ import type { PositionMove, SyncOutcome } from "./engine.ts";
 
 export type SyncEvent =
 	| { kind: "gate"; gate: SyncGate }
-	| { kind: "question"; documents: number }
+	| { kind: "question"; documents: number; otherAccount: boolean }
 	| { kind: "outcome"; outcome: SyncOutcome };
 
 const listeners = new Set<(event: SyncEvent) => void>();

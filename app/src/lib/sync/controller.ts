@@ -22,6 +22,12 @@ import {
  */
 export type SyncGate = "on" | "ask" | "off";
 
+/** The gate, and the signed-in Account it was read for (null when signed out). */
+export type GateReading = { gate: SyncGate; account: string | null };
+
+/** The cursor of this device's last successful pass, and the Account it synced with. */
+export type SavedCursor = { account: string | null; cursor: string };
+
 /** A record changed. `position` is a Position saved while reading, which only flags. */
 export type ChangeReason = DirtyReason | "position";
 
@@ -32,18 +38,25 @@ export type PageEvents = {
 };
 
 export type SyncControllerOptions = {
-	gate: () => Promise<SyncGate>;
-	/** One pass of the engine, from this cursor, with First sync's answer when there is one. */
+	gate: () => Promise<GateReading>;
+	/**
+	 * One pass of the engine, from this cursor, with First sync's answer when there is one.
+	 * `otherAccount` when this device last synced with another Account than the one signed in.
+	 */
 	pass: (input: {
 		cursor: string | null;
 		firstSyncAnswer?: FirstSyncAnswer;
+		otherAccount?: boolean;
 	}) => Promise<SyncOutcome>;
-	/** Where the device keeps the cursor of its last successful pass. */
-	cursor: { read(): string | null; write(cursor: string): void };
+	/** Where the device keeps the cursor of its last successful pass, with its Account. */
+	cursor: { read(): SavedCursor | null; write(saved: SavedCursor): void };
 	timers: QueueTimers;
 	page: PageEvents;
-	/** First sync found documents the account lacks: the reader is asked what to do. */
-	onQuestion?: (documents: number) => void;
+	/**
+	 * First sync found documents the account lacks: the reader is asked what to do. With
+	 * `otherAccount`, they may be another Account's, so keeping them here is the default.
+	 */
+	onQuestion?: (documents: number, otherAccount: boolean) => void;
 	onOutcome?: (outcome: SyncOutcome) => void;
 };
 
@@ -79,15 +92,22 @@ export function createSyncController(
 	let asking = false;
 	let firstSyncAnswer: FirstSyncAnswer | undefined;
 	let unwatch: (() => void) | undefined;
+	/** The Account the gate was read for. */
+	let account: string | null = null;
 
 	const run = async (): Promise<SyncOutcome> => {
 		running = true;
 		// The pass reads the Library from here on: a change after this is flagged again.
 		flagged = false;
+		// A cursor another Account left on this device is not this Account's place: its First
+		// sync runs, and asks before anything of the other Account's goes up (review M3).
+		const saved = options.cursor.read();
+		const otherAccount = saved !== null && saved.account !== account;
 		let outcome: SyncOutcome;
 		try {
 			outcome = await options.pass({
-				cursor: options.cursor.read(),
+				cursor: otherAccount ? null : (saved?.cursor ?? null),
+				...(otherAccount ? { otherAccount } : {}),
 				...(firstSyncAnswer ? { firstSyncAnswer } : {}),
 			});
 		} catch (error) {
@@ -100,14 +120,14 @@ export function createSyncController(
 			running = false;
 		}
 		if (outcome.status === "synced") {
-			options.cursor.write(outcome.cursor);
+			options.cursor.write({ account, cursor: outcome.cursor });
 			firstSyncAnswer = undefined;
 		} else {
 			// Nothing reached the account: whatever was flagged still is.
 			flagged = true;
 			if (outcome.status === "question") {
 				asking = true;
-				options.onQuestion?.(outcome.documents);
+				options.onQuestion?.(outcome.documents, otherAccount);
 			}
 		}
 		options.onOutcome?.(outcome);
@@ -143,8 +163,10 @@ export function createSyncController(
 
 	return {
 		start() {
-			starting ??= options.gate().then((gate) => {
+			starting ??= options.gate().then((reading) => {
+				const { gate } = reading;
 				if (gate !== "on" || stopped) return gate;
+				account = reading.account;
 				active = true;
 				unwatch = options.page.watch({
 					hidden,

@@ -192,8 +192,11 @@ export async function downloadText(
 /** The Account's answer to the Sync consent screen: none until it has been shown and answered. */
 export type Consent = "on" | "off" | null;
 
-/** Whether Sync may run for the signed-in Account: its plan includes Sync, and its answer. */
-export type SyncStatus = { sync: boolean; consent: Consent };
+/**
+ * Whether Sync may run for the signed-in Account: its plan includes Sync, its answer, and
+ * which Account it is.
+ */
+export type SyncStatus = { sync: boolean; consent: Consent; account: string };
 
 /** `GET /api/sync/consent`: one request tells the app whether to start Sync or to ask. */
 export async function readConsent(
@@ -204,13 +207,15 @@ export async function readConsent(
 	if (answer.status === 401) return "signed-out";
 	if (answer.status !== 200) return "failed";
 	try {
-		const { consent, sync } = (await answer.json()) as {
+		const { consent, sync, account } = (await answer.json()) as {
 			consent?: unknown;
 			sync?: unknown;
+			account?: unknown;
 		};
-		if (typeof sync !== "boolean") return "failed";
+		if (typeof sync !== "boolean" || typeof account !== "string" || !account)
+			return "failed";
 		return consent === "on" || consent === "off" || consent === null
-			? { sync, consent }
+			? { sync, consent, account }
 			: "failed";
 	} catch {
 		return "failed";

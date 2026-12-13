@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	createSyncController,
 	type PageEvents,
+	type SavedCursor,
 	type SyncGate,
 } from "../src/lib/sync/controller.ts";
 import type { SyncOutcome } from "../src/lib/sync/engine.ts";
@@ -64,33 +65,45 @@ const settle = async () => {
 function setup(
 	options: {
 		gate?: SyncGate;
+		/** The signed-in Account the gate reads. */
+		account?: string;
 		outcomes?: SyncOutcome[];
+		/** The cursor this device holds, saved by `account` (this Account by default). */
 		cursor?: string | null;
+		savedBy?: string;
 	} = {},
 ) {
-	const passes: { cursor: string | null; firstSyncAnswer?: FirstSyncAnswer }[] =
-		[];
+	const account = options.account ?? "acct-1";
+	const passes: {
+		cursor: string | null;
+		firstSyncAnswer?: FirstSyncAnswer;
+		otherAccount?: boolean;
+	}[] = [];
 	const outcomes = [...(options.outcomes ?? [])];
-	let stored = options.cursor ?? null;
-	const questions: number[] = [];
+	let stored: SavedCursor | null =
+		options.cursor == null
+			? null
+			: { account: options.savedBy ?? account, cursor: options.cursor };
+	const questions: { documents: number; otherAccount: boolean }[] = [];
 	const results: SyncOutcome[] = [];
 	const page = fakePage();
 	const clock = fakeTimers();
 	const controller = createSyncController({
-		gate: async () => options.gate ?? "on",
+		gate: async () => ({ gate: options.gate ?? "on", account }),
 		pass: async (input) => {
 			passes.push(input);
 			return outcomes.shift() ?? synced();
 		},
 		cursor: {
 			read: () => stored,
-			write: (cursor) => {
-				stored = cursor;
+			write: (saved) => {
+				stored = saved;
 			},
 		},
 		timers: clock.timers,
 		page: page.page,
-		onQuestion: (documents) => questions.push(documents),
+		onQuestion: (documents, otherAccount) =>
+			questions.push({ documents, otherAccount }),
 		onOutcome: (outcome) => results.push(outcome),
 	});
 	return {
@@ -100,7 +113,8 @@ function setup(
 		results,
 		page,
 		clock,
-		cursor: () => stored,
+		cursor: () => stored?.cursor ?? null,
+		saved: () => stored,
 	};
 }
 
@@ -206,7 +220,7 @@ describe("when a pass runs", () => {
 		let release: (() => void) | undefined;
 		const passes: unknown[] = [];
 		const controller = createSyncController({
-			gate: async () => "on",
+			gate: async () => ({ gate: "on", account: "acct-1" }),
 			pass: (input) => {
 				passes.push(input);
 				return new Promise((done) => {
@@ -241,7 +255,7 @@ describe("when a pass runs", () => {
 		let release: (() => void) | undefined;
 		let count = 0;
 		const controller = createSyncController({
-			gate: async () => "on",
+			gate: async () => ({ gate: "on", account: "acct-1" }),
 			pass: () => {
 				count++;
 				return new Promise((done) => {
@@ -336,7 +350,7 @@ describe("First sync's question", () => {
 		});
 		await controller.start();
 		await settle();
-		expect(questions).toEqual([12]);
+		expect(questions).toEqual([{ documents: 12, otherAccount: false }]);
 		expect(cursor()).toBeNull();
 		controller.changed("rename");
 		await controller.pull();
@@ -351,6 +365,44 @@ describe("First sync's question", () => {
 		controller.changed("rename");
 		await settle();
 		expect(passes.at(-1)).toEqual({ cursor: "gen-1.1" });
+	});
+
+	it("asks it, with no cursor, when this device last synced with another Account", async () => {
+		const { controller, passes, questions, saved } = setup({
+			account: "acct-b",
+			cursor: "gen-a.7",
+			savedBy: "acct-a",
+			outcomes: [{ status: "question", documents: 3 }],
+		});
+		await controller.start();
+		await settle();
+		// Account A's place in its own account says nothing about Account B's.
+		expect(passes).toEqual([{ cursor: null, otherAccount: true }]);
+		expect(questions).toEqual([{ documents: 3, otherAccount: true }]);
+		expect(saved()).toEqual({ account: "acct-a", cursor: "gen-a.7" });
+
+		await controller.answer("keep");
+		expect(passes.at(-1)).toEqual({
+			cursor: null,
+			otherAccount: true,
+			firstSyncAnswer: "keep",
+		});
+		// Synced: the cursor is Account B's now, and the next pass asks nothing.
+		expect(saved()).toEqual({ account: "acct-b", cursor: "gen-1.1" });
+		controller.changed("rename");
+		await settle();
+		expect(passes.at(-1)).toEqual({ cursor: "gen-1.1" });
+	});
+
+	it("keeps the cursor of the Account that last synced here", async () => {
+		const { controller, passes, saved } = setup({
+			account: "acct-a",
+			cursor: "gen-a.7",
+		});
+		await controller.start();
+		await settle();
+		expect(passes).toEqual([{ cursor: "gen-a.7" }]);
+		expect(saved()).toEqual({ account: "acct-a", cursor: "gen-1.1" });
 	});
 
 	it("tells the page about every outcome", async () => {

@@ -208,6 +208,48 @@ describe("one Sync pass", () => {
 		expect(outcome).toEqual({ status: "question", documents: 1 });
 	});
 
+	it("asks even of an empty account when this device last synced with another Account", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port } = fakePort(device, { texts: { [DOC.id]: "theirs" } });
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			otherAccount: true,
+		});
+		expect(outcome).toEqual({ status: "question", documents: 1 });
+		expect(calls.announce).toEqual([]);
+		expect(calls.push).toEqual([]);
+	});
+
+	it("sends another Account's documents nowhere when the reader keeps them here", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port, writes } = fakePort(device, {
+			texts: { [DOC.id]: "theirs" },
+		});
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			otherAccount: true,
+			firstSyncAnswer: "keep",
+		});
+		expect(outcome).toMatchObject({ status: "synced", uploaded: 0 });
+		expect(calls.announce).toEqual([]);
+		expect(calls.put).toEqual([]);
+		expect(writes).toContainEqual({
+			kind: "set-device-only",
+			id: DOC.id,
+			at: 1_000,
+		});
+	});
+
 	it("honours 'Add them to my account': the device's document goes up, the account's comes down", async () => {
 		const theirs = { ...DOC, id: "doc-server", contentHash: "hash-2" };
 		const { fetcher, calls } = fakeWorker({

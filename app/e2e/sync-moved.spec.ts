@@ -30,7 +30,7 @@ test("a Position moved by Sync is told, and Go back returns to where this device
 	// The document is read here first, with Sync off.
 	await fakeApi(page, "/api/sync/consent", [
 		200,
-		{ sync: false, consent: null },
+		{ sync: false, consent: null, account: "acct-1" },
 	]);
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
@@ -59,7 +59,7 @@ test("a Position moved by Sync is told, and Go back returns to where this device
 	await page.unrouteAll();
 	await fakeApi(page, "/api/sync/consent", [
 		200,
-		{ sync: true, consent: "on" },
+		{ sync: true, consent: "on", account: "acct-1" },
 	]);
 	await fakeApi(page, "/api/sync/pull", [
 		200,

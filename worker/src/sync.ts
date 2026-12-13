@@ -1249,8 +1249,8 @@ function upsertConsent(
 }
 
 /**
- * `GET /api/sync/consent`: whether the Account's plan includes Sync, and its answer (`on`,
- * `off` or null), so the app learns in one request whether to start Sync or ask. `POST` with
+ * `GET /api/sync/consent`: whether the Account's plan includes Sync, its answer (`on`, `off`
+ * or null) and its ID, so the app learns in one request whether to start Sync or ask. `POST` with
  * `{ consent }` records one; `off` turns Sync off, which deletes any server copy.
  * Needs a session but not Plus: the answer belongs to the Account, whatever its plan.
  */
@@ -1281,6 +1281,9 @@ async function consent(
 			{
 				sync: hasFeature(entitlement ? { entitlement } : null, "sync"),
 				consent: await consentOf(env, accountId),
+				// Which Account this is, so a shared device keeps one Account's Sync apart
+				// from another's (review M3).
+				account: accountId,
 			},
 			cookie,
 		);
