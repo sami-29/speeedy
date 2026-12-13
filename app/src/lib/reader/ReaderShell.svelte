@@ -653,10 +653,6 @@ const pauseView = $derived(
 	{#if chapters.length > 0}
 		<ChapterList {beforeSeek} engine={reading.engine} {chapters} />
 	{/if}
-	<GoTo engine={reading.engine} {doc} {beforeSeek} words={place.words} />
-	{#if previous}
-		<button type="button" class="segment" onclick={undoJump}>{m.reader_undo_jump()}</button>
-	{/if}
 </div>
 
 {#if timer?.phase === "focus" && settings.pomodoroShowTimer}
@@ -749,7 +745,13 @@ const pauseView = $derived(
 			<SpeedZones wpm={settings.wpm} onpick={setWpm} compact />
 		{/if}
 	</div>
+	<!-- Go to and its undo sit here, not in the strip: four modes already fill a 320 px
+	     strip, and a second strip row takes the room Listen's settings need. -->
 	<div class="more">
+		<GoTo engine={reading.engine} {doc} {beforeSeek} words={place.words} />
+		{#if previous}
+			<button type="button" class="segment" onclick={undoJump}>{m.reader_undo_jump()}</button>
+		{/if}
 		{#if failed}
 			<p role="status" class="caption text-red-ink">{m.reader_rebuild_failed()}</p>
 		{/if}
@@ -941,6 +943,7 @@ const pauseView = $derived(
 		grid-area: more;
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--spacing-s-2);
 	}

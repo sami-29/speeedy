@@ -13,6 +13,16 @@ const INLINE_SCRIPT = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
 
 const TURNSTILE = "https://challenges.cloudflare.com";
 
+/**
+ * Where the on-device voice downloads its pinned, hash-checked files (packages/kokoro/src/assets.ts):
+ * the model from Hugging Face, which redirects to its CDN, and the lexicon from GitHub.
+ */
+const VOICE_DOWNLOADS = [
+	"https://huggingface.co",
+	"https://*.hf.co",
+	"https://raw.githubusercontent.com",
+];
+
 /** The sha256 of every inline script in one page, in `'sha256-…'` form for a CSP. */
 export function inlineScriptHashes(html: string): string[] {
 	const hashes = new Set<string>();
@@ -26,8 +36,8 @@ export function inlineScriptHashes(html: string): string[] {
 }
 
 /**
- * The policy for every page. Same-origin throughout, except the Turnstile widget: its script,
- * the frame it draws and the calls it makes. `'wasm-unsafe-eval'` is the on-device voice, whose
+ * The policy for every page. Same-origin throughout, except the Turnstile widget (its script,
+ * the frame it draws and the calls it makes) and the on-device voice's downloads. `'wasm-unsafe-eval'` is the on-device voice, whose
  * runtime instantiates WebAssembly; `'unsafe-inline'` covers inline `style` attributes only.
  */
 export function contentSecurityPolicy(hashes: readonly string[]): string {
@@ -41,7 +51,7 @@ export function contentSecurityPolicy(hashes: readonly string[]): string {
 		"img-src 'self' data: blob:",
 		"font-src 'self'",
 		"media-src 'self' blob:",
-		`connect-src 'self' ${TURNSTILE}`,
+		`connect-src 'self' ${TURNSTILE} ${VOICE_DOWNLOADS.join(" ")}`,
 		"worker-src 'self' blob:",
 		`frame-src ${TURNSTILE}`,
 		"object-src 'none'",

@@ -22,7 +22,8 @@ function prerenderedPublicPaths(): string[] {
 				walk(join(dir, entry.name), `${prefix}/${entry.name}`);
 			} else if (entry.name.endsWith(".html")) {
 				const name = entry.name.slice(0, -".html".length);
-				if (name === "200") continue;
+				// The SPA fallback (shell.html) and the 404 page are not public routes.
+				if (name === "shell" || name === "404") continue;
 				paths.push(name === "index" ? prefix || "/" : `${prefix}/${name}`);
 			}
 		}
