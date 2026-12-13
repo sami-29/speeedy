@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { type Document, hashDocument } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import { call, NOW, signIn, useSyncHarness } from "./sync-harness";
 
@@ -16,6 +17,43 @@ const answer = (cookie: string, consent: unknown) =>
 		headers: json,
 		body: JSON.stringify({ consent }),
 	});
+
+const session = (id: string) => ({
+	id,
+	documentId: null,
+	date: "2026-12-10",
+	startedAt: NOW,
+	activeMs: 1000,
+	wordsRead: 10,
+	wpm: 300,
+});
+
+const rows = async (table: string, accountId: string) =>
+	(
+		await env.DB.prepare(
+			`SELECT COUNT(*) AS n FROM ${table} WHERE account_id = ?1`,
+		)
+			.bind(accountId)
+			.first<{ n: number }>()
+	)?.n;
+
+/**
+ * Bindings whose rate limiter, the last step of the Sync gate, turns Sync off before letting
+ * the request on: the consent check has passed, the server copy is wiped, then the request
+ * goes on to write. `after` runs once the withdrawal is done.
+ */
+const withdrawnMidRequest = (
+	cookie: string,
+	after: () => Promise<void> = async () => {},
+) => ({
+	SYNC_LIMITER: {
+		limit: async () => {
+			expect((await answer(cookie, "off")).status).toBe(200);
+			await after();
+			return { success: true };
+		},
+	},
+});
 
 const read = async (cookie: string) => {
 	const res = await call("/api/sync/consent", { cookie });
@@ -219,6 +257,25 @@ describe("turning Sync off", () => {
 		});
 	});
 
+	it("wipes again on a later 'off', whatever the answer before it", async () => {
+		const { cookie, accountId } = await signIn("late@example.com");
+		await call("/api/sync/push", {
+			method: "POST",
+			cookie,
+			headers: json,
+			body: JSON.stringify({ sessions: [session("s-late")] }),
+		});
+		// A server copy left under "off", as a write that raced the withdrawal would leave it.
+		await env.DB.prepare(
+			"UPDATE sync_consent SET consent = 'off' WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.run();
+		expect(await rows("sync_sessions", accountId)).toBe(1);
+		expect((await answer(cookie, "off")).status).toBe(200);
+		expect(await rows("sync_sessions", accountId)).toBe(0);
+	});
+
 	it("through the wipe route also records the Account's answer as off", async () => {
 		const { cookie } = await signIn("wipe-off@example.com");
 		expect(
@@ -235,5 +292,105 @@ describe("turning Sync off", () => {
 			status: 200,
 			body: { sync: true, consent: "off" },
 		});
+	});
+});
+
+describe("Sync turned off while a request is under way", () => {
+	const text = {
+		version: 1,
+		blocks: [{ kind: "paragraph", text: "Raced.", spans: [] }],
+	};
+	const meta = async (id: string) => ({
+		id,
+		contentHash: await hashDocument(text as Document),
+		language: "en",
+		title: "Raced",
+		titleChangedAt: NOW,
+		languageOverride: null,
+		languageOverrideChangedAt: 0,
+		position: { block: 0, offset: 0 },
+		progress: 0,
+		positionChangedAt: NOW,
+	});
+
+	it("stores nothing a push sends after the consent check passed", async () => {
+		const { cookie, accountId } = await signIn("race-push@example.com");
+		await call("/api/sync/push", {
+			method: "POST",
+			cookie,
+			headers: json,
+			body: JSON.stringify({
+				sessions: [session("s-race")],
+				settings: { libraryLineHidden: { value: true, changedAt: NOW } },
+				dailyGoalChanges: [
+					{
+						id: "g1",
+						minutes: 10,
+						effectiveDate: "2026-12-10",
+						changedAt: NOW,
+					},
+				],
+				trainingResults: [
+					{ id: "t1", kind: "flash", completedAt: NOW, scores: { a: 1 } },
+				],
+			}),
+			bindings: withdrawnMidRequest(cookie),
+		});
+		for (const table of [
+			"sync_sessions",
+			"sync_settings",
+			"sync_daily_goals",
+			"sync_training_results",
+		]) {
+			expect(await rows(table, accountId), table).toBe(0);
+		}
+		expect(await read(cookie)).toEqual({
+			status: 200,
+			body: { sync: true, consent: "off" },
+		});
+	});
+
+	it("announces nothing after the consent check passed", async () => {
+		const { cookie, accountId } = await signIn("race-announce@example.com");
+		const res = await call("/api/sync/announce", {
+			method: "POST",
+			cookie,
+			headers: json,
+			body: JSON.stringify({ document: await meta("d-race"), byteSize: 100 }),
+			bindings: withdrawnMidRequest(cookie),
+		});
+		expect(res.status).toBe(403);
+		expect(await rows("sync_documents", accountId)).toBe(0);
+	});
+
+	it("never puts an upload live after Sync was turned off", async () => {
+		const { cookie, accountId } = await signIn("race-upload@example.com");
+		const doc = await meta("d-up");
+		const res = await call("/api/sync/documents/d-up", {
+			method: "PUT",
+			cookie,
+			headers: json,
+			body: JSON.stringify(text),
+			bindings: withdrawnMidRequest(cookie, async () => {
+				// An announcement that landed after the wipe, waiting for its upload.
+				await env.DB.prepare(
+					`INSERT INTO sync_documents (
+					   account_id, id, content_hash, language, title, title_changed_at,
+					   language_override, language_override_changed_at,
+					   pos_block, pos_offset, progress, position_changed_at,
+					   byte_size, status, announced_at, seq
+					 ) VALUES (?1, ?2, ?3, 'en', 'Raced', ?4, NULL, 0, 0, 0, 0, ?4, 100, 'pending', ?4, 0)`,
+				)
+					.bind(accountId, doc.id, doc.contentHash, NOW)
+					.run();
+			}),
+		});
+		expect(res.status).toBe(403);
+		const live = await env.DB.prepare(
+			"SELECT COUNT(*) AS n FROM sync_documents WHERE account_id = ?1 AND status = 'live'",
+		)
+			.bind(accountId)
+			.first<{ n: number }>();
+		expect(live?.n).toBe(0);
 	});
 });
