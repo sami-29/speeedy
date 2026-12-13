@@ -475,3 +475,45 @@ test.describe("privacy", () => {
 		}
 	});
 });
+
+test("holding the bar suspends playback until release", async ({ page }) => {
+	await openBook(page);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect(
+		page.getByRole("button", { name: "Pause", exact: true }),
+	).toBeVisible();
+	const box = await progress(page).boundingBox();
+	if (!box) throw Error("Missing slider");
+	await page.mouse.move(box.x + box.width / 2, box.y + 2);
+	await page.mouse.down();
+	await expect(
+		page.getByRole("button", { name: "Play", exact: true }),
+	).toBeVisible();
+	const held = await word(page).textContent();
+	await page.waitForTimeout(600);
+	await expect(word(page)).toHaveText(held ?? "");
+	await page.mouse.up();
+	await expect(
+		page.getByRole("button", { name: "Pause", exact: true }),
+	).toBeVisible();
+});
+test("jump by percent or word and undo a reset", async ({ page }) => {
+	await openBook(page);
+	const open = page.getByRole("button", { name: "Go to", exact: true });
+	await open.click();
+	await page.getByRole("spinbutton", { name: "Percentage" }).fill("50");
+	await page.getByRole("button", { name: "Jump", exact: true }).click();
+	await expect(word(page)).toHaveText(/^c2p/);
+	await open.click();
+	await page
+		.getByRole("combobox", { name: "Location type" })
+		.selectOption("word");
+	await page.getByRole("spinbutton", { name: "Word number" }).fill("29");
+	await page.getByRole("button", { name: "Jump", exact: true }).click();
+	await expect(word(page)).toHaveText("Beta");
+	await open.click();
+	await page.getByRole("button", { name: "Reset progress" }).click();
+	await expect(word(page)).toHaveText("Alpha");
+	await page.getByRole("button", { name: "Undo jump" }).click();
+	await expect(word(page)).toHaveText("Beta");
+});

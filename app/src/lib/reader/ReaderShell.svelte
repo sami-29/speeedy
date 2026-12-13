@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { Document } from "@speeedy/contracts";
+import type { Document, Position } from "@speeedy/contracts";
 import type { BackUnit } from "@speeedy/engine";
 import { onDestroy, onMount, tick, untrack } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
@@ -18,6 +18,7 @@ import {
 	shortcutName,
 } from "./copy.ts";
 import { createCountdown } from "./countdown.ts";
+import GoTo from "./GoTo.svelte";
 import "./display/display.css";
 import { loadFocusOnPlay, saveFocusOnPlay } from "./focus.ts";
 import {
@@ -226,6 +227,19 @@ onMount(() => {
 let place = $state.raw<Remaining>({ word: 0, words: 0, ms: 0 });
 // The speed `place.ms` is in, so a change of speed while paused shows at once.
 let placeWpm = $state(0);
+
+let previous = $state.raw<Position>();
+function beforeSeek() {
+	countdown.cancel();
+	previous = reading.engine.position;
+}
+
+function undoJump() {
+	if (!previous) return;
+	countdown.cancel();
+	reading.engine.seek(previous);
+	previous = undefined;
+}
 
 function measurePlace() {
 	const engine = reading.engine;
@@ -621,7 +635,7 @@ const pauseView = $derived(
 
 {#if settings.showProgress}
 	<div class="seek" data-chrome>
-		<SeekBar engine={reading.engine} {doc} {chapters} />
+		<SeekBar {beforeSeek} engine={reading.engine} {doc} {chapters} />
 	</div>
 {/if}
 
@@ -637,7 +651,11 @@ const pauseView = $derived(
 		{/each}
 	</div>
 	{#if chapters.length > 0}
-		<ChapterList engine={reading.engine} {chapters} />
+		<ChapterList {beforeSeek} engine={reading.engine} {chapters} />
+	{/if}
+	<GoTo engine={reading.engine} {doc} {beforeSeek} words={place.words} />
+	{#if previous}
+		<button type="button" class="segment" onclick={undoJump}>{m.reader_undo_jump()}</button>
 	{/if}
 </div>
 

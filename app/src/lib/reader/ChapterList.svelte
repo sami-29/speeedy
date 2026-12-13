@@ -7,7 +7,11 @@ import { type Chapter, chapterAt } from "./navigation.ts";
  * The chapters of the open text behind a button, as a labelled list. Picking one moves the
  * reader to the start of that chapter; the one the reader is in is marked.
  */
-let { engine, chapters }: { engine: Engine; chapters: readonly Chapter[] } =
+let {
+	engine,
+	chapters,
+	beforeSeek,
+}: { beforeSeek: () => void; engine: Engine; chapters: readonly Chapter[] } =
 	$props();
 
 let open = $state(false);
@@ -36,6 +40,9 @@ $effect(() => {
 >
 	{m.reader_chapters()}
 </button>
+{#if chapters[current]}
+	<span class="current">{chapters[current]?.title}</span>
+{/if}
 
 <ol id="chapter-list" class="list" aria-label={m.reader_chapters()} hidden={!open}>
 	{#each chapters as chapter, i (i)}
@@ -44,7 +51,10 @@ $effect(() => {
 				type="button"
 				class="item"
 				aria-current={i === current ? "true" : undefined}
-				onclick={() => engine.seek(chapter.position)}
+				onclick={() => {
+					beforeSeek();
+					engine.seek(chapter.position);
+				}}
 			>
 				<span class="swatch" aria-hidden="true"></span>
 				<span class="title">{chapter.title}</span>
@@ -54,6 +64,15 @@ $effect(() => {
 </ol>
 
 <style>
+	.current {
+		min-width: 0;
+		max-width: min(18ch, 35vw);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--color-accent-ink);
+	}
+
 	.list {
 		grid-column: 1 / -1;
 		flex-basis: 100%;

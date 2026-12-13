@@ -18,8 +18,14 @@ import {
 let {
 	engine,
 	doc: source,
+	beforeSeek,
 	chapters,
-}: { engine: Engine; doc: Document; chapters: readonly Chapter[] } = $props();
+}: {
+	engine: Engine;
+	beforeSeek: () => void;
+	doc: Document;
+	chapters: readonly Chapter[];
+} = $props();
 
 const track = $derived(progressTracker(source));
 const seek = $derived(progressSeeker(source));
@@ -32,7 +38,9 @@ let share = 0;
 let percent = $state(0);
 let chapter = $state(-1);
 // A press or a finger on the bar: it stays open until it is lifted.
-let held = $state(false);
+let pointer = $state<number>();
+let resume = false;
+const held = $derived(pointer !== undefined);
 // Set while this component moves the Engine, so the move is not read back as the Engine's.
 let moving = false;
 let shownAt = -1;
@@ -88,6 +96,7 @@ function onKeydown(event: KeyboardEvent) {
 	const next = progressForKey(event, share);
 	if (next === undefined) return;
 	event.preventDefault();
+	beforeSeek();
 	seekTo(next);
 }
 
@@ -97,22 +106,27 @@ function fromPointer(event: PointerEvent): number {
 }
 
 function onPointerDown(event: PointerEvent) {
-	if (event.button !== 0) return;
-	held = true;
+	if (held || event.button !== 0 || !event.isPrimary) return;
+	pointer = event.pointerId;
+	resume = engine.playing;
+	if (resume) engine.pause();
+	beforeSeek();
 	(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 	seekTo(fromPointer(event));
 }
 
 function onPointerMove(event: PointerEvent) {
-	if (held) seekTo(fromPointer(event));
+	if (pointer === event.pointerId) seekTo(fromPointer(event));
 }
 
 function release(event: PointerEvent) {
-	held = false;
+	if (pointer !== event.pointerId) return;
+	pointer = undefined;
 	const target = event.currentTarget as HTMLElement;
 	if (target.hasPointerCapture(event.pointerId)) {
 		target.releasePointerCapture(event.pointerId);
 	}
+	if (resume) engine.play();
 }
 
 /** Where each chapter after the first starts along the bar. */
@@ -143,6 +157,7 @@ const starts = $derived(
 		onpointermove={onPointerMove}
 		onpointerup={release}
 		onpointercancel={release}
+		onlostpointercapture={release}
 	>
 		<span class="fill" aria-hidden="true"></span>
 		{#each starts as value, i (i)}
