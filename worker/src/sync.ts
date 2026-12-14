@@ -36,6 +36,16 @@ export const SYNC_PROTOCOL_CURRENT = 2;
 const SUPPORTED_PROTOCOLS = new Set([1, 2]);
 const MAX_PUSH_BYTES = 1_000_000;
 const MAX_ANNOUNCE_BYTES = 16_384;
+
+/**
+ * Announces an Account may have waiting for their text (security review of issue 110, M4).
+ * An honest client uploads each text right after announcing it, so only a few ever wait;
+ * the cap bounds the rows the text limiter's 120 a minute could otherwise leave behind.
+ */
+export const MAX_PENDING_ANNOUNCES = 100;
+
+/** An announce older than this no longer counts against the cap; the daily sweep removes it. */
+const PENDING_WINDOW_MS = 60 * 60_000;
 const PULL_PAGE_DEFAULT = 100;
 const PULL_PAGE_MAX = 200;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -114,8 +124,10 @@ interface SyncGateOk {
 
 /**
  * Which per-Account limit a route counts against. Texts (announce, upload, download) have
- * their own, higher one: a First sync sends one announce and one upload per document, and
- * the storage quota bounds them anyway (issue 110).
+ * their own, higher one: a First sync sends one announce and one upload per document. The
+ * storage quota does not bound these requests by itself: a pending announce costs no quota.
+ * What bounds them is `MAX_PENDING_ANNOUNCES`, the quota check before an upload reads its
+ * body, and dropping an announce whose upload could not go live (issue 110, M4).
  */
 type SyncLimit = "records" | "texts";
 
@@ -575,6 +587,18 @@ async function announce(request: Request, env: AccountEnv): Promise<Response> {
 		return json(413, { error: "library_full" }, { "set-cookie": cookie });
 	}
 
+	// Announced again, a waiting one keeps its row; a new one needs room among the waiting.
+	if (sameId?.status !== "pending") {
+		const waiting = await env.DB.prepare(
+			"SELECT COUNT(*) AS n FROM sync_documents WHERE account_id = ?1 AND status = 'pending' AND announced_at > ?2",
+		)
+			.bind(accountId, now - PENDING_WINDOW_MS)
+			.first<{ n: number }>();
+		if ((waiting?.n ?? 0) >= MAX_PENDING_ANNOUNCES) {
+			return json(429, { error: "too_many_pending" }, { "set-cookie": cookie });
+		}
+	}
+
 	const announced = await env.DB.prepare(
 		`INSERT INTO sync_documents (
 		   account_id, id, content_hash, language, title, title_changed_at,
@@ -628,10 +652,10 @@ async function uploadDocument(
 
 	const stateBefore = await ensureSyncAccount(env, accountId);
 	const pending = await env.DB.prepare(
-		"SELECT content_hash, status FROM sync_documents WHERE account_id = ?1 AND id = ?2",
+		"SELECT content_hash, status, byte_size FROM sync_documents WHERE account_id = ?1 AND id = ?2",
 	)
 		.bind(accountId, docId)
-		.first<{ content_hash: string; status: string }>();
+		.first<{ content_hash: string; status: string; byte_size: number }>();
 	if (!pending) return json(404, { error: "not_announced" });
 	if (pending.status === "live") {
 		return json(
@@ -639,6 +663,13 @@ async function uploadDocument(
 			{ ok: true, cursor: `${stateBefore.generation}.${stateBefore.counter}` },
 			{ "set-cookie": cookie },
 		);
+	}
+
+	// An announce that no longer fits is refused before its body is read, and forgotten, so
+	// the same upload cannot be sent at it again (M4).
+	if (stateBefore.used_bytes + pending.byte_size > maxTotalBytes) {
+		await forgetPending(env, accountId, docId);
+		return json(413, { error: "library_full" }, { "set-cookie": cookie });
 	}
 
 	const rawBytes = await readCappedBytes(request, maxDocBytes);
@@ -722,8 +753,9 @@ async function uploadDocument(
 			);
 		}
 		// Losing racer filled the 1 GB cap, a twin went live, or Sync was turned off: delete our
-		// R2 object immediately.
+		// R2 object immediately, and the announce with it, so it cannot be uploaded again.
 		await env.SYNC_BUCKET.delete(key).catch(() => {});
+		await forgetPending(env, accountId, docId);
 		if (!(await consentIsOn(env, accountId))) {
 			return json(403, { error: "sync_off" }, { "set-cookie": cookie });
 		}
@@ -1324,6 +1356,19 @@ async function hasServerCopy(
 		.bind(accountId)
 		.first();
 	return row !== null;
+}
+
+/** Drops an announce that will not go live. A live row with that ID is left alone. */
+async function forgetPending(
+	env: AccountEnv,
+	accountId: string,
+	docId: string,
+): Promise<void> {
+	await env.DB.prepare(
+		"DELETE FROM sync_documents WHERE account_id = ?1 AND id = ?2 AND status = 'pending'",
+	)
+		.bind(accountId, docId)
+		.run();
 }
 
 /** Clears announced-but-never-uploaded sync documents older than `cutoffMs` (ticket 51 / 53). */

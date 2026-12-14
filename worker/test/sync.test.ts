@@ -407,7 +407,7 @@ describe("Sync server: /api/sync/* (ticket 53)", () => {
 		).toBe(200);
 
 		// C1: Announce d2, then saturate used_bytes near 1 GB before PUT so PUT loses the race.
-		// d2 must stay 'pending' (NOT 'live') and return 413.
+		// d2 must never go live and the PUT returns 413; its announce is forgotten (issue 110, M4).
 		await call("/api/sync/announce", {
 			method: "POST",
 			cookie,
@@ -448,7 +448,7 @@ describe("Sync server: /api/sync/* (ticket 53)", () => {
 		)
 			.bind(accountId)
 			.first<{ status: string }>();
-		expect(d2Row?.status).toBe("pending");
+		expect(d2Row).toBeNull();
 
 		// C2: Duplicate tombstones in one push cannot drain used_bytes below the live docs' sum.
 		await env.DB.prepare(
