@@ -66,6 +66,7 @@ let {
 	settings = $bindable(),
 	failed = false,
 	onNewText,
+	moved,
 }: {
 	reading: Reading;
 	/** The text being read, for the seek bar and the paused text. */
@@ -80,6 +81,8 @@ let {
 	settings: ReaderSettings;
 	failed?: boolean;
 	onNewText: () => void;
+	/** Sync moved this text's Position: the reader can go back to where they were. */
+	moved?: { onback: () => void };
 } = $props();
 
 const modes = readerModes.modes();
@@ -631,6 +634,13 @@ const pauseView = $derived(
 		<!-- Anyone can craft a Share Link, so its text is marked as not ours. -->
 		<p class="caption shared text-ink-2" data-testid="shared-notice">{m.reader_shared_notice()}</p>
 	{/if}
+	{#if moved}
+		<p class="caption shared moved text-ink-2" data-testid="sync-moved">
+			<span role="status">{m.sync_moved()}</span>
+			<span aria-hidden="true">·</span>
+			<button type="button" class="segment" onclick={moved.onback}>{m.sync_moved_back()}</button>
+		</p>
+	{/if}
 </div>
 
 {#if settings.showProgress}
@@ -838,6 +848,13 @@ const pauseView = $derived(
 	.shared {
 		flex-basis: 100%;
 		margin: 0;
+	}
+
+	.moved {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0 0.5rem;
 	}
 
 	/* A square button with one of Speeedy's icons, named for the screen reader. */

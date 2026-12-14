@@ -12,6 +12,8 @@ export type PositionSaverOptions = {
 	keeper?: PositionKeeper;
 	/** How often a playing reader's Position is written. */
 	intervalMs?: number;
+	/** A write has landed; `final` when it was a pause or the end, which Sync pushes. */
+	onSaved?: (final: boolean) => void;
 };
 
 export type PositionSaver = {
@@ -32,15 +34,21 @@ export function createPositionSaver(
 	let latest: Position | undefined;
 	let dirty = false;
 
+	/** Whether the Position waiting to be written is a pause's. */
+	let final = false;
+
 	const flush = () => {
 		if (!latest || !dirty) return;
 		dirty = false;
+		const wasFinal = final;
+		final = false;
 		const progress = options.progress(latest);
 		const kept = options.keeper?.keep(latest, progress);
 		options
 			.save(latest, progress)
 			.then(() => {
 				if (kept !== undefined) options.keeper?.release(kept);
+				options.onSaved?.(wasFinal);
 			})
 			.catch(() => undefined);
 	};
@@ -53,12 +61,15 @@ export function createPositionSaver(
 	document.addEventListener("visibilitychange", onHide);
 
 	return {
-		record(position, final) {
+		record(position, isFinal) {
 			latest = position;
 			dirty = true;
-			if (final) flush();
+			if (isFinal) {
+				final = true;
+				flush();
+			}
 		},
-		flush,
+		flush: () => flush(),
 		dispose() {
 			flush();
 			clearInterval(timer);

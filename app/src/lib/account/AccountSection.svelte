@@ -4,6 +4,7 @@ import { onMount } from "svelte";
 import { PLUS_ON_SALE } from "#lib/legal/status.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { plusOffer } from "#lib/support.ts";
+import { readConsent, saveConsent } from "#lib/sync/transport.ts";
 import { visitContext } from "#lib/visit.ts";
 import {
 	ACCOUNT_EXPORT_PATH,
@@ -32,12 +33,41 @@ let changed = $state("");
 let step = $state<"email" | "code">("email");
 let newEmail = $state("");
 let code = $state("");
+/**
+ * Sync's state for this Account: `on` shows [Turn Sync off]; `off` shows the note that the
+ * server copy is gone and [Turn Sync back on]. Null shows nothing: no Plus, no answer yet, or
+ * "Not now", which the consent screen handles.
+ */
+let sync = $state<"on" | "off" | null>(null);
+let syncProblem = $state("");
 
 onMount(async () => {
 	// The Android app carries no payment UI, so no billing portal (Google Play's policy).
 	billing = plusOffer(visitContext().surface, PLUS_ON_SALE).portal;
 	account = await readAccount();
+	if (account.kind !== "signed_in") return;
+	const status = await readConsent(fetch);
+	if (typeof status !== "string" && status.sync && status.consent === "on")
+		sync = "on";
 });
+
+/** Sync reads the gate again: it stops when the Account is signed out or turned Sync off. */
+const restartSync = () =>
+	void import("#lib/sync/instance.ts").then((sync) => sync.restartSync());
+
+/** Turning Sync off deletes the server copy (the Worker wipes it); on starts it again. */
+async function setSync(consent: "on" | "off") {
+	busy = true;
+	syncProblem = "";
+	const saved = await saveConsent(fetch, consent);
+	busy = false;
+	if (!saved) {
+		syncProblem = m.account_sync_failed();
+		return;
+	}
+	sync = consent;
+	restartSync();
+}
 
 const SURFACE_NAMES: Record<Surface, () => string> = {
 	web: m.account_surface_web,
@@ -51,6 +81,8 @@ const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 function signedOut() {
 	account = { kind: "signed_out" };
 	note = m.account_signed_out();
+	sync = null;
+	restartSync();
 }
 
 async function end(item: SignInItem) {
@@ -208,6 +240,29 @@ async function manageBilling() {
 		</details>
 		{#if changed}
 			<p role="status">{changed}</p>
+		{/if}
+
+		{#if sync}
+			<div class="part" data-testid="account-sync">
+				<h3>{m.account_sync_title()}</h3>
+				<div aria-live="polite">
+					<p class="muted" role="status">
+						{sync === "on" ? m.account_sync_on() : m.account_sync_off()}
+					</p>
+				</div>
+				{#if sync === "on"}
+					<button class="text-button" type="button" disabled={busy} onclick={() => setSync("off")}
+						>{m.account_sync_turn_off()}</button
+					>
+				{:else}
+					<button class="text-button" type="button" disabled={busy} onclick={() => setSync("on")}
+						>{m.account_sync_turn_on()}</button
+					>
+				{/if}
+				{#if syncProblem}
+					<p class="problem" role="alert">{syncProblem}</p>
+				{/if}
+			</div>
 		{/if}
 
 		{#if billing}

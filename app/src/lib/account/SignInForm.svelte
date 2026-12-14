@@ -89,8 +89,13 @@ async function verify(event: SubmitEvent) {
 		fetch,
 	);
 	busy = false;
-	if (result === "signed_in") onSignedIn();
-	else problem = VERIFY_PROBLEMS[result]();
+	if (result === "signed_in") {
+		// Another Account may have synced on this device: Sync reads the gate again.
+		void import("#lib/sync/instance.ts").then(({ restartSync }) =>
+			restartSync(),
+		);
+		onSignedIn();
+	} else problem = VERIFY_PROBLEMS[result]();
 }
 
 function startOver() {

@@ -11,6 +11,11 @@ onMount(() => {
 	let gone = false;
 	waitForPlus(() => readPlan(fetch)).then((active) => {
 		if (!gone) status = active ? "active" : "pending";
+		// Plus has just started: Sync reads the plan again, and asks for consent once.
+		if (active)
+			void import("#lib/sync/instance.ts").then(({ restartSync }) =>
+				restartSync(),
+			);
 	});
 	return () => {
 		gone = true;

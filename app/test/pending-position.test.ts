@@ -61,6 +61,34 @@ describe("the position saver", () => {
 		saver.dispose();
 	});
 
+	it("says a pause's Position has landed, so Sync can push it, and stays quiet while playing", async () => {
+		const landed: boolean[] = [];
+		const saver = createPositionSaver({
+			save: () => Promise.resolve(),
+			progress: () => 0.25,
+			onSaved: (final) => landed.push(final),
+		});
+		saver.record(at(3), false);
+		await vi.advanceTimersByTimeAsync(2000);
+		saver.record(at(12), true);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(landed).toEqual([false, true]);
+		saver.dispose();
+	});
+
+	it("does not report a pause whose write failed", async () => {
+		const landed: boolean[] = [];
+		const saver = createPositionSaver({
+			save: () => Promise.reject(new Error("blocked")),
+			progress: () => 0.25,
+			onSaved: (final) => landed.push(final),
+		});
+		saver.record(at(12), true);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(landed).toEqual([]);
+		saver.dispose();
+	});
+
 	it("lets go of the kept Position once the Library has it", async () => {
 		const storage = memoryStorage();
 		const saver = createPositionSaver({

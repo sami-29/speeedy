@@ -37,6 +37,7 @@ import { loadReaderSettings } from "#lib/reader/prefs.ts";
 import { startDemo, startReader, startSample } from "#lib/reader/start.ts";
 import LibraryLine from "#lib/stats/LibraryLine.svelte";
 import SurveyCard from "#lib/surveys/SurveyCard.svelte";
+import { holdSync } from "#lib/sync/changes.ts";
 import { goto } from "$app/navigation";
 
 /** How long a delete can be undone. */
@@ -61,6 +62,14 @@ let words = $state<Record<string, number>>({});
 let editing = $state<string | undefined>();
 let pending = $state.raw<{ removed: RemovedDocument; title: string }>();
 let undoTimer: ReturnType<typeof setTimeout> | undefined;
+/** Sync holds a delete's push while it can still be undone (ticket 49). */
+let releaseSync: (() => void) | undefined;
+
+/** The Undo window has closed: Sync may push what it held. */
+function letSyncGo() {
+	releaseSync?.();
+	releaseSync = undefined;
+}
 /** A page a Firefox extension sent, waiting for the reader to keep or discard it. */
 let asking = $state.raw<{
 	page: LauncherPage;
@@ -154,6 +163,7 @@ function sourceHost(page: LauncherPage): string {
 onDestroy(() => {
 	gone = true;
 	clearTimeout(undoTimer);
+	letSyncGo();
 	loader.dispose();
 });
 
@@ -217,16 +227,22 @@ async function read(doc: DocumentMeta) {
 }
 
 async function remove(doc: DocumentMeta) {
+	// Held before the delete lands, so it is not pushed before Undo has had its 5 seconds.
+	const release = holdSync();
 	try {
 		const removed = await library().deleteDocument(doc.id);
 		clearTimeout(undoTimer);
+		letSyncGo();
+		releaseSync = release;
 		pending = { removed, title: doc.title };
 		undoTimer = setTimeout(() => {
 			pending = undefined;
+			letSyncGo();
 		}, UNDO_MS);
 		if (editing === doc.id) editing = undefined;
 		await refresh();
 	} catch {
+		release();
 		storageError = m.library_error_storage();
 	}
 }
@@ -242,6 +258,7 @@ async function undo() {
 	} catch {
 		storageError = m.library_error_storage();
 	}
+	letSyncGo();
 }
 </script>
 

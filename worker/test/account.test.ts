@@ -167,13 +167,39 @@ describe("Download my data: GET /api/account/export (ticket 50)", () => {
 		const raw = JSON.parse(text) as {
 			format: string;
 			version: number;
-			account: { id: string; email: string; signIns: unknown[] };
+			account: {
+				id: string;
+				email: string;
+				signIns: unknown[];
+				syncConsent: unknown;
+			};
 		};
 		expect(raw.format).toBe(BACKUP_FORMAT);
 		expect(raw.version).toBe(BACKUP_VERSION);
 		expect(raw.account.id).toBe(accountId);
 		expect(raw.account.email).toBe("export@example.com");
 		expect(raw.account.signIns).toHaveLength(1);
+		expect(raw.account.syncConsent).toBeNull();
+	});
+
+	it("includes the Account's answer to the Sync consent screen and when it was given", async () => {
+		const { cookie } = await signIn("consent-export@example.com");
+		vi.spyOn(clock, "now").mockReturnValue(1_765_000_000_000);
+		const answered = await call("/api/sync/consent", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ consent: "on" }),
+		});
+		expect(answered.status).toBe(200);
+		const res = await call("/api/account/export", { cookie });
+		const raw = JSON.parse(await res.text()) as {
+			account: { syncConsent: unknown };
+		};
+		expect(raw.account.syncConsent).toEqual({
+			consent: "on",
+			changedAt: 1_765_000_000_000,
+		});
 	});
 
 	it("streams D1 rows page by page and pipes raw R2 document bytes directly", async () => {

@@ -112,10 +112,15 @@ interface SyncGateOk {
 	now: number;
 }
 
+/**
+ * The checks every Sync route runs: same site, protocol, a session, Plus, and (unless
+ * `needsConsent` is false, as for turning Sync off) the Account's consent to Sync.
+ */
 async function gateSync(
 	request: Request,
 	env: AccountEnv,
 	mutating: boolean,
+	needsConsent = true,
 ): Promise<SyncGateOk | { ok: false; response: Response }> {
 	if (mutating) {
 		const refused = refuseCrossSite(request);
@@ -134,6 +139,10 @@ async function gateSync(
 	if (!hasFeature(account, "sync")) {
 		return { ok: false, response: json(403, { error: "plus_inactive" }) };
 	}
+	if (needsConsent && (await consentOf(env, signedIn.account.id)) !== "on") {
+		// Nothing is stored or served until the Account has agreed on the consent screen.
+		return { ok: false, response: json(403, { error: "sync_off" }) };
+	}
 	const limited = await env.SYNC_LIMITER.limit({
 		key: `sync:${signedIn.account.id}`,
 	});
@@ -149,6 +158,14 @@ async function gateSync(
 		now,
 	};
 }
+
+/**
+ * SQL that holds only while the Account's answer to the consent screen is "on". Every Sync
+ * write carries it in the same statement, so a write that passed the gate before a concurrent
+ * "off" changes nothing once the withdrawal has committed (security review M1).
+ */
+const CONSENT_ON =
+	"EXISTS (SELECT 1 FROM sync_consent WHERE account_id = ?1 AND consent = 'on')";
 
 interface SyncAccountRow {
 	generation: string;
@@ -551,13 +568,14 @@ async function announce(request: Request, env: AccountEnv): Promise<Response> {
 		return json(413, { error: "library_full" }, { "set-cookie": cookie });
 	}
 
-	await env.DB.prepare(
+	const announced = await env.DB.prepare(
 		`INSERT INTO sync_documents (
 		   account_id, id, content_hash, language, title, title_changed_at,
 		   language_override, language_override_changed_at,
 		   pos_block, pos_offset, progress, position_changed_at,
 		   byte_size, status, announced_at, seq
-		 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'pending', ?14, 0)
+		 ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'pending', ?14, 0
+		 WHERE ${CONSENT_ON}
 		 ON CONFLICT (account_id, id) DO UPDATE SET
 		   byte_size = excluded.byte_size, announced_at = excluded.announced_at
 		 WHERE sync_documents.status = 'pending' AND sync_documents.content_hash = excluded.content_hash`,
@@ -579,6 +597,12 @@ async function announce(request: Request, env: AccountEnv): Promise<Response> {
 			now,
 		)
 		.run();
+	if (
+		(announced.meta.changes ?? 0) === 0 &&
+		!(await consentIsOn(env, accountId))
+	) {
+		return json(403, { error: "sync_off" }, { "set-cookie": cookie });
+	}
 
 	return json(200, { status: "upload", id: doc.id }, { "set-cookie": cookie });
 }
@@ -654,7 +678,8 @@ async function uploadDocument(
 			   AND NOT EXISTS (
 			     SELECT 1 FROM sync_documents
 			     WHERE account_id = ?1 AND content_hash = ?5 AND status = 'live'
-			   )`,
+			   )
+			   AND ${CONSENT_ON}`,
 		).bind(
 			accountId,
 			docId,
@@ -689,8 +714,12 @@ async function uploadDocument(
 				{ "set-cookie": cookie },
 			);
 		}
-		// Losing racer filled the 1 GB cap or a twin went live: delete our R2 object immediately.
+		// Losing racer filled the 1 GB cap, a twin went live, or Sync was turned off: delete our
+		// R2 object immediately.
 		await env.SYNC_BUCKET.delete(key).catch(() => {});
+		if (!(await consentIsOn(env, accountId))) {
+			return json(403, { error: "sync_off" }, { "set-cookie": cookie });
+		}
 		return json(413, { error: "library_full" }, { "set-cookie": cookie });
 	}
 
@@ -787,13 +816,13 @@ async function push(
 	const r2ToDelete: string[] = [];
 	const refused: Refusal[] = [];
 
-	// M3: Guard every write against concurrent wipe by checking `sync_accounts.generation = ?`.
-	const sameGen =
-		"EXISTS (SELECT 1 FROM sync_accounts WHERE account_id = ?1 AND generation = ?2)";
+	// M3: Guard every write against a concurrent wipe by checking `sync_accounts.generation = ?`,
+	// and against a concurrent "off" by checking the consent in the same statement.
+	const sameGen = `EXISTS (SELECT 1 FROM sync_accounts WHERE account_id = ?1 AND generation = ?2) AND ${CONSENT_ON}`;
 	const bumpSeq = () =>
 		statements.push(
 			env.DB.prepare(
-				"UPDATE sync_accounts SET counter = counter + 1 WHERE account_id = ?1 AND generation = ?2",
+				`UPDATE sync_accounts SET counter = counter + 1 WHERE account_id = ?1 AND generation = ?2 AND ${CONSENT_ON}`,
 			).bind(accountId, state.generation),
 		);
 	const curSeqSub = "(SELECT counter FROM sync_accounts WHERE account_id = ?1)";
@@ -868,7 +897,7 @@ async function push(
 				   (SELECT SUM(byte_size) FROM sync_documents WHERE account_id = ?1 AND status = 'live'),
 				   0
 				 )
-				 WHERE account_id = ?1 AND generation = ?2`,
+				 WHERE account_id = ?1 AND generation = ?2 AND ${CONSENT_ON}`,
 			).bind(accountId, state.generation),
 		);
 	}
@@ -1130,18 +1159,16 @@ async function push(
 }
 
 /**
- * `POST /api/sync/wipe`: turns Sync off and wipes the server copy. Commits in D1 first
- * (rotating generation so every device runs First sync if Sync is turned back on) and purges
- * only the old generation's R2 prefix in `waitUntil` (M2).
+ * Deletes the Account's server copy and records Sync as off, in one D1 batch. The
+ * generation rotates, so every device runs First sync if Sync is turned back on, and only
+ * the old generation's R2 prefix is purged, in `waitUntil` (M2).
  */
-async function wipe(
-	request: Request,
+async function wipeServerCopy(
 	env: AccountEnv,
 	ctx: ExecutionContext,
-): Promise<Response> {
-	const gate = await gateSync(request, env, true);
-	if (!gate.ok) return gate.response;
-	const { accountId, cookie, now } = gate;
+	accountId: string,
+	now: number,
+): Promise<string> {
 	const before = await ensureSyncAccount(env, accountId);
 	const newGen = crypto.randomUUID();
 	const oldPrefix = generationR2Prefix(accountId, before.generation);
@@ -1172,9 +1199,124 @@ async function wipe(
 		env.DB.prepare(
 			"INSERT OR REPLACE INTO pending_r2_erasures (prefix, created_at) VALUES (?1, ?2)",
 		).bind(oldPrefix, now),
+		upsertConsent(env, accountId, "off", now),
 	]);
 	ctx.waitUntil(purgeR2Prefix(env, oldPrefix).catch(() => {}));
-	return json(200, { ok: true, generation: newGen }, { "set-cookie": cookie });
+	return newGen;
+}
+
+/** `POST /api/sync/wipe`: turns Sync off and wipes the server copy. */
+async function wipe(
+	request: Request,
+	env: AccountEnv,
+	ctx: ExecutionContext,
+): Promise<Response> {
+	const gate = await gateSync(request, env, true, false);
+	if (!gate.ok) return gate.response;
+	const { accountId, cookie, now } = gate;
+	const generation = await wipeServerCopy(env, ctx, accountId, now);
+	return json(200, { ok: true, generation }, { "set-cookie": cookie });
+}
+
+type Consent = "on" | "off";
+
+/** The Account's answer to the consent screen, or null before it has answered. */
+async function consentOf(
+	env: AccountEnv,
+	accountId: string,
+): Promise<Consent | null> {
+	const row = await env.DB.prepare(
+		"SELECT consent FROM sync_consent WHERE account_id = ?1",
+	)
+		.bind(accountId)
+		.first<{ consent: Consent }>();
+	return row?.consent ?? null;
+}
+
+const consentIsOn = async (env: AccountEnv, accountId: string) =>
+	(await consentOf(env, accountId)) === "on";
+
+function upsertConsent(
+	env: AccountEnv,
+	accountId: string,
+	consent: Consent,
+	now: number,
+) {
+	return env.DB.prepare(
+		`INSERT INTO sync_consent (account_id, consent, changed_at) VALUES (?1, ?2, ?3)
+		 ON CONFLICT (account_id) DO UPDATE SET consent = excluded.consent, changed_at = excluded.changed_at`,
+	).bind(accountId, consent, now);
+}
+
+/**
+ * `GET /api/sync/consent`: whether the Account's plan includes Sync, its answer (`on`, `off`
+ * or null) and its ID, so the app learns in one request whether to start Sync or ask. `POST` with
+ * `{ consent }` records one; `off` turns Sync off, which deletes any server copy.
+ * Needs a session but not Plus: the answer belongs to the Account, whatever its plan.
+ */
+async function consent(
+	request: Request,
+	env: AccountEnv,
+	ctx: ExecutionContext,
+): Promise<Response> {
+	if (request.method === "POST") {
+		const refused = refuseCrossSite(request);
+		if (refused) return refused;
+	} else if (request.method === "GET") {
+		if (request.headers.get("sec-fetch-site") === "cross-site")
+			return json(403, { error: "cross_site" });
+	} else {
+		return json(405, { error: "method_not_allowed" }, { allow: "GET, POST" });
+	}
+	const signedIn = await requireSession(request);
+	if (!signedIn) return json(401, { error: "signed_out" });
+	const accountId = signedIn.account.id;
+	const cookie = { "set-cookie": signedIn.cookie };
+
+	// A read on every app open, like /api/plan: it does not spend the Sync requests a pass needs.
+	if (request.method === "GET") {
+		const entitlement = await entitlementOf(env, accountId, clock.now());
+		return json(
+			200,
+			{
+				sync: hasFeature(entitlement ? { entitlement } : null, "sync"),
+				consent: await consentOf(env, accountId),
+				// Which Account this is, so a shared device keeps one Account's Sync apart
+				// from another's (review M3).
+				account: accountId,
+			},
+			cookie,
+		);
+	}
+	const limited = await env.SYNC_LIMITER.limit({ key: `sync:${accountId}` });
+	if (!limited.success) return json(429, { error: "rate_limited" });
+	const body = (await readJson(request, 1024)) as
+		| { consent?: unknown }
+		| undefined;
+	const answer = body?.consent;
+	if (answer !== "on" && answer !== "off")
+		return json(400, { error: "invalid_request" });
+	const now = clock.now();
+	// Every "off" wipes whatever server copy exists, whatever the answer before it, so nothing
+	// a write raced in around an earlier withdrawal is left behind (security review M1).
+	if (answer === "off" && (await hasServerCopy(env, accountId))) {
+		await wipeServerCopy(env, ctx, accountId, now);
+	} else {
+		await upsertConsent(env, accountId, answer, now).run();
+	}
+	return json(200, { consent: answer }, cookie);
+}
+
+async function hasServerCopy(
+	env: AccountEnv,
+	accountId: string,
+): Promise<boolean> {
+	const row = await env.DB.prepare(
+		"SELECT 1 FROM sync_accounts WHERE account_id = ?1",
+	)
+		.bind(accountId)
+		.first();
+	return row !== null;
 }
 
 /** Clears announced-but-never-uploaded sync documents older than `cutoffMs` (ticket 51 / 53). */
@@ -1340,6 +1482,9 @@ export async function handleSync(
 		return request.method === "POST"
 			? announce(request, env)
 			: json(405, { error: "method_not_allowed" }, { allow: "POST" });
+	}
+	if (action === "consent" && rest.length === 1) {
+		return consent(request, env, ctx);
 	}
 	if (action === "wipe" && rest.length === 1) {
 		return request.method === "POST"

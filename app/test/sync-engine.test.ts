@@ -56,6 +56,8 @@ type Calls = {
 function fakeWorker(options: {
 	server?: ServerState;
 	pullStatus?: number;
+	/** The `error` the failed pull answers with, as worker/src/sync.ts names it. */
+	pullError?: string;
 	offline?: boolean;
 	text?: string;
 }): { fetcher: typeof fetch; calls: Calls } {
@@ -78,7 +80,8 @@ function fakeWorker(options: {
 		const method = init?.method ?? "GET";
 		if (url.startsWith("/api/sync/pull")) {
 			calls.pull.push(url);
-			if (options.pullStatus) return json({ error: "no" }, options.pullStatus);
+			if (options.pullStatus)
+				return json({ error: options.pullError ?? "no" }, options.pullStatus);
 			return json({
 				...server,
 				cursor: `${server.generation}.9`,
@@ -143,6 +146,7 @@ describe("one Sync pass", () => {
 			uploaded: 0,
 			downloaded: 0,
 			refused: 0,
+			moved: [],
 		});
 		expect(calls.pull).toHaveLength(1);
 		expect(calls.push).toEqual([
@@ -202,6 +206,187 @@ describe("one Sync pass", () => {
 		const { port } = fakePort(device, { texts: { [DOC.id]: "mine" } });
 		const outcome = await runSync({ port, fetcher, cursor: null });
 		expect(outcome).toEqual({ status: "question", documents: 1 });
+	});
+
+	it("asks even of an empty account when this device last synced with another Account", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port } = fakePort(device, { texts: { [DOC.id]: "theirs" } });
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			otherAccount: true,
+		});
+		expect(outcome).toEqual({ status: "question", documents: 1 });
+		expect(calls.announce).toEqual([]);
+		expect(calls.push).toEqual([]);
+	});
+
+	it("sends another Account's documents nowhere when the reader keeps them here", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port, writes } = fakePort(device, {
+			texts: { [DOC.id]: "theirs" },
+		});
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			otherAccount: true,
+			firstSyncAnswer: "keep",
+		});
+		expect(outcome).toMatchObject({ status: "synced", uploaded: 0 });
+		expect(calls.announce).toEqual([]);
+		expect(calls.put).toEqual([]);
+		expect(writes).toContainEqual({
+			kind: "set-device-only",
+			id: DOC.id,
+			at: 1_000,
+		});
+	});
+
+	it("honours 'Add them to my account': the device's document goes up, the account's comes down", async () => {
+		const theirs = { ...DOC, id: "doc-server", contentHash: "hash-2" };
+		const { fetcher, calls } = fakeWorker({
+			server: serverState({ documents: [theirs] }),
+			text: "from the account",
+		});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port, received, writes } = fakePort(device, {
+			texts: { [DOC.id]: "mine" },
+		});
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			firstSyncAnswer: "add",
+		});
+		expect(outcome).toMatchObject({
+			status: "synced",
+			uploaded: 1,
+			downloaded: 1,
+		});
+		expect(calls.put.map((each) => each.id)).toEqual([DOC.id]);
+		expect(received).toEqual([theirs.id]);
+		expect(writes.some((write) => write.kind === "set-device-only")).toBe(
+			false,
+		);
+	});
+
+	it("honours 'Keep them on this device only': nothing of the device's goes up", async () => {
+		const theirs = { ...DOC, id: "doc-server", contentHash: "hash-2" };
+		const { fetcher, calls } = fakeWorker({
+			server: serverState({ documents: [theirs] }),
+			text: "from the account",
+		});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+			sessions: [
+				{
+					id: "session-here",
+					documentId: DOC.id,
+					date: "2026-12-13",
+					startedAt: 5,
+					activeMs: 60_000,
+					wordsRead: 300,
+					wpm: 300,
+				},
+			],
+		});
+		const { port, received, writes } = fakePort(device, {
+			texts: { [DOC.id]: "mine" },
+		});
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			firstSyncAnswer: "keep",
+		});
+		expect(outcome).toMatchObject({
+			status: "synced",
+			uploaded: 0,
+			downloaded: 1,
+		});
+		expect(calls.announce).toEqual([]);
+		expect(calls.put).toEqual([]);
+		const pushed = calls.push[0] as {
+			documents: unknown[];
+			sessions: unknown[];
+		};
+		expect(pushed.documents).toEqual([]);
+		expect(pushed.sessions).toEqual([]);
+		expect(writes).toContainEqual({
+			kind: "set-device-only",
+			id: DOC.id,
+			at: 1_000,
+		});
+		expect(received).toEqual([theirs.id]);
+	});
+
+	it("says which open document another device moved, and from where", async () => {
+		const further = {
+			...DOC,
+			position: { block: 3, offset: 12 },
+			progress: 0.5,
+			positionChangedAt: 9_000,
+		};
+		const { fetcher } = fakeWorker({
+			server: serverState({ documents: [further] }),
+		});
+		const here = {
+			...DOC,
+			position: { block: 1, offset: 0 },
+			progress: 0.2,
+			positionChangedAt: 5_000,
+			deviceOnly: false,
+			deviceOnlyChangedAt: 0,
+		};
+		const { port } = fakePort(deviceState({ documents: [here] }));
+		const outcome = await runSync({ port, fetcher, cursor: "gen-1.3" });
+		expect(outcome).toMatchObject({
+			status: "synced",
+			moved: [
+				{
+					id: DOC.id,
+					from: { position: { block: 1, offset: 0 }, progress: 0.2 },
+					to: { position: { block: 3, offset: 12 }, progress: 0.5 },
+				},
+			],
+		});
+	});
+
+	it("moves nothing when this device read later, or only a title changed", async () => {
+		const { fetcher } = fakeWorker({
+			server: serverState({
+				documents: [
+					{
+						...DOC,
+						position: { block: 3, offset: 12 },
+						positionChangedAt: 1_000,
+						title: "Renamed elsewhere",
+						titleChangedAt: 9_000,
+					},
+				],
+			}),
+		});
+		const here = {
+			...DOC,
+			position: { block: 1, offset: 0 },
+			positionChangedAt: 5_000,
+			deviceOnly: false,
+			deviceOnlyChangedAt: 0,
+		};
+		const { port, writes } = fakePort(deviceState({ documents: [here] }));
+		const outcome = await runSync({ port, fetcher, cursor: "gen-1.3" });
+		expect(outcome).toMatchObject({ status: "synced", moved: [] });
+		expect(writes.map((write) => write.kind)).toEqual(["update-document"]);
 	});
 
 	it("pulls the whole account whatever cursor it holds, since the merge needs all of it", async () => {
@@ -266,7 +451,10 @@ describe("one Sync pass", () => {
 	});
 
 	it("reports an account without Plus as not-plus", async () => {
-		const { fetcher } = fakeWorker({ pullStatus: 403 });
+		const { fetcher } = fakeWorker({
+			pullStatus: 403,
+			pullError: "plus_inactive",
+		});
 		const { port } = fakePort(deviceState());
 		expect(await runSync({ port, fetcher, cursor: null })).toEqual({
 			status: "unavailable",

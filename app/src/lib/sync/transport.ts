@@ -18,13 +18,20 @@ export type SyncFailure =
 	| { kind: "offline" }
 	| { kind: "signed-out" }
 	| { kind: "not-plus" }
+	/** The Account has not agreed to Sync, or has turned it off. */
+	| { kind: "sync-off" }
 	| { kind: "error"; status: number; error: string };
 
-const FAILURE_KINDS: Record<number, "signed-out" | "not-plus"> = {
-	401: "signed-out",
-	403: "not-plus",
-	402: "not-plus",
-	426: "not-plus",
+/**
+ * The protocol version every Sync call names (`x-sync-protocol`). The server takes this one
+ * and the one before; an older app gets 426 (`protocol_unsupported`).
+ */
+export const SYNC_PROTOCOL = 2;
+
+/** The server's 403 answers that mean something to the engine; any other is an error. */
+const FORBIDDEN: Record<string, "not-plus" | "sync-off"> = {
+	plus_inactive: "not-plus",
+	sync_off: "sync-off",
 };
 
 async function call(
@@ -33,19 +40,24 @@ async function call(
 	init: RequestInit,
 ): Promise<Response | SyncFailure> {
 	try {
+		// Asserted, not annotated: the Worker's own RequestInit (its tests run this file
+		// against the real handlers) has no `credentials`.
 		return await fetcher(path, {
 			...init,
 			credentials: "same-origin",
-			headers: { "content-type": "application/json", ...init.headers },
-		});
+			headers: {
+				"content-type": "application/json",
+				"x-sync-protocol": String(SYNC_PROTOCOL),
+				...init.headers,
+			},
+		} as RequestInit);
 	} catch {
 		return { kind: "offline" };
 	}
 }
 
 async function failureOf(response: Response): Promise<SyncFailure> {
-	const kind = FAILURE_KINDS[response.status];
-	if (kind) return { kind };
+	if (response.status === 401) return { kind: "signed-out" };
 	let error = "unknown";
 	try {
 		const body = (await response.json()) as { error?: unknown };
@@ -53,6 +65,8 @@ async function failureOf(response: Response): Promise<SyncFailure> {
 	} catch {
 		// A non-JSON body still means the call failed; the status is the useful part.
 	}
+	const forbidden = response.status === 403 ? FORBIDDEN[error] : undefined;
+	if (forbidden) return { kind: forbidden };
 	return { kind: "error", status: response.status, error };
 }
 
@@ -142,7 +156,10 @@ export async function announceDocument(
 	return (await answer.json()) as { status: string; id: string };
 }
 
-/** `PUT /api/sync/documents/<id>`: the document's text, as UTF-8. */
+/**
+ * `PUT /api/sync/documents/<id>`: the document's text, the Document as JSON (the backup
+ * file's shape). JSON too because the same-site guard refuses any other body.
+ */
 export async function uploadText(
 	fetcher: typeof fetch,
 	id: string,
@@ -151,11 +168,7 @@ export async function uploadText(
 	const answer = await call(
 		fetcher,
 		`/api/sync/documents/${encodeURIComponent(id)}`,
-		{
-			method: "PUT",
-			headers: { "content-type": "text/plain; charset=utf-8" },
-			body: text,
-		},
+		{ method: "PUT", body: text },
 	);
 	if (isFailure(answer)) return answer;
 	if (answer.status !== 200) return failureOf(answer);
@@ -174,4 +187,49 @@ export async function downloadText(
 	);
 	if (isFailure(answer) || answer.status !== 200) return null;
 	return await answer.text();
+}
+
+/** The Account's answer to the Sync consent screen: none until it has been shown and answered. */
+export type Consent = "on" | "off" | null;
+
+/**
+ * Whether Sync may run for the signed-in Account: its plan includes Sync, its answer, and
+ * which Account it is.
+ */
+export type SyncStatus = { sync: boolean; consent: Consent; account: string };
+
+/** `GET /api/sync/consent`: one request tells the app whether to start Sync or to ask. */
+export async function readConsent(
+	fetcher: typeof fetch,
+): Promise<SyncStatus | "signed-out" | "failed"> {
+	const answer = await call(fetcher, "/api/sync/consent", { method: "GET" });
+	if (isFailure(answer)) return "failed";
+	if (answer.status === 401) return "signed-out";
+	if (answer.status !== 200) return "failed";
+	try {
+		const { consent, sync, account } = (await answer.json()) as {
+			consent?: unknown;
+			sync?: unknown;
+			account?: unknown;
+		};
+		if (typeof sync !== "boolean" || typeof account !== "string" || !account)
+			return "failed";
+		return consent === "on" || consent === "off" || consent === null
+			? { sync, consent, account }
+			: "failed";
+	} catch {
+		return "failed";
+	}
+}
+
+/** `POST /api/sync/consent`: true once the Account holds the answer. */
+export async function saveConsent(
+	fetcher: typeof fetch,
+	consent: "on" | "off",
+): Promise<boolean> {
+	const answer = await call(fetcher, "/api/sync/consent", {
+		method: "POST",
+		body: JSON.stringify({ consent }),
+	});
+	return !isFailure(answer) && answer.status === 200;
 }
