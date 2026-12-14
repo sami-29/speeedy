@@ -21,6 +21,7 @@ const EMPTY_ACCOUNT = {
 	reset: false,
 	hasMore: false,
 	usedBytes: 0,
+	account: "acct-1",
 };
 
 /** Answers the Sync routes, and records each path the page asked for. */
@@ -186,11 +187,13 @@ const storedDocument = (page: Page) =>
 			),
 	);
 
-/** Reads a document into this device's Library with Sync off. */
-async function readHere(page: Page, text: string) {
-	await fakeSync(page, [
-		[200, { sync: false, consent: null, account: "acct-1" }],
-	]);
+/** Reads a document into this device's Library with Sync off, signed in or not. */
+async function readHere(
+	page: Page,
+	text: string,
+	consent: Answer = [200, { sync: false, consent: null, account: "acct-1" }],
+) {
+	await fakeSync(page, [consent]);
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start" }).click();
@@ -198,11 +201,14 @@ async function readHere(page: Page, text: string) {
 	await page.unrouteAll();
 }
 
-test.describe("First sync on a device another Account synced on (review M3)", () => {
-	test("asks even of an empty account, with Keep on this device only first", async ({
+test.describe("First sync on a device another Account synced on (issue 111)", () => {
+	test("asks about what was read signed out, even of an empty account, with Keep on this device only first", async ({
 		page,
 	}) => {
-		await readHere(page, "A document another Account read on this device.");
+		await readHere(page, "A document read signed out on this device.", [
+			401,
+			{ error: "signed_out" },
+		]);
 		await page.evaluate(() =>
 			localStorage.setItem(
 				"speeedy.sync-cursor",
