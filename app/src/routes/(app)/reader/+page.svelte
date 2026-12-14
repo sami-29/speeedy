@@ -30,6 +30,9 @@ import ReaderShell from "#lib/reader/ReaderShell.svelte";
 import { type Reading, startReading } from "#lib/reader/reading.ts";
 import { type ReaderSettings, withPreset } from "#lib/reader/settings.ts";
 import { startSurveys } from "#lib/surveys/instance.ts";
+import { libraryChanged } from "#lib/sync/changes.ts";
+import { onSync, takeMove } from "#lib/sync/events.ts";
+import { pullSync } from "#lib/sync/instance.ts";
 import { goto, replaceState } from "$app/navigation";
 import { navigating, page } from "$app/state";
 
@@ -45,6 +48,10 @@ onDestroy(() => {
 });
 
 let opening = false;
+/** The Library document being read, whose Position is saved and synced. */
+let keptId: string | undefined;
+/** Sync moved the open document: where the reader was before, for "Go back". */
+let moved = $state.raw<Position>();
 // The reader's settings are kept on this device, across texts and visits. The shell saves
 // each change the reader makes; a page preset below applies for this text only.
 let settings = $state<ReaderSettings>(loadReaderSettings(deviceStorage()));
@@ -69,6 +76,36 @@ function stopReading() {
 	session = undefined;
 	saver?.dispose();
 	saver = undefined;
+	keptId = undefined;
+	moved = undefined;
+}
+
+// Sync brought a later Position for the open document from another device: a paused reader
+// moves there and is told so, with a way back. A playing reader keeps reading, and its own
+// next save is the later one. A move made before the document opened (the app-open pull)
+// is told when it opens.
+function showMove() {
+	const engine = session?.reading.engine;
+	if (!keptId || !engine) return;
+	const move = takeMove(keptId);
+	// Reading here goes on, and is later than the read that moved it.
+	if (!move || engine.playing) return;
+	const here = engine.position;
+	const to = move.to.position;
+	if (here?.block !== to.block || here.offset !== to.offset) engine.seek(to);
+	moved = move.from.position;
+}
+
+onMount(() =>
+	onSync((event) => {
+		if (event.kind === "outcome") showMove();
+	}),
+);
+
+function goBack() {
+	const back = moved;
+	moved = undefined;
+	if (back) session?.reading.engine.seek(back);
 }
 
 /** Show a Timeline. A document in the Library also gets its Position saved as it is read. */
@@ -89,7 +126,14 @@ function show(
 			save: (position, progress) => store.savePosition(id, position, progress),
 			progress: progressTracker(document),
 			keeper: createPositionKeeper(deviceStorage(), id),
+			// A pause's Position is in the Library: Sync pushes it.
+			onSaved: (final) => {
+				if (final) libraryChanged("pause");
+			},
 		});
+		keptId = id;
+		// A document opened: Sync pulls, in case it was read further on another device.
+		void pullSync();
 	}
 	failed = false;
 	const chapters = chapterList(document);
@@ -113,6 +157,7 @@ function show(
 			},
 		}),
 	};
+	showMove();
 }
 
 /**
@@ -311,6 +356,7 @@ async function leave() {
 			bind:settings
 			{failed}
 			onNewText={leave}
+			moved={moved ? { onback: goBack } : undefined}
 		/>
 	{/key}
 {:else}

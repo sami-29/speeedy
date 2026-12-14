@@ -154,6 +154,11 @@ async function readAccountSection(
 			cancel_at_period_end: number;
 			provider: string;
 		}>();
+	const syncConsent = await env.DB.prepare(
+		"SELECT consent, changed_at FROM sync_consent WHERE account_id = ?1",
+	)
+		.bind(accountId)
+		.first<{ consent: string; changed_at: number }>();
 	return {
 		id: account.id,
 		email: account.email,
@@ -172,6 +177,9 @@ async function readAccountSection(
 					cancelAtPeriodEnd: entitlement.cancel_at_period_end === 1,
 					provider: entitlement.provider,
 				}
+			: null,
+		syncConsent: syncConsent
+			? { consent: syncConsent.consent, changedAt: syncConsent.changed_at }
 			: null,
 	};
 }

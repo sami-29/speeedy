@@ -1,12 +1,16 @@
 import { deviceStorage } from "../device-storage.ts";
+import { libraryChanged, watchWrites } from "../sync/changes.ts";
 import { recoverPendingPosition } from "./pending-position.ts";
 import { createLibraryStore, type LibraryStore } from "./store.ts";
 
 let instance: LibraryStore | undefined;
 
-/** The one Library of this page. Created on first use, in the browser only. */
+/**
+ * The one Library of this page. Created on first use, in the browser only. Each write the
+ * reader makes is reported to Sync, which pushes it when the time comes.
+ */
 export function library(): LibraryStore {
-	instance ??= createLibraryStore();
+	instance ??= watchWrites(createLibraryStore(), libraryChanged);
 	return instance;
 }
 

@@ -6,6 +6,7 @@ import { headerEnd } from "#lib/header-end.svelte.ts";
 import { deLocalizeUrl } from "#lib/paraglide/runtime.js";
 import Avatar from "#lib/profile/Avatar.svelte";
 import { watchAchievements } from "#lib/profile/state.svelte.ts";
+import SyncPrompts from "#lib/sync/SyncPrompts.svelte";
 import { page } from "$app/state";
 
 let { children } = $props();
@@ -23,6 +24,12 @@ onMount(() => {
 		headerEnd.snippet = undefined;
 		stop();
 	};
+});
+
+// Sync starts with the app, once it has shown: it reads the plan and the Account's consent,
+// and pulls only for a signed-in Account with Plus that agreed to it.
+onMount(() => {
+	void import("#lib/sync/instance.ts").then(({ startSync }) => startSync());
 });
 
 // Buttons, links and switches make a short sound inside the app, and never on a public page.
@@ -44,3 +51,5 @@ onMount(() => {
 {/snippet}
 
 {@render children()}
+
+<SyncPrompts />

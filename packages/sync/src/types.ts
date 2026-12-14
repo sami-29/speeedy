@@ -151,6 +151,12 @@ export type SyncInput = {
 	/** A fresh document ID, for a document uploaded again after a delete elsewhere. */
 	newId: () => string;
 	firstSyncAnswer?: FirstSyncAnswer;
+	/**
+	 * This device last synced with another Account. First sync then asks its question even
+	 * when the account holds nothing, so one reader's Library never flows silently into
+	 * another's on a shared device.
+	 */
+	otherAccount?: boolean;
 	/** The setting keys that sync. Every other setting stays on the device. */
 	syncedSettings?: readonly string[];
 };

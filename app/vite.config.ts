@@ -7,6 +7,7 @@ import { defineConfig } from "vite";
 import { trustedOriginsDefine } from "./scripts/extension-origins.ts";
 import { sourcemapPlan } from "./scripts/sourcemaps-plan.ts";
 import { staticHeaders } from "./scripts/static-headers.ts";
+import { staticRewrites } from "./scripts/static-redirects.ts";
 import { handlePrerenderError } from "./src/lib/seo/planned.ts";
 
 // Speeedy's version is the root package's; feedback carries it (src/lib/version.ts).
@@ -69,6 +70,9 @@ export default defineConfig(({ command }) => ({
 				? "./build/_headers"
 				: "./static/_headers",
 		}),
+		// And `_redirects`' rewrites on the preview server, after the headers: `/account/*` gets
+		// the fallback shell production serves, whose inline scripts the CSP hashes cover.
+		staticRewrites("./build"),
 	],
 	optimizeDeps: { exclude: ["onnxruntime-web"] },
 }));

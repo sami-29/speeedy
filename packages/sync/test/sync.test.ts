@@ -572,6 +572,23 @@ describe("First sync", () => {
 		expect(result.push.sessions).toEqual([session("s", { documentId: "a" })]);
 	});
 
+	it("asks even of an empty account when this device last synced with another Account", () => {
+		const other = {
+			device: device({
+				generation: null,
+				documents: [deviceDoc("a"), deviceDoc("b", { deviceOnly: true })],
+			}),
+			server: server(),
+			otherAccount: true,
+		};
+		expect(run(other)).toEqual({ status: "question", documents: 1 });
+		const kept = synced({ ...other, firstSyncAnswer: "keep" });
+		expect(kept.push.uploads).toEqual([]);
+		expect(writesOf(kept, "set-device-only")).toEqual([
+			{ kind: "set-device-only", id: "a", at: NOW },
+		]);
+	});
+
 	it("downloads everything silently to an empty device, newest Position first", () => {
 		const result = synced({
 			device: device({ generation: null }),

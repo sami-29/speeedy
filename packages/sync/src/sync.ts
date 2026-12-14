@@ -145,7 +145,10 @@ export function syncDevice(input: SyncInput): SyncResult {
 	const unmatched = localDocs.filter(
 		(doc) => plans.get(doc.id)?.kind === "unmatched",
 	);
-	const asks = firstSync && live.length > 0 && unmatched.length > 0;
+	const asks =
+		firstSync &&
+		(live.length > 0 || input.otherAccount === true) &&
+		unmatched.length > 0;
 	if (asks && input.firstSyncAnswer === undefined) {
 		return { status: "question", documents: unmatched.length };
 	}
