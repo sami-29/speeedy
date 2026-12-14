@@ -103,19 +103,27 @@ export function planRestore(
 				syncFields(twin),
 				syncFields({ ...entry, id: twin.id, position }),
 			);
+			// A hold for another Account travels with the device-only state it explains.
 			const deviceOnly = pickLatest(
-				{ value: twin.deviceOnly, at: twin.deviceOnlyChangedAt },
 				{
-					value: entry.deviceOnly ?? false,
+					value: { on: twin.deviceOnly, keptFor: twin.keptFor },
+					at: twin.deviceOnlyChangedAt,
+				},
+				{
+					value: { on: entry.deviceOnly ?? false, keptFor: entry.keptFor },
 					at: entry.deviceOnlyChangedAt ?? 0,
 				},
 			);
+			const { keptFor: _held, ...rest } = twin;
 			const next: DocumentMeta = {
-				...twin,
+				...rest,
 				...merged,
 				lastReadAt: later(twin.lastReadAt, entry.lastReadAt ?? null),
-				deviceOnly: deviceOnly.value,
+				deviceOnly: deviceOnly.value.on,
 				deviceOnlyChangedAt: deviceOnly.at,
+				...(deviceOnly.value.keptFor === undefined
+					? {}
+					: { keptFor: deviceOnly.value.keptFor }),
 			};
 			if (!same(next, twin)) documents.push({ meta: next });
 			continue;
@@ -148,6 +156,7 @@ export function planRestore(
 		};
 		if (each.finished) incoming.finished = true;
 		if (each.localOnly) incoming.localOnly = true;
+		if (each.keptFor !== undefined) incoming.keptFor = each.keptFor;
 		if (each.language !== undefined) incoming.language = each.language;
 		const mine = held.get(each.id);
 		if (mine === undefined) {
@@ -156,11 +165,14 @@ export function planRestore(
 			continue;
 		}
 		const grown = mergeSession(mine, incoming);
-		// Kept on this device only once, kept on this device only for good.
-		const next: StoredSession =
-			mine.localOnly || incoming.localOnly
-				? { ...grown, localOnly: true }
-				: grown;
+		// Kept on this device only once, kept on this device only for good; held for another
+		// Account by either copy, held still.
+		const keptFor = mine.keptFor ?? incoming.keptFor;
+		const next: StoredSession = {
+			...grown,
+			...(mine.localOnly || incoming.localOnly ? { localOnly: true } : {}),
+			...(keptFor === undefined ? {} : { keptFor }),
+		};
 		if (!same(next, mine)) sessions.push(next);
 	}
 
@@ -232,6 +244,7 @@ function newDocument(
 					: null,
 		deviceOnly: entry.deviceOnly ?? false,
 		deviceOnlyChangedAt: entry.deviceOnlyChangedAt ?? 0,
+		...(entry.keptFor === undefined ? {} : { keptFor: entry.keptFor }),
 		sync: { pending: false, remoteId: null },
 	};
 }

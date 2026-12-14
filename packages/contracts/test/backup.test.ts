@@ -131,6 +131,40 @@ describe("a valid file", () => {
 		expect(validateBackup(file({ documents: [bare] })).ok).toBe(true);
 	});
 
+	it("carries the Account a record is held for, on every kind of record (issue 110)", () => {
+		const held = { keptFor: "acct-b" };
+		const read = validateBackup(
+			file({
+				documents: [doc(held)],
+				sessions: [session(held)],
+				trainingResults: [
+					{ id: "t-1", kind: "flash", completedAt: 1, scores: {}, ...held },
+				],
+				dailyGoalChanges: [
+					{
+						id: "g-1",
+						minutes: 10,
+						effectiveDate: "2026-11-01",
+						changedAt: 1,
+						...held,
+					},
+				],
+			}),
+		);
+		expect(read).toMatchObject({ ok: true });
+		if (!read.ok) return;
+		expect(read.backup.documents[0]).toMatchObject(held);
+		expect(read.backup.sessions[0]).toMatchObject(held);
+		expect(read.backup.trainingResults[0]).toMatchObject(held);
+		expect(read.backup.dailyGoalChanges[0]).toMatchObject(held);
+		for (const keptFor of ["", 3, null, "a b", "x".repeat(129)]) {
+			expect(
+				validateBackup(file({ sessions: [session({ keptFor })] })).ok,
+				String(keptFor),
+			).toBe(false);
+		}
+	});
+
 	it("accepts a Session kept only on this device", () => {
 		const local = session({ localOnly: true });
 		expect(validateBackup(file({ sessions: [local] })).ok).toBe(true);

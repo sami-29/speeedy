@@ -45,6 +45,8 @@ function exportedDocument(
 		lastReadAt: meta.lastReadAt,
 		deviceOnly: meta.deviceOnly,
 		deviceOnlyChangedAt: meta.deviceOnlyChangedAt,
+		// Held for another Account: a restore elsewhere must not send it either (issue 110).
+		...(meta.keptFor === undefined ? {} : { keptFor: meta.keptFor }),
 		document,
 	};
 }
@@ -61,6 +63,7 @@ function exportedSession(session: StoredSession): BackupSession {
 	};
 	if (session.finished) out.finished = true;
 	if (session.localOnly) out.localOnly = true;
+	if (session.keptFor !== undefined) out.keptFor = session.keptFor;
 	if (session.language !== undefined) out.language = session.language;
 	return out;
 }
@@ -95,6 +98,7 @@ export async function createBackup(
 				kind: each.kind,
 				completedAt: each.completedAt,
 				scores: each.scores,
+				...(each.keptFor === undefined ? {} : { keptFor: each.keptFor }),
 			})),
 		)}`,
 		`,"dailyGoalChanges":${JSON.stringify(
@@ -103,6 +107,7 @@ export async function createBackup(
 				minutes: each.minutes,
 				effectiveDate: each.effectiveDate,
 				changedAt: each.changedAt,
+				...(each.keptFor === undefined ? {} : { keptFor: each.keptFor }),
 			})),
 		)}`,
 		`,"settings":${JSON.stringify(settings)}}`,

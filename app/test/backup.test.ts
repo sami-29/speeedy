@@ -534,6 +534,66 @@ describe("round trip", () => {
 	});
 });
 
+describe("records held for another Account (security review of issue 110, M2)", () => {
+	it("keeps the hold through a backup, so a restore on another device never sends them", async () => {
+		const a = device("a");
+		const held = await a.addDocument({
+			document: doc("B's document, kept here"),
+			title: "Held",
+			language: "en",
+		});
+		const mark = { keptFor: "acct-b" };
+		await a.applySync([
+			{ kind: "hold-document", id: held.meta.id, account: "acct-b" },
+			{
+				kind: "put-session",
+				session: {
+					id: "s-b",
+					documentId: held.meta.id,
+					...session(),
+					...mark,
+				},
+			},
+			{
+				kind: "put-goal-change",
+				change: {
+					id: "g-b",
+					minutes: 25,
+					effectiveDate: "2026-11-02",
+					changedAt: 5,
+					...mark,
+				},
+			},
+			{
+				kind: "put-training-result",
+				result: {
+					id: "t-b",
+					kind: "benchmark",
+					completedAt: 6,
+					scores: { wpm: 280 },
+					...mark,
+				},
+			},
+		]);
+
+		const file = await parsed(a);
+		expect(file.documents[0]).toMatchObject({ deviceOnly: true, ...mark });
+		expect(file.sessions[0]).toMatchObject(mark);
+		expect(file.dailyGoalChanges[0]).toMatchObject(mark);
+		expect(file.trainingResults[0]).toMatchObject(mark);
+
+		const b = device("b");
+		expect((await restoreBackup(b, await textOf(a))).ok).toBe(true);
+		expect(await b.get(held.meta.id)).toMatchObject({
+			deviceOnly: true,
+			...mark,
+		});
+		expect((await b.sessions())[0]).toMatchObject(mark);
+		expect((await b.dailyGoalChanges())[0]).toMatchObject(mark);
+		expect((await b.trainingResults())[0]).toMatchObject(mark);
+	});
+});
+
 describe("merging into a Library that already has things", () => {
 	it("never duplicates a document: the same text keeps one copy, the later Position wins", async () => {
 		const a = device("a");
