@@ -143,6 +143,21 @@ describe("Sync server: /api/sync/* (ticket 53)", () => {
 		expect((await call("/api/sync/pull", { protocol: 2 })).status).toBe(401);
 	});
 
+	it("names the session's Account on every pull, as the consent read does (issue 112, R2)", async () => {
+		const a = await signIn("reader-a@example.com");
+		const b = await signIn("reader-b@example.com");
+		for (const reader of [a, b]) {
+			const pulled = await call("/api/sync/pull", { cookie: reader.cookie });
+			expect(pulled.status).toBe(200);
+			expect(await pulled.json()).toMatchObject({ account: reader.accountId });
+			const consent = await call("/api/sync/consent", {
+				cookie: reader.cookie,
+			});
+			expect(await consent.json()).toMatchObject({ account: reader.accountId });
+		}
+		expect(a.accountId).not.toBe(b.accountId);
+	});
+
 	it("runs announce -> upload (with shared hashDocument check) -> pull -> download -> export", async () => {
 		const { cookie } = await signIn("sync-reader@example.com");
 		const doc = sampleDoc("Hello synced world.");
@@ -209,6 +224,29 @@ describe("Sync server: /api/sync/* (ticket 53)", () => {
 			body: JSON.stringify(sampleDoc("Tampered text!")),
 		});
 		expect(badUpload.status).toBe(400);
+
+		// The refused upload took its announce with it (R6): the device announces again.
+		const again = await call("/api/sync/announce", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				document: {
+					id: "doc_1",
+					contentHash,
+					language: "en",
+					title: "Synced Book",
+					titleChangedAt: NOW,
+					languageOverride: null,
+					languageOverrideChangedAt: 0,
+					position: { block: 0, offset: 0 },
+					progress: 0,
+					positionChangedAt: NOW,
+				},
+				byteSize: docBytes.byteLength,
+			}),
+		});
+		expect(again.status).toBe(200);
 
 		// Valid upload goes live and bumps cursor.
 		const upload = await call("/api/sync/documents/doc_1", {

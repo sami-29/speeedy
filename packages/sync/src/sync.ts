@@ -76,27 +76,16 @@ export function syncDevice(input: SyncInput): SyncResult {
 	const serverDead = new Map(server.tombstones.map((each) => [each.id, each]));
 	const known = (id: string) => serverLive.has(id) || serverDead.has(id);
 	const { otherAccount } = input;
-	/** Held here for the Account signed in: its own again from this pass on. */
-	const ownAgain = (keptFor: string | undefined) =>
-		keptFor !== undefined && keptFor === input.account;
-	/** Held here for an Account that is not the one signed in. */
-	const heldElsewhere = (keptFor: string | undefined) =>
-		keptFor !== undefined && keptFor !== input.account;
+	/** Made while another Account was signed in: that Account's, wherever it is. */
+	const ownedElsewhere = (record: { owner?: string }) =>
+		record.owner !== undefined && record.owner !== input.account;
 	const importHeld = (doc: DeviceDocument) =>
 		input.sendHeld !== true &&
 		doc.holdUntil !== undefined &&
 		doc.holdUntil > now;
 
 	const writes: LocalWrite[] = [];
-	// Documents a Keep held here for this Account: released before anything else is decided.
-	const released = new Set<string>();
-	const localDocs = byId(device.documents).map((doc): DeviceDocument => {
-		if (!ownAgain(doc.keptFor)) return doc;
-		released.add(doc.id);
-		writes.push({ kind: "release-document", id: doc.id });
-		const { keptFor: _held, ...rest } = doc;
-		return { ...rest, deviceOnly: false };
-	});
+	const localDocs = byId(device.documents);
 
 	// Deletes made here. One the server never knew about says nothing to it.
 	const deletes = new Map<string, SyncTombstone>();
@@ -108,12 +97,12 @@ export function syncDevice(input: SyncInput): SyncResult {
 		}
 	}
 	// Keep on this device only acts as a delete everywhere else, of that text only. A document
-	// held here for another Account is not the reader's choice and never deletes anything.
+	// another Account owns deletes nothing in this one.
 	for (const doc of localDocs) {
 		const held = serverLive.get(doc.id);
 		if (
 			doc.deviceOnly &&
-			doc.keptFor === undefined &&
+			!ownedElsewhere(doc) &&
 			held?.contentHash === doc.contentHash &&
 			!deletes.has(doc.id)
 		) {
@@ -143,7 +132,7 @@ export function syncDevice(input: SyncInput): SyncResult {
 		return { kind: "rekey", to: twin };
 	};
 	for (const doc of localDocs) {
-		if (doc.deviceOnly || heldElsewhere(doc.keptFor)) {
+		if (doc.deviceOnly || ownedElsewhere(doc)) {
 			plans.set(doc.id, { kind: "device-only" });
 			continue;
 		}
@@ -174,19 +163,57 @@ export function syncDevice(input: SyncInput): SyncResult {
 	const unmatched = localDocs.filter(
 		(doc) => plans.get(doc.id)?.kind === "unmatched",
 	);
+	// On a device another Account was signed in on, what was made signed out is nobody's
+	// yet: First sync asks before any of it goes up, even to an empty account (issue 111).
+	const askUnowned = firstSync && otherAccount !== undefined;
+	const sharedLater = (session: SyncSession) => {
+		if (session.documentId === null) return true;
+		const plan = plans.get(session.documentId)?.kind;
+		return plan !== "device-only" && plan !== "held";
+	};
+	const serverHas = (records: readonly { id: string }[]) => {
+		const ids = new Set(records.map((each) => each.id));
+		return (record: { id: string }) => ids.has(record.id);
+	};
+	const onServer = {
+		sessions: serverHas(server.sessions),
+		goals: serverHas(server.dailyGoalChanges),
+		results: serverHas(server.trainingResults),
+	};
+	const unownedNew = <
+		T extends { id: string; owner?: string; localOnly?: true },
+	>(
+		records: readonly T[],
+		held: (record: T) => boolean,
+	) =>
+		records.filter(
+			(each) =>
+				each.owner === undefined && each.localOnly !== true && !held(each),
+		);
+	const looseRecords = askUnowned
+		? unownedNew(device.sessions, onServer.sessions).filter(sharedLater)
+				.length +
+			unownedNew(device.dailyGoalChanges, onServer.goals).length +
+			unownedNew(device.trainingResults, onServer.results).length
+		: 0;
+	const unownedDocs = unmatched.filter((doc) => doc.owner === undefined);
+	const asksUnowned =
+		askUnowned && (unownedDocs.length > 0 || looseRecords > 0);
 	const asks =
-		firstSync &&
-		(live.length > 0 || otherAccount !== undefined) &&
-		unmatched.length > 0;
+		(firstSync && live.length > 0 && unmatched.length > 0) || asksUnowned;
 	if (asks && input.firstSyncAnswer === undefined) {
-		return { status: "question", documents: unmatched.length };
+		return askUnowned
+			? {
+					status: "question",
+					documents: unmatched.length,
+					records: looseRecords,
+				}
+			: { status: "question", documents: unmatched.length };
 	}
 	const keep = asks && input.firstSyncAnswer === "keep";
-	// First sync on a device another Account last synced: unless the reader answered "add",
-	// nothing here the account lacks goes up, whether or not a question was asked. It is held
-	// for that other Account, and a text both hold takes the account's copy as it is.
-	const keepHere =
-		firstSync && otherAccount !== undefined && input.firstSyncAnswer !== "add";
+	// Unless the reader added them, what was made signed out stays here: loose records
+	// become device-only, and a text the account also holds takes the account's copy.
+	const keepUnowned = askUnowned && input.firstSyncAnswer !== "add";
 
 	const pushed = new Map<string, SyncDocument>();
 	const uploads: string[] = [];
@@ -201,7 +228,7 @@ export function syncDevice(input: SyncInput): SyncResult {
 		account: SyncDocument | undefined,
 		mine: boolean,
 	) => {
-		if (keepHere && !mine && account !== undefined) {
+		if (keepUnowned && !mine && account !== undefined) {
 			if (!same(account, local))
 				writes.push({ kind: "update-document", document: account });
 			return;
@@ -216,7 +243,7 @@ export function syncDevice(input: SyncInput): SyncResult {
 	for (const doc of localDocs) {
 		const plan = plans.get(doc.id) as Plan;
 		const fields = syncFields(doc);
-		const mine = released.has(doc.id);
+		const mine = doc.owner !== undefined;
 		switch (plan.kind) {
 			case "device-only":
 			case "held":
@@ -246,12 +273,7 @@ export function syncDevice(input: SyncInput): SyncResult {
 			case "unmatched":
 				textsHere.add(doc.contentHash);
 				if (keep) {
-					// Another Account's document is held for it; the reader's own is device-only.
-					writes.push(
-						otherAccount !== undefined && !mine
-							? { kind: "hold-document", id: doc.id, account: otherAccount }
-							: { kind: "set-device-only", id: doc.id, at: now },
-					);
+					writes.push({ kind: "set-device-only", id: doc.id, at: now });
 					deviceOnlyAfter.add(doc.id);
 					break;
 				}
@@ -307,13 +329,13 @@ export function syncDevice(input: SyncInput): SyncResult {
 	);
 	const pushedSessions: SyncSession[] = [];
 	for (const stored of byId(device.sessions)) {
-		const mine = ownAgain(stored.keptFor) ? withoutMark(stored) : stored;
+		const mine = stored;
 		const held = serverSessions.get(mine.id);
 		const movedTo =
 			mine.documentId === null ? undefined : rekeyed.get(mine.documentId);
-		if (mine.localOnly || heldElsewhere(mine.keptFor)) {
-			// Recorded while its document was device-only, or held for another Account: it
-			// follows its document here, only.
+		if (mine.localOnly || ownedElsewhere(mine)) {
+			// Recorded while its document was device-only, or another Account's: it follows its
+			// document here, only.
 			if (movedTo !== undefined)
 				writes.push({
 					kind: "put-session",
@@ -321,13 +343,13 @@ export function syncDevice(input: SyncInput): SyncResult {
 				});
 			continue;
 		}
-		if (keepHere && mine === stored && held === undefined) {
+		if (keepUnowned && mine.owner === undefined && held === undefined) {
 			writes.push({
 				kind: "put-session",
 				session: {
 					...mine,
 					...(movedTo === undefined ? {} : { documentId: movedTo }),
-					keptFor: otherAccount as string,
+					localOnly: true,
 				},
 			});
 			continue;
@@ -372,26 +394,33 @@ export function syncDevice(input: SyncInput): SyncResult {
 		}
 	}
 
-	// Insert-once records: the account's copy is the one kept. One held here for another
-	// Account never goes up.
-	const insertOnce = <T extends { id: string; keptFor?: string }>(
+	// Insert-once records: the account's copy is the one kept. Another Account's, or one kept
+	// on this device only, never goes up.
+	const insertOnce = <
+		T extends { id: string; owner?: string; localOnly?: true },
+	>(
 		stored: readonly T[],
 		theirs: readonly T[],
 		write: (record: T) => LocalWrite,
 	): T[] => {
 		const held = new Map(theirs.map((each) => [each.id, each]));
 		const kept = new Map(stored.map((each) => [each.id, each]));
-		const mine = stored.map((record): T => {
-			if (ownAgain(record.keptFor)) return withoutMark(record);
-			if (record.keptFor === undefined && keepHere && !held.has(record.id))
-				return { ...record, keptFor: otherAccount as string };
-			return record;
-		});
+		const mine = stored.map(
+			(record): T =>
+				keepUnowned && record.owner === undefined && !held.has(record.id)
+					? { ...record, localOnly: true }
+					: record,
+		);
 		for (const record of mergeInsertOnce(theirs, mine)) {
 			if (!same(record, kept.get(record.id))) writes.push(write(record));
 		}
 		return byId(
-			mine.filter((each) => each.keptFor === undefined && !held.has(each.id)),
+			mine.filter(
+				(each) =>
+					each.localOnly !== true &&
+					!ownedElsewhere(each) &&
+					!held.has(each.id),
+			),
 		);
 	};
 	const pushedGoals = insertOnce(
@@ -419,16 +448,54 @@ export function syncDevice(input: SyncInput): SyncResult {
 		documents: byId(pushed.values()),
 		uploads: uploads.sort(compareIds),
 		tombstones: byId(deletes.values()),
-		sessions: pushedSessions,
+		sessions: pushedSessions.map(withoutOwner),
 		settings: pushedSettings,
-		dailyGoalChanges: pushedGoals,
-		trainingResults: pushedResults,
+		dailyGoalChanges: pushedGoals.map(withoutOwner),
+		trainingResults: pushedResults.map(withoutOwner),
 	};
+	const serverAfter = applyPush(server, push).server;
+	// What the account now holds is that Account's: a later reader of this device cannot
+	// take it into theirs.
+	if (input.account !== undefined) {
+		const after = applyWrites(device, writes, server.generation);
+		const unowned = (
+			here: readonly { id: string; owner?: string }[],
+			there: readonly { id: string }[],
+		) => {
+			const held = new Set(there.map((each) => each.id));
+			return here
+				.filter((each) => each.owner === undefined && held.has(each.id))
+				.map((each) => each.id)
+				.sort(compareIds);
+		};
+		const own = {
+			kind: "own" as const,
+			account: input.account,
+			documents: unowned(after.documents, serverAfter.documents),
+			sessions: unowned(after.sessions, serverAfter.sessions),
+			dailyGoalChanges: unowned(
+				after.dailyGoalChanges,
+				serverAfter.dailyGoalChanges,
+			),
+			trainingResults: unowned(
+				after.trainingResults,
+				serverAfter.trainingResults,
+			),
+		};
+		if (
+			own.documents.length +
+				own.sessions.length +
+				own.dailyGoalChanges.length +
+				own.trainingResults.length >
+			0
+		)
+			writes.push(own);
+	}
 	return {
 		status: "synced",
 		generation: server.generation,
 		device: applyWrites(device, writes, server.generation),
-		server: applyPush(server, push).server,
+		server: serverAfter,
 		writes,
 		push,
 		downloads: downloads.map((doc) => doc.id),
@@ -436,9 +503,9 @@ export function syncDevice(input: SyncInput): SyncResult {
 	};
 }
 
-/** The record without the mark that held it here for an Account. */
-function withoutMark<T extends { keptFor?: string }>(record: T): T {
-	const { keptFor: _held, ...rest } = record;
+/** The record as the server keeps it: who owns it on a device is the device's business. */
+function withoutOwner<T extends { owner?: string }>(record: T): T {
+	const { owner: _owner, ...rest } = record;
 	return rest as T;
 }
 
@@ -485,16 +552,6 @@ function applyWrites(
 					deviceOnlyChangedAt: write.at,
 				}));
 				break;
-			case "hold-document":
-				edit(write.id, (doc) => ({
-					...doc,
-					deviceOnly: true,
-					keptFor: write.account,
-				}));
-				break;
-			case "release-document":
-				edit(write.id, (doc) => ({ ...withoutMark(doc), deviceOnly: false }));
-				break;
 			case "drop-tombstone":
 				tombstones = tombstones.filter((each) => each.id !== write.id);
 				break;
@@ -515,6 +572,26 @@ function applyWrites(
 			case "put-training-result":
 				results.set(write.result.id, write.result);
 				break;
+			case "own": {
+				const stamp = <T extends { id: string }>(
+					records: Map<string, T>,
+					ids: readonly string[],
+				) => {
+					for (const id of ids) {
+						const record = records.get(id);
+						if (record !== undefined)
+							records.set(id, { ...record, owner: write.account });
+					}
+				};
+				const docIds = new Set(write.documents);
+				documents = documents.map((doc) =>
+					docIds.has(doc.id) ? { ...doc, owner: write.account } : doc,
+				);
+				stamp(sessions, write.sessions);
+				stamp(goals, write.dailyGoalChanges);
+				stamp(results, write.trainingResults);
+				break;
+			}
 		}
 	}
 	return {

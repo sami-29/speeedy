@@ -420,85 +420,57 @@ describe("a new import's hold (security review of issue 110, H2)", () => {
 	});
 });
 
-describe("records held for another Account (security review of issue 110)", () => {
-	it("holds a document for an Account without moving its own device-only time, and releases it", async () => {
-		const meta = await add("B's document");
-		await store.setDeviceOnly(meta.id, false);
-		await port().applyWrites([
-			{ kind: "hold-document", id: meta.id, account: "acct-b" },
-		]);
-		expect(await store.get(meta.id)).toMatchObject({
-			deviceOnly: true,
-			deviceOnlyChangedAt: 0,
-			keptFor: "acct-b",
+describe("the Account that owns each record (issue 112)", () => {
+	const makeOne = async () => {
+		const meta = await add("A text");
+		await store.addSession({
+			documentId: meta.id,
+			date: "2026-12-12",
+			startedAt: 10,
+			activeMs: 1,
+			wordsRead: 1,
+			wpm: 60,
 		});
-		expect((await port().readDevice(null)).documents[0]).toMatchObject({
-			deviceOnly: true,
-			keptFor: "acct-b",
-		});
-		await port().applyWrites([{ kind: "release-document", id: meta.id }]);
-		const released = await store.get(meta.id);
-		expect(released).toMatchObject({
-			deviceOnly: false,
-			deviceOnlyChangedAt: 0,
-		});
-		expect(released).not.toHaveProperty("keptFor");
-	});
-
-	it("drops the hold when the reader turns device-only off themselves", async () => {
-		const meta = await add("B's document");
-		await port().applyWrites([
-			{ kind: "hold-document", id: meta.id, account: "acct-b" },
-		]);
-		clock = 9_000;
-		const after = await store.setDeviceOnly(meta.id, false);
-		expect(after).toMatchObject({
-			deviceOnly: false,
-			deviceOnlyChangedAt: 9_000,
-		});
-		expect(after).not.toHaveProperty("keptFor");
-	});
-
-	it("carries the hold on Sessions, goal changes and training results both ways", async () => {
-		const marked = { keptFor: "acct-a" };
-		await port().applyWrites([
-			{
-				kind: "put-session",
-				session: {
-					id: "s-a",
-					documentId: null,
-					date: "2026-12-12",
-					startedAt: 10,
-					activeMs: 1,
-					wordsRead: 1,
-					wpm: 60,
-					...marked,
-				},
-			},
-			{
-				kind: "put-goal-change",
-				change: {
-					id: "g-a",
-					minutes: 10,
-					effectiveDate: "2026-12-12",
-					changedAt: 5,
-					...marked,
-				},
-			},
-			{
-				kind: "put-training-result",
-				result: {
-					id: "t-a",
-					kind: "orp",
-					completedAt: 5,
-					scores: { accuracy: 1 },
-					...marked,
-				},
-			},
-		]);
+		await store.setDailyGoal({ minutes: 10, effectiveDate: "2026-12-12" });
+		await store.addTrainingResult({ kind: "orp", scores: { accuracy: 1 } });
+	};
+	const owners = async () => {
 		const device = await port().readDevice(null);
-		expect(device.sessions[0]).toMatchObject(marked);
-		expect(device.dailyGoalChanges[0]).toMatchObject(marked);
-		expect(device.trainingResults[0]).toMatchObject(marked);
+		return [
+			...device.documents,
+			...device.sessions,
+			...device.dailyGoalChanges,
+			...device.trainingResults,
+		].map((each) => each.owner);
+	};
+
+	it("stamps every new record with the Account signed in on this device", async () => {
+		await store.setSignedIn("acct-a");
+		await makeOne();
+		expect(await owners()).toEqual(["acct-a", "acct-a", "acct-a", "acct-a"]);
+	});
+
+	it("leaves a record made signed out without an owner", async () => {
+		await store.setSignedIn("acct-a");
+		await store.setSignedIn(null);
+		await makeOne();
+		expect(await owners()).toEqual([
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+		]);
+	});
+
+	it("gives a document from the account to the Account it was downloaded for", async () => {
+		const record = await synced("From B's account");
+		await port().receive(
+			record,
+			JSON.stringify(doc("From B's account")),
+			"acct-b",
+		);
+		expect((await port().readDevice(null)).documents).toEqual([
+			expect.objectContaining({ id: "from-account", owner: "acct-b" }),
+		]);
 	});
 });

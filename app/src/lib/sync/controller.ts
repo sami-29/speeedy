@@ -25,8 +25,14 @@ import {
  */
 export type SyncGate = "on" | "ask" | "off";
 
-/** The gate, and the signed-in Account it was read for (null when signed out). */
-export type GateReading = { gate: SyncGate; account: string | null };
+/**
+ * The gate, and the signed-in Account it was read for: null when signed out, undefined when
+ * it could not tell (offline, say).
+ */
+export type GateReading = {
+	gate: SyncGate;
+	account: string | null | undefined;
+};
 
 /** The cursor of this device's last successful pass, and the Account it synced with. */
 export type SavedCursor = { account: string | null; cursor: string };
@@ -43,15 +49,23 @@ export type PageEvents = {
 export type SyncControllerOptions = {
 	gate: () => Promise<GateReading>;
 	/**
+	 * Which Accounts this device has known. Told who is signed in at every gate reading, so
+	 * the Library stamps what is made from then on with that Account (issue 112).
+	 */
+	device: {
+		signedIn(account: string | null): Promise<void>;
+		accountsSeen(): Promise<string[]>;
+	};
+	/**
 	 * One pass of the engine, from this cursor, with First sync's answer when there is one.
-	 * `otherAccount` when this device last synced with another Account than the one signed in.
+	 * `otherAccount` when another Account was signed in on this device before.
 	 */
 	pass: (input: {
 		cursor: string | null;
 		firstSyncAnswer?: FirstSyncAnswer;
 		/** The Account signed in. */
 		account?: string;
-		/** The other Account this device last synced with. */
+		/** Another Account that was signed in on this device before. */
 		otherAccount?: string;
 		/** The page is going away: held imports go up in this pass. */
 		sendHeld?: boolean;
@@ -66,6 +80,11 @@ export type SyncControllerOptions = {
 	 */
 	onQuestion?: (documents: number, otherAccount: boolean) => void;
 	onOutcome?: (outcome: SyncOutcome) => void;
+	/**
+	 * The server answered for another Account than this one: this controller has stopped, and
+	 * Sync must start again for whoever is signed in now.
+	 */
+	onAccountChanged?: () => void;
 };
 
 export type SyncController = {
@@ -112,18 +131,20 @@ export function createSyncController(
 		// The pass reads the Library from here on: a change after this is flagged again.
 		flagged = false;
 		// A cursor another Account left on this device is not this Account's place: its First
-		// sync runs, and asks before anything of the other Account's goes up (review M3).
+		// sync runs (review M3).
 		const saved = options.cursor.read();
-		const otherAccount =
-			saved !== null && saved.account !== account
-				? (saved.account ?? "unknown")
-				: undefined;
+		const theirs = saved !== null && saved.account !== account;
 		const sendHeld = leaving;
 		leaving = false;
+		let otherAccount: string | undefined;
 		let outcome: SyncOutcome;
 		try {
+			// What was made signed out is asked about when someone else used this device.
+			otherAccount = (await options.device.accountsSeen()).find(
+				(each) => each !== account,
+			);
 			outcome = await options.pass({
-				cursor: otherAccount !== undefined ? null : (saved?.cursor ?? null),
+				cursor: theirs ? null : (saved?.cursor ?? null),
 				...(account !== null ? { account } : {}),
 				...(otherAccount !== undefined ? { otherAccount } : {}),
 				...(firstSyncAnswer ? { firstSyncAnswer } : {}),
@@ -159,6 +180,14 @@ export function createSyncController(
 			}
 		}
 		options.onOutcome?.(outcome);
+		if (
+			outcome.status === "unavailable" &&
+			outcome.reason === "account-changed" &&
+			!stopped
+		) {
+			controller.stop();
+			options.onAccountChanged?.();
+		}
 		return outcome;
 	};
 
@@ -192,14 +221,20 @@ export function createSyncController(
 
 	const controller: SyncController = {
 		start() {
-			starting ??= options.gate().then((reading) => {
+			starting ??= options.gate().then(async (reading) => {
 				const { gate } = reading;
-				if (gate !== "on" || stopped) return gate;
+				if (reading.account !== undefined)
+					await options.device.signedIn(reading.account);
+				if (gate !== "on" || stopped || !reading.account) return gate;
 				account = reading.account;
 				active = true;
 				unwatch = options.page.watch({
 					hidden,
-					visible: () => void pull(),
+					visible: () => {
+						// Back before the page-leaving pass ran: held imports wait out their hold (R5).
+						leaving = false;
+						void pull();
+					},
 				});
 				void pull();
 				return gate;

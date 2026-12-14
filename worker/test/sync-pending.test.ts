@@ -135,3 +135,33 @@ describe("announced texts that never go live (M4)", () => {
 		expect((await announce(cookie, "later", "a later text")).status).toBe(200);
 	});
 });
+
+describe("an upload that is not the text announced (R6)", () => {
+	it("reads no more than the announced size, and forgets the announce", async () => {
+		const { cookie, accountId } = await signIn("pending-big@example.com");
+		const body = JSON.stringify(doc("a text longer than its announce said"));
+		expect(
+			(await announce(cookie, "d1", "a text longer than its announce said", 10))
+				.status,
+		).toBe(200);
+		const put = await upload(cookie, "d1", body);
+		expect(put.status).toBe(413);
+		expect(await row(accountId, "d1")).toBeNull();
+	});
+
+	it("forgets the announce when the text fails its hash or does not parse", async () => {
+		const { cookie, accountId } = await signIn("pending-bad@example.com");
+		await announce(cookie, "d1", "the announced text", 1_000);
+		const wrong = await upload(
+			cookie,
+			"d1",
+			JSON.stringify(doc("another text")),
+		);
+		expect(wrong.status).toBe(400);
+		expect(await row(accountId, "d1")).toBeNull();
+		await announce(cookie, "d2", "the announced text", 1_000);
+		expect((await upload(cookie, "d2", "{not json")).status).toBe(400);
+		expect(await row(accountId, "d2")).toBeNull();
+		expect(await pendingCount(accountId)).toBe(0);
+	});
+});

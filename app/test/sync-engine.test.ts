@@ -60,6 +60,8 @@ function fakeWorker(options: {
 	pullError?: string;
 	offline?: boolean;
 	text?: string;
+	/** The Account the session cookie is for, as the pull names it. */
+	account?: string;
 }): { fetcher: typeof fetch; calls: Calls } {
 	const calls: Calls = {
 		pull: [],
@@ -88,6 +90,7 @@ function fakeWorker(options: {
 				reset: false,
 				hasMore: false,
 				usedBytes: 0,
+				account: options.account ?? "acct-1",
 			});
 		}
 		if (url === "/api/sync/push") {
@@ -209,8 +212,8 @@ describe("one Sync pass", () => {
 		expect(outcome).toEqual({ status: "question", documents: 1 });
 	});
 
-	it("asks even of an empty account when this device last synced with another Account", async () => {
-		const { fetcher, calls } = fakeWorker({});
+	it("asks even of an empty account when another Account used this device", async () => {
+		const { fetcher, calls } = fakeWorker({ account: "acct-b" });
 		const device = deviceState({
 			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
 		});
@@ -222,13 +225,13 @@ describe("one Sync pass", () => {
 			account: "acct-b",
 			otherAccount: "acct-a",
 		});
-		expect(outcome).toEqual({ status: "question", documents: 1 });
+		expect(outcome).toEqual({ status: "question", documents: 1, records: 0 });
 		expect(calls.announce).toEqual([]);
 		expect(calls.push).toEqual([]);
 	});
 
-	it("sends another Account's documents nowhere when the reader keeps them here", async () => {
-		const { fetcher, calls } = fakeWorker({});
+	it("sends what was made signed out nowhere when the reader keeps it here", async () => {
+		const { fetcher, calls } = fakeWorker({ account: "acct-b" });
 		const device = deviceState({
 			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
 		});
@@ -247,10 +250,32 @@ describe("one Sync pass", () => {
 		expect(calls.announce).toEqual([]);
 		expect(calls.put).toEqual([]);
 		expect(writes).toContainEqual({
-			kind: "hold-document",
+			kind: "set-device-only",
 			id: DOC.id,
-			account: "acct-a",
+			at: 1_000,
 		});
+	});
+
+	it("stops before anything moves when the server answers for another Account (R2)", async () => {
+		// A tab still on Account B while Account A signed in elsewhere: the cookie is A's.
+		const { fetcher, calls } = fakeWorker({ account: "acct-a" });
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port, writes } = fakePort(device, { texts: { [DOC.id]: "b's" } });
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: "g1.3",
+			account: "acct-b",
+		});
+		expect(outcome).toEqual({
+			status: "unavailable",
+			reason: "account-changed",
+		});
+		expect(calls.announce).toEqual([]);
+		expect(calls.push).toEqual([]);
+		expect(writes).toEqual([]);
 	});
 
 	it("leaves a new import out until its hold ends, and says how long that is (H2)", async () => {

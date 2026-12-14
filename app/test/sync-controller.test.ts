@@ -67,6 +67,11 @@ function fakePage() {
 	};
 }
 
+const noAccounts = {
+	signedIn: async () => undefined,
+	accountsSeen: async () => [],
+};
+
 const settle = async () => {
 	for (let i = 0; i < 10; i++) await Promise.resolve();
 };
@@ -74,15 +79,22 @@ const settle = async () => {
 function setup(
 	options: {
 		gate?: SyncGate;
-		/** The signed-in Account the gate reads. */
-		account?: string;
+		/** The signed-in Account the gate reads; null signed out, undefined when it cannot tell. */
+		account?: string | null;
+		/** The Accounts signed in on this device before. */
+		seen?: string[];
 		outcomes?: SyncOutcome[];
 		/** The cursor this device holds, saved by `account` (this Account by default). */
 		cursor?: string | null;
 		savedBy?: string;
 	} = {},
 ) {
-	const account = options.account ?? "acct-1";
+	const account =
+		options.account === undefined && !("account" in options)
+			? "acct-1"
+			: options.account;
+	const seen = [...(options.seen ?? [])];
+	const signedIn: (string | null)[] = [];
 	const passes: {
 		cursor: string | null;
 		firstSyncAnswer?: FirstSyncAnswer;
@@ -94,13 +106,24 @@ function setup(
 	let stored: SavedCursor | null =
 		options.cursor == null
 			? null
-			: { account: options.savedBy ?? account, cursor: options.cursor };
+			: {
+					account: options.savedBy ?? account ?? null,
+					cursor: options.cursor,
+				};
 	const questions: { documents: number; otherAccount: boolean }[] = [];
 	const results: SyncOutcome[] = [];
+	let accountChanges = 0;
 	const page = fakePage();
 	const clock = fakeTimers();
 	const controller = createSyncController({
 		gate: async () => ({ gate: options.gate ?? "on", account }),
+		device: {
+			async signedIn(given) {
+				signedIn.push(given);
+				if (given !== null && !seen.includes(given)) seen.push(given);
+			},
+			accountsSeen: async () => [...seen],
+		},
 		pass: async (input) => {
 			passes.push(input);
 			return outcomes.shift() ?? synced();
@@ -116,8 +139,12 @@ function setup(
 		onQuestion: (documents, otherAccount) =>
 			questions.push({ documents, otherAccount }),
 		onOutcome: (outcome) => results.push(outcome),
+		onAccountChanged: () => {
+			accountChanges++;
+		},
 	});
 	return {
+		accountChanges: () => accountChanges,
 		controller,
 		passes,
 		questions,
@@ -126,6 +153,7 @@ function setup(
 		clock,
 		cursor: () => stored?.cursor ?? null,
 		saved: () => stored,
+		signedIn,
 	};
 }
 
@@ -231,6 +259,7 @@ describe("when a pass runs", () => {
 		const passes: unknown[] = [];
 		const controller = createSyncController({
 			gate: async () => ({ gate: "on", account: "acct-1" }),
+			device: noAccounts,
 			pass: (input) => {
 				passes.push(input);
 				return new Promise((done) => {
@@ -266,6 +295,7 @@ describe("when a pass runs", () => {
 		let count = 0;
 		const controller = createSyncController({
 			gate: async () => ({ gate: "on", account: "acct-1" }),
+			device: noAccounts,
 			pass: () => {
 				count++;
 				return new Promise((done) => {
@@ -465,34 +495,46 @@ describe("First sync's question", () => {
 		expect(passes.at(-1)).toEqual({ cursor: "gen-1.1", account: "acct-1" });
 	});
 
-	it("asks it, with no cursor, when this device last synced with another Account", async () => {
-		const { controller, passes, questions, saved } = setup({
+	it("tells the device who is signed in, whatever the gate, unless it cannot tell", async () => {
+		for (const gate of ["on", "ask", "off"] as const) {
+			const { controller, signedIn } = setup({ gate, account: "acct-b" });
+			await controller.start();
+			expect(signedIn).toEqual(["acct-b"]);
+		}
+		const out = setup({ gate: "off", account: null });
+		await out.controller.start();
+		expect(out.signedIn).toEqual([null]);
+		const offlineGate = setup({ gate: "off", account: undefined });
+		await offlineGate.controller.start();
+		expect(offlineGate.signedIn).toEqual([]);
+	});
+
+	it("says another Account used this device when one was signed in here before (issue 111)", async () => {
+		const { controller, passes, questions } = setup({
 			account: "acct-b",
-			cursor: "gen-a.7",
-			savedBy: "acct-a",
+			seen: ["acct-a"],
 			outcomes: [{ status: "question", documents: 3 }],
 		});
 		await controller.start();
 		await settle();
-		// Account A's place in its own account says nothing about Account B's.
 		expect(passes).toEqual([
 			{ cursor: null, account: "acct-b", otherAccount: "acct-a" },
 		]);
 		expect(questions).toEqual([{ documents: 3, otherAccount: true }]);
-		expect(saved()).toEqual({ account: "acct-a", cursor: "gen-a.7" });
+	});
 
-		await controller.answer("keep");
-		expect(passes.at(-1)).toEqual({
-			cursor: null,
+	it("starts First sync over when the cursor here is another Account's", async () => {
+		const { controller, passes, saved } = setup({
 			account: "acct-b",
-			otherAccount: "acct-a",
-			firstSyncAnswer: "keep",
+			cursor: "gen-a.7",
+			savedBy: "acct-a",
+			seen: ["acct-a"],
 		});
-		// Synced: the cursor is Account B's now, and the next pass asks nothing.
-		expect(saved()).toEqual({ account: "acct-b", cursor: "gen-1.1" });
-		controller.changed("rename");
+		await controller.start();
 		await settle();
-		expect(passes.at(-1)).toEqual({ cursor: "gen-1.1", account: "acct-b" });
+		// Account A's place in its own account says nothing about Account B's.
+		expect(passes[0]?.cursor).toBeNull();
+		expect(saved()).toEqual({ account: "acct-b", cursor: "gen-1.1" });
 	});
 
 	it("keeps the cursor of the Account that last synced here", async () => {
@@ -511,5 +553,55 @@ describe("First sync's question", () => {
 		await controller.start();
 		await settle();
 		expect(results).toEqual([offline]);
+	});
+});
+
+describe("another Account signing in elsewhere (R2)", () => {
+	it("stops, and says so once, when the server answers for another Account", async () => {
+		const { controller, passes, page, accountChanges } = setup({
+			outcomes: [{ status: "unavailable", reason: "account-changed" }],
+		});
+		await controller.start();
+		await settle();
+		expect(accountChanges()).toBe(1);
+		controller.changed("rename");
+		await controller.pull();
+		page.hide();
+		await settle();
+		expect(passes).toHaveLength(1);
+		expect(page.watched()).toBe(false);
+	});
+});
+
+describe("a page that comes back (R5)", () => {
+	it("sends held imports only in a pass that runs while the page is away", async () => {
+		let release: (() => void) | undefined;
+		const passes: { sendHeld?: boolean }[] = [];
+		const page = fakePage();
+		const controller = createSyncController({
+			gate: async () => ({ gate: "on", account: "acct-1" }),
+			device: noAccounts,
+			pass: (input) => {
+				passes.push(input);
+				return new Promise((done) => {
+					release = () => done(synced());
+				});
+			},
+			cursor: { read: () => null, write: () => undefined },
+			timers: fakeTimers().timers,
+			page: page.page,
+		});
+		await controller.start();
+		await settle();
+		controller.changed("rename");
+		// Hidden while the first pass runs, then back before the next one starts.
+		page.hide();
+		page.show();
+		release?.();
+		await settle();
+		release?.();
+		await settle();
+		expect(passes.length).toBeGreaterThan(1);
+		expect(passes.slice(1).every((each) => each.sendHeld !== true)).toBe(true);
 	});
 });

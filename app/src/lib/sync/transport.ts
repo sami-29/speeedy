@@ -11,6 +11,8 @@ export type PullPage = ServerState & {
 	reset: boolean;
 	hasMore: boolean;
 	usedBytes: number;
+	/** The Account the session cookie is for: a pass checks it is still the one it ran for. */
+	account: string;
 };
 
 /** Why a call did not succeed, in the engine's terms rather than HTTP's. */

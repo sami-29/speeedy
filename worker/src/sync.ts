@@ -489,6 +489,8 @@ async function pull(request: Request, env: AccountEnv): Promise<Response> {
 			reset,
 			hasMore,
 			usedBytes: state.used_bytes,
+			// Whose session this is: a tab still on another Account stops before it merges (R2).
+			account: accountId,
 			documents: sliceDocs.map(rowToDoc),
 			tombstones: sliceTombs.map(
 				(r): SyncTombstone => ({
@@ -672,27 +674,31 @@ async function uploadDocument(
 		return json(413, { error: "library_full" }, { "set-cookie": cookie });
 	}
 
-	const rawBytes = await readCappedBytes(request, maxDocBytes);
-	if (rawBytes === null) {
-		return json(413, { error: "document_too_large" }, { "set-cookie": cookie });
-	}
-	if (rawBytes.byteLength === 0) {
-		return json(400, { error: "invalid_document" });
-	}
+	// The body is read no further than the size announced, which the quota above was checked
+	// against. Any upload that is not the announced text forgets the announce (R6).
+	const refuse = async (status: number, error: string) => {
+		await forgetPending(env, accountId, docId);
+		return json(status, { error }, { "set-cookie": cookie });
+	};
+	const rawBytes = await readCappedBytes(
+		request,
+		Math.min(maxDocBytes, pending.byte_size),
+	);
+	if (rawBytes === null) return refuse(413, "document_too_large");
+	if (rawBytes.byteLength === 0) return refuse(400, "invalid_document");
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(new TextDecoder().decode(rawBytes));
 	} catch {
-		return json(400, { error: "invalid_document" });
+		return refuse(400, "invalid_document");
 	}
 	const checked = validateDocument(parsed);
-	if (!checked.ok) return json(400, { error: "invalid_document" });
+	if (!checked.ok) return refuse(400, "invalid_document");
 
 	// Shared content hash from @speeedy/contracts (same function the device runs).
 	const computedHash = await hashDocument(checked.document);
-	if (computedHash !== pending.content_hash) {
-		return json(400, { error: "hash_mismatch" });
-	}
+	if (computedHash !== pending.content_hash)
+		return refuse(400, "hash_mismatch");
 
 	const key = documentR2Key(accountId, stateBefore.generation, docId);
 	await env.SYNC_BUCKET.put(key, rawBytes, {

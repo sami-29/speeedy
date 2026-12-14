@@ -121,13 +121,13 @@ describe("the gate Sync starts behind", () => {
 			[200, { sync: false, consent: "on", account: "a1" }, "off", "a1"],
 			[200, { sync: false, consent: null, account: "a1" }, "off", "a1"],
 			[401, { error: "signed_out" }, "off", null],
-			[500, {}, "off", null],
+			// It cannot tell who is signed in: the device keeps the Account it last knew.
+			[500, {}, "off", undefined],
 		] as const) {
 			const { fetcher } = recorder(() => Response.json(body, { status }));
-			expect(await readGate(fetcher), JSON.stringify(body)).toEqual({
-				gate,
-				account,
-			});
+			const reading = await readGate(fetcher);
+			expect(reading.gate, JSON.stringify(body)).toBe(gate);
+			expect(reading.account, JSON.stringify(body)).toBe(account);
 		}
 	});
 });

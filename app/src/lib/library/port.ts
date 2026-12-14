@@ -41,21 +41,23 @@ export function createLibraryPort(
 				sessions: records.sessions.map(session),
 				settings: records.settings,
 				dailyGoalChanges: records.dailyGoalChanges.map(
-					({ id, minutes, effectiveDate, changedAt, keptFor }) => ({
+					({ id, minutes, effectiveDate, changedAt, owner, localOnly }) => ({
 						id,
 						minutes,
 						effectiveDate,
 						changedAt,
-						...(keptFor === undefined ? {} : { keptFor }),
+						...(owner === undefined ? {} : { owner }),
+						...(localOnly ? { localOnly } : {}),
 					}),
 				),
 				trainingResults: records.trainingResults.map(
-					({ id, kind, completedAt, scores, keptFor }) => ({
+					({ id, kind, completedAt, scores, owner, localOnly }) => ({
 						id,
 						kind,
 						completedAt,
 						scores,
-						...(keptFor === undefined ? {} : { keptFor }),
+						...(owner === undefined ? {} : { owner }),
+						...(localOnly ? { localOnly } : {}),
 					}),
 				),
 			};
@@ -65,7 +67,7 @@ export function createLibraryPort(
 			const loaded = await store.load(id);
 			return loaded ? JSON.stringify(loaded.document) : null;
 		},
-		async receive(document, text) {
+		async receive(document, text, owner) {
 			let parsed: unknown;
 			try {
 				parsed = JSON.parse(text);
@@ -74,7 +76,7 @@ export function createLibraryPort(
 			}
 			const checked = validateDocument(parsed);
 			if (!checked.ok) return;
-			await store.receiveDocument(document, checked.document);
+			await store.receiveDocument(document, checked.document, owner);
 		},
 		newId,
 		now,
@@ -96,7 +98,7 @@ function deviceDocument(meta: DocumentMeta): DeviceDocument {
 		deviceOnly: meta.deviceOnly,
 		deviceOnlyChangedAt: meta.deviceOnlyChangedAt,
 	};
-	if (meta.keptFor !== undefined) doc.keptFor = meta.keptFor;
+	if (meta.owner !== undefined) doc.owner = meta.owner;
 	if (meta.holdUntil !== undefined) doc.holdUntil = meta.holdUntil;
 	return doc;
 }
@@ -117,7 +119,7 @@ function session(stored: StoredSession): SyncSession {
 	};
 	if (stored.finished) out.finished = true;
 	if (stored.localOnly) out.localOnly = true;
-	if (stored.keptFor !== undefined) out.keptFor = stored.keptFor;
+	if (stored.owner !== undefined) out.owner = stored.owner;
 	if (stored.language) out.language = stored.language;
 	return out;
 }

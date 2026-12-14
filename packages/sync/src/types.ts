@@ -35,11 +35,8 @@ export type DeviceDocument = SyncDocument & {
 	deviceOnly: boolean;
 	/** When `deviceOnly` last changed. 0 when the reader never changed it. */
 	deviceOnlyChangedAt: number;
-	/**
-	 * Held here for this Account at a First sync another Account ran on this device: it acts
-	 * as device-only, never as a delete, until that Account signs in here again.
-	 */
-	keptFor?: string;
+	/** The Account signed in when it was imported or first synced here. */
+	owner?: string;
 	/**
 	 * A new import stays off Sync until then, so the reader can still keep it on this device
 	 * only. A pass the page sends as it goes away takes it anyway.
@@ -55,6 +52,8 @@ export type SyncTombstone = {
 };
 
 export type SyncSession = {
+	/** The Account signed in when it was made, or that first synced it here. */
+	owner?: string;
 	id: string;
 	documentId: string | null;
 	date: string;
@@ -69,8 +68,6 @@ export type SyncSession = {
 	 * only. Such a Session never leaves the device, whatever later happens to the document.
 	 */
 	localOnly?: true;
-	/** Another Account's, held on this device until it signs in here again. Never sent. */
-	keptFor?: string;
 	/**
 	 * The primary language its document was read in (`en`), never `und`. When copies
 	 * disagree the merge keeps the alphabetically later one; it never sways which copy wins.
@@ -81,21 +78,25 @@ export type SyncSession = {
 export type SettingEntry = { value: unknown; changedAt: number };
 
 export type DailyGoalChange = {
+	/** Kept on this device only, at a First sync the reader answered Keep. Never sent. */
+	localOnly?: true;
+	/** The Account signed in when it was made, or that first synced it here. */
+	owner?: string;
 	id: string;
 	minutes: number;
 	effectiveDate: string;
 	changedAt: number;
-	/** Another Account's, held on this device until it signs in here again. Never sent. */
-	keptFor?: string;
 };
 
 export type TrainingResult = {
+	/** Kept on this device only, at a First sync the reader answered Keep. Never sent. */
+	localOnly?: true;
+	/** The Account signed in when it was made, or that first synced it here. */
+	owner?: string;
 	id: string;
 	kind: string;
 	completedAt: number;
 	scores: Record<string, number>;
-	/** Another Account's, held on this device until it signs in here again. Never sent. */
-	keptFor?: string;
 };
 
 type Records = {
@@ -149,19 +150,24 @@ export type LocalWrite =
 	/** Deleted elsewhere. Its Sessions stay. */
 	| { kind: "remove-document"; id: string }
 	| { kind: "set-device-only"; id: string; at: number }
-	/**
-	 * Hold a document here for `account`, the Account this device last synced with: device-only
-	 * until that Account signs in again, keeping the reader's own `deviceOnlyChangedAt`.
-	 */
-	| { kind: "hold-document"; id: string; account: string }
-	/** Its Account signed in again: the hold ends and the document syncs as before. */
-	| { kind: "release-document"; id: string }
 	/** The server has this delete, or never knew the document. */
 	| { kind: "drop-tombstone"; id: string }
 	| { kind: "put-session"; session: SyncSession }
 	| { kind: "put-setting"; key: string; entry: SettingEntry }
 	| { kind: "put-goal-change"; change: DailyGoalChange }
-	| { kind: "put-training-result"; result: TrainingResult };
+	| { kind: "put-training-result"; result: TrainingResult }
+	/**
+	 * These records are now in `account`'s account: they become its own on this device. Applied
+	 * last, after the writes that add them.
+	 */
+	| {
+			kind: "own";
+			account: string;
+			documents: string[];
+			sessions: string[];
+			dailyGoalChanges: string[];
+			trainingResults: string[];
+	  };
 
 /** The answer to First sync's one question, when a device has documents the account lacks. */
 export type FirstSyncAnswer = "add" | "keep";
@@ -174,13 +180,15 @@ export type SyncInput = {
 	/** A fresh document ID, for a document uploaded again after a delete elsewhere. */
 	newId: () => string;
 	firstSyncAnswer?: FirstSyncAnswer;
-	/** The Account signed in. What a Keep held here for it is its own again. */
+	/**
+	 * The Account signed in. A record another Account owns stays on the device and is never
+	 * sent; what reaches this account becomes this Account's (`own`).
+	 */
 	account?: string;
 	/**
-	 * The other Account this device last synced with, when it is not the one signed in. First
-	 * sync then asks its question even when the account holds nothing, and unless the reader
-	 * answers "add", everything here the account lacks is held for that other Account: none of
-	 * it goes up, and none of it is ever sent as a delete.
+	 * Another Account that was signed in on this device before. What was made signed out
+	 * belongs to no one yet, so First sync asks before any of it goes up, even to an empty
+	 * account; unless the reader answers "add", it stays on this device only.
 	 */
 	otherAccount?: string;
 	/**
@@ -196,6 +204,11 @@ export type SyncResult =
 			status: "question";
 			/** "This device has N documents … that aren't in your account". */
 			documents: number;
+			/**
+			 * Only on a device another Account was signed in on: the Sessions, goal changes and
+			 * training results made signed out that would go up with the documents.
+			 */
+			records?: number;
 	  }
 	| {
 			status: "synced";

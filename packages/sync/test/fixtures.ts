@@ -156,24 +156,6 @@ export function applyWrites(
 					),
 				);
 				break;
-			case "hold-document":
-				docs((all) =>
-					all.map((doc) =>
-						doc.id === write.id
-							? { ...doc, deviceOnly: true, keptFor: write.account }
-							: doc,
-					),
-				);
-				break;
-			case "release-document":
-				docs((all) =>
-					all.map((doc) => {
-						if (doc.id !== write.id) return doc;
-						const { keptFor: _, ...rest } = doc;
-						return { ...rest, deviceOnly: false };
-					}),
-				);
-				break;
 			case "drop-tombstone":
 				next = {
 					...next,
@@ -201,6 +183,23 @@ export function applyWrites(
 					trainingResults: upsert(next.trainingResults, write.result),
 				};
 				break;
+			case "own": {
+				const mark = <T extends { id: string }>(
+					records: T[],
+					ids: readonly string[],
+				): T[] =>
+					records.map((each) =>
+						ids.includes(each.id) ? { ...each, owner: write.account } : each,
+					);
+				next = {
+					...next,
+					documents: mark(next.documents, write.documents),
+					sessions: mark(next.sessions, write.sessions),
+					dailyGoalChanges: mark(next.dailyGoalChanges, write.dailyGoalChanges),
+					trainingResults: mark(next.trainingResults, write.trainingResults),
+				};
+				break;
+			}
 		}
 	}
 	return next;

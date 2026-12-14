@@ -127,7 +127,7 @@ function show(
 			save: (position, progress) =>
 				store.savePosition(id, position, progress, contentHash),
 			progress: progressTracker(document),
-			keeper: createPositionKeeper(deviceStorage(), id),
+			keeper: createPositionKeeper(deviceStorage(), id, Date.now, contentHash),
 			// A pause's Position is in the Library: Sync pushes it.
 			onSaved: (final) => {
 				if (final) libraryChanged("pause");

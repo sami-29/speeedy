@@ -534,60 +534,42 @@ describe("round trip", () => {
 	});
 });
 
-describe("records held for another Account (security review of issue 110, M2)", () => {
-	it("keeps the hold through a backup, so a restore on another device never sends them", async () => {
+describe("the Account that owns each record (issue 112)", () => {
+	it("keeps each record's owner through a backup, and never replaces one already here", async () => {
 		const a = device("a");
-		const held = await a.addDocument({
-			document: doc("B's document, kept here"),
-			title: "Held",
+		await a.setSignedIn("acct-b");
+		const kept = await a.addDocument({
+			document: doc("B's document"),
+			title: "B's",
 			language: "en",
 		});
-		const mark = { keptFor: "acct-b" };
-		await a.applySync([
-			{ kind: "hold-document", id: held.meta.id, account: "acct-b" },
-			{
-				kind: "put-session",
-				session: {
-					id: "s-b",
-					documentId: held.meta.id,
-					...session(),
-					...mark,
-				},
-			},
-			{
-				kind: "put-goal-change",
-				change: {
-					id: "g-b",
-					minutes: 25,
-					effectiveDate: "2026-11-02",
-					changedAt: 5,
-					...mark,
-				},
-			},
-			{
-				kind: "put-training-result",
-				result: {
-					id: "t-b",
-					kind: "benchmark",
-					completedAt: 6,
-					scores: { wpm: 280 },
-					...mark,
-				},
-			},
-		]);
+		const shared = await a.addDocument({
+			document: doc("A text both hold"),
+			title: "Shared",
+			language: "en",
+		});
+		await a.addSession({ documentId: kept.meta.id, ...session() });
+		await a.setDailyGoal({ minutes: 25, effectiveDate: "2026-11-02" });
+		await a.addTrainingResult({ kind: "benchmark", scores: { wpm: 280 } });
 
+		const mark = { owner: "acct-b" };
 		const file = await parsed(a);
-		expect(file.documents[0]).toMatchObject({ deviceOnly: true, ...mark });
+		expect(file.documents[0]).toMatchObject(mark);
 		expect(file.sessions[0]).toMatchObject(mark);
 		expect(file.dailyGoalChanges[0]).toMatchObject(mark);
 		expect(file.trainingResults[0]).toMatchObject(mark);
 
 		const b = device("b");
-		expect((await restoreBackup(b, await textOf(a))).ok).toBe(true);
-		expect(await b.get(held.meta.id)).toMatchObject({
-			deviceOnly: true,
-			...mark,
+		await b.setSignedIn("acct-c");
+		const mine = await b.addDocument({
+			document: doc("A text both hold"),
+			title: "Mine",
+			language: "en",
 		});
+		expect((await restoreBackup(b, await textOf(a))).ok).toBe(true);
+		expect(await b.get(kept.meta.id)).toMatchObject(mark);
+		expect(await b.get(mine.meta.id)).toMatchObject({ owner: "acct-c" });
+		expect(await b.get(shared.meta.id)).toBeNull();
 		expect((await b.sessions())[0]).toMatchObject(mark);
 		expect((await b.dailyGoalChanges())[0]).toMatchObject(mark);
 		expect((await b.trainingResults())[0]).toMatchObject(mark);

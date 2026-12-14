@@ -36,7 +36,8 @@ export type SyncPort = {
 	/** A document's text on this device, or null when it holds none. */
 	textOf(id: string): Promise<string | null>;
 	/** Stores a document downloaded from the account, with its text. */
-	receive(document: SyncDocument, text: string): Promise<void>;
+	/** `owner`: the Account it was downloaded for, which owns it on this device. */
+	receive(document: SyncDocument, text: string, owner?: string): Promise<void>;
 	/** A fresh document ID, for a document that has to be uploaded again. */
 	newId(): string;
 	now(): number;
@@ -49,7 +50,12 @@ export type Place = { position: Position; progress: number };
 export type PositionMove = { id: string; from: Place; to: Place };
 
 export type SyncOutcome =
-	| { status: "question"; documents: number }
+	| {
+			status: "question";
+			documents: number;
+			/** Only when another Account used this device: reading records made signed out. */
+			records?: number;
+	  }
 	| {
 			status: "synced";
 			cursor: string;
@@ -68,7 +74,17 @@ export type SyncOutcome =
 	  }
 	| {
 			status: "unavailable";
-			reason: "offline" | "signed-out" | "not-plus" | "sync-off" | "error";
+			/**
+			 * `account-changed`: the session is now another Account's (a sign-in in another
+			 * tab, say). Nothing moved; Sync starts again for whoever is signed in.
+			 */
+			reason:
+				| "offline"
+				| "signed-out"
+				| "not-plus"
+				| "sync-off"
+				| "error"
+				| "account-changed";
 			detail?: string;
 	  };
 
@@ -82,11 +98,11 @@ export type SyncPass = {
 	cursor: string | null;
 	/** The reader's answer to First sync's one question, when they gave one. */
 	firstSyncAnswer?: FirstSyncAnswer;
-	/** The Account signed in. */
+	/** The Account signed in. The pass stops if the server answers for another. */
 	account?: string;
 	/**
-	 * The other Account this device last synced with: First sync asks even of an empty
-	 * account, and what the reader does not add is held here for that Account.
+	 * Another Account that was signed in on this device before: First sync asks about what was
+	 * made signed out even of an empty account, and keeps it here unless the reader adds it.
 	 */
 	otherAccount?: string;
 	/** The page is going away: new imports go up now, though their hold has not ended. */
@@ -109,6 +125,10 @@ export async function runSync({
 	// texts), and the cursor serves only to say which generation this device last saw.
 	const server = await pullAll(fetcher, null);
 	if (isSyncFailure(server)) return unavailable(server);
+	// The server says whose the session is. A tab still on an Account that signed out
+	// elsewhere must not merge its Library into the one signed in now (R2).
+	if (account !== undefined && server.account !== account)
+		return { status: "unavailable", reason: "account-changed" };
 
 	const device = await port.readDevice(generationOf(cursor));
 	const now = port.now();
@@ -124,7 +144,13 @@ export async function runSync({
 		syncedSettings,
 	});
 	if (merged.status === "question")
-		return { status: "question", documents: merged.documents };
+		return merged.records === undefined
+			? { status: "question", documents: merged.documents }
+			: {
+					status: "question",
+					documents: merged.documents,
+					records: merged.records,
+				};
 
 	// Texts go up before the records that name them: the server refuses a document whose text
 	// it does not hold yet, and accepts the push only once the hashes line up.
@@ -163,7 +189,7 @@ export async function runSync({
 		if (!document) continue;
 		const text = await downloadText(fetcher, id);
 		if (text === null) continue;
-		await port.receive(document, text);
+		await port.receive(document, text, account);
 		downloaded++;
 	}
 

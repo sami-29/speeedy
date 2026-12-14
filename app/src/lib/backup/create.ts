@@ -45,8 +45,8 @@ function exportedDocument(
 		lastReadAt: meta.lastReadAt,
 		deviceOnly: meta.deviceOnly,
 		deviceOnlyChangedAt: meta.deviceOnlyChangedAt,
-		// Held for another Account: a restore elsewhere must not send it either (issue 110).
-		...(meta.keptFor === undefined ? {} : { keptFor: meta.keptFor }),
+		// Its Account's on any device it is restored to: no other Account takes it (issue 112).
+		...(meta.owner === undefined ? {} : { owner: meta.owner }),
 		document,
 	};
 }
@@ -63,7 +63,7 @@ function exportedSession(session: StoredSession): BackupSession {
 	};
 	if (session.finished) out.finished = true;
 	if (session.localOnly) out.localOnly = true;
-	if (session.keptFor !== undefined) out.keptFor = session.keptFor;
+	if (session.owner !== undefined) out.owner = session.owner;
 	if (session.language !== undefined) out.language = session.language;
 	return out;
 }
@@ -98,7 +98,8 @@ export async function createBackup(
 				kind: each.kind,
 				completedAt: each.completedAt,
 				scores: each.scores,
-				...(each.keptFor === undefined ? {} : { keptFor: each.keptFor }),
+				...(each.localOnly ? { localOnly: true } : {}),
+				...(each.owner === undefined ? {} : { owner: each.owner }),
 			})),
 		)}`,
 		`,"dailyGoalChanges":${JSON.stringify(
@@ -107,7 +108,8 @@ export async function createBackup(
 				minutes: each.minutes,
 				effectiveDate: each.effectiveDate,
 				changedAt: each.changedAt,
-				...(each.keptFor === undefined ? {} : { keptFor: each.keptFor }),
+				...(each.localOnly ? { localOnly: true } : {}),
+				...(each.owner === undefined ? {} : { owner: each.owner }),
 			})),
 		)}`,
 		`,"settings":${JSON.stringify(settings)}}`,

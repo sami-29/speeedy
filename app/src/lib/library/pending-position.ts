@@ -1,6 +1,6 @@
 import { isPosition, type Position } from "@speeedy/contracts";
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
-import type { LibraryStore } from "./store.ts";
+import { LibraryError, type LibraryStore } from "./store.ts";
 
 /**
  * Where the last Position lives until IndexedDB has it. A write to IndexedDB cannot finish
@@ -16,6 +16,8 @@ export type PendingPosition = {
 	progress: number;
 	/** When the reader was there, in ms since the epoch. */
 	at: number;
+	/** The text it was read in, so it lands there if Sync moved that text to another ID. */
+	contentHash?: string;
 };
 
 type KeyValueStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -30,7 +32,8 @@ function readPending(
 		!isPosition(value.position) ||
 		typeof value.progress !== "number" ||
 		!Number.isFinite(value.progress) ||
-		typeof value.at !== "number"
+		typeof value.at !== "number" ||
+		(value.contentHash !== undefined && typeof value.contentHash !== "string")
 	) {
 		return null;
 	}
@@ -39,6 +42,9 @@ function readPending(
 		position: value.position,
 		progress: value.progress,
 		at: value.at,
+		...(typeof value.contentHash === "string"
+			? { contentHash: value.contentHash }
+			: {}),
 	};
 }
 
@@ -65,6 +71,7 @@ export function createPositionKeeper(
 	storage: KeyValueStore | undefined,
 	id: string,
 	now: () => number = Date.now,
+	contentHash?: string,
 ): PositionKeeper {
 	let last = 0;
 	return {
@@ -76,6 +83,7 @@ export function createPositionKeeper(
 				position,
 				progress,
 				at: last,
+				...(contentHash === undefined ? {} : { contentHash }),
 			} satisfies PendingPosition);
 			return last;
 		},
@@ -91,17 +99,23 @@ export function createPositionKeeper(
  */
 export async function recoverPendingPosition(
 	storage: KeyValueStore | undefined,
-	store: Pick<LibraryStore, "get" | "savePosition">,
+	store: Pick<LibraryStore, "savePosition">,
 ): Promise<void> {
 	const pending = readPending(storage);
 	if (!pending) return;
 	try {
-		const meta = await store.get(pending.id);
-		if (meta && meta.positionChangedAt < pending.at) {
-			await store.savePosition(pending.id, pending.position, pending.progress);
-		}
+		await store.savePosition(
+			pending.id,
+			pending.position,
+			pending.progress,
+			pending.contentHash,
+			{ readAt: pending.at },
+		);
 		clearPending(storage, pending.at);
-	} catch {
-		// The Library is out of reach: it stays pending for the next visit.
+	} catch (error) {
+		// Its document is gone: nothing to put back.
+		if (error instanceof LibraryError && error.code === "not-found")
+			clearPending(storage, pending.at);
+		// Otherwise the Library is out of reach: it stays pending for the next visit.
 	}
 }
