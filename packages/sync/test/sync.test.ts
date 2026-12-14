@@ -589,6 +589,62 @@ describe("First sync", () => {
 		]);
 	});
 
+	it("keeps another Account's reading records on the device when the reader picks Keep", () => {
+		const goal = {
+			id: "goal",
+			minutes: 20,
+			effectiveDate: "2026-11-01",
+			changedAt: 10,
+		};
+		const result = {
+			id: "drill",
+			kind: "flash",
+			completedAt: 20,
+			scores: { wpm: 300 },
+		};
+		const kept = synced({
+			device: device({
+				generation: null,
+				documents: [deviceDoc("a")],
+				sessions: [session("loose"), session("read-a", { documentId: "a" })],
+				dailyGoalChanges: [goal],
+				trainingResults: [result],
+			}),
+			server: server(),
+			otherAccount: true,
+			firstSyncAnswer: "keep",
+		});
+		expect(kept.push.sessions).toEqual([]);
+		expect(kept.push.dailyGoalChanges).toEqual([]);
+		expect(kept.push.trainingResults).toEqual([]);
+		// Marked, so the next pass, no longer a First sync, does not send them either.
+		const next = synced({
+			device: { ...kept.device, generation: kept.generation },
+			server: kept.server,
+		});
+		expect(next.push.sessions).toEqual([]);
+		expect(next.push.dailyGoalChanges).toEqual([]);
+		expect(next.push.trainingResults).toEqual([]);
+	});
+
+	it("still sends this Account's own new reading records after a Keep", () => {
+		const kept = synced({
+			device: device({ generation: null, documents: [deviceDoc("a")] }),
+			server: server(),
+			otherAccount: true,
+			firstSyncAnswer: "keep",
+		});
+		const later = synced({
+			device: {
+				...kept.device,
+				generation: kept.generation,
+				sessions: [...kept.device.sessions, session("mine")],
+			},
+			server: kept.server,
+		});
+		expect(later.push.sessions).toEqual([session("mine")]);
+	});
+
 	it("downloads everything silently to an empty device, newest Position first", () => {
 		const result = synced({
 			device: device({ generation: null }),

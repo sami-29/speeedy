@@ -36,7 +36,11 @@ const doc = (...paragraphs: string[]): Document => ({
 type Held = { meta: DeviceDocument; text: Document };
 
 /** One device: its Library, its cursor, and a Sync pass over the real Worker. */
-function device(cookie: string, name: string) {
+function device(
+	cookie: string,
+	name: string,
+	bindings: Record<string, unknown> = UNLIMITED,
+) {
 	const documents = new Map<string, Held>();
 	const library: Omit<DeviceState, "generation" | "documents"> = {
 		tombstones: [],
@@ -200,7 +204,7 @@ function device(cookie: string, name: string) {
 				port,
 				// Ten Sync requests a minute per Account is the Worker's limit; these tests make
 				// more, and are about what the requests carry.
-				fetcher: browserFetch(cookie, UNLIMITED),
+				fetcher: browserFetch(cookie, bindings),
 				cursor,
 				firstSyncAnswer,
 			});
@@ -220,6 +224,25 @@ async function twoDevices(email: string) {
 		phone: device(phone.cookie, "phone"),
 	};
 }
+
+/** A limiter that lets `limit` requests through in the minute the test takes, then refuses. */
+function perMinute(limit: number) {
+	let used = 0;
+	return { limit: async () => ({ success: ++used <= limit }) };
+}
+
+describe("the Worker's limits on a First sync", () => {
+	it("takes a 30-document Library up in one pass", async () => {
+		const { cookie } = await signIn("big-library@example.com");
+		const laptop = device(cookie, "laptop", {
+			SYNC_LIMITER: perMinute(10),
+			SYNC_TEXT_LIMITER: perMinute(120),
+		});
+		for (let n = 0; n < 30; n++) await laptop.add(doc(`Book number ${n}.`));
+		const outcome = await laptop.sync();
+		expect(outcome).toMatchObject({ status: "synced", uploaded: 30 });
+	});
+});
 
 describe("two devices of one Account, through the real Worker", () => {
 	it("a document added on one device downloads on the other, text and all, without a question", async () => {

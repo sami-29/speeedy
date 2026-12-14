@@ -113,6 +113,13 @@ interface SyncGateOk {
 }
 
 /**
+ * Which per-Account limit a route counts against. Texts (announce, upload, download) have
+ * their own, higher one: a First sync sends one announce and one upload per document, and
+ * the storage quota bounds them anyway (issue 110).
+ */
+type SyncLimit = "records" | "texts";
+
+/**
  * The checks every Sync route runs: same site, protocol, a session, Plus, and (unless
  * `needsConsent` is false, as for turning Sync off) the Account's consent to Sync.
  */
@@ -121,6 +128,7 @@ async function gateSync(
 	env: AccountEnv,
 	mutating: boolean,
 	needsConsent = true,
+	counts: SyncLimit = "records",
 ): Promise<SyncGateOk | { ok: false; response: Response }> {
 	if (mutating) {
 		const refused = refuseCrossSite(request);
@@ -143,9 +151,8 @@ async function gateSync(
 		// Nothing is stored or served until the Account has agreed on the consent screen.
 		return { ok: false, response: json(403, { error: "sync_off" }) };
 	}
-	const limited = await env.SYNC_LIMITER.limit({
-		key: `sync:${signedIn.account.id}`,
-	});
+	const limiter = counts === "texts" ? env.SYNC_TEXT_LIMITER : env.SYNC_LIMITER;
+	const limited = await limiter.limit({ key: `sync:${signedIn.account.id}` });
 	if (!limited.success) {
 		return { ok: false, response: json(429, { error: "rate_limited" }) };
 	}
@@ -516,7 +523,7 @@ async function pull(request: Request, env: AccountEnv): Promise<Response> {
 
 /** `POST /api/sync/announce`: checks 100 MB doc cap, duplicate contentHash, and 1 GB cap. */
 async function announce(request: Request, env: AccountEnv): Promise<Response> {
-	const gate = await gateSync(request, env, true);
+	const gate = await gateSync(request, env, true, true, "texts");
 	if (!gate.ok) return gate.response;
 	const { accountId, cookie, maxTotalBytes, maxDocBytes, now } = gate;
 	const body = (await readJson(request, MAX_ANNOUNCE_BYTES)) as
@@ -613,7 +620,7 @@ async function uploadDocument(
 	env: AccountEnv,
 	docId: string,
 ): Promise<Response> {
-	const gate = await gateSync(request, env, true);
+	const gate = await gateSync(request, env, true, true, "texts");
 	if (!gate.ok) return gate.response;
 	const { accountId, cookie, maxTotalBytes, maxDocBytes } = gate;
 	if (!SAFE_ID.test(docId)) return json(400, { error: "invalid_request" });
@@ -737,7 +744,7 @@ async function downloadDocument(
 	env: AccountEnv,
 	docId: string,
 ): Promise<Response> {
-	const gate = await gateSync(request, env, false);
+	const gate = await gateSync(request, env, false, true, "texts");
 	if (!gate.ok) return gate.response;
 	const { accountId, cookie } = gate;
 	if (!SAFE_ID.test(docId)) return json(400, { error: "invalid_request" });

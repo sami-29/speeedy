@@ -26,18 +26,26 @@ const offline: SyncOutcome = { status: "unavailable", reason: "offline" };
 
 function fakeTimers() {
 	let next = 1;
-	const pending = new Map<number, () => void>();
+	const pending = new Map<number, { ms: number; callback: () => void }>();
 	const timers: QueueTimers = {
-		after(_ms, callback) {
+		after(ms, callback) {
 			const handle = next++;
-			pending.set(handle, callback);
+			pending.set(handle, { ms, callback });
 			return handle;
 		},
 		cancel(handle) {
 			pending.delete(handle);
 		},
 	};
-	return { timers, count: () => pending.size };
+	/** Runs every timer set for `ms`, as if that long had passed. */
+	const elapse = (ms: number) => {
+		for (const [handle, timer] of [...pending]) {
+			if (timer.ms !== ms) continue;
+			pending.delete(handle);
+			timer.callback();
+		}
+	};
+	return { timers, count: () => pending.size, elapse };
 }
 
 function fakePage() {
@@ -162,7 +170,6 @@ describe("when a pass runs", () => {
 		for (const reason of [
 			"pause",
 			"session-end",
-			"import",
 			"delete",
 			"rename",
 			"settings",
@@ -318,6 +325,32 @@ describe("a delete's Undo window", () => {
 		expect(passes).toHaveLength(2);
 		// Releasing twice changes nothing.
 		release();
+		await settle();
+		expect(passes).toHaveLength(2);
+	});
+
+	it("holds a new import 30 s before sending it, so it can still be kept on this device", async () => {
+		const { controller, passes, clock } = setup();
+		await controller.start();
+		await settle();
+		controller.changed("import");
+		await settle();
+		expect(passes).toHaveLength(1);
+		// Marked device-only inside the 30 s: the push that follows carries that too.
+		controller.changed("rename");
+		await settle();
+		expect(passes).toHaveLength(1);
+		clock.elapse(30_000);
+		await settle();
+		expect(passes).toHaveLength(2);
+	});
+
+	it("still sends a held import when the page goes away", async () => {
+		const { controller, passes, page } = setup();
+		await controller.start();
+		await settle();
+		controller.changed("import");
+		page.hide();
 		await settle();
 		expect(passes).toHaveLength(2);
 	});

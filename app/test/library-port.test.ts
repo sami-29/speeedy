@@ -219,6 +219,19 @@ describe("applying the merge's writes", () => {
 		expect(await store.tombstones()).toEqual([]);
 	});
 
+	it("lands a Position saved under a re-keyed document's old ID on its new one", async () => {
+		const meta = await add("open in the reader");
+		await port().applyWrites([
+			{ kind: "rekey-document", from: meta.id, to: "twin-id" },
+		]);
+		await store.savePosition(meta.id, { block: 0, offset: 2 }, 0.5);
+		expect(await store.get(meta.id)).toBeNull();
+		expect((await store.get("twin-id"))?.position).toEqual({
+			block: 0,
+			offset: 2,
+		});
+	});
+
 	it("removes a document deleted elsewhere without a delete of its own, and keeps its Sessions", async () => {
 		const meta = await add("gone elsewhere");
 		await store.addSession({

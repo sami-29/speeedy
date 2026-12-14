@@ -45,15 +45,17 @@ const rows = async (table: string, accountId: string) =>
 const withdrawnMidRequest = (
 	cookie: string,
 	after: () => Promise<void> = async () => {},
-) => ({
-	SYNC_LIMITER: {
+) => {
+	const limiter = {
 		limit: async () => {
 			expect((await answer(cookie, "off")).status).toBe(200);
 			await after();
 			return { success: true };
 		},
-	},
-});
+	};
+	// Texts count against their own limiter: either one is the gate's last step.
+	return { SYNC_LIMITER: limiter, SYNC_TEXT_LIMITER: limiter };
+};
 
 /** The consent read, without the Account ID it always carries (asserted on its own). */
 const read = async (cookie: string) => {

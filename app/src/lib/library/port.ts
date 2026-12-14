@@ -41,19 +41,21 @@ export function createLibraryPort(
 				sessions: records.sessions.map(session),
 				settings: records.settings,
 				dailyGoalChanges: records.dailyGoalChanges.map(
-					({ id, minutes, effectiveDate, changedAt }) => ({
+					({ id, minutes, effectiveDate, changedAt, localOnly }) => ({
 						id,
 						minutes,
 						effectiveDate,
 						changedAt,
+						...(localOnly ? { localOnly } : {}),
 					}),
 				),
 				trainingResults: records.trainingResults.map(
-					({ id, kind, completedAt, scores }) => ({
+					({ id, kind, completedAt, scores, localOnly }) => ({
 						id,
 						kind,
 						completedAt,
 						scores,
+						...(localOnly ? { localOnly } : {}),
 					}),
 				),
 			};

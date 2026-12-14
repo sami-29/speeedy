@@ -9,7 +9,8 @@ import {
 // When Sync runs on this device (ticket 54). Nothing runs, and nothing is stored, until the
 // gate says the reader is signed in to an Account with Plus that has agreed to Sync. Then:
 // - a change the reader makes flags the device and pushes, except a Position saved while
-//   playing, which only flags: the pause that follows pushes it;
+//   playing, which only flags: the pause that follows pushes it, and a new import, which
+//   waits IMPORT_HOLD_MS so the reader can still keep it on this device only;
 // - the page hiding or going away pushes whatever is flagged;
 // - the app opening, a document opening and the tab showing again pull.
 // A pass always does both (pull, merge, push), so "push" and "pull" differ only in what
@@ -75,6 +76,12 @@ export type SyncController = {
 	answer(answer: FirstSyncAnswer): Promise<SyncOutcome | null>;
 	stop(): void;
 };
+
+/**
+ * How long a new import waits before it goes up, so the reader can still keep it on this
+ * device only (issue 110). Leaving the page sends it sooner.
+ */
+export const IMPORT_HOLD_MS = 30_000;
 
 export function createSyncController(
 	options: SyncControllerOptions,
@@ -161,7 +168,7 @@ export function createSyncController(
 		queue.markDirty("pagehide");
 	};
 
-	return {
+	const controller: SyncController = {
 		start() {
 			starting ??= options.gate().then((reading) => {
 				const { gate } = reading;
@@ -180,6 +187,12 @@ export function createSyncController(
 		changed(reason) {
 			if (!live()) return;
 			flagged = true;
+			if (reason === "import") {
+				const release = controller.hold();
+				deferred = true;
+				options.timers.after(IMPORT_HOLD_MS, release);
+				return;
+			}
 			if (reason === "position") {
 				// Saved while playing: the pause pushes it. A pass reading the Library right
 				// now may have missed it, so that one runs again.
@@ -216,4 +229,5 @@ export function createSyncController(
 			unwatch = undefined;
 		},
 	};
+	return controller;
 }

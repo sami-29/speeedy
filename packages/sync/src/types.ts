@@ -73,6 +73,8 @@ export type DailyGoalChange = {
 	minutes: number;
 	effectiveDate: string;
 	changedAt: number;
+	/** Kept on this device only: another Account's, kept here at First sync. Never sent. */
+	localOnly?: true;
 };
 
 export type TrainingResult = {
@@ -80,6 +82,8 @@ export type TrainingResult = {
 	kind: string;
 	completedAt: number;
 	scores: Record<string, number>;
+	/** Kept on this device only: another Account's, kept here at First sync. Never sent. */
+	localOnly?: true;
 };
 
 type Records = {

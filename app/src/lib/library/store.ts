@@ -82,6 +82,8 @@ export type DailyGoalChange = {
 	/** The local calendar date the goal applies from, `YYYY-MM-DD`. */
 	effectiveDate: string;
 	changedAt: number;
+	/** Another Account's, kept on this device at First sync: Sync never sends it. */
+	localOnly?: true;
 };
 
 export type StoredSession = SessionRecord & {
@@ -103,6 +105,8 @@ export type TrainingResult = {
 	kind: string;
 	completedAt: number;
 	scores: Record<string, number>;
+	/** Another Account's, kept on this device at First sync: Sync never sends it. */
+	localOnly?: true;
 };
 
 /** Everything the backup file carries, read in one transaction. */
@@ -207,6 +211,8 @@ interface LibrarySchema extends DBSchema {
 type LibraryDb = IDBPDatabase<LibrarySchema>;
 
 const CURRENT_KEY = "currentDocument";
+/** Where Sync re-keyed a document to, so a save under its old ID still lands (`moved:<old>`). */
+const movedKey = (id: string) => `moved:${id}`;
 const LANGUAGE_TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -476,6 +482,19 @@ export function createLibraryStore(
 		return connection;
 	};
 
+	/** The ID a document has now, following Sync's re-keys from the one given. */
+	const currentIdOf = async (id: string): Promise<string> => {
+		const db = await database();
+		let at = id;
+		for (let hop = 0; hop < 8; hop++) {
+			if (isMeta(await db.get("documents", at))) return at;
+			const moved = await db.get("meta", movedKey(at));
+			if (typeof moved?.value !== "string") return at;
+			at = moved.value;
+		}
+		return at;
+	};
+
 	const update = async (
 		id: string,
 		change: (meta: DocumentMeta) => DocumentMeta,
@@ -621,11 +640,13 @@ export function createLibraryStore(
 			);
 		},
 
-		async savePosition(id, position, progress) {
+		async savePosition(given, position, progress) {
 			if (!isPosition(position) || !isNumber(progress)) {
 				throw new LibraryError("invalid-argument", "Not a Position.");
 			}
 			const clock = now();
+			// The reader saves under the ID it opened: Sync may have re-keyed it since.
+			const id = await currentIdOf(given);
 			await update(id, (meta) => {
 				// A read is always later than the last one, so a clock behind the time a Position
 				// came with from another device cannot lose this read on the next sync.
@@ -983,6 +1004,7 @@ export function createLibraryStore(
 						const current = await meta.get(CURRENT_KEY);
 						if (current?.value === write.from)
 							await meta.put({ key: CURRENT_KEY, value: write.to });
+						await meta.put({ key: movedKey(write.from), value: write.to });
 						break;
 					}
 					case "remove-document": {

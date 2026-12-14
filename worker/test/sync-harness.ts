@@ -67,6 +67,7 @@ export async function call(path: string, init: CallInit = {}) {
 /** A rate limiter that never says no, for tests about something else. */
 export const UNLIMITED = {
 	SYNC_LIMITER: { limit: async () => ({ success: true }) },
+	SYNC_TEXT_LIMITER: { limit: async () => ({ success: true }) },
 };
 
 /**

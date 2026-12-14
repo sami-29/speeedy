@@ -153,6 +153,9 @@ export function syncDevice(input: SyncInput): SyncResult {
 		return { status: "question", documents: unmatched.length };
 	}
 	const keep = asks && input.firstSyncAnswer === "keep";
+	// Keep on a device another Account last synced: what was read here stays here, so the
+	// reading records the account lacks are marked to never leave this device.
+	const keepHere = keep && input.otherAccount === true;
 
 	const writes: LocalWrite[] = [];
 	const pushed = new Map<string, SyncDocument>();
@@ -265,6 +268,13 @@ export function syncDevice(input: SyncInput): SyncResult {
 				});
 			continue;
 		}
+		if (keepHere && held === undefined) {
+			writes.push({
+				kind: "put-session",
+				session: { ...mine, localOnly: true },
+			});
+			continue;
+		}
 		const moved =
 			held === undefined && movedTo !== undefined
 				? { ...mine, documentId: movedTo }
@@ -306,17 +316,25 @@ export function syncDevice(input: SyncInput): SyncResult {
 	}
 
 	// Insert-once records: the account's copy is the one kept.
-	const insertOnce = <T extends { id: string }>(
+	// One the device keeps to itself never goes up.
+	const insertOnce = <T extends { id: string; localOnly?: true }>(
 		mine: readonly T[],
 		theirs: readonly T[],
 		write: (record: T) => LocalWrite,
 	): T[] => {
 		const held = new Map(theirs.map((each) => [each.id, each]));
 		const kept = new Map(mine.map((each) => [each.id, each]));
+		const missing = mine.filter((each) => !held.has(each.id));
+		if (keepHere) {
+			for (const record of byId(missing))
+				if (!record.localOnly)
+					writes.push(write({ ...record, localOnly: true }));
+		}
 		for (const record of mergeInsertOnce(theirs, mine)) {
 			if (!same(record, kept.get(record.id))) writes.push(write(record));
 		}
-		return byId(mine.filter((each) => !held.has(each.id)));
+		if (keepHere) return [];
+		return byId(missing.filter((each) => !each.localOnly));
 	};
 	const pushedGoals = insertOnce(
 		device.dailyGoalChanges,
