@@ -102,6 +102,17 @@ describe("what Pages answers silently", () => {
 	});
 });
 
+describe("a header set twice", () => {
+	it("joins the values with a comma, as Pages does, so two policies both apply", () => {
+		const rules = parseHeaders(
+			"/*\n  Content-Security-Policy: script-src 'self'\n  Content-Security-Policy: default-src 'self'\n",
+		);
+		expect(headersFor(rules, "/")).toEqual({
+			"Content-Security-Policy": "script-src 'self', default-src 'self'",
+		});
+	});
+});
+
 describe("parseHeaders", () => {
 	it("reads Cloudflare's _headers format: exact paths, splats and comments", () => {
 		const parsed = parseHeaders(

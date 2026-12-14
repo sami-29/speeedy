@@ -6,9 +6,9 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	contentSecurityPolicy,
+	contentSecurityPolicies,
 	inlineScriptHashes,
-	withPolicy,
+	withPolicies,
 } from "./csp.ts";
 
 // `fileURLToPath`, not `.pathname`: on Windows the latter keeps `%20` and repeats the drive.
@@ -30,15 +30,15 @@ if (hashes.size === 0)
 	);
 
 const file = join(build, "_headers");
-const patched = withPolicy(
+const patched = withPolicies(
 	readFileSync(file, "utf8"),
-	contentSecurityPolicy([...hashes]),
+	contentSecurityPolicies([...hashes]),
 );
 const policies = patched
 	.split("\n")
 	.filter((line) => /^\s*Content-Security-Policy:/i.test(line));
-if (policies.length !== 1)
-	throw new Error(`csp: ${policies.length} policies in _headers, expected one`);
+if (policies.length !== 2)
+	throw new Error(`csp: ${policies.length} policies in _headers, expected two`);
 
 writeFileSync(file, patched);
 console.log(
