@@ -21,6 +21,7 @@ const synced = (cursor = "gen-1.1"): SyncOutcome => ({
 	downloaded: 0,
 	refused: 0,
 	moved: [],
+	holdLeftMs: null,
 });
 const offline: SyncOutcome = { status: "unavailable", reason: "offline" };
 
@@ -85,7 +86,9 @@ function setup(
 	const passes: {
 		cursor: string | null;
 		firstSyncAnswer?: FirstSyncAnswer;
-		otherAccount?: boolean;
+		account?: string;
+		otherAccount?: string;
+		sendHeld?: boolean;
 	}[] = [];
 	const outcomes = [...(options.outcomes ?? [])];
 	let stored: SavedCursor | null =
@@ -152,7 +155,7 @@ describe("who Sync runs for", () => {
 		const { controller, passes, cursor } = setup({ cursor: "gen-1.4" });
 		expect(await controller.start()).toBe("on");
 		await settle();
-		expect(passes).toEqual([{ cursor: "gen-1.4" }]);
+		expect(passes).toEqual([{ cursor: "gen-1.4", account: "acct-1" }]);
 		expect(cursor()).toBe("gen-1.1");
 	});
 
@@ -329,32 +332,6 @@ describe("a delete's Undo window", () => {
 		expect(passes).toHaveLength(2);
 	});
 
-	it("holds a new import 30 s before sending it, so it can still be kept on this device", async () => {
-		const { controller, passes, clock } = setup();
-		await controller.start();
-		await settle();
-		controller.changed("import");
-		await settle();
-		expect(passes).toHaveLength(1);
-		// Marked device-only inside the 30 s: the push that follows carries that too.
-		controller.changed("rename");
-		await settle();
-		expect(passes).toHaveLength(1);
-		clock.elapse(30_000);
-		await settle();
-		expect(passes).toHaveLength(2);
-	});
-
-	it("still sends a held import when the page goes away", async () => {
-		const { controller, passes, page } = setup();
-		await controller.start();
-		await settle();
-		controller.changed("import");
-		page.hide();
-		await settle();
-		expect(passes).toHaveLength(2);
-	});
-
 	it("does not push on release when nothing changed during the hold", async () => {
 		const { controller, passes } = setup();
 		await controller.start();
@@ -376,6 +353,90 @@ describe("a delete's Undo window", () => {
 	});
 });
 
+describe("a new import's hold (security review of issue 110, H2, M3)", () => {
+	// The Library holds each new document for 30 s itself (library/store.ts); the merge leaves
+	// it out of every pass but one the page sends as it goes away.
+	const leftHeld = (holdLeftMs: number): SyncOutcome => ({
+		status: "synced",
+		cursor: "gen-1.1",
+		writes: 0,
+		uploaded: 0,
+		downloaded: 0,
+		refused: 0,
+		moved: [],
+		holdLeftMs,
+	});
+
+	it("asks only the pass the page sends as it goes away to send held imports", async () => {
+		const { controller, passes, page } = setup();
+		await controller.start();
+		await settle();
+		controller.changed("import");
+		await settle();
+		page.show();
+		await settle();
+		expect(passes.map((each) => each.sendHeld)).toEqual([
+			undefined,
+			undefined,
+			undefined,
+		]);
+		controller.changed("position");
+		page.hide();
+		await settle();
+		expect(passes.at(-1)?.sendHeld).toBe(true);
+		// The next ordinary pass holds them again.
+		page.show();
+		await settle();
+		expect(passes.at(-1)?.sendHeld).toBeUndefined();
+	});
+
+	it("runs again when the import a pass left held may go up", async () => {
+		const { controller, passes, clock } = setup({
+			outcomes: [leftHeld(30_000), leftHeld(12_000)],
+		});
+		await controller.start();
+		await settle();
+		expect(passes).toHaveLength(1);
+		clock.elapse(30_000);
+		await settle();
+		expect(passes).toHaveLength(2);
+		clock.elapse(12_000);
+		await settle();
+		expect(passes).toHaveLength(3);
+		expect(clock.count()).toBe(0);
+	});
+
+	it("sends an import held since before Sync started when the page goes away", async () => {
+		// Imported in the reader's onMount, before the layout started Sync: no change reached it.
+		const { controller, passes, page } = setup({
+			outcomes: [leftHeld(30_000)],
+		});
+		controller.changed("import");
+		await controller.start();
+		await settle();
+		expect(passes).toEqual([{ cursor: null, account: "acct-1" }]);
+		page.hide();
+		await settle();
+		expect(passes.at(-1)).toEqual({
+			cursor: "gen-1.1",
+			account: "acct-1",
+			sendHeld: true,
+		});
+	});
+
+	it("forgets the follow-up once stopped", async () => {
+		const { controller, passes, clock } = setup({
+			outcomes: [leftHeld(30_000)],
+		});
+		await controller.start();
+		await settle();
+		controller.stop();
+		clock.elapse(30_000);
+		await settle();
+		expect(passes).toHaveLength(1);
+	});
+});
+
 describe("First sync's question", () => {
 	it("asks once, runs nothing until the reader answers, then passes the answer", async () => {
 		const { controller, passes, questions, cursor } = setup({
@@ -391,13 +452,17 @@ describe("First sync's question", () => {
 		expect(passes).toHaveLength(1);
 
 		await controller.answer("keep");
-		expect(passes.at(-1)).toEqual({ cursor: null, firstSyncAnswer: "keep" });
+		expect(passes.at(-1)).toEqual({
+			cursor: null,
+			account: "acct-1",
+			firstSyncAnswer: "keep",
+		});
 		expect(cursor()).toBe("gen-1.1");
 
 		// The answer was for that First sync only.
 		controller.changed("rename");
 		await settle();
-		expect(passes.at(-1)).toEqual({ cursor: "gen-1.1" });
+		expect(passes.at(-1)).toEqual({ cursor: "gen-1.1", account: "acct-1" });
 	});
 
 	it("asks it, with no cursor, when this device last synced with another Account", async () => {
@@ -410,21 +475,24 @@ describe("First sync's question", () => {
 		await controller.start();
 		await settle();
 		// Account A's place in its own account says nothing about Account B's.
-		expect(passes).toEqual([{ cursor: null, otherAccount: true }]);
+		expect(passes).toEqual([
+			{ cursor: null, account: "acct-b", otherAccount: "acct-a" },
+		]);
 		expect(questions).toEqual([{ documents: 3, otherAccount: true }]);
 		expect(saved()).toEqual({ account: "acct-a", cursor: "gen-a.7" });
 
 		await controller.answer("keep");
 		expect(passes.at(-1)).toEqual({
 			cursor: null,
-			otherAccount: true,
+			account: "acct-b",
+			otherAccount: "acct-a",
 			firstSyncAnswer: "keep",
 		});
 		// Synced: the cursor is Account B's now, and the next pass asks nothing.
 		expect(saved()).toEqual({ account: "acct-b", cursor: "gen-1.1" });
 		controller.changed("rename");
 		await settle();
-		expect(passes.at(-1)).toEqual({ cursor: "gen-1.1" });
+		expect(passes.at(-1)).toEqual({ cursor: "gen-1.1", account: "acct-b" });
 	});
 
 	it("keeps the cursor of the Account that last synced here", async () => {
@@ -434,7 +502,7 @@ describe("First sync's question", () => {
 		});
 		await controller.start();
 		await settle();
-		expect(passes).toEqual([{ cursor: "gen-a.7" }]);
+		expect(passes).toEqual([{ cursor: "gen-a.7", account: "acct-a" }]);
 		expect(saved()).toEqual({ account: "acct-a", cursor: "gen-1.1" });
 	});
 

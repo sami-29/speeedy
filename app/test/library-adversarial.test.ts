@@ -389,7 +389,8 @@ describe("change-time stamps", () => {
 				sessions: [],
 				trainingResults: [],
 			},
-			now: 6_000,
+			// After the new import's own hold, which leaves it alone for its first 30 s.
+			now: 40_000,
 			newId: () => "fresh",
 		});
 		if (result.status !== "synced") throw new Error("expected a sync");

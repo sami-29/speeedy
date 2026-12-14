@@ -60,6 +60,11 @@ export type SyncOutcome =
 			refused: number;
 			/** Positions another device moved, so an open document can say so. */
 			moved: PositionMove[];
+			/**
+			 * How long until the earliest new import this pass left held may go up; null when
+			 * none was held.
+			 */
+			holdLeftMs: number | null;
 	  }
 	| {
 			status: "unavailable";
@@ -77,8 +82,15 @@ export type SyncPass = {
 	cursor: string | null;
 	/** The reader's answer to First sync's one question, when they gave one. */
 	firstSyncAnswer?: FirstSyncAnswer;
-	/** This device last synced with another Account: First sync asks even of an empty one. */
-	otherAccount?: boolean;
+	/** The Account signed in. */
+	account?: string;
+	/**
+	 * The other Account this device last synced with: First sync asks even of an empty
+	 * account, and what the reader does not add is held here for that Account.
+	 */
+	otherAccount?: string;
+	/** The page is going away: new imports go up now, though their hold has not ended. */
+	sendHeld?: boolean;
 	syncedSettings?: readonly string[];
 };
 
@@ -87,7 +99,9 @@ export async function runSync({
 	fetcher = fetch,
 	cursor,
 	firstSyncAnswer,
-	otherAccount = false,
+	account,
+	otherAccount,
+	sendHeld,
 	syncedSettings = SYNCED_SETTINGS,
 }: SyncPass): Promise<SyncOutcome> {
 	// The merge reads the server's side as the whole account: a document or delete missing
@@ -97,13 +111,16 @@ export async function runSync({
 	if (isSyncFailure(server)) return unavailable(server);
 
 	const device = await port.readDevice(generationOf(cursor));
+	const now = port.now();
 	const merged = syncDevice({
 		device,
 		server,
-		now: port.now(),
+		now,
 		newId: () => port.newId(),
 		firstSyncAnswer,
-		otherAccount,
+		...(account === undefined ? {} : { account }),
+		...(otherAccount === undefined ? {} : { otherAccount }),
+		...(sendHeld ? { sendHeld } : {}),
 		syncedSettings,
 	});
 	if (merged.status === "question")
@@ -158,6 +175,8 @@ export async function runSync({
 		downloaded,
 		refused: pushed.refused.length,
 		moved,
+		holdLeftMs:
+			merged.holdEnds === null ? null : Math.max(0, merged.holdEnds - now),
 	};
 }
 

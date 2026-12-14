@@ -1,10 +1,11 @@
 import "fake-indexeddb/auto";
 import { type Document, hashDocument } from "@speeedy/contracts";
-import type { SyncDocument } from "@speeedy/sync";
+import { type SyncDocument, syncDevice } from "@speeedy/sync";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLibraryPort } from "../src/lib/library/port.ts";
 import {
 	createLibraryStore,
+	IMPORT_HOLD_MS,
 	LIBRARY_DB_NAME,
 	type LibraryStore,
 } from "../src/lib/library/store.ts";
@@ -79,6 +80,7 @@ describe("reading the device", () => {
 				positionChangedAt: 0,
 				deviceOnly: false,
 				deviceOnlyChangedAt: 0,
+				holdUntil: 1_000 + IMPORT_HOLD_MS,
 			},
 		]);
 	});
@@ -232,6 +234,49 @@ describe("applying the merge's writes", () => {
 		});
 	});
 
+	it("lands a Position on the text the reader opened when the account's other text took its old ID (L1)", async () => {
+		const opened = await add("open in the reader");
+		// The account holds this ID with another text: this one moves off it, that one comes down.
+		await port().applyWrites([
+			{ kind: "rekey-document", from: opened.id, to: "fresh-id" },
+		]);
+		const theirs = { ...(await synced("the account's text")), id: opened.id };
+		expect(await store.receiveDocument(theirs, doc("the account's text"))).toBe(
+			true,
+		);
+
+		await store.savePosition(
+			opened.id,
+			{ block: 0, offset: 2 },
+			0.5,
+			opened.contentHash,
+		);
+		expect((await store.get("fresh-id"))?.position).toEqual({
+			block: 0,
+			offset: 2,
+		});
+		expect((await store.get(opened.id))?.position).toEqual({
+			block: 0,
+			offset: 0,
+		});
+
+		// Opened afresh, the account's text keeps its own Positions.
+		await store.savePosition(
+			opened.id,
+			{ block: 0, offset: 4 },
+			0.25,
+			theirs.contentHash,
+		);
+		expect((await store.get(opened.id))?.position).toEqual({
+			block: 0,
+			offset: 4,
+		});
+		expect((await store.get("fresh-id"))?.position).toEqual({
+			block: 0,
+			offset: 2,
+		});
+	});
+
 	it("removes a document deleted elsewhere without a delete of its own, and keeps its Sessions", async () => {
 		const meta = await add("gone elsewhere");
 		await store.addSession({
@@ -310,5 +355,150 @@ describe("applying the merge's writes", () => {
 		]);
 		// A record without its text would show a broken card; the download adds both.
 		expect(await store.get("from-account")).toBeNull();
+	});
+});
+
+describe("a new import's hold (security review of issue 110, H2)", () => {
+	const emptyAccount = {
+		generation: "gen-1",
+		documents: [],
+		tombstones: [],
+		sessions: [],
+		settings: {},
+		dailyGoalChanges: [],
+		trainingResults: [],
+	};
+	const uploadsAt = async (now: number, sendHeld = false) => {
+		const result = syncDevice({
+			device: await port().readDevice(null),
+			server: emptyAccount,
+			now,
+			newId: () => "fresh",
+			sendHeld,
+		});
+		if (result.status !== "synced") throw new Error(result.status);
+		return result.push.uploads;
+	};
+
+	it("keeps an import made before Sync started out of the first pass, until its hold ends", async () => {
+		const meta = await add("imported at launch");
+		expect(await uploadsAt(1_000)).toEqual([]);
+		expect(await uploadsAt(1_000 + IMPORT_HOLD_MS - 1)).toEqual([]);
+		expect(await uploadsAt(1_000 + IMPORT_HOLD_MS)).toEqual([meta.id]);
+	});
+
+	it("sends it at once in the pass the page sends as it goes away", async () => {
+		const meta = await add("imported, then the tab closed");
+		expect(await uploadsAt(1_000, true)).toEqual([meta.id]);
+	});
+
+	it("holds a document a backup restore brings in, but not one it merges", async () => {
+		const here = await add("already here");
+		clock = 5_000;
+		await store.restore(({ documents }) => ({
+			documents: [
+				{ meta: { ...documents[0], title: "Renamed by the file" } },
+				{
+					meta: {
+						...documents[0],
+						id: "from-file",
+						contentHash: "file-hash",
+						holdUntil: undefined,
+					},
+					document: doc("from the file"),
+				},
+			],
+			sessions: [],
+			settings: [],
+			dailyGoalChanges: [],
+			trainingResults: [],
+		}));
+		expect((await store.get("from-file"))?.holdUntil).toBe(
+			5_000 + IMPORT_HOLD_MS,
+		);
+		expect((await store.get(here.id))?.holdUntil).toBe(1_000 + IMPORT_HOLD_MS);
+	});
+});
+
+describe("records held for another Account (security review of issue 110)", () => {
+	it("holds a document for an Account without moving its own device-only time, and releases it", async () => {
+		const meta = await add("B's document");
+		await store.setDeviceOnly(meta.id, false);
+		await port().applyWrites([
+			{ kind: "hold-document", id: meta.id, account: "acct-b" },
+		]);
+		expect(await store.get(meta.id)).toMatchObject({
+			deviceOnly: true,
+			deviceOnlyChangedAt: 0,
+			keptFor: "acct-b",
+		});
+		expect((await port().readDevice(null)).documents[0]).toMatchObject({
+			deviceOnly: true,
+			keptFor: "acct-b",
+		});
+		await port().applyWrites([{ kind: "release-document", id: meta.id }]);
+		const released = await store.get(meta.id);
+		expect(released).toMatchObject({
+			deviceOnly: false,
+			deviceOnlyChangedAt: 0,
+		});
+		expect(released).not.toHaveProperty("keptFor");
+	});
+
+	it("drops the hold when the reader turns device-only off themselves", async () => {
+		const meta = await add("B's document");
+		await port().applyWrites([
+			{ kind: "hold-document", id: meta.id, account: "acct-b" },
+		]);
+		clock = 9_000;
+		const after = await store.setDeviceOnly(meta.id, false);
+		expect(after).toMatchObject({
+			deviceOnly: false,
+			deviceOnlyChangedAt: 9_000,
+		});
+		expect(after).not.toHaveProperty("keptFor");
+	});
+
+	it("carries the hold on Sessions, goal changes and training results both ways", async () => {
+		const marked = { keptFor: "acct-a" };
+		await port().applyWrites([
+			{
+				kind: "put-session",
+				session: {
+					id: "s-a",
+					documentId: null,
+					date: "2026-12-12",
+					startedAt: 10,
+					activeMs: 1,
+					wordsRead: 1,
+					wpm: 60,
+					...marked,
+				},
+			},
+			{
+				kind: "put-goal-change",
+				change: {
+					id: "g-a",
+					minutes: 10,
+					effectiveDate: "2026-12-12",
+					changedAt: 5,
+					...marked,
+				},
+			},
+			{
+				kind: "put-training-result",
+				result: {
+					id: "t-a",
+					kind: "orp",
+					completedAt: 5,
+					scores: { accuracy: 1 },
+					...marked,
+				},
+			},
+		]);
+		const device = await port().readDevice(null);
+		expect(device.sessions[0]).toMatchObject(marked);
+		expect(device.dailyGoalChanges[0]).toMatchObject(marked);
+		expect(device.trainingResults[0]).toMatchObject(marked);
 	});
 });

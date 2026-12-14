@@ -147,6 +147,7 @@ describe("one Sync pass", () => {
 			downloaded: 0,
 			refused: 0,
 			moved: [],
+			holdLeftMs: null,
 		});
 		expect(calls.pull).toHaveLength(1);
 		expect(calls.push).toEqual([
@@ -218,7 +219,8 @@ describe("one Sync pass", () => {
 			port,
 			fetcher,
 			cursor: null,
-			otherAccount: true,
+			account: "acct-b",
+			otherAccount: "acct-a",
 		});
 		expect(outcome).toEqual({ status: "question", documents: 1 });
 		expect(calls.announce).toEqual([]);
@@ -237,16 +239,50 @@ describe("one Sync pass", () => {
 			port,
 			fetcher,
 			cursor: null,
-			otherAccount: true,
+			account: "acct-b",
+			otherAccount: "acct-a",
 			firstSyncAnswer: "keep",
 		});
 		expect(outcome).toMatchObject({ status: "synced", uploaded: 0 });
 		expect(calls.announce).toEqual([]);
 		expect(calls.put).toEqual([]);
 		expect(writes).toContainEqual({
-			kind: "set-device-only",
+			kind: "hold-document",
 			id: DOC.id,
-			at: 1_000,
+			account: "acct-a",
+		});
+	});
+
+	it("leaves a new import out until its hold ends, and says how long that is (H2)", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const held = {
+			...DOC,
+			deviceOnly: false,
+			deviceOnlyChangedAt: 0,
+			holdUntil: 1_000 + 12_000,
+		};
+		const { port } = fakePort(deviceState({ documents: [held] }), {
+			texts: { [DOC.id]: "just imported" },
+		});
+		const outcome = await runSync({ port, fetcher, cursor: null });
+		expect(outcome).toMatchObject({
+			status: "synced",
+			uploaded: 0,
+			holdLeftMs: 12_000,
+		});
+		expect(calls.announce).toEqual([]);
+		expect((calls.push[0] as { documents: unknown[] }).documents).toEqual([]);
+
+		const leaving = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			sendHeld: true,
+		});
+		expect(leaving).toMatchObject({
+			status: "synced",
+			uploaded: 1,
+			holdLeftMs: null,
 		});
 	});
 

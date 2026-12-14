@@ -9,9 +9,11 @@ import {
 // When Sync runs on this device (ticket 54). Nothing runs, and nothing is stored, until the
 // gate says the reader is signed in to an Account with Plus that has agreed to Sync. Then:
 // - a change the reader makes flags the device and pushes, except a Position saved while
-//   playing, which only flags: the pause that follows pushes it, and a new import, which
-//   waits IMPORT_HOLD_MS so the reader can still keep it on this device only;
-// - the page hiding or going away pushes whatever is flagged;
+//   playing, which only flags: the pause that follows pushes it;
+// - a new import is held by the Library itself (`IMPORT_HOLD_MS` in library/store.ts), so
+//   the reader can still keep it on this device only: every pass leaves it out until its
+//   hold ends, and a pass that left one held runs again then;
+// - the page hiding or going away pushes whatever is flagged, held imports included;
 // - the app opening, a document opening and the tab showing again pull.
 // A pass always does both (pull, merge, push), so "push" and "pull" differ only in what
 // asks for one. Every changed record the merge finds newer than the account's goes up in
@@ -47,7 +49,12 @@ export type SyncControllerOptions = {
 	pass: (input: {
 		cursor: string | null;
 		firstSyncAnswer?: FirstSyncAnswer;
-		otherAccount?: boolean;
+		/** The Account signed in. */
+		account?: string;
+		/** The other Account this device last synced with. */
+		otherAccount?: string;
+		/** The page is going away: held imports go up in this pass. */
+		sendHeld?: boolean;
 	}) => Promise<SyncOutcome>;
 	/** Where the device keeps the cursor of its last successful pass, with its Account. */
 	cursor: { read(): SavedCursor | null; write(saved: SavedCursor): void };
@@ -77,12 +84,6 @@ export type SyncController = {
 	stop(): void;
 };
 
-/**
- * How long a new import waits before it goes up, so the reader can still keep it on this
- * device only (issue 110). Leaving the page sends it sooner.
- */
-export const IMPORT_HOLD_MS = 30_000;
-
 export function createSyncController(
 	options: SyncControllerOptions,
 ): SyncController {
@@ -101,6 +102,10 @@ export function createSyncController(
 	let unwatch: (() => void) | undefined;
 	/** The Account the gate was read for. */
 	let account: string | null = null;
+	/** The page is going away: the next pass sends held imports too. */
+	let leaving = false;
+	/** The pass to run when the import a pass left held may go up. */
+	let followUp: number | undefined;
 
 	const run = async (): Promise<SyncOutcome> => {
 		running = true;
@@ -109,13 +114,20 @@ export function createSyncController(
 		// A cursor another Account left on this device is not this Account's place: its First
 		// sync runs, and asks before anything of the other Account's goes up (review M3).
 		const saved = options.cursor.read();
-		const otherAccount = saved !== null && saved.account !== account;
+		const otherAccount =
+			saved !== null && saved.account !== account
+				? (saved.account ?? "unknown")
+				: undefined;
+		const sendHeld = leaving;
+		leaving = false;
 		let outcome: SyncOutcome;
 		try {
 			outcome = await options.pass({
-				cursor: otherAccount ? null : (saved?.cursor ?? null),
-				...(otherAccount ? { otherAccount } : {}),
+				cursor: otherAccount !== undefined ? null : (saved?.cursor ?? null),
+				...(account !== null ? { account } : {}),
+				...(otherAccount !== undefined ? { otherAccount } : {}),
 				...(firstSyncAnswer ? { firstSyncAnswer } : {}),
+				...(sendHeld ? { sendHeld } : {}),
 			});
 		} catch (error) {
 			outcome = {
@@ -129,12 +141,21 @@ export function createSyncController(
 		if (outcome.status === "synced") {
 			options.cursor.write({ account, cursor: outcome.cursor });
 			firstSyncAnswer = undefined;
+			if (outcome.holdLeftMs !== null) {
+				// A new import is still held: leaving the page sends it, and so does this timer.
+				flagged = true;
+				if (followUp !== undefined) options.timers.cancel(followUp);
+				followUp = options.timers.after(outcome.holdLeftMs, () => {
+					followUp = undefined;
+					push("import");
+				});
+			}
 		} else {
 			// Nothing reached the account: whatever was flagged still is.
 			flagged = true;
 			if (outcome.status === "question") {
 				asking = true;
-				options.onQuestion?.(outcome.documents, otherAccount);
+				options.onQuestion?.(outcome.documents, otherAccount !== undefined);
 			}
 		}
 		options.onOutcome?.(outcome);
@@ -165,6 +186,7 @@ export function createSyncController(
 	const hidden = () => {
 		// The page may not come back: send what is flagged now, held or not.
 		if (!live() || asking || !flagged) return;
+		leaving = true;
 		queue.markDirty("pagehide");
 	};
 
@@ -187,12 +209,6 @@ export function createSyncController(
 		changed(reason) {
 			if (!live()) return;
 			flagged = true;
-			if (reason === "import") {
-				const release = controller.hold();
-				deferred = true;
-				options.timers.after(IMPORT_HOLD_MS, release);
-				return;
-			}
 			if (reason === "position") {
 				// Saved while playing: the pause pushes it. A pass reading the Library right
 				// now may have missed it, so that one runs again.
@@ -225,6 +241,8 @@ export function createSyncController(
 			stopped = true;
 			active = false;
 			queue.stop();
+			if (followUp !== undefined) options.timers.cancel(followUp);
+			followUp = undefined;
 			unwatch?.();
 			unwatch = undefined;
 		},

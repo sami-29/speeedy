@@ -115,15 +115,17 @@ function show(
 	title: string | null,
 	source: DocumentSource,
 	language: string,
-	kept?: { id: string },
+	kept?: { id: string; contentHash: string },
 	startAt?: Position,
 ) {
 	stopReading();
 	if (kept) {
 		const store = library();
-		const id = kept.id;
+		const { id, contentHash } = kept;
 		saver = createPositionSaver({
-			save: (position, progress) => store.savePosition(id, position, progress),
+			// The hash keeps the save on this text, should Sync re-key it while it is open.
+			save: (position, progress) =>
+				store.savePosition(id, position, progress, contentHash),
 			progress: progressTracker(document),
 			keeper: createPositionKeeper(deviceStorage(), id),
 			// A pause's Position is in the Library: Sync pushes it.
@@ -220,7 +222,7 @@ async function open(
 			sourceUrl: shared?.sourceUrl ?? null,
 		});
 		await store.setCurrent(meta.id);
-		const kept = { id: meta.id };
+		const kept = { id: meta.id, contentHash: meta.contentHash };
 		const startAt = duplicate
 			? resumeAt(meta.position, meta.progress)
 			: undefined;
@@ -272,7 +274,7 @@ async function restore() {
 			meta.title,
 			meta.source,
 			effectiveLanguage(meta),
-			{ id },
+			{ id, contentHash: meta.contentHash },
 			startAt,
 		);
 	} catch {

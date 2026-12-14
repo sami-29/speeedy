@@ -73,13 +73,7 @@ function create(): SyncController {
 			emit({ kind: "gate", gate: reading.gate });
 			return reading;
 		},
-		pass: ({ cursor, firstSyncAnswer, otherAccount }) =>
-			runSync({
-				port: createLibraryPort(library()),
-				cursor,
-				firstSyncAnswer,
-				otherAccount,
-			}),
+		pass: (input) => runSync({ port: createLibraryPort(library()), ...input }),
 		cursor: {
 			read: () => savedCursor(readJson(storage, SYNC_CURSOR_KEY)),
 			write: (saved) => writeJson(storage, SYNC_CURSOR_KEY, saved),

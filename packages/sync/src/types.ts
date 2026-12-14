@@ -35,6 +35,16 @@ export type DeviceDocument = SyncDocument & {
 	deviceOnly: boolean;
 	/** When `deviceOnly` last changed. 0 when the reader never changed it. */
 	deviceOnlyChangedAt: number;
+	/**
+	 * Held here for this Account at a First sync another Account ran on this device: it acts
+	 * as device-only, never as a delete, until that Account signs in here again.
+	 */
+	keptFor?: string;
+	/**
+	 * A new import stays off Sync until then, so the reader can still keep it on this device
+	 * only. A pass the page sends as it goes away takes it anyway.
+	 */
+	holdUntil?: number;
 };
 
 /** A deleted document. On the server it is kept for the life of the Account. */
@@ -59,6 +69,8 @@ export type SyncSession = {
 	 * only. Such a Session never leaves the device, whatever later happens to the document.
 	 */
 	localOnly?: true;
+	/** Another Account's, held on this device until it signs in here again. Never sent. */
+	keptFor?: string;
 	/**
 	 * The primary language its document was read in (`en`), never `und`. When copies
 	 * disagree the merge keeps the alphabetically later one; it never sways which copy wins.
@@ -73,8 +85,8 @@ export type DailyGoalChange = {
 	minutes: number;
 	effectiveDate: string;
 	changedAt: number;
-	/** Kept on this device only: another Account's, kept here at First sync. Never sent. */
-	localOnly?: true;
+	/** Another Account's, held on this device until it signs in here again. Never sent. */
+	keptFor?: string;
 };
 
 export type TrainingResult = {
@@ -82,8 +94,8 @@ export type TrainingResult = {
 	kind: string;
 	completedAt: number;
 	scores: Record<string, number>;
-	/** Kept on this device only: another Account's, kept here at First sync. Never sent. */
-	localOnly?: true;
+	/** Another Account's, held on this device until it signs in here again. Never sent. */
+	keptFor?: string;
 };
 
 type Records = {
@@ -137,6 +149,13 @@ export type LocalWrite =
 	/** Deleted elsewhere. Its Sessions stay. */
 	| { kind: "remove-document"; id: string }
 	| { kind: "set-device-only"; id: string; at: number }
+	/**
+	 * Hold a document here for `account`, the Account this device last synced with: device-only
+	 * until that Account signs in again, keeping the reader's own `deviceOnlyChangedAt`.
+	 */
+	| { kind: "hold-document"; id: string; account: string }
+	/** Its Account signed in again: the hold ends and the document syncs as before. */
+	| { kind: "release-document"; id: string }
 	/** The server has this delete, or never knew the document. */
 	| { kind: "drop-tombstone"; id: string }
 	| { kind: "put-session"; session: SyncSession }
@@ -155,12 +174,19 @@ export type SyncInput = {
 	/** A fresh document ID, for a document uploaded again after a delete elsewhere. */
 	newId: () => string;
 	firstSyncAnswer?: FirstSyncAnswer;
+	/** The Account signed in. What a Keep held here for it is its own again. */
+	account?: string;
 	/**
-	 * This device last synced with another Account. First sync then asks its question even
-	 * when the account holds nothing, so one reader's Library never flows silently into
-	 * another's on a shared device.
+	 * The other Account this device last synced with, when it is not the one signed in. First
+	 * sync then asks its question even when the account holds nothing, and unless the reader
+	 * answers "add", everything here the account lacks is held for that other Account: none of
+	 * it goes up, and none of it is ever sent as a delete.
 	 */
-	otherAccount?: boolean;
+	otherAccount?: string;
+	/**
+	 * The page is going away: new imports go up now, though their hold has not ended.
+	 */
+	sendHeld?: boolean;
 	/** The setting keys that sync. Every other setting stays on the device. */
 	syncedSettings?: readonly string[];
 };
@@ -183,6 +209,8 @@ export type SyncResult =
 			push: Push;
 			/** Document IDs whose text to download, newest Position first. */
 			downloads: string[];
+			/** When the earliest import still held here may go up; null when none is held. */
+			holdEnds: number | null;
 	  };
 
 /**

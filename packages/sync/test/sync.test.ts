@@ -12,6 +12,7 @@ import {
 	docIn,
 	NOW,
 	run,
+	type Synced,
 	server,
 	serverDoc,
 	session,
@@ -579,13 +580,15 @@ describe("First sync", () => {
 				documents: [deviceDoc("a"), deviceDoc("b", { deviceOnly: true })],
 			}),
 			server: server(),
-			otherAccount: true,
+			account: "acct-b",
+			otherAccount: "acct-a",
 		};
 		expect(run(other)).toEqual({ status: "question", documents: 1 });
 		const kept = synced({ ...other, firstSyncAnswer: "keep" });
 		expect(kept.push.uploads).toEqual([]);
-		expect(writesOf(kept, "set-device-only")).toEqual([
-			{ kind: "set-device-only", id: "a", at: NOW },
+		expect(writesOf(kept, "set-device-only")).toEqual([]);
+		expect(writesOf(kept, "hold-document")).toEqual([
+			{ kind: "hold-document", id: "a", account: "acct-a" },
 		]);
 	});
 
@@ -611,7 +614,8 @@ describe("First sync", () => {
 				trainingResults: [result],
 			}),
 			server: server(),
-			otherAccount: true,
+			account: "acct-b",
+			otherAccount: "acct-a",
 			firstSyncAnswer: "keep",
 		});
 		expect(kept.push.sessions).toEqual([]);
@@ -621,6 +625,7 @@ describe("First sync", () => {
 		const next = synced({
 			device: { ...kept.device, generation: kept.generation },
 			server: kept.server,
+			account: "acct-b",
 		});
 		expect(next.push.sessions).toEqual([]);
 		expect(next.push.dailyGoalChanges).toEqual([]);
@@ -631,7 +636,8 @@ describe("First sync", () => {
 		const kept = synced({
 			device: device({ generation: null, documents: [deviceDoc("a")] }),
 			server: server(),
-			otherAccount: true,
+			account: "acct-b",
+			otherAccount: "acct-a",
 			firstSyncAnswer: "keep",
 		});
 		const later = synced({
@@ -641,6 +647,7 @@ describe("First sync", () => {
 				sessions: [...kept.device.sessions, session("mine")],
 			},
 			server: kept.server,
+			account: "acct-b",
 		});
 		expect(later.push.sessions).toEqual([session("mine")]);
 	});
@@ -919,5 +926,304 @@ describe("a Session recorded while its document was device-only", () => {
 		});
 		expect(result.device.sessions).toEqual([{ ...marked, documentId: "t" }]);
 		expect(result.push.sessions).toEqual([]);
+	});
+});
+
+describe("another Account's records on a shared device (security review of issue 110)", () => {
+	// Reader A synced this device; reader B signs in. Nothing of A's goes up to B unless B
+	// answers "add", Keep deletes nothing anywhere, and what was held for A is A's again
+	// when A signs back in.
+	const asB = { account: "acct-b", otherAccount: "acct-a" } as const;
+	const goal = {
+		id: "goal-a",
+		minutes: 20,
+		effectiveDate: "2026-11-01",
+		changedAt: 10,
+	};
+	const drill = {
+		id: "drill-a",
+		kind: "flash",
+		completedAt: 20,
+		scores: { wpm: 300 },
+	};
+	const nothingSent = (result: Synced) => {
+		expect(result.push).toEqual({
+			documents: [],
+			uploads: [],
+			tombstones: [],
+			sessions: [],
+			settings: {},
+			dailyGoalChanges: [],
+			trainingResults: [],
+		});
+	};
+
+	it("sends none of A's records when A left no documents, so nothing was asked (H1)", () => {
+		const result = synced({
+			device: device({
+				generation: null,
+				sessions: [session("loose-a")],
+				dailyGoalChanges: [goal],
+				trainingResults: [drill],
+			}),
+			server: server({ documents: [serverDoc("b-doc")] }),
+			...asB,
+		});
+		nothingSent(result);
+		expect(result.device.sessions).toEqual([
+			session("loose-a", { keptFor: "acct-a" }),
+		]);
+		expect(result.device.dailyGoalChanges).toEqual([
+			{ ...goal, keptFor: "acct-a" },
+		]);
+		expect(result.device.trainingResults).toEqual([
+			{ ...drill, keptFor: "acct-a" },
+		]);
+		// Marked, so B's next pass, no longer a First sync, does not send them either.
+		const next = synced({
+			device: result.device,
+			server: result.server,
+			account: "acct-b",
+		});
+		nothingSent(next);
+	});
+
+	it("sends none of A's records when every document here is device-only (H1)", () => {
+		const result = synced({
+			device: device({
+				generation: null,
+				documents: [deviceDoc("private-a", { deviceOnly: true })],
+				sessions: [
+					session("on-private", { documentId: "private-a", localOnly: true }),
+					session("loose-a"),
+				],
+				dailyGoalChanges: [goal],
+			}),
+			server: server(),
+			...asB,
+		});
+		nothingSent(result);
+	});
+
+	it("sends neither A's Position nor A's Sessions on a sample text B's account also holds (H1, M1)", () => {
+		const result = synced({
+			device: device({
+				generation: null,
+				documents: [
+					deviceDoc("sample-a", {
+						contentHash: "sample",
+						title: "A's title",
+						titleChangedAt: 9_000,
+						...read(7, 9_000),
+					}),
+				],
+				sessions: [session("read-sample", { documentId: "sample-a" })],
+			}),
+			server: server({
+				documents: [
+					serverDoc("sample-b", { contentHash: "sample", ...read(1, 1_000) }),
+				],
+			}),
+			...asB,
+		});
+		nothingSent(result);
+		// The device takes B's copy as it is.
+		expect(docIn(result.device, "sample-b")).toMatchObject({
+			title: "Title sample-b",
+			...read(1, 1_000),
+		});
+		// L2: the held Session follows its document to its new ID.
+		expect(result.device.sessions).toEqual([
+			session("read-sample", { documentId: "sample-b", keptFor: "acct-a" }),
+		]);
+	});
+
+	it("pushes nothing of a text both hold when B answers Keep (M1)", () => {
+		const result = synced({
+			device: device({
+				generation: null,
+				documents: [
+					deviceDoc("twin-a", { contentHash: "twin", ...read(5, 8_000) }),
+					deviceDoc("same", read(4, 8_000)),
+					deviceDoc("only-a"),
+				],
+			}),
+			server: server({
+				documents: [
+					serverDoc("twin-b", { contentHash: "twin", ...read(1, 1_000) }),
+					serverDoc("same", read(2, 1_000)),
+				],
+			}),
+			...asB,
+			firstSyncAnswer: "keep",
+		});
+		nothingSent(result);
+		expect(docIn(result.device, "twin-b")).toMatchObject(read(1, 1_000));
+		expect(docIn(result.device, "same")).toMatchObject(read(2, 1_000));
+	});
+
+	it("still sends A's records when B answers Add", () => {
+		const result = synced({
+			device: device({
+				generation: null,
+				documents: [deviceDoc("only-a")],
+				sessions: [session("loose-a")],
+				dailyGoalChanges: [goal],
+			}),
+			server: server(),
+			...asB,
+			firstSyncAnswer: "add",
+		});
+		expect(result.push.uploads).toEqual(["only-a"]);
+		expect(result.push.sessions).toEqual([session("loose-a")]);
+		expect(result.push.dailyGoalChanges).toEqual([goal]);
+	});
+
+	it("never deletes B's Library when A keeps it here and B signs back in (H3)", () => {
+		// B synced this device: b1 is in B's account and here, read in a Session.
+		const accountB = server({
+			generation: "gen-b",
+			documents: [serverDoc("b1", read(3, 2_000))],
+			sessions: [session("s-b", { documentId: "b1" })],
+		});
+		const deviceB = device({
+			generation: "gen-b",
+			documents: [deviceDoc("b1", read(3, 2_000))],
+			sessions: [session("s-b", { documentId: "b1" })],
+		});
+		// A signs in and keeps B's documents here.
+		const accountA = server({ generation: "gen-a" });
+		const asA = { account: "acct-a", otherAccount: "acct-b" } as const;
+		expect(
+			run({
+				device: { ...deviceB, generation: null },
+				server: accountA,
+				...asA,
+			}),
+		).toEqual({ status: "question", documents: 1 });
+		const kept = synced({
+			device: { ...deviceB, generation: null },
+			server: accountA,
+			...asA,
+			firstSyncAnswer: "keep",
+		});
+		nothingSent(kept);
+		expect(docIn(kept.device, "b1")).toMatchObject({
+			deviceOnly: true,
+			keptFor: "acct-b",
+		});
+		// A's later passes send nothing of B's either.
+		nothingSent(
+			synced({ device: kept.device, server: kept.server, account: "acct-a" }),
+		);
+		// B signs back in: no question, nothing deleted, B's account as it was.
+		const back = synced({
+			device: { ...kept.device, generation: null },
+			server: accountB,
+			account: "acct-b",
+			otherAccount: "acct-a",
+		});
+		expect(back.push.tombstones).toEqual([]);
+		expect(back.server).toEqual(accountB);
+		const b1 = back.device.documents.find((doc) => doc.id === "b1");
+		expect(b1?.deviceOnly).toBe(false);
+		expect(b1).not.toHaveProperty("keptFor");
+		expect(back.device.sessions).toEqual([
+			session("s-b", { documentId: "b1" }),
+		]);
+	});
+
+	it("sends A's held records to A when A signs back in (L3)", () => {
+		const held = synced({
+			device: device({
+				generation: null,
+				sessions: [session("loose-a")],
+				dailyGoalChanges: [goal],
+				trainingResults: [drill],
+			}),
+			server: server({ generation: "gen-b" }),
+			...asB,
+		});
+		const back = synced({
+			device: { ...held.device, generation: null },
+			server: server({ generation: "gen-a" }),
+			account: "acct-a",
+			otherAccount: "acct-b",
+		});
+		expect(back.push.sessions).toEqual([session("loose-a")]);
+		expect(back.push.dailyGoalChanges).toEqual([goal]);
+		expect(back.push.trainingResults).toEqual([drill]);
+		expect(back.device.sessions).toEqual([session("loose-a")]);
+		expect(back.device.dailyGoalChanges).toEqual([goal]);
+		expect(back.device.trainingResults).toEqual([drill]);
+	});
+
+	it("keeps what is held for A held when a third Account signs in", () => {
+		const held = synced({
+			device: device({ generation: null, dailyGoalChanges: [goal] }),
+			server: server({ generation: "gen-b" }),
+			...asB,
+		});
+		const third = synced({
+			device: { ...held.device, generation: null },
+			server: server({ generation: "gen-c" }),
+			account: "acct-c",
+			otherAccount: "acct-b",
+			firstSyncAnswer: "add",
+		});
+		expect(third.push.dailyGoalChanges).toEqual([]);
+		expect(third.device.dailyGoalChanges).toEqual([
+			{ ...goal, keptFor: "acct-a" },
+		]);
+	});
+});
+
+describe("a new import waits before it goes up (H2, M3)", () => {
+	const fresh = (until: number) =>
+		deviceDoc("new", { contentHash: "new-text", holdUntil: until });
+
+	it("leaves a held import out of the upload and the push, and downloads no copy of it", () => {
+		const result = synced({
+			device: device({
+				documents: [fresh(NOW + 1)],
+				sessions: [session("on-new", { documentId: "new" })],
+			}),
+			server: server({
+				documents: [serverDoc("acct", { contentHash: "new-text" })],
+			}),
+		});
+		expect(result.push.uploads).toEqual([]);
+		expect(result.push.documents).toEqual([]);
+		expect(result.push.sessions).toEqual([]);
+		expect(result.downloads).toEqual([]);
+		expect(result.writes).toEqual([]);
+		expect(result.holdEnds).toBe(NOW + 1);
+	});
+
+	it("asks nothing about a held import at First sync", () => {
+		const result = synced({
+			device: device({ generation: null, documents: [fresh(NOW + 1)] }),
+			server: server({ documents: [serverDoc("acct")] }),
+		});
+		expect(result.push.uploads).toEqual([]);
+		expect(docIn(result.device, "new")).toMatchObject({ holdUntil: NOW + 1 });
+	});
+
+	it("uploads it once its hold has ended", () => {
+		const result = synced({
+			device: device({ documents: [fresh(NOW)] }),
+			server: server(),
+		});
+		expect(result.push.uploads).toEqual(["new"]);
+		expect(result.holdEnds).toBeNull();
+	});
+
+	it("uploads it at once in the pass the page sends as it goes away", () => {
+		const result = synced({
+			device: device({ documents: [fresh(NOW + 30_000)] }),
+			server: server(),
+			sendHeld: true,
+		});
+		expect(result.push.uploads).toEqual(["new"]);
 	});
 });

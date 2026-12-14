@@ -156,6 +156,24 @@ export function applyWrites(
 					),
 				);
 				break;
+			case "hold-document":
+				docs((all) =>
+					all.map((doc) =>
+						doc.id === write.id
+							? { ...doc, deviceOnly: true, keptFor: write.account }
+							: doc,
+					),
+				);
+				break;
+			case "release-document":
+				docs((all) =>
+					all.map((doc) => {
+						if (doc.id !== write.id) return doc;
+						const { keptFor: _, ...rest } = doc;
+						return { ...rest, deviceOnly: false };
+					}),
+				);
+				break;
 			case "drop-tombstone":
 				next = {
 					...next,

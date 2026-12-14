@@ -41,21 +41,21 @@ export function createLibraryPort(
 				sessions: records.sessions.map(session),
 				settings: records.settings,
 				dailyGoalChanges: records.dailyGoalChanges.map(
-					({ id, minutes, effectiveDate, changedAt, localOnly }) => ({
+					({ id, minutes, effectiveDate, changedAt, keptFor }) => ({
 						id,
 						minutes,
 						effectiveDate,
 						changedAt,
-						...(localOnly ? { localOnly } : {}),
+						...(keptFor === undefined ? {} : { keptFor }),
 					}),
 				),
 				trainingResults: records.trainingResults.map(
-					({ id, kind, completedAt, scores, localOnly }) => ({
+					({ id, kind, completedAt, scores, keptFor }) => ({
 						id,
 						kind,
 						completedAt,
 						scores,
-						...(localOnly ? { localOnly } : {}),
+						...(keptFor === undefined ? {} : { keptFor }),
 					}),
 				),
 			};
@@ -82,7 +82,7 @@ export function createLibraryPort(
 }
 
 function deviceDocument(meta: DocumentMeta): DeviceDocument {
-	return {
+	const doc: DeviceDocument = {
 		id: meta.id,
 		contentHash: meta.contentHash,
 		language: meta.language,
@@ -96,6 +96,9 @@ function deviceDocument(meta: DocumentMeta): DeviceDocument {
 		deviceOnly: meta.deviceOnly,
 		deviceOnlyChangedAt: meta.deviceOnlyChangedAt,
 	};
+	if (meta.keptFor !== undefined) doc.keptFor = meta.keptFor;
+	if (meta.holdUntil !== undefined) doc.holdUntil = meta.holdUntil;
+	return doc;
 }
 
 function tombstone({ id, contentHash, deletedAt }: Tombstone): SyncTombstone {
@@ -114,6 +117,7 @@ function session(stored: StoredSession): SyncSession {
 	};
 	if (stored.finished) out.finished = true;
 	if (stored.localOnly) out.localOnly = true;
+	if (stored.keptFor !== undefined) out.keptFor = stored.keptFor;
 	if (stored.language) out.language = stored.language;
 	return out;
 }
