@@ -575,18 +575,16 @@ export function applyPush(
 			tombstones,
 			sessions: mergeSessions(
 				server.sessions,
-				push.sessions.filter(
-					(each) => each.localOnly !== true && each.keptFor === undefined,
-				),
+				push.sessions.filter((each) => each.localOnly !== true),
 			),
 			settings: mergeSettings(server.settings, push.settings),
 			dailyGoalChanges: mergeInsertOnce(
 				server.dailyGoalChanges,
-				push.dailyGoalChanges.filter((each) => each.keptFor === undefined),
+				push.dailyGoalChanges,
 			),
 			trainingResults: mergeInsertOnce(
 				server.trainingResults,
-				push.trainingResults.filter((each) => each.keptFor === undefined),
+				push.trainingResults,
 			),
 		},
 		refused,
