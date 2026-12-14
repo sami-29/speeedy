@@ -183,12 +183,15 @@ describe("Download my data: GET /api/account/export (ticket 50)", () => {
 	});
 
 	it("includes the Account's answer to the Sync consent screen and when it was given", async () => {
-		const { cookie } = await signIn("consent-export@example.com");
+		const { cookie, accountId } = await signIn("consent-export@example.com");
 		vi.spyOn(clock, "now").mockReturnValue(1_765_000_000_000);
 		const answered = await call("/api/sync/consent", {
 			method: "POST",
 			cookie,
-			headers: { "content-type": "application/json" },
+			headers: {
+				"content-type": "application/json",
+				"x-sync-account": accountId,
+			},
 			body: JSON.stringify({ consent: "on" }),
 		});
 		expect(answered.status).toBe(200);

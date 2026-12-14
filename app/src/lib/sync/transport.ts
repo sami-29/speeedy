@@ -266,10 +266,14 @@ export async function readConsent(
 export async function saveConsent(
 	fetcher: typeof fetch,
 	consent: "on" | "off",
+	/** The Account whose screen it was answered on. The Worker refuses any other (N4). */
+	account: string,
 ): Promise<boolean> {
-	const answer = await call(fetcher, "/api/sync/consent", {
-		method: "POST",
-		body: JSON.stringify({ consent }),
-	});
+	const answer = await call(
+		fetcher,
+		"/api/sync/consent",
+		{ method: "POST", body: JSON.stringify({ consent }) },
+		account,
+	);
 	return !isFailure(answer) && answer.status === 200;
 }

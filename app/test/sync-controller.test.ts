@@ -87,6 +87,8 @@ function setup(
 		/** The cursor this device holds, saved by `account` (this Account by default). */
 		cursor?: string | null;
 		savedBy?: string;
+		/** The Account each later gate reading finds, in order; then `account` again. */
+		later?: (string | null)[];
 	} = {},
 ) {
 	const account =
@@ -98,6 +100,8 @@ function setup(
 	/** When each sign-in reading was taken, by the controller's clock. */
 	const readAt: number[] = [];
 	let time = 1_000;
+	let gateReads = 0;
+	const later = [...(options.later ?? [])];
 	const passes: {
 		cursor: string | null;
 		firstSyncAnswer?: FirstSyncAnswer;
@@ -122,7 +126,9 @@ function setup(
 		gate: async () => {
 			// The answer comes back later than the request went out.
 			time += 50;
-			return { gate: options.gate ?? "on", account };
+			gateReads++;
+			const found = gateReads > 1 && later.length > 0 ? later.shift() : account;
+			return { gate: options.gate ?? "on", account: found };
 		},
 		now: () => time,
 		device: {
@@ -164,11 +170,15 @@ function setup(
 		saved: () => stored,
 		signedIn,
 		readAt,
+		gateReads: () => gateReads,
+		advance: (ms: number) => {
+			time += ms;
+		},
 	};
 }
 
 describe("who Sync runs for", () => {
-	it("runs nothing, reads no page events and keeps no cursor while the gate is off", async () => {
+	it("runs nothing and keeps no cursor while the gate is off", async () => {
 		for (const gate of ["off", "ask"] as const) {
 			const { controller, passes, page, cursor } = setup({ gate });
 			expect(await controller.start()).toBe(gate);
@@ -177,7 +187,6 @@ describe("who Sync runs for", () => {
 			page.hide();
 			await settle();
 			expect(passes).toEqual([]);
-			expect(page.watched()).toBe(false);
 			expect(cursor()).toBeNull();
 		}
 	});
@@ -652,5 +661,40 @@ describe("a page that comes back (R5)", () => {
 		await settle();
 		expect(passes.length).toBeGreaterThan(1);
 		expect(passes.slice(1).every((each) => each.sendHeld !== true)).toBe(true);
+	});
+});
+
+describe("a page that comes back after a while (issue 113, L1)", () => {
+	it("reads the gate again, and starts over when someone else is signed in", async () => {
+		const sync = setup({ later: ["acct-2"] });
+		await sync.controller.start();
+		await settle();
+		sync.advance(10 * 60_000);
+		sync.page.show();
+		await settle();
+		expect(sync.gateReads()).toBe(2);
+		expect(sync.signedIn).toEqual(["acct-1", "acct-2"]);
+		expect(sync.accountChanges()).toBe(1);
+	});
+
+	it("does not read it again when the page was away only briefly", async () => {
+		const sync = setup({ later: ["acct-2"] });
+		await sync.controller.start();
+		await settle();
+		sync.advance(30_000);
+		sync.page.show();
+		await settle();
+		expect(sync.gateReads()).toBe(1);
+		expect(sync.accountChanges()).toBe(0);
+	});
+
+	it("notices a sign-out with Sync off, so what is made next is nobody's", async () => {
+		const sync = setup({ gate: "off", later: [null] });
+		await sync.controller.start();
+		sync.advance(10 * 60_000);
+		sync.page.show();
+		await settle();
+		expect(sync.signedIn).toEqual(["acct-1", null]);
+		expect(sync.passes).toEqual([]);
 	});
 });

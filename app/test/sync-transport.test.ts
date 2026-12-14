@@ -198,12 +198,14 @@ describe("Sync consent", () => {
 
 	it("saves an answer as JSON", async () => {
 		const { seen, fetcher } = recorder(() => Response.json({ consent: "on" }));
-		expect(await saveConsent(fetcher, "on")).toBe(true);
+		expect(await saveConsent(fetcher, "on", "acct-1")).toBe(true);
 		expect(seen[0].init.method).toBe("POST");
+		// The Account whose screen it was answered on: the Worker refuses any other (N4).
+		expect(header(seen[0].init, "x-sync-account")).toBe("acct-1");
 		expect(header(seen[0].init, "content-type")).toBe("application/json");
 		expect(JSON.parse(String(seen[0].init.body))).toEqual({ consent: "on" });
 		const refused = recorder(() => Response.json({}, { status: 401 }));
-		expect(await saveConsent(refused.fetcher, "off")).toBe(false);
+		expect(await saveConsent(refused.fetcher, "off", "acct-1")).toBe(false);
 	});
 });
 

@@ -6,6 +6,7 @@ import {
 	SYNCED_SETTINGS,
 	type SyncDocument,
 	syncDevice,
+	syncFields,
 } from "@speeedy/sync";
 import {
 	announceDocument,
@@ -163,9 +164,10 @@ export async function runSync({
 		if (text === null) continue;
 		const document = merged.device.documents.find((each) => each.id === id);
 		if (!document) continue;
+		// Only what the account keeps: who owns it here, and who chose what, stay here (N3).
 		const announced = await announceDocument(
 			fetcher,
-			document,
+			syncFields(document),
 			new TextEncoder().encode(text).length,
 			pinned,
 		);

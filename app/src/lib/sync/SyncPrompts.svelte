@@ -9,11 +9,16 @@ import { saveConsent } from "./transport.ts";
 // not answered it, and First sync's question when a pass needs it.
 
 let consent = $state(false);
+/** The Account the consent screen is shown for: its answer names it. */
+let consentFor: string | undefined;
 let question = $state<{ documents: number; otherAccount: boolean }>();
 
 onMount(() =>
 	onSync((event) => {
-		if (event.kind === "gate") consent = event.gate === "ask";
+		if (event.kind === "gate") {
+			consent = event.gate === "ask" && typeof event.account === "string";
+			consentFor = event.account ?? undefined;
+		}
 		if (event.kind === "question")
 			question = {
 				documents: event.documents,
@@ -25,7 +30,11 @@ onMount(() =>
 const sync = () => import("./instance.ts");
 
 async function answerConsent(given: "on" | "off"): Promise<boolean> {
-	if (!(await saveConsent(fetch, given))) return false;
+	if (
+		consentFor === undefined ||
+		!(await saveConsent(fetch, given, consentFor))
+	)
+		return false;
 	// Read the gate again: with "on" Sync starts, and First sync may ask its question.
 	if (given === "on") void sync().then(({ restartSync }) => restartSync());
 	return true;

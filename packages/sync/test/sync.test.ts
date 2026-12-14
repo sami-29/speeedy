@@ -1263,3 +1263,78 @@ describe("a delete made here goes only to the Account signed in when it was made
 		]);
 	});
 });
+
+describe("records made signed out after First sync (issue 113, M4)", () => {
+	// B synced this device already; A had used it before. Then someone reads, imports and
+	// drills signed out. B's next pass is no First sync, and still asks.
+	const later = {
+		device: device({
+			documents: [
+				deviceDoc("b-doc", { owner: "acct-b" }),
+				deviceDoc("signed-out"),
+				deviceDoc("b-new", { owner: "acct-b" }),
+			],
+			sessions: [session("s-loose")],
+		}),
+		server: server({ documents: [serverDoc("b-doc")] }),
+		account: "acct-b",
+		otherAccount: "acct-a",
+	};
+
+	it("asks before any of it goes up", () => {
+		expect(run(later)).toEqual({
+			status: "question",
+			documents: 1,
+			records: 1,
+		});
+	});
+
+	it("keeps only what was made signed out when the reader answers Keep", () => {
+		const kept = synced({ ...later, firstSyncAnswer: "keep" });
+		// B's own new document still goes up.
+		expect(kept.push.uploads).toEqual(["b-new"]);
+		expect(kept.push.sessions).toEqual([]);
+		expect(docIn(kept.device, "signed-out")).toMatchObject({
+			deviceOnly: true,
+		});
+		expect(docIn(kept.device, "b-new")).toMatchObject({ deviceOnly: false });
+	});
+
+	it("asks nothing on a device no other Account used", () => {
+		const { otherAccount: _, ...alone } = later;
+		expect(synced(alone).push.uploads).toEqual(["b-new", "signed-out"]);
+	});
+});
+
+describe("deletes made signed out (issue 113, N2)", () => {
+	const deleted = {
+		device: device({
+			tombstones: [
+				{ id: "b-doc", contentHash: "hash-b-doc", deletedAt: 9_000 },
+			],
+		}),
+		server: server({ documents: [serverDoc("b-doc")] }),
+		account: "acct-b",
+		otherAccount: "acct-a",
+	};
+
+	it("asks before the delete goes to the account", () => {
+		expect(run(deleted)).toEqual({
+			status: "question",
+			documents: 0,
+			records: 1,
+		});
+	});
+
+	it("leaves the account's copy alone when the reader answers Keep", () => {
+		const kept = synced({ ...deleted, firstSyncAnswer: "keep" });
+		expect(kept.push.tombstones).toEqual([]);
+		expect(kept.server.documents.map((each) => each.id)).toEqual(["b-doc"]);
+		expect(kept.device.tombstones).toEqual([]);
+	});
+
+	it("sends it when the reader answers Add", () => {
+		const added = synced({ ...deleted, firstSyncAnswer: "add" });
+		expect(added.push.tombstones.map((each) => each.id)).toEqual(["b-doc"]);
+	});
+});

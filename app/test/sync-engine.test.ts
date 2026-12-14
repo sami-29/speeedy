@@ -182,6 +182,26 @@ describe("one Sync pass", () => {
 		expect(writes).toEqual([]);
 	});
 
+	it("announces only what the account keeps of a document (issue 113, N3)", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const device = deviceState({
+			documents: [
+				{
+					...DOC,
+					deviceOnly: false,
+					deviceOnlyChangedAt: 5,
+					owner: "acct-1",
+					deviceOnlyBy: "acct-other",
+					holdUntil: 1,
+				},
+			],
+		});
+		const { port } = fakePort(device, { texts: { [DOC.id]: "the text" } });
+		await runSync({ port, fetcher, cursor: null, account: "acct-1" });
+		expect(calls.announce).toHaveLength(1);
+		expect((calls.announce[0] as { document: unknown }).document).toEqual(DOC);
+	});
+
 	it("uploads the text before pushing the record that names it", async () => {
 		const { fetcher, calls } = fakeWorker({});
 		const device = deviceState({

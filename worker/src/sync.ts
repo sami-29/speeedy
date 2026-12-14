@@ -168,11 +168,8 @@ async function gateSync(
 	const signedIn = await requireSession(request);
 	if (!signedIn)
 		return { ok: false, response: json(401, { error: "signed_out" }) };
-	const expected = request.headers.get("x-sync-account");
-	if (expected === null && named === "required")
-		return { ok: false, response: json(400, { error: "account_missing" }) };
-	if (expected !== null && expected !== signedIn.account.id)
-		return { ok: false, response: json(409, { error: "account_changed" }) };
+	const wrongAccount = accountRefusal(request, signedIn.account.id, named);
+	if (wrongAccount) return { ok: false, response: wrongAccount };
 	const now = clock.now();
 	const entitlement = await entitlementOf(env, signedIn.account.id, now);
 	const account = entitlement ? { entitlement } : null;
@@ -1319,6 +1316,20 @@ function upsertConsent(
  * `{ consent }` records one; `off` turns Sync off, which deletes any server copy.
  * Needs a session but not Plus: the answer belongs to the Account, whatever its plan.
  */
+/** The refusal for a call naming another Account than the session's, or none when required. */
+function accountRefusal(
+	request: Request,
+	accountId: string,
+	named: NamedAccount,
+): Response | null {
+	const expected = request.headers.get("x-sync-account");
+	if (expected === null && named === "required")
+		return json(400, { error: "account_missing" });
+	if (expected !== null && expected !== accountId)
+		return json(409, { error: "account_changed" });
+	return null;
+}
+
 async function consent(
 	request: Request,
 	env: AccountEnv,
@@ -1353,6 +1364,10 @@ async function consent(
 			cookie,
 		);
 	}
+	// An answer names the Account whose settings it was given on: a tab left on another
+	// Account turns nothing on or off for this one (issue 113, N4).
+	const wrongAccount = accountRefusal(request, accountId, "required");
+	if (wrongAccount) return wrongAccount;
 	const limited = await env.SYNC_LIMITER.limit({ key: `sync:${accountId}` });
 	if (!limited.success) return json(429, { error: "rate_limited" });
 	const body = (await readJson(request, 1024)) as

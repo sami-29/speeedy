@@ -5,7 +5,8 @@ import type { PositionMove, SyncOutcome } from "./engine.ts";
 // screen can listen without loading the engine.
 
 export type SyncEvent =
-	| { kind: "gate"; gate: SyncGate }
+	/** `account`: the Account it was read for; null signed out, undefined when unknown. */
+	| { kind: "gate"; gate: SyncGate; account: string | null | undefined }
 	| { kind: "question"; documents: number; otherAccount: boolean }
 	| { kind: "outcome"; outcome: SyncOutcome };
 

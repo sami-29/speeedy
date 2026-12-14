@@ -35,7 +35,7 @@ const byId = <T extends { id: string }>(records: Iterable<T>): T[] =>
 	[...records].sort((a, b) => compareIds(a.id, b.id));
 
 /** Only the fields that sync. Whatever else the device keeps, such as the source URL, stays. */
-function syncFields(doc: SyncDocument): SyncDocument {
+export function syncFields(doc: SyncDocument): SyncDocument {
 	return {
 		id: doc.id,
 		contentHash: doc.contentHash,
@@ -88,10 +88,20 @@ export function syncDevice(input: SyncInput): SyncResult {
 	const localDocs = byId(device.documents);
 
 	// Deletes made here. One the server never knew about says nothing to it, and one made while
-	// another Account was signed in waits here for that Account.
+	// another Account was signed in waits here for that Account. One made signed out on a
+	// device another Account used goes only once the reader adds it (issue 113, N2).
 	const deletes = new Map<string, SyncTombstone>();
+	let unownedDeletes = 0;
 	for (const stored of byId(device.tombstones)) {
 		if (ownedElsewhere(stored) || !known(stored.id)) continue;
+		if (
+			stored.owner === undefined &&
+			otherAccount !== undefined &&
+			input.firstSyncAnswer !== "add"
+		) {
+			unownedDeletes++;
+			continue;
+		}
 		const local = withoutOwner(stored);
 		const held = serverDead.get(local.id);
 		if (held === undefined || !same(mergeTombstone(held, local), held)) {
@@ -169,8 +179,9 @@ export function syncDevice(input: SyncInput): SyncResult {
 		(doc) => plans.get(doc.id)?.kind === "unmatched",
 	);
 	// On a device another Account was signed in on, what was made signed out is nobody's
-	// yet: First sync asks before any of it goes up, even to an empty account (issue 111).
-	const askUnowned = firstSync && otherAccount !== undefined;
+	// yet: every pass asks before any of it goes up, even to an empty account (issues 111,
+	// 113).
+	const askUnowned = otherAccount !== undefined;
 	const sharedLater = (session: SyncSession) => {
 		if (session.documentId === null) return true;
 		const plan = plans.get(session.documentId)?.kind;
@@ -196,7 +207,8 @@ export function syncDevice(input: SyncInput): SyncResult {
 				each.owner === undefined && each.localOnly !== true && !held(each),
 		);
 	const looseRecords = askUnowned
-		? unownedNew(device.sessions, onServer.sessions).filter(sharedLater)
+		? unownedDeletes +
+			unownedNew(device.sessions, onServer.sessions).filter(sharedLater)
 				.length +
 			unownedNew(device.dailyGoalChanges, onServer.goals).length +
 			unownedNew(device.trainingResults, onServer.results).length
@@ -215,7 +227,9 @@ export function syncDevice(input: SyncInput): SyncResult {
 	const asks =
 		(firstSync && live.length > 0 && unmatched.length > 0) || asksUnowned;
 	if (asks && input.firstSyncAnswer === undefined) {
-		const documents = unmatched.length + heldUnowned.length;
+		// After First sync, only what was made signed out is in question.
+		const documents =
+			(firstSync ? unmatched.length : unownedDocs.length) + heldUnowned.length;
 		return askUnowned
 			? { status: "question", documents, records: looseRecords }
 			: { status: "question", documents };
@@ -296,7 +310,8 @@ export function syncDevice(input: SyncInput): SyncResult {
 				break;
 			case "unmatched":
 				textsHere.add(doc.contentHash);
-				if (keep) {
+				// After First sync, Keep is about what was made signed out only.
+				if (keep && (firstSync || doc.owner === undefined)) {
 					keepHere(doc.id);
 					break;
 				}

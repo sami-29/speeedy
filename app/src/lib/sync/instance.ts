@@ -72,7 +72,7 @@ function create(): SyncController {
 	return createSyncController({
 		gate: async () => {
 			const reading = await readGate(fetch);
-			emit({ kind: "gate", gate: reading.gate });
+			emit({ kind: "gate", gate: reading.gate, account: reading.account });
 			return reading;
 		},
 		device: {

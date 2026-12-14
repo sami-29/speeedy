@@ -1005,8 +1005,9 @@ export function createLibraryStore(
 			const tx = db.transaction("meta", "readwrite");
 			const store = tx.objectStore("meta");
 			const heldAt = (await store.get(SIGNED_IN_KEY))?.at;
-			// A reading older than the one held (a slow answer, another tab's) changes nothing.
-			if (!isNumber(heldAt) || heldAt <= at)
+			// A reading older than the one held (a slow answer, another tab's) changes nothing. One
+			// held from the future is stale: the clock was put back since (issue 113, N1).
+			if (!isNumber(heldAt) || heldAt <= at || heldAt > now())
 				await store.put({ key: SIGNED_IN_KEY, value: account, at });
 			if (account !== null) {
 				const seen = await store.get(ACCOUNTS_KEY);

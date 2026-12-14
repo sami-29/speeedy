@@ -40,6 +40,8 @@ let code = $state("");
  */
 let sync = $state<"on" | "off" | null>(null);
 let syncProblem = $state("");
+/** The Account the Sync setting was read for. */
+let syncAccount: string | undefined;
 
 onMount(async () => {
 	// The Android app carries no payment UI, so no billing portal (Google Play's policy).
@@ -47,8 +49,10 @@ onMount(async () => {
 	account = await readAccount();
 	if (account.kind !== "signed_in") return;
 	const status = await readConsent(fetch);
-	if (typeof status !== "string" && status.sync && status.consent === "on")
-		sync = "on";
+	if (typeof status === "string") return;
+	// The settings shown are this Account's: a change to them names it (N4).
+	syncAccount = status.account;
+	if (status.sync && status.consent === "on") sync = "on";
 });
 
 /** Sync reads the gate again: it stops when the Account is signed out or turned Sync off. */
@@ -59,7 +63,9 @@ const restartSync = () =>
 async function setSync(consent: "on" | "off") {
 	busy = true;
 	syncProblem = "";
-	const saved = await saveConsent(fetch, consent);
+	const saved =
+		syncAccount !== undefined &&
+		(await saveConsent(fetch, consent, syncAccount));
 	busy = false;
 	if (!saved) {
 		syncProblem = m.account_sync_failed();

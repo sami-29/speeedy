@@ -497,6 +497,8 @@ describe("the Account that owns each record (issue 112)", () => {
 	});
 
 	it("ignores a sign-in reading older than the one it holds (Gate L1)", async () => {
+		// Every reading was taken before now.
+		clock = 3_000;
 		await store.setSignedIn("acct-b", 2_000);
 		// A slow answer from a gate read before B's.
 		await store.setSignedIn("acct-a", 1_500);
@@ -521,5 +523,32 @@ describe("the Account that owns each record (issue 112)", () => {
 		expect((await port().readDevice(null)).documents).toEqual([
 			expect.objectContaining({ id: "from-account", owner: "acct-b" }),
 		]);
+	});
+});
+
+describe("who is signed in, after the clock went backwards (issue 113, N1)", () => {
+	const stampOfNext = async () => {
+		await store.addTrainingResult({ kind: "orp", scores: { accuracy: 1 } });
+		const results = await store.trainingResults();
+		return results.at(-1)?.owner;
+	};
+
+	it("takes a new reading over one held from the future", async () => {
+		clock = 900_000;
+		await store.setSignedIn("acct-a", clock);
+		// The clock is put right: every reading from now on is earlier than the held one.
+		clock = 1_000;
+		await store.setSignedIn("acct-b", clock);
+		expect(await stampOfNext()).toBe("acct-b");
+		clock = 1_100;
+		await store.setSignedIn(null, clock);
+		expect(await stampOfNext()).toBeUndefined();
+	});
+
+	it("still ignores a reading older than the one held", async () => {
+		clock = 2_000;
+		await store.setSignedIn("acct-b", 2_000);
+		await store.setSignedIn("acct-a", 1_500);
+		expect(await stampOfNext()).toBe("acct-b");
 	});
 });

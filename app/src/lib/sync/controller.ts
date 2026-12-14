@@ -106,6 +106,9 @@ export type SyncController = {
 	stop(): void;
 };
 
+/** How long a gate reading holds while the page is away. */
+export const GATE_STALE_MS = 5 * 60_000;
+
 export function createSyncController(
 	options: SyncControllerOptions,
 ): SyncController {
@@ -231,24 +234,52 @@ export function createSyncController(
 		queue.markDirty("pagehide");
 	};
 
+	/** When the last gate reading was asked for, and the Account it found. */
+	let lastReading = 0;
+	let readFor: string | null | undefined;
+
+	/** Reads the gate again. Another Account, or none, signed in: this controller stops. */
+	const readAgain = async () => {
+		const readAt = now();
+		lastReading = readAt;
+		const reading = await options.gate();
+		if (stopped || reading.account === undefined) return;
+		await options.device.signedIn(reading.account, readAt);
+		if (reading.account !== readFor) {
+			controller.stop();
+			options.onAccountChanged?.();
+		}
+	};
+
+	const visible = () => {
+		// Back before the page-leaving pass ran: held imports wait out their hold (R5).
+		leaving = false;
+		// Away long enough for a session to lapse or another tab to sign in: whoever made
+		// what comes next is read again before it is stamped (issue 113, L1).
+		if (now() - lastReading > GATE_STALE_MS) {
+			void readAgain().then(() => {
+				if (live()) void pull();
+			});
+			return;
+		}
+		if (live()) void pull();
+	};
+
 	const controller: SyncController = {
 		start() {
 			const readAt = now();
 			starting ??= options.gate().then(async (reading) => {
 				const { gate } = reading;
+				lastReading = readAt;
+				readFor = reading.account;
 				if (reading.account !== undefined)
 					await options.device.signedIn(reading.account, readAt);
-				if (gate !== "on" || stopped || !reading.account) return gate;
+				if (stopped || !reading.account) return gate;
+				// Signed in, whatever the gate: a page that comes back reads it again (L1).
+				unwatch = options.page.watch({ hidden, visible });
+				if (gate !== "on") return gate;
 				account = reading.account;
 				active = true;
-				unwatch = options.page.watch({
-					hidden,
-					visible: () => {
-						// Back before the page-leaving pass ran: held imports wait out their hold (R5).
-						leaving = false;
-						void pull();
-					},
-				});
 				void pull();
 				return gate;
 			});

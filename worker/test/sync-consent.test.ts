@@ -415,3 +415,35 @@ describe("Sync turned off while a request is under way", () => {
 		expect(live?.n).toBe(0);
 	});
 });
+
+describe("a consent answer from a tab on another Account (issue 113, N4)", () => {
+	it("is refused before anything changes, so a stale tab cannot wipe this Account's copy", async () => {
+		const a = await signIn("consent-a@example.com");
+		const b = await signIn("consent-b@example.com");
+		// A tab that showed A's settings, while B's session is the one signed in.
+		const stale = await call("/api/sync/consent", {
+			method: "POST",
+			cookie: b.cookie,
+			account: a.accountId,
+			headers: json,
+			body: JSON.stringify({ consent: "off" }),
+		});
+		expect(stale.status).toBe(409);
+		expect(await stale.json()).toEqual({ error: "account_changed" });
+		const read = await call("/api/sync/consent", { cookie: b.cookie });
+		expect(await read.json()).toMatchObject({ consent: "on" });
+	});
+
+	it("is refused without the Account it was shown for", async () => {
+		const { cookie } = await signIn("consent-none@example.com");
+		const res = await call("/api/sync/consent", {
+			method: "POST",
+			cookie,
+			account: null,
+			headers: json,
+			body: JSON.stringify({ consent: "off" }),
+		});
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "account_missing" });
+	});
+});
