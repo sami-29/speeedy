@@ -149,11 +149,16 @@ export function applyWrites(
 				break;
 			case "set-device-only":
 				docs((all) =>
-					all.map((doc) =>
-						doc.id === write.id
-							? { ...doc, deviceOnly: true, deviceOnlyChangedAt: write.at }
-							: doc,
-					),
+					all.map((doc) => {
+						if (doc.id !== write.id) return doc;
+						const { deviceOnlyBy: _by, ...rest } = doc;
+						return {
+							...rest,
+							deviceOnly: true,
+							deviceOnlyChangedAt: write.at,
+							...(write.by === undefined ? {} : { deviceOnlyBy: write.by }),
+						};
+					}),
 				);
 				break;
 			case "drop-tombstone":

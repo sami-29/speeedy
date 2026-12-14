@@ -95,6 +95,9 @@ function setup(
 			: options.account;
 	const seen = [...(options.seen ?? [])];
 	const signedIn: (string | null)[] = [];
+	/** When each sign-in reading was taken, by the controller's clock. */
+	const readAt: number[] = [];
+	let time = 1_000;
 	const passes: {
 		cursor: string | null;
 		firstSyncAnswer?: FirstSyncAnswer;
@@ -116,10 +119,16 @@ function setup(
 	const page = fakePage();
 	const clock = fakeTimers();
 	const controller = createSyncController({
-		gate: async () => ({ gate: options.gate ?? "on", account }),
+		gate: async () => {
+			// The answer comes back later than the request went out.
+			time += 50;
+			return { gate: options.gate ?? "on", account };
+		},
+		now: () => time,
 		device: {
-			async signedIn(given) {
+			async signedIn(given, at) {
 				signedIn.push(given);
+				readAt.push(at);
 				if (given !== null && !seen.includes(given)) seen.push(given);
 			},
 			accountsSeen: async () => [...seen],
@@ -154,6 +163,7 @@ function setup(
 		cursor: () => stored?.cursor ?? null,
 		saved: () => stored,
 		signedIn,
+		readAt,
 	};
 }
 
@@ -523,6 +533,20 @@ describe("First sync's question", () => {
 		expect(questions).toEqual([{ documents: 3, otherAccount: true }]);
 	});
 
+	it("says another Account used this device when only its cursor here says so (Gate M5)", async () => {
+		// A Library from before this build: no Accounts recorded, but A's cursor is here.
+		const { controller, passes } = setup({
+			account: "acct-b",
+			cursor: "gen-a.7",
+			savedBy: "acct-a",
+		});
+		await controller.start();
+		await settle();
+		expect(passes).toEqual([
+			{ cursor: null, account: "acct-b", otherAccount: "acct-a" },
+		]);
+	});
+
 	it("starts First sync over when the cursor here is another Account's", async () => {
 		const { controller, passes, saved } = setup({
 			account: "acct-b",
@@ -553,6 +577,31 @@ describe("First sync's question", () => {
 		await controller.start();
 		await settle();
 		expect(results).toEqual([offline]);
+	});
+});
+
+describe("who is signed in on this device (Gate L1)", () => {
+	it("stamps each reading with when the gate was asked, not when it answered", async () => {
+		const { controller, readAt } = setup();
+		await controller.start();
+		expect(readAt).toEqual([1_000]);
+	});
+
+	it("forgets who was signed in when a pass finds the session signed out", async () => {
+		const { controller, signedIn, readAt } = setup({
+			outcomes: [{ status: "unavailable", reason: "signed-out" }],
+		});
+		await controller.start();
+		await settle();
+		expect(signedIn).toEqual(["acct-1", null]);
+		expect(readAt).toEqual([1_000, 1_050]);
+	});
+
+	it("keeps who is signed in through a pass that could not tell", async () => {
+		const { controller, signedIn } = setup({ outcomes: [offline] });
+		await controller.start();
+		await settle();
+		expect(signedIn).toEqual(["acct-1"]);
 	});
 });
 

@@ -35,6 +35,12 @@ export type DeviceDocument = SyncDocument & {
 	deviceOnly: boolean;
 	/** When `deviceOnly` last changed. 0 when the reader never changed it. */
 	deviceOnlyChangedAt: number;
+	/**
+	 * The Account signed in when `deviceOnly` last changed; none signed out. Keeping a document
+	 * on this device only acts as a delete in the account only when the Account that owns it
+	 * set it, so another reader of this device cannot delete it there.
+	 */
+	deviceOnlyBy?: string;
 	/** The Account signed in when it was imported or first synced here. */
 	owner?: string;
 	/**
@@ -49,6 +55,11 @@ export type SyncTombstone = {
 	id: string;
 	contentHash: string;
 	deletedAt: number;
+	/**
+	 * On a device only: the Account signed in when it was deleted there, none signed out. It
+	 * goes to that Account alone; one made signed out goes to whoever signs in.
+	 */
+	owner?: string;
 };
 
 export type SyncSession = {
@@ -149,7 +160,8 @@ export type LocalWrite =
 	| { kind: "rekey-document"; from: string; to: string }
 	/** Deleted elsewhere. Its Sessions stay. */
 	| { kind: "remove-document"; id: string }
-	| { kind: "set-device-only"; id: string; at: number }
+	/** `by`: the Account that chose it, which becomes the document's `deviceOnlyBy`. */
+	| { kind: "set-device-only"; id: string; at: number; by?: string }
 	/** The server has this delete, or never knew the document. */
 	| { kind: "drop-tombstone"; id: string }
 	| { kind: "put-session"; session: SyncSession }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+	announceDocument,
+	downloadText,
+	pullAll,
 	pullSync,
+	pushSync,
 	readConsent,
 	SYNC_PROTOCOL,
 	saveConsent,
@@ -33,15 +37,107 @@ describe("Sync's requests", () => {
 		expect(header(seen[0].init, "x-sync-protocol")).toBe(String(SYNC_PROTOCOL));
 	});
 
+	it("name protocol 3, the first whose passes know who owns each record (Gate H1)", () => {
+		expect(SYNC_PROTOCOL).toBe(3);
+	});
+
 	it("upload a document's text as JSON", async () => {
 		const { seen, fetcher } = recorder(() => Response.json({ ok: true }));
 		const text = JSON.stringify({ version: 1, blocks: [] });
-		expect(await uploadText(fetcher, "doc-1", text)).toBe(true);
+		expect(await uploadText(fetcher, "doc-1", text, "acct-a")).toBe(true);
 		expect(seen[0].path).toBe("/api/sync/documents/doc-1");
 		expect(seen[0].init.method).toBe("PUT");
 		expect(header(seen[0].init, "content-type")).toBe("application/json");
 		expect(header(seen[0].init, "x-sync-protocol")).toBe(String(SYNC_PROTOCOL));
 		expect(seen[0].init.body).toBe(text);
+	});
+
+	it("name the Account a pass runs for on every call that changes the account (Gate M1)", async () => {
+		const { seen, fetcher } = recorder(() =>
+			Response.json({ cursor: "g.1", refused: [], status: "upload", id: "d" }),
+		);
+		const document = {
+			id: "d",
+			contentHash: "h",
+			language: "en",
+			title: "T",
+			titleChangedAt: 0,
+			languageOverride: null,
+			languageOverrideChangedAt: 0,
+			position: { block: 0, offset: 0 },
+			progress: 0,
+			positionChangedAt: 0,
+		};
+		await announceDocument(fetcher, document, 10, "acct-a");
+		await uploadText(fetcher, "d", "{}", "acct-a");
+		await pushSync(
+			fetcher,
+			{
+				documents: [],
+				uploads: [],
+				tombstones: [],
+				sessions: [],
+				settings: {},
+				dailyGoalChanges: [],
+				trainingResults: [],
+			},
+			"acct-a",
+		);
+		await downloadText(fetcher, "d", "acct-a");
+		expect(seen.map((each) => header(each.init, "x-sync-account"))).toEqual([
+			"acct-a",
+			"acct-a",
+			"acct-a",
+			"acct-a",
+		]);
+	});
+
+	it("say the account changed when the server says so", async () => {
+		const changed = recorder(() =>
+			Response.json({ error: "account_changed" }, { status: 409 }),
+		);
+		expect(await uploadText(changed.fetcher, "d", "{}", "acct-a")).toEqual({
+			kind: "account-changed",
+		});
+	});
+});
+
+describe("pulling the whole account", () => {
+	const page = (account: unknown, hasMore: boolean, cursor: string) => ({
+		generation: "g",
+		documents: [],
+		tombstones: [],
+		sessions: [],
+		settings: {},
+		dailyGoalChanges: [],
+		trainingResults: [],
+		cursor,
+		reset: false,
+		hasMore,
+		usedBytes: 0,
+		account,
+	});
+
+	it("refuses the pass when a later page is another Account's (Gate M1)", async () => {
+		const pages = [page("acct-a", true, "g.1"), page("acct-b", false, "g.2")];
+		const { seen, fetcher } = recorder(() =>
+			Response.json(pages.shift() ?? {}),
+		);
+		expect(await pullAll(fetcher, null)).toEqual({ kind: "account-changed" });
+		// The later page names the Account the first one answered for.
+		expect(header(seen[1].init, "x-sync-account")).toBe("acct-a");
+	});
+
+	it("takes a pull that names no Account for an error, not another Account (Gate L4)", async () => {
+		for (const account of [undefined, "", 7]) {
+			const { fetcher } = recorder(() =>
+				Response.json(page(account, false, "g.1")),
+			);
+			expect(await pullAll(fetcher, null)).toMatchObject({
+				kind: "error",
+				error: "no_account",
+			});
+		}
 	});
 
 	it("tell an old app apart from an Account without Plus", async () => {

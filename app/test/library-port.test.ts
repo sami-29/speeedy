@@ -462,6 +462,55 @@ describe("the Account that owns each record (issue 112)", () => {
 		]);
 	});
 
+	it("stamps who kept a document on this device only, and a delete with who made it (Gate M2, L3)", async () => {
+		await store.setSignedIn("acct-a");
+		const kept = await add("kept by A");
+		const gone = await add("deleted by A");
+		await store.setDeviceOnly(kept.id, true);
+		await store.deleteDocument(gone.id);
+		const asA = await port().readDevice(null);
+		expect(asA.documents).toEqual([
+			expect.objectContaining({ id: kept.id, deviceOnlyBy: "acct-a" }),
+		]);
+		expect(asA.tombstones).toEqual([
+			expect.objectContaining({ id: gone.id, owner: "acct-a" }),
+		]);
+
+		await store.setSignedIn(null);
+		await store.setDeviceOnly(kept.id, false);
+		await store.setDeviceOnly(kept.id, true);
+		const signedOut = (await port().readDevice(null)).documents[0];
+		expect(signedOut).toMatchObject({ deviceOnly: true });
+		expect(signedOut).not.toHaveProperty("deviceOnlyBy");
+	});
+
+	it("stamps Keep's device-only with the Account that answered", async () => {
+		const kept = await add("kept at First sync");
+		await port().applyWrites([
+			{ kind: "set-device-only", id: kept.id, at: 700, by: "acct-b" },
+		]);
+		expect(await store.get(kept.id)).toMatchObject({
+			deviceOnly: true,
+			deviceOnlyChangedAt: 700,
+			deviceOnlyBy: "acct-b",
+		});
+	});
+
+	it("ignores a sign-in reading older than the one it holds (Gate L1)", async () => {
+		await store.setSignedIn("acct-b", 2_000);
+		// A slow answer from a gate read before B's.
+		await store.setSignedIn("acct-a", 1_500);
+		await makeOne();
+		expect(await owners()).toEqual(["acct-b", "acct-b", "acct-b", "acct-b"]);
+		// It still counts as an Account this device has known.
+		expect(await store.accountsSeen()).toEqual(["acct-b", "acct-a"]);
+		// A later signed-out reading wins.
+		await store.setSignedIn(null, 2_500);
+		await store.setSignedIn("acct-b", 2_400);
+		const late = await store.addTrainingResult({ kind: "orp", scores: {} });
+		expect(late).not.toHaveProperty("owner");
+	});
+
 	it("gives a document from the account to the Account it was downloaded for", async () => {
 		const record = await synced("From B's account");
 		await port().receive(

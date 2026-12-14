@@ -98,13 +98,24 @@ function deviceDocument(meta: DocumentMeta): DeviceDocument {
 		deviceOnly: meta.deviceOnly,
 		deviceOnlyChangedAt: meta.deviceOnlyChangedAt,
 	};
+	if (meta.deviceOnlyBy !== undefined) doc.deviceOnlyBy = meta.deviceOnlyBy;
 	if (meta.owner !== undefined) doc.owner = meta.owner;
 	if (meta.holdUntil !== undefined) doc.holdUntil = meta.holdUntil;
 	return doc;
 }
 
-function tombstone({ id, contentHash, deletedAt }: Tombstone): SyncTombstone {
-	return { id, contentHash, deletedAt };
+function tombstone({
+	id,
+	contentHash,
+	deletedAt,
+	owner,
+}: Tombstone): SyncTombstone {
+	return {
+		id,
+		contentHash,
+		deletedAt,
+		...(owner === undefined ? {} : { owner }),
+	};
 }
 
 function session(stored: StoredSession): SyncSession {

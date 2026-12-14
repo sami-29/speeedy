@@ -70,6 +70,11 @@ export type DocumentMeta = {
 	/** Kept off Sync on the reader's say-so. */
 	deviceOnly: boolean;
 	deviceOnlyChangedAt: number;
+	/**
+	 * The Account signed in when `deviceOnly` last changed; none signed out. Only the owner's
+	 * own choice deletes the document from its account (security Gate of issue 112, M2).
+	 */
+	deviceOnlyBy?: string;
 	/** The Account signed in when it was made, or that it first synced to; none signed out. */
 	owner?: string;
 	/** A new import stays off Sync until then (`IMPORT_HOLD_MS`). */
@@ -82,6 +87,8 @@ export type Tombstone = {
 	kind: "document";
 	contentHash: string;
 	deletedAt: number;
+	/** The Account signed in when it was deleted, which alone is sent it; none signed out. */
+	owner?: string;
 };
 
 export type SettingEntry = { value: unknown; changedAt: number };
@@ -194,7 +201,8 @@ export class LibraryError extends Error {
 }
 
 type ContentRecord = { id: string; document: Document };
-type MetaRecord = { key: string; value: unknown };
+/** `at`: when the value was read, for a value a later reading must not lose to an older one. */
+type MetaRecord = { key: string; value: unknown; at?: number };
 type SettingRecord = SettingEntry & { key: string };
 
 interface LibrarySchema extends DBSchema {
@@ -321,9 +329,10 @@ export type LibraryStore = {
 
 	/**
 	 * The Account signed in on this device, or null signed out. Every record made from now on
-	 * belongs to it.
+	 * belongs to it. `at`, when the reading was taken (now by default): a reading older than
+	 * the one held is only added to `accountsSeen`, so a slow answer cannot undo a newer one.
 	 */
-	setSignedIn(account: string | null): Promise<void>;
+	setSignedIn(account: string | null, at?: number): Promise<void>;
 	/** Every Account ever signed in on this device. */
 	accountsSeen(): Promise<string[]>;
 
@@ -411,6 +420,8 @@ function isMeta(value: unknown): value is DocumentMeta {
 		(value.lastReadAt === null || isNumber(value.lastReadAt)) &&
 		typeof value.deviceOnly === "boolean" &&
 		isNumber(value.deviceOnlyChangedAt) &&
+		(value.deviceOnlyBy === undefined ||
+			typeof value.deviceOnlyBy === "string") &&
 		(value.owner === undefined || typeof value.owner === "string") &&
 		(value.holdUntil === undefined || isNumber(value.holdUntil)) &&
 		isRecord(value.sync)
@@ -733,11 +744,32 @@ export function createLibraryStore(
 
 		async setDeviceOnly(id, deviceOnly) {
 			const at = now();
-			return update(id, (meta) => {
-				// A later time on an unchanged setting would revive a document deleted elsewhere.
-				if (meta.deviceOnly === deviceOnly) return meta;
-				return { ...meta, deviceOnly, deviceOnlyChangedAt: at };
-			});
+			const db = await database();
+			const tx = db.transaction(["documents", "meta"], "readwrite");
+			const documents = tx.objectStore("documents");
+			const meta = await documents.get(id);
+			if (!isMeta(meta)) {
+				tx.abort();
+				await tx.done.catch(() => undefined);
+				throw new LibraryError("not-found", "No such document.");
+			}
+			// A later time on an unchanged setting would revive a document deleted elsewhere.
+			if (meta.deviceOnly === deviceOnly) {
+				await tx.done;
+				return meta;
+			}
+			const signedIn = await tx.objectStore("meta").get(SIGNED_IN_KEY);
+			const by = ownedBy(signedIn?.value).owner;
+			const { deviceOnlyBy: _before, ...rest } = meta;
+			const next: DocumentMeta = {
+				...rest,
+				deviceOnly,
+				deviceOnlyChangedAt: at,
+				...(by === undefined ? {} : { deviceOnlyBy: by }),
+			};
+			await documents.put(next);
+			await tx.done;
+			return next;
 		},
 
 		async applyRemotePosition(id, remote) {
@@ -808,11 +840,13 @@ export function createLibraryStore(
 			}
 			await tx.objectStore("documents").delete(id);
 			await tx.objectStore("contents").delete(id);
+			const signedIn = await tx.objectStore("meta").get(SIGNED_IN_KEY);
 			await tx.objectStore("tombstones").put({
 				id,
 				kind: "document",
 				contentHash: meta.contentHash,
 				deletedAt: now(),
+				...ownedBy(signedIn?.value),
 			});
 			const current = await tx.objectStore("meta").get(CURRENT_KEY);
 			if (current?.value === id)
@@ -966,14 +1000,15 @@ export function createLibraryStore(
 			return db.getAllFromIndex("trainingResults", "byCompletedAt");
 		},
 
-		async setSignedIn(account) {
+		async setSignedIn(account, at = now()) {
 			const db = await database();
 			const tx = db.transaction("meta", "readwrite");
 			const store = tx.objectStore("meta");
-			if (account === null) {
-				await store.delete(SIGNED_IN_KEY);
-			} else {
-				await store.put({ key: SIGNED_IN_KEY, value: account });
+			const heldAt = (await store.get(SIGNED_IN_KEY))?.at;
+			// A reading older than the one held (a slow answer, another tab's) changes nothing.
+			if (!isNumber(heldAt) || heldAt <= at)
+				await store.put({ key: SIGNED_IN_KEY, value: account, at });
+			if (account !== null) {
 				const seen = await store.get(ACCOUNTS_KEY);
 				const accounts = Array.isArray(seen?.value)
 					? seen.value.filter(
@@ -1133,10 +1168,12 @@ export function createLibraryStore(
 					case "set-device-only": {
 						const held = await documents.get(write.id);
 						if (!isMeta(held)) break;
+						const { deviceOnlyBy: _before, ...rest } = held;
 						await documents.put({
-							...held,
+							...rest,
 							deviceOnly: true,
 							deviceOnlyChangedAt: write.at,
+							...(write.by === undefined ? {} : { deviceOnlyBy: write.by }),
 						});
 						break;
 					}

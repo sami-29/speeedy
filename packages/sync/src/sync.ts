@@ -87,22 +87,27 @@ export function syncDevice(input: SyncInput): SyncResult {
 	const writes: LocalWrite[] = [];
 	const localDocs = byId(device.documents);
 
-	// Deletes made here. One the server never knew about says nothing to it.
+	// Deletes made here. One the server never knew about says nothing to it, and one made while
+	// another Account was signed in waits here for that Account.
 	const deletes = new Map<string, SyncTombstone>();
-	for (const local of byId(device.tombstones)) {
-		if (!known(local.id)) continue;
+	for (const stored of byId(device.tombstones)) {
+		if (ownedElsewhere(stored) || !known(stored.id)) continue;
+		const local = withoutOwner(stored);
 		const held = serverDead.get(local.id);
 		if (held === undefined || !same(mergeTombstone(held, local), held)) {
 			deletes.set(local.id, local);
 		}
 	}
-	// Keep on this device only acts as a delete everywhere else, of that text only. A document
-	// another Account owns deletes nothing in this one.
+	// Keep on this device only acts as a delete everywhere else, of that text only, and only
+	// when the Account that owns the document chose it: another reader of this device, or
+	// someone signed out, deletes nothing of an Account's (security Gate of issue 112, M2).
 	for (const doc of localDocs) {
 		const held = serverLive.get(doc.id);
 		if (
 			doc.deviceOnly &&
-			!ownedElsewhere(doc) &&
+			doc.owner !== undefined &&
+			doc.owner === input.account &&
+			doc.deviceOnlyBy === doc.owner &&
 			held?.contentHash === doc.contentHash &&
 			!deletes.has(doc.id)
 		) {
@@ -197,18 +202,23 @@ export function syncDevice(input: SyncInput): SyncResult {
 			unownedNew(device.trainingResults, onServer.results).length
 		: 0;
 	const unownedDocs = unmatched.filter((doc) => doc.owner === undefined);
+	// An import made signed out and still in its hold goes up once the hold ends, and that pass
+	// is no First sync: it is asked about now (security Gate of issue 112, M3).
+	const heldUnowned = askUnowned
+		? localDocs.filter(
+				(doc) => plans.get(doc.id)?.kind === "held" && doc.owner === undefined,
+			)
+		: [];
 	const asksUnowned =
-		askUnowned && (unownedDocs.length > 0 || looseRecords > 0);
+		askUnowned &&
+		(unownedDocs.length > 0 || heldUnowned.length > 0 || looseRecords > 0);
 	const asks =
 		(firstSync && live.length > 0 && unmatched.length > 0) || asksUnowned;
 	if (asks && input.firstSyncAnswer === undefined) {
+		const documents = unmatched.length + heldUnowned.length;
 		return askUnowned
-			? {
-					status: "question",
-					documents: unmatched.length,
-					records: looseRecords,
-				}
-			: { status: "question", documents: unmatched.length };
+			? { status: "question", documents, records: looseRecords }
+			: { status: "question", documents };
 	}
 	const keep = asks && input.firstSyncAnswer === "keep";
 	// Unless the reader added them, what was made signed out stays here: loose records
@@ -222,6 +232,16 @@ export function syncDevice(input: SyncInput): SyncResult {
 	const textsHere = new Set<string>();
 	const uploadedTexts = new Set<string>();
 	let holdEnds: number | null = null;
+	/** Kept on this device only by the reader's answer, stamped with who answered. */
+	const keepHere = (id: string) => {
+		writes.push({
+			kind: "set-device-only",
+			id,
+			at: now,
+			...(input.account === undefined ? {} : { by: input.account }),
+		});
+		deviceOnlyAfter.add(id);
+	};
 
 	const settle = (
 		local: SyncDocument,
@@ -247,8 +267,12 @@ export function syncDevice(input: SyncInput): SyncResult {
 		switch (plan.kind) {
 			case "device-only":
 			case "held":
-				deviceOnlyAfter.add(doc.id);
 				textsHere.add(doc.contentHash);
+				if (plan.kind === "held" && keepUnowned && !mine) {
+					keepHere(doc.id);
+					break;
+				}
+				deviceOnlyAfter.add(doc.id);
 				if (plan.kind === "held") {
 					const until = doc.holdUntil as number;
 					holdEnds = holdEnds === null ? until : Math.min(holdEnds, until);
@@ -273,8 +297,7 @@ export function syncDevice(input: SyncInput): SyncResult {
 			case "unmatched":
 				textsHere.add(doc.contentHash);
 				if (keep) {
-					writes.push({ kind: "set-device-only", id: doc.id, at: now });
-					deviceOnlyAfter.add(doc.id);
+					keepHere(doc.id);
 					break;
 				}
 				// A second copy here of a text uploaded just now stays as it is.
@@ -440,8 +463,10 @@ export function syncDevice(input: SyncInput): SyncResult {
 		}),
 	);
 
+	// A delete waiting for another Account stays until that Account's pass can send it.
 	for (const local of byId(device.tombstones)) {
-		writes.push({ kind: "drop-tombstone", id: local.id });
+		if (!ownedElsewhere(local))
+			writes.push({ kind: "drop-tombstone", id: local.id });
 	}
 
 	const push: Push = {
@@ -546,10 +571,11 @@ function applyWrites(
 				documents = documents.filter((doc) => doc.id !== write.id);
 				break;
 			case "set-device-only":
-				edit(write.id, (doc) => ({
+				edit(write.id, ({ deviceOnlyBy: _by, ...doc }) => ({
 					...doc,
 					deviceOnly: true,
 					deviceOnlyChangedAt: write.at,
+					...(write.by === undefined ? {} : { deviceOnlyBy: write.by }),
 				}));
 				break;
 			case "drop-tombstone":

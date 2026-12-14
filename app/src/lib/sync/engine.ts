@@ -129,6 +129,9 @@ export async function runSync({
 	// elsewhere must not merge its Library into the one signed in now (R2).
 	if (account !== undefined && server.account !== account)
 		return { status: "unavailable", reason: "account-changed" };
+	// Every later call names that Account, and the server refuses it once the session is
+	// another's, so a sign-in elsewhere mid-pass moves nothing (security Gate of issue 112, M1).
+	const pinned = server.account;
 
 	const device = await port.readDevice(generationOf(cursor));
 	const now = port.now();
@@ -164,15 +167,16 @@ export async function runSync({
 			fetcher,
 			document,
 			new TextEncoder().encode(text).length,
+			pinned,
 		);
 		if (isSyncFailure(announced)) return unavailable(announced);
 		if (announced.status !== "upload") continue;
-		const put = await uploadText(fetcher, id, text);
+		const put = await uploadText(fetcher, id, text, pinned);
 		if (put !== true) return unavailable(put);
 		uploaded++;
 	}
 
-	const pushed = await pushSync(fetcher, merged.push);
+	const pushed = await pushSync(fetcher, merged.push, pinned);
 	if (isSyncFailure(pushed)) return unavailable(pushed);
 
 	await port.applyWrites(merged.writes);
@@ -187,7 +191,7 @@ export async function runSync({
 	for (const id of merged.downloads) {
 		const document = documents.get(id);
 		if (!document) continue;
-		const text = await downloadText(fetcher, id);
+		const text = await downloadText(fetcher, id, pinned);
 		if (text === null) continue;
 		await port.receive(document, text, account);
 		downloaded++;
@@ -245,7 +249,13 @@ export function generationOf(cursor: string | null): string | null {
 }
 
 function unavailable(failure: {
-	kind: "offline" | "signed-out" | "not-plus" | "sync-off" | "error";
+	kind:
+		| "offline"
+		| "signed-out"
+		| "not-plus"
+		| "sync-off"
+		| "account-changed"
+		| "error";
 	status?: number;
 	error?: string;
 }): SyncOutcome {

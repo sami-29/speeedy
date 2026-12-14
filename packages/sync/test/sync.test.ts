@@ -380,12 +380,19 @@ describe("Keep on this device only", () => {
 		deviceDoc("a", { deviceOnly: on, deviceOnlyChangedAt: at });
 
 	it("acts as a delete elsewhere for a synced document and keeps it here", () => {
+		const mine = deviceDoc("a", {
+			owner: "acct-a",
+			deviceOnly: true,
+			deviceOnlyChangedAt: 4_000,
+			deviceOnlyBy: "acct-a",
+		});
 		const result = synced({
 			device: device({
-				documents: [flipped(4_000)],
+				documents: [mine],
 				sessions: [session("after", { documentId: "a" })],
 			}),
 			server: server({ documents: [serverDoc("a")] }),
+			account: "acct-a",
 		});
 		expect(result.push.tombstones).toEqual([
 			{ id: "a", contentHash: "hash-a", deletedAt: 4_000 },
@@ -393,8 +400,44 @@ describe("Keep on this device only", () => {
 		expect(result.push.documents).toEqual([]);
 		expect(result.push.sessions).toEqual([]);
 		expect(result.server.documents).toEqual([]);
-		expect(result.device.documents).toEqual([flipped(4_000)]);
+		expect(result.device.documents).toEqual([mine]);
 		expect(writesOf(result, "remove-document")).toEqual([]);
+	});
+
+	describe("deletes only when the Account that owns the document set it (Gate M2)", () => {
+		const onServer = server({ documents: [serverDoc("a")] });
+		const kept = (over: Partial<DeviceDocument>) =>
+			deviceDoc("a", { deviceOnly: true, deviceOnlyChangedAt: 4_000, ...over });
+
+		it("deletes nothing of A's when B, or someone signed out, set it on A's document", () => {
+			for (const by of [{ deviceOnlyBy: "acct-b" }, {}]) {
+				const result = synced({
+					device: device({ documents: [kept({ owner: "acct-a", ...by })] }),
+					server: onServer,
+					account: "acct-a",
+				});
+				expect(result.push.tombstones).toEqual([]);
+				expect(result.server.documents).toEqual(onServer.documents);
+			}
+		});
+
+		it("deletes nothing when the document has no owner, or another Account is signed in", () => {
+			const cases = [
+				{ doc: kept({ deviceOnlyBy: "acct-a" }), account: "acct-a" },
+				{
+					doc: kept({ owner: "acct-a", deviceOnlyBy: "acct-a" }),
+					account: "acct-b",
+				},
+			];
+			for (const { doc, account } of cases) {
+				const result = synced({
+					device: device({ documents: [doc] }),
+					server: onServer,
+					account,
+				});
+				expect(result.push.tombstones).toEqual([]);
+			}
+		});
 	});
 
 	it("then removes the document from the other devices", () => {
@@ -647,6 +690,22 @@ describe("First sync", () => {
 		const sent = JSON.stringify(result.push);
 		expect(sent).not.toContain("hash-one");
 		expect(sent).not.toContain("hash-two");
+	});
+
+	it("stamps Keep with the Account that answered, so only it can make a delete of it (Gate M2)", () => {
+		const result = synced({
+			...mixed(),
+			firstSyncAnswer: "keep",
+			account: "acct-a",
+		});
+		expect(writesOf(result, "set-device-only")).toEqual([
+			{ kind: "set-device-only", id: "one", at: NOW, by: "acct-a" },
+			{ kind: "set-device-only", id: "two", at: NOW, by: "acct-a" },
+		]);
+		expect(docIn(result.device, "one")).toMatchObject({
+			deviceOnly: true,
+			deviceOnlyBy: "acct-a",
+		});
 	});
 
 	it("doesn't ask when every document here is already in the account", () => {
@@ -1076,7 +1135,7 @@ describe("records another Account owns (issue 112)", () => {
 			const kept = synced({ ...loose, firstSyncAnswer: "keep" });
 			nothingSent(kept);
 			expect(writesOf(kept, "set-device-only")).toEqual([
-				{ kind: "set-device-only", id: "signed-out", at: NOW },
+				{ kind: "set-device-only", id: "signed-out", at: NOW, by: "acct-b" },
 			]);
 			expect(docIn(kept.device, "signed-out")).not.toHaveProperty("owner");
 			// No later pass, by anyone, sends them.
@@ -1096,5 +1155,111 @@ describe("records another Account owns (issue 112)", () => {
 			const result = synced(first);
 			expect(result.push.uploads).toEqual(["signed-out"]);
 		});
+
+		describe("an import made signed out, still in its hold (Gate M3)", () => {
+			const held = {
+				device: device({
+					generation: null,
+					documents: [deviceDoc("fresh", { holdUntil: NOW + 1 })],
+				}),
+				server: server(),
+				account: "acct-b",
+				otherAccount: "acct-a",
+			};
+
+			it("is counted in the question", () => {
+				expect(run(held)).toEqual({
+					status: "question",
+					documents: 1,
+					records: 0,
+				});
+			});
+
+			it("stays on this device after Keep, once its hold has ended too", () => {
+				const kept = synced({ ...held, firstSyncAnswer: "keep" });
+				nothingSent(kept);
+				expect(writesOf(kept, "set-device-only")).toEqual([
+					{ kind: "set-device-only", id: "fresh", at: NOW, by: "acct-b" },
+				]);
+				expect(kept.holdEnds).toBeNull();
+				nothingSent(
+					synced({
+						device: kept.device,
+						server: kept.server,
+						account: "acct-b",
+						now: NOW + 60_000,
+					}),
+				);
+			});
+
+			it("keeps its hold after Add", () => {
+				const added = synced({ ...held, firstSyncAnswer: "add" });
+				expect(added.push.uploads).toEqual([]);
+				expect(writesOf(added, "set-device-only")).toEqual([]);
+				expect(added.holdEnds).toBe(NOW + 1);
+			});
+
+			it("is not asked about when the signed-in Account made it", () => {
+				const mine = {
+					...held,
+					device: device({
+						generation: null,
+						documents: [
+							deviceDoc("fresh", { holdUntil: NOW + 1, owner: "acct-b" }),
+						],
+					}),
+				};
+				expect(run(mine)).toMatchObject({ status: "synced" });
+			});
+		});
+	});
+});
+
+describe("a delete made here goes only to the Account signed in when it was made (Gate L3)", () => {
+	const deleted = {
+		id: "a",
+		contentHash: "hash-a",
+		deletedAt: 2_000,
+		owner: "acct-a",
+	};
+	const sent = { id: "a", contentHash: "hash-a", deletedAt: 2_000 };
+
+	it("is neither sent to another Account nor dropped by its pass", () => {
+		for (const held of [server({ documents: [serverDoc("a")] }), server()]) {
+			const asB = synced({
+				device: device({ tombstones: [deleted] }),
+				server: held,
+				account: "acct-b",
+			});
+			expect(asB.push.tombstones).toEqual([]);
+			expect(writesOf(asB, "drop-tombstone")).toEqual([]);
+			expect(asB.device.tombstones).toEqual([deleted]);
+		}
+	});
+
+	it("goes to its own Account, without its owner, and is dropped then", () => {
+		const asA = synced({
+			device: device({ tombstones: [deleted] }),
+			server: server({ documents: [serverDoc("a")] }),
+			account: "acct-a",
+		});
+		expect(asA.push.tombstones).toEqual([sent]);
+		expect(asA.server.documents).toEqual([]);
+		expect(writesOf(asA, "drop-tombstone")).toEqual([
+			{ kind: "drop-tombstone", id: "a" },
+		]);
+	});
+
+	it("goes to whoever signs in when it was made signed out", () => {
+		const { owner: _, ...unowned } = deleted;
+		const asB = synced({
+			device: device({ tombstones: [unowned] }),
+			server: server({ documents: [serverDoc("a")] }),
+			account: "acct-b",
+		});
+		expect(asB.push.tombstones).toEqual([sent]);
+		expect(writesOf(asB, "drop-tombstone")).toEqual([
+			{ kind: "drop-tombstone", id: "a" },
+		]);
 	});
 });

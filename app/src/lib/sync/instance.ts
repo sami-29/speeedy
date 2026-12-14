@@ -76,7 +76,7 @@ function create(): SyncController {
 			return reading;
 		},
 		device: {
-			signedIn: (account) => library().setSignedIn(account),
+			signedIn: (account, at) => library().setSignedIn(account, at),
 			accountsSeen: () => library().accountsSeen(),
 		},
 		pass: (input) => runSync({ port: createLibraryPort(library()), ...input }),

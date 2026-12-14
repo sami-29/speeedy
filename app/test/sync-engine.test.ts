@@ -51,6 +51,8 @@ type Calls = {
 	announce: unknown[];
 	put: { id: string; text: string }[];
 	get: string[];
+	/** The `x-sync-account` header of every call after the pull, in order. */
+	named: { path: string; account: string | null }[];
 };
 
 function fakeWorker(options: {
@@ -62,6 +64,8 @@ function fakeWorker(options: {
 	text?: string;
 	/** The Account the session cookie is for, as the pull names it. */
 	account?: string;
+	/** What the push answers instead of taking it, as worker/src/sync.ts names it. */
+	pushRefused?: { status: number; error: string };
 }): { fetcher: typeof fetch; calls: Calls } {
 	const calls: Calls = {
 		pull: [],
@@ -69,6 +73,7 @@ function fakeWorker(options: {
 		announce: [],
 		put: [],
 		get: [],
+		named: [],
 	};
 	const json = (body: unknown, status = 200) =>
 		new Response(JSON.stringify(body), {
@@ -80,6 +85,11 @@ function fakeWorker(options: {
 		if (options.offline) throw new TypeError("network down");
 		const url = String(input);
 		const method = init?.method ?? "GET";
+		if (!url.startsWith("/api/sync/pull"))
+			calls.named.push({
+				path: url,
+				account: new Headers(init?.headers).get("x-sync-account"),
+			});
 		if (url.startsWith("/api/sync/pull")) {
 			calls.pull.push(url);
 			if (options.pullStatus)
@@ -94,6 +104,11 @@ function fakeWorker(options: {
 			});
 		}
 		if (url === "/api/sync/push") {
+			if (options.pushRefused)
+				return json(
+					{ error: options.pushRefused.error },
+					options.pushRefused.status,
+				);
 			calls.push.push(JSON.parse(String(init?.body)));
 			return json({ cursor: `${server.generation}.10`, refused: [] });
 		}
@@ -253,6 +268,7 @@ describe("one Sync pass", () => {
 			kind: "set-device-only",
 			id: DOC.id,
 			at: 1_000,
+			by: "acct-b",
 		});
 	});
 
@@ -275,6 +291,54 @@ describe("one Sync pass", () => {
 		});
 		expect(calls.announce).toEqual([]);
 		expect(calls.push).toEqual([]);
+		expect(writes).toEqual([]);
+	});
+
+	it("names the Account the pull answered for on every later call of the pass (Gate M1)", async () => {
+		const { fetcher, calls } = fakeWorker({
+			account: "acct-a",
+			server: serverState({
+				documents: [{ ...DOC, id: "doc-server", contentHash: "hash-2" }],
+			}),
+			text: "from the account",
+		});
+		const device = deviceState({
+			generation: "gen-1",
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port } = fakePort(device, { texts: { [DOC.id]: "mine" } });
+		// Run with no Account named, the pass still holds to the one the pull answered for.
+		const outcome = await runSync({ port, fetcher, cursor: "gen-1.3" });
+		expect(outcome.status).toBe("synced");
+		expect(calls.named.map((each) => each.path)).toEqual([
+			"/api/sync/announce",
+			`/api/sync/documents/${DOC.id}`,
+			"/api/sync/push",
+			"/api/sync/documents/doc-server",
+		]);
+		expect(calls.named.every((each) => each.account === "acct-a")).toBe(true);
+	});
+
+	it("changes nothing here when the server refuses the push for another Account (Gate M1)", async () => {
+		// The cookie changed to Account B after the pull answered for A.
+		const { fetcher } = fakeWorker({
+			account: "acct-a",
+			pushRefused: { status: 409, error: "account_changed" },
+		});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port, writes } = fakePort(device, { texts: { [DOC.id]: "a's" } });
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			account: "acct-a",
+		});
+		expect(outcome).toEqual({
+			status: "unavailable",
+			reason: "account-changed",
+		});
 		expect(writes).toEqual([]);
 	});
 

@@ -574,6 +574,64 @@ describe("the Account that owns each record (issue 112)", () => {
 		expect((await b.dailyGoalChanges())[0]).toMatchObject(mark);
 		expect((await b.trainingResults())[0]).toMatchObject(mark);
 	});
+
+	it("never applies another Account's choices to this Account's copy of a text (Gate M6)", async () => {
+		const text = doc("A text B and C both hold");
+		const b = device("b");
+		await b.setSignedIn("acct-b");
+		const onB = await b.addDocument({
+			document: text,
+			title: "B's",
+			language: "en",
+		});
+		const c = device("c");
+		await c.setSignedIn("acct-c");
+		const onC = await c.addDocument({
+			document: text,
+			title: "C's",
+			language: "en",
+		});
+		const before = await c.get(onC.meta.id);
+
+		clock += 10_000;
+		await b.rename(onB.meta.id, "Renamed by B");
+		await b.setLanguageOverride(onB.meta.id, "fr");
+		await b.savePosition(onB.meta.id, { block: 0, offset: 3 }, 0.6);
+		await b.setDeviceOnly(onB.meta.id, true);
+
+		expect((await restoreBackup(c, await textOf(b))).ok).toBe(true);
+		const after = await c.get(onC.meta.id);
+		expect(after).toEqual({ ...before, lastReadAt: clock });
+	});
+
+	it("takes the owner onto a copy nobody owns, but not the device-only flag (Gate M6)", async () => {
+		const text = doc("A text signed out here");
+		const b = device("b");
+		await b.setSignedIn("acct-b");
+		const onB = await b.addDocument({
+			document: text,
+			title: "B's",
+			language: "en",
+		});
+		const here = device("here");
+		const mine = await here.addDocument({
+			document: text,
+			title: "Mine",
+			language: "en",
+		});
+
+		clock += 10_000;
+		await b.savePosition(onB.meta.id, { block: 0, offset: 3 }, 0.6);
+		await b.setDeviceOnly(onB.meta.id, true);
+
+		expect((await restoreBackup(here, await textOf(b))).ok).toBe(true);
+		expect(await here.get(mine.meta.id)).toMatchObject({
+			owner: "acct-b",
+			deviceOnly: false,
+			deviceOnlyChangedAt: 0,
+			position: { block: 0, offset: 3 },
+		});
+	});
 });
 
 describe("merging into a Library that already has things", () => {

@@ -49,13 +49,16 @@ export type PageEvents = {
 export type SyncControllerOptions = {
 	gate: () => Promise<GateReading>;
 	/**
-	 * Which Accounts this device has known. Told who is signed in at every gate reading, so
-	 * the Library stamps what is made from then on with that Account (issue 112).
+	 * Which Accounts this device has known. Told who is signed in at every gate reading, and
+	 * when that reading was taken, so the Library stamps what is made from then on with that
+	 * Account and keeps a newer reading over a slow one (issue 112).
 	 */
 	device: {
-		signedIn(account: string | null): Promise<void>;
+		signedIn(account: string | null, at: number): Promise<void>;
 		accountsSeen(): Promise<string[]>;
 	};
+	/** The clock a reading is stamped with. `Date.now` by default. */
+	now?: () => number;
 	/**
 	 * One pass of the engine, from this cursor, with First sync's answer when there is one.
 	 * `otherAccount` when another Account was signed in on this device before.
@@ -106,6 +109,7 @@ export type SyncController = {
 export function createSyncController(
 	options: SyncControllerOptions,
 ): SyncController {
+	const now = options.now ?? Date.now;
 	let starting: Promise<SyncGate> | undefined;
 	let active = false;
 	let stopped = false;
@@ -127,6 +131,7 @@ export function createSyncController(
 	let followUp: number | undefined;
 
 	const run = async (): Promise<SyncOutcome> => {
+		const startedAt = now();
 		running = true;
 		// The pass reads the Library from here on: a change after this is flagged again.
 		flagged = false;
@@ -139,10 +144,13 @@ export function createSyncController(
 		let otherAccount: string | undefined;
 		let outcome: SyncOutcome;
 		try {
-			// What was made signed out is asked about when someone else used this device.
-			otherAccount = (await options.device.accountsSeen()).find(
-				(each) => each !== account,
-			);
+			// What was made signed out is asked about when someone else used this device: an
+			// Account it has known, or the one whose cursor is here, which a Library from before
+			// `accountsSeen` was kept may be all that says so (security Gate of issue 112, M5).
+			otherAccount =
+				(await options.device.accountsSeen()).find(
+					(each) => each !== account,
+				) ?? (theirs && saved.account !== null ? saved.account : undefined);
 			outcome = await options.pass({
 				cursor: theirs ? null : (saved?.cursor ?? null),
 				...(account !== null ? { account } : {}),
@@ -178,6 +186,10 @@ export function createSyncController(
 				asking = true;
 				options.onQuestion?.(outcome.documents, otherAccount !== undefined);
 			}
+		}
+		if (outcome.status === "unavailable" && outcome.reason === "signed-out") {
+			// No one is signed in now: what is made from here on is nobody's (Gate L1).
+			await options.device.signedIn(null, startedAt).catch(() => undefined);
 		}
 		options.onOutcome?.(outcome);
 		if (
@@ -221,10 +233,11 @@ export function createSyncController(
 
 	const controller: SyncController = {
 		start() {
+			const readAt = now();
 			starting ??= options.gate().then(async (reading) => {
 				const { gate } = reading;
 				if (reading.account !== undefined)
-					await options.device.signedIn(reading.account);
+					await options.device.signedIn(reading.account, readAt);
 				if (gate !== "on" || stopped || !reading.account) return gate;
 				account = reading.account;
 				active = true;

@@ -31,9 +31,13 @@ import { readJson } from "./body";
 import { json, notFound } from "./respond";
 import { refuseCrossSite } from "./same-site";
 
-/** Current Sync protocol version; current and previous (1, 2) are accepted. */
-export const SYNC_PROTOCOL_CURRENT = 2;
-const SUPPORTED_PROTOCOLS = new Set([1, 2]);
+/**
+ * The Sync protocol version, and the only one accepted. 3: an app that keeps each record's
+ * owning Account and names the Account a pass is for. An older app merges without either, so
+ * it gets 426 until it updates (security Gate of issue 112, H1).
+ */
+export const SYNC_PROTOCOL_CURRENT = 3;
+const SUPPORTED_PROTOCOLS = new Set([3]);
 const MAX_PUSH_BYTES = 1_000_000;
 const MAX_ANNOUNCE_BYTES = 16_384;
 
@@ -132,8 +136,18 @@ interface SyncGateOk {
 type SyncLimit = "records" | "texts";
 
 /**
- * The checks every Sync route runs: same site, protocol, a session, Plus, and (unless
- * `needsConsent` is false, as for turning Sync off) the Account's consent to Sync.
+ * The Account a call is for (`x-sync-account`): the one the pass's pull answered for. A call
+ * that changes the account must name it, and any call that names another Account than the
+ * session's is refused with 409 `account_changed` before anything is read or written, so a
+ * sign-in elsewhere mid-pass moves no reader's records into another's account (security Gate
+ * of issue 112, M1).
+ */
+type NamedAccount = "required" | "checked";
+
+/**
+ * The checks every Sync route runs: same site, protocol, a session, the Account the call
+ * names, Plus, and (unless `needsConsent` is false, as for turning Sync off) the Account's
+ * consent to Sync.
  */
 async function gateSync(
 	request: Request,
@@ -141,6 +155,7 @@ async function gateSync(
 	mutating: boolean,
 	needsConsent = true,
 	counts: SyncLimit = "records",
+	named: NamedAccount = "checked",
 ): Promise<SyncGateOk | { ok: false; response: Response }> {
 	if (mutating) {
 		const refused = refuseCrossSite(request);
@@ -153,6 +168,11 @@ async function gateSync(
 	const signedIn = await requireSession(request);
 	if (!signedIn)
 		return { ok: false, response: json(401, { error: "signed_out" }) };
+	const expected = request.headers.get("x-sync-account");
+	if (expected === null && named === "required")
+		return { ok: false, response: json(400, { error: "account_missing" }) };
+	if (expected !== null && expected !== signedIn.account.id)
+		return { ok: false, response: json(409, { error: "account_changed" }) };
 	const now = clock.now();
 	const entitlement = await entitlementOf(env, signedIn.account.id, now);
 	const account = entitlement ? { entitlement } : null;
@@ -537,7 +557,7 @@ async function pull(request: Request, env: AccountEnv): Promise<Response> {
 
 /** `POST /api/sync/announce`: checks 100 MB doc cap, duplicate contentHash, and 1 GB cap. */
 async function announce(request: Request, env: AccountEnv): Promise<Response> {
-	const gate = await gateSync(request, env, true, true, "texts");
+	const gate = await gateSync(request, env, true, true, "texts", "required");
 	if (!gate.ok) return gate.response;
 	const { accountId, cookie, maxTotalBytes, maxDocBytes, now } = gate;
 	const body = (await readJson(request, MAX_ANNOUNCE_BYTES)) as
@@ -646,7 +666,7 @@ async function uploadDocument(
 	env: AccountEnv,
 	docId: string,
 ): Promise<Response> {
-	const gate = await gateSync(request, env, true, true, "texts");
+	const gate = await gateSync(request, env, true, true, "texts", "required");
 	if (!gate.ok) return gate.response;
 	const { accountId, cookie, maxTotalBytes, maxDocBytes } = gate;
 	if (!SAFE_ID.test(docId)) return json(400, { error: "invalid_request" });
@@ -818,7 +838,7 @@ async function push(
 	env: AccountEnv,
 	ctx: ExecutionContext,
 ): Promise<Response> {
-	const gate = await gateSync(request, env, true);
+	const gate = await gateSync(request, env, true, true, "records", "required");
 	if (!gate.ok) return gate.response;
 	const { accountId, cookie } = gate;
 

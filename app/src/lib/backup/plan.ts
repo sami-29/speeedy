@@ -99,25 +99,43 @@ export function planRestore(
 		if (twin !== undefined) {
 			documentsMatched += 1;
 			libraryId.set(entry.id, twin.id);
+			const lastReadAt = later(twin.lastReadAt, entry.lastReadAt ?? null);
+			// Another Account's copy: its choices are that Account's, and would reach this one's
+			// account with this copy's next pass. Only when it was last read merges (Gate M6).
+			if (twin.owner !== undefined && entry.owner !== twin.owner) {
+				const next: DocumentMeta = { ...twin, lastReadAt };
+				if (!same(next, twin)) documents.push({ meta: next });
+				continue;
+			}
 			const merged = mergeDocument(
 				syncFields(twin),
 				syncFields({ ...entry, id: twin.id, position }),
 			);
-			const deviceOnly = pickLatest(
-				{ value: twin.deviceOnly, at: twin.deviceOnlyChangedAt },
-				{
-					value: entry.deviceOnly ?? false,
-					at: entry.deviceOnlyChangedAt ?? 0,
-				},
-			);
-			// A restore never takes a document from the Account that owns it here.
+			// A copy nobody owned here takes the file's owner, but not its device-only choice,
+			// which deletes from that account only when its owner made it here.
+			const deviceOnly =
+				twin.owner === undefined && entry.owner !== undefined
+					? { value: twin.deviceOnly, at: twin.deviceOnlyChangedAt }
+					: pickLatest(
+							{ value: twin.deviceOnly, at: twin.deviceOnlyChangedAt },
+							{
+								value: entry.deviceOnly ?? false,
+								at: entry.deviceOnlyChangedAt ?? 0,
+							},
+						);
 			const owner = twin.owner ?? entry.owner;
+			// Who chose device-only is not in the file: a choice the file brings has no chooser.
+			const { deviceOnlyBy, ...rest } = twin;
+			const keptChoice =
+				deviceOnly.value === twin.deviceOnly &&
+				deviceOnly.at === twin.deviceOnlyChangedAt;
 			const next: DocumentMeta = {
-				...twin,
+				...rest,
 				...merged,
-				lastReadAt: later(twin.lastReadAt, entry.lastReadAt ?? null),
+				lastReadAt,
 				deviceOnly: deviceOnly.value,
 				deviceOnlyChangedAt: deviceOnly.at,
+				...(keptChoice && deviceOnlyBy !== undefined ? { deviceOnlyBy } : {}),
 				...(owner === undefined ? {} : { owner }),
 			};
 			if (!same(next, twin)) documents.push({ meta: next });
