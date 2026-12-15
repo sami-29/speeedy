@@ -91,7 +91,14 @@ export type Tombstone = {
 	owner?: string;
 };
 
-export type SettingEntry = { value: unknown; changedAt: number };
+export type SettingEntry = {
+	value: unknown;
+	changedAt: number;
+	/** The Account signed in when it changed, or that it synced to; none signed out. */
+	owner?: string;
+	/** Changed signed out and kept on this device only, at the question. */
+	localOnly?: true;
+};
 
 export type DailyGoalChange = {
 	id: string;
@@ -242,6 +249,13 @@ const ACCOUNTS_KEY = "accountsSeen";
 /** The owner field for a record made now. */
 const ownedBy = (account: unknown): { owner?: string } =>
 	typeof account === "string" && account !== "" ? { owner: account } : {};
+/** A setting as the device keeps it: its value, when, whose, and whether it stays here. */
+const settingEntry = (entry: SettingEntry): SettingEntry => ({
+	value: entry.value,
+	changedAt: entry.changedAt,
+	...ownedBy(entry.owner),
+	...(entry.localOnly === true ? { localOnly: true } : {}),
+});
 /** Where Sync re-keyed a document to, so a save under its old ID still lands (`moved:<old>`). */
 const movedKey = (id: string) => `moved:${id}`;
 const LANGUAGE_TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
@@ -902,7 +916,15 @@ export function createLibraryStore(
 				throw new LibraryError("invalid-argument", "A setting needs a name.");
 			}
 			const db = await database();
-			await db.put("settings", { key, value, changedAt: now() });
+			const tx = db.transaction(["settings", "meta"], "readwrite");
+			const signedIn = await tx.objectStore("meta").get(SIGNED_IN_KEY);
+			await tx.objectStore("settings").put({
+				key,
+				value,
+				changedAt: now(),
+				...ownedBy(signedIn?.value),
+			});
+			await tx.done;
 		},
 
 		async settings() {
@@ -1058,10 +1080,7 @@ export function createLibraryStore(
 				tombstones,
 				sessions: sessions.filter(isSession),
 				settings: Object.fromEntries(
-					settings.map(({ key, value, changedAt }) => [
-						key,
-						{ value, changedAt },
-					]),
+					settings.map(({ key, ...entry }) => [key, settingEntry(entry)]),
 				),
 				dailyGoalChanges: goals,
 				trainingResults: training,
@@ -1187,8 +1206,7 @@ export function createLibraryStore(
 					case "put-setting":
 						await tx.objectStore("settings").put({
 							key: write.key,
-							value: write.entry.value,
-							changedAt: write.entry.changedAt,
+							...settingEntry(write.entry),
 						});
 						break;
 					case "put-goal-change":

@@ -86,7 +86,14 @@ export type SyncSession = {
 	language?: string;
 };
 
-export type SettingEntry = { value: unknown; changedAt: number };
+export type SettingEntry = {
+	value: unknown;
+	changedAt: number;
+	/** The Account signed in when it was changed, or that it synced to. Never sent. */
+	owner?: string;
+	/** Changed signed out and kept on this device only, at the question. Never sent. */
+	localOnly?: true;
+};
 
 export type DailyGoalChange = {
 	/** Kept on this device only, at a First sync the reader answered Keep. Never sent. */

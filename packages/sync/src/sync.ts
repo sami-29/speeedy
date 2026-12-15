@@ -206,8 +206,19 @@ export function syncDevice(input: SyncInput): SyncResult {
 			(each) =>
 				each.owner === undefined && each.localOnly !== true && !held(each),
 		);
+	const unownedSettings = Object.entries(device.settings).filter(
+		([key, entry]) =>
+			syncedKeys.has(key) &&
+			entry.owner === undefined &&
+			entry.localOnly !== true &&
+			!same(
+				entry,
+				Object.hasOwn(server.settings, key) ? server.settings[key] : undefined,
+			),
+	).length;
 	const looseRecords = askUnowned
 		? unownedDeletes +
+			unownedSettings +
 			unownedNew(device.sessions, onServer.sessions).filter(sharedLater)
 				.length +
 			unownedNew(device.dailyGoalChanges, onServer.goals).length +
@@ -409,19 +420,46 @@ export function syncDevice(input: SyncInput): SyncResult {
 			writes.push({ kind: "put-session", session: theirs });
 	}
 
-	// Settings, one key at a time.
+	// Settings, one key at a time. Another Account's value stays out of the merge: it is never
+	// sent, and the signed-in Account's own value is the one this device shows.
 	const pushedSettings: Record<string, SettingEntry> = {};
 	const syncedOnly = (all: Record<string, SettingEntry>) =>
 		Object.fromEntries(
 			Object.entries(all).filter(([key]) => syncedKeys.has(key)),
 		);
-	const mySettings = syncedOnly(device.settings);
+	const settingsHere = syncedOnly(device.settings);
+	const mySettings = Object.fromEntries(
+		Object.entries(settingsHere)
+			.filter(
+				([, entry]) =>
+					!ownedElsewhere(entry) &&
+					entry.localOnly !== true &&
+					!(keepUnowned && entry.owner === undefined),
+			)
+			.map(([key, entry]) => [key, withoutOwner(entry)]),
+	);
+	// Changed signed out and kept: it stays here, for nobody, and is not asked about again.
+	if (keepUnowned) {
+		for (const [key, entry] of Object.entries(settingsHere)) {
+			if (entry.owner === undefined && entry.localOnly !== true)
+				writes.push({
+					kind: "put-setting",
+					key,
+					entry: { ...entry, localOnly: true },
+				});
+		}
+	}
 	const theirSettings = syncedOnly(server.settings);
 	for (const [key, entry] of Object.entries(
 		mergeSettings(mySettings, theirSettings),
 	)) {
-		if (!same(entry, mySettings[key]))
-			writes.push({ kind: "put-setting", key, entry });
+		const kept =
+			input.account === undefined ? entry : { ...entry, owner: input.account };
+		const here = Object.hasOwn(settingsHere, key)
+			? settingsHere[key]
+			: undefined;
+		if (!same(kept, here))
+			writes.push({ kind: "put-setting", key, entry: kept });
 		if (!same(entry, theirSettings[key])) {
 			Object.defineProperty(pushedSettings, key, {
 				value: entry,

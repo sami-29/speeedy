@@ -1338,3 +1338,80 @@ describe("deletes made signed out (issue 113, N2)", () => {
 		expect(added.push.tombstones.map((each) => each.id)).toEqual(["b-doc"]);
 	});
 });
+
+describe("settings belong to the Account that changed them (issue 110)", () => {
+	// Reader A hid the Library line on this shared device. Reader B signs in.
+	const hiddenByA = {
+		libraryLineHidden: { value: true, changedAt: 5_000, owner: "acct-a" },
+	};
+
+	it("never sends another Account's setting", () => {
+		const result = synced({
+			device: device({ generation: null, settings: hiddenByA }),
+			server: server({ generation: "gen-b" }),
+			account: "acct-b",
+		});
+		expect(result.push.settings).toEqual({});
+		expect(result.server.settings).toEqual({});
+	});
+
+	it("shows the signed-in Account's own value on this device", () => {
+		const result = synced({
+			device: device({ settings: hiddenByA }),
+			server: server({
+				settings: { libraryLineHidden: { value: false, changedAt: 1_000 } },
+			}),
+			account: "acct-b",
+		});
+		expect(result.push.settings).toEqual({});
+		expect(result.device.settings.libraryLineHidden).toMatchObject({
+			value: false,
+			owner: "acct-b",
+		});
+	});
+
+	describe("changed signed out, on a device another Account used", () => {
+		const signedOut = {
+			device: device({
+				settings: { libraryLineHidden: { value: true, changedAt: 5_000 } },
+			}),
+			server: server(),
+			account: "acct-b",
+			otherAccount: "acct-a",
+		};
+
+		it("asks before it goes up", () => {
+			expect(run(signedOut)).toEqual({
+				status: "question",
+				documents: 0,
+				records: 1,
+			});
+		});
+
+		it("sends it, as the signed-in Account's, when the reader answers Add", () => {
+			const added = synced({ ...signedOut, firstSyncAnswer: "add" });
+			expect(added.push.settings).toEqual({
+				libraryLineHidden: { value: true, changedAt: 5_000 },
+			});
+			expect(added.device.settings.libraryLineHidden).toMatchObject({
+				owner: "acct-b",
+			});
+		});
+
+		it("keeps it on this device, and asks no more, when the reader answers Keep", () => {
+			const kept = synced({ ...signedOut, firstSyncAnswer: "keep" });
+			expect(kept.push.settings).toEqual({});
+			expect(kept.device.settings.libraryLineHidden).toMatchObject({
+				value: true,
+			});
+			const next = run({
+				device: kept.device,
+				server: kept.server,
+				account: "acct-b",
+				otherAccount: "acct-a",
+			});
+			expect(next).toMatchObject({ status: "synced" });
+			expect(next.status === "synced" && next.push.settings).toEqual({});
+		});
+	});
+});

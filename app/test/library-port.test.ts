@@ -552,3 +552,37 @@ describe("who is signed in, after the clock went backwards (issue 113, N1)", () 
 		expect(await stampOfNext()).toBe("acct-b");
 	});
 });
+
+describe("a setting belongs to the Account that changed it (issue 110)", () => {
+	it("stamps a setting changed signed in, and not one changed signed out", async () => {
+		await store.setSignedIn("acct-a");
+		await store.setSetting("libraryLineHidden", true);
+		expect((await port().readDevice(null)).settings).toEqual({
+			libraryLineHidden: { value: true, changedAt: 1_000, owner: "acct-a" },
+		});
+		await store.setSignedIn(null);
+		await store.setSetting("libraryLineHidden", false);
+		expect((await port().readDevice(null)).settings).toEqual({
+			libraryLineHidden: { value: false, changedAt: 1_000 },
+		});
+	});
+
+	it("keeps who owns a setting, and that it stays here, as Sync writes it", async () => {
+		await port().applyWrites([
+			{
+				kind: "put-setting",
+				key: "libraryLineHidden",
+				entry: { value: true, changedAt: 700, owner: "acct-b" },
+			},
+			{
+				kind: "put-setting",
+				key: "other",
+				entry: { value: 1, changedAt: 800, localOnly: true },
+			},
+		]);
+		expect((await port().readDevice(null)).settings).toEqual({
+			libraryLineHidden: { value: true, changedAt: 700, owner: "acct-b" },
+			other: { value: 1, changedAt: 800, localOnly: true },
+		});
+	});
+});
