@@ -931,13 +931,43 @@ describe("a new import waits before it goes up (H2, M3)", () => {
 		expect(result.holdEnds).toBe(NOW + 1);
 	});
 
-	it("asks nothing about a held import at First sync", () => {
-		const result = synced({
+	describe("at First sync, to an account that holds documents", () => {
+		const first = {
 			device: device({ generation: null, documents: [fresh(NOW + 1)] }),
 			server: server({ documents: [serverDoc("acct")] }),
+		};
+
+		it("asks about a held import with the rest, since no later pass will", () => {
+			expect(run(first)).toEqual({ status: "question", documents: 1 });
 		});
-		expect(result.push.uploads).toEqual([]);
-		expect(docIn(result.device, "new")).toMatchObject({ holdUntil: NOW + 1 });
+
+		it("keeps it on this device only when the reader answers Keep", () => {
+			const kept = synced({ ...first, firstSyncAnswer: "keep" });
+			expect(kept.push.uploads).toEqual([]);
+			expect(docIn(kept.device, "new")).toMatchObject({ deviceOnly: true });
+		});
+
+		it("still waits out its hold when the reader answers Add", () => {
+			const added = synced({ ...first, firstSyncAnswer: "add" });
+			expect(added.push.uploads).toEqual([]);
+			expect(added.holdEnds).toBe(NOW + 1);
+			expect(docIn(added.device, "new")).toMatchObject({ deviceOnly: false });
+		});
+	});
+
+	it("holds nothing the account already has under the same ID: its Position merges", () => {
+		const result = synced({
+			device: device({ documents: [fresh(NOW + 1)] }),
+			server: server({
+				documents: [
+					serverDoc("new", { contentHash: "new-text", ...read(2, 5_000) }),
+				],
+			}),
+		});
+		expect(docIn(result.device, "new")).toMatchObject({
+			position: { block: 2, offset: 0 },
+		});
+		expect(result.holdEnds).toBeNull();
 	});
 
 	it("uploads it once its hold has ended", () => {

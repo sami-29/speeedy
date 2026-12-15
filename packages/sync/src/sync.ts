@@ -79,8 +79,10 @@ export function syncDevice(input: SyncInput): SyncResult {
 	/** Made while another Account was signed in: that Account's, wherever it is. */
 	const ownedElsewhere = (record: { owner?: string }) =>
 		record.owner !== undefined && record.owner !== input.account;
+	// Only a text new to the account is held: one the account holds under its ID already went up.
 	const importHeld = (doc: DeviceDocument) =>
 		input.sendHeld !== true &&
+		!known(doc.id) &&
 		doc.holdUntil !== undefined &&
 		doc.holdUntil > now;
 
@@ -227,20 +229,27 @@ export function syncDevice(input: SyncInput): SyncResult {
 	const unownedDocs = unmatched.filter((doc) => doc.owner === undefined);
 	// An import made signed out and still in its hold goes up once the hold ends, and that pass
 	// is no First sync: it is asked about now.
+	const heldDocs = localDocs.filter(
+		(doc) => plans.get(doc.id)?.kind === "held",
+	);
 	const heldUnowned = askUnowned
-		? localDocs.filter(
-				(doc) => plans.get(doc.id)?.kind === "held" && doc.owner === undefined,
-			)
+		? heldDocs.filter((doc) => doc.owner === undefined)
 		: [];
 	const asksUnowned =
 		askUnowned &&
 		(unownedDocs.length > 0 || heldUnowned.length > 0 || looseRecords > 0);
+	// An import still in its hold is asked about at First sync too: once the hold ends, the
+	// pass that sends it is no First sync.
 	const asks =
-		(firstSync && live.length > 0 && unmatched.length > 0) || asksUnowned;
+		(firstSync &&
+			live.length > 0 &&
+			(unmatched.length > 0 || heldDocs.length > 0)) ||
+		asksUnowned;
 	if (asks && input.firstSyncAnswer === undefined) {
 		// After First sync, only what was made signed out is in question.
-		const documents =
-			(firstSync ? unmatched.length : unownedDocs.length) + heldUnowned.length;
+		const documents = firstSync
+			? unmatched.length + heldDocs.length
+			: unownedDocs.length + heldUnowned.length;
 		return askUnowned
 			? { status: "question", documents, records: looseRecords }
 			: { status: "question", documents };
@@ -293,7 +302,10 @@ export function syncDevice(input: SyncInput): SyncResult {
 			case "device-only":
 			case "held":
 				textsHere.add(doc.contentHash);
-				if (plan.kind === "held" && keepUnowned && !mine) {
+				if (
+					plan.kind === "held" &&
+					((keepUnowned && !mine) || (keep && firstSync))
+				) {
 					keepHere(doc.id);
 					break;
 				}

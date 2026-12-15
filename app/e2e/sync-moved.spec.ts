@@ -88,6 +88,7 @@ test("a Position moved by Sync is told, and Go back returns to where this device
 			reset: false,
 			hasMore: false,
 			usedBytes: 0,
+			account: "acct-1",
 		},
 	]);
 	await fakeApi(page, "/api/sync/push", [
