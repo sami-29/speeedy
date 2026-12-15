@@ -6,6 +6,7 @@ import {
 	type JsonValue,
 } from "@speeedy/contracts";
 import { localDate } from "@speeedy/engine";
+import { ownedBy } from "../library/owner.ts";
 import type {
 	DocumentMeta,
 	LibraryStore,
@@ -45,6 +46,8 @@ function exportedDocument(
 		lastReadAt: meta.lastReadAt,
 		deviceOnly: meta.deviceOnly,
 		deviceOnlyChangedAt: meta.deviceOnlyChangedAt,
+		// Its Account's on any device it is restored to: no other Account takes it.
+		...ownedBy(meta.owner),
 		document,
 	};
 }
@@ -61,6 +64,7 @@ function exportedSession(session: StoredSession): BackupSession {
 	};
 	if (session.finished) out.finished = true;
 	if (session.localOnly) out.localOnly = true;
+	if (session.owner !== undefined) out.owner = session.owner;
 	if (session.language !== undefined) out.language = session.language;
 	return out;
 }
@@ -95,6 +99,8 @@ export async function createBackup(
 				kind: each.kind,
 				completedAt: each.completedAt,
 				scores: each.scores,
+				...(each.localOnly ? { localOnly: true } : {}),
+				...ownedBy(each.owner),
 			})),
 		)}`,
 		`,"dailyGoalChanges":${JSON.stringify(
@@ -103,6 +109,8 @@ export async function createBackup(
 				minutes: each.minutes,
 				effectiveDate: each.effectiveDate,
 				changedAt: each.changedAt,
+				...(each.localOnly ? { localOnly: true } : {}),
+				...ownedBy(each.owner),
 			})),
 		)}`,
 		`,"settings":${JSON.stringify(settings)}}`,

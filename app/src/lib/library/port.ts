@@ -6,6 +6,7 @@ import type {
 	SyncTombstone,
 } from "@speeedy/sync";
 import type { SyncPort } from "../sync/engine.ts";
+import { ownedBy } from "./owner.ts";
 import type {
 	DocumentMeta,
 	LibraryStore,
@@ -41,19 +42,23 @@ export function createLibraryPort(
 				sessions: records.sessions.map(session),
 				settings: records.settings,
 				dailyGoalChanges: records.dailyGoalChanges.map(
-					({ id, minutes, effectiveDate, changedAt }) => ({
+					({ id, minutes, effectiveDate, changedAt, owner, localOnly }) => ({
 						id,
 						minutes,
 						effectiveDate,
 						changedAt,
+						...ownedBy(owner),
+						...(localOnly ? { localOnly } : {}),
 					}),
 				),
 				trainingResults: records.trainingResults.map(
-					({ id, kind, completedAt, scores }) => ({
+					({ id, kind, completedAt, scores, owner, localOnly }) => ({
 						id,
 						kind,
 						completedAt,
 						scores,
+						...ownedBy(owner),
+						...(localOnly ? { localOnly } : {}),
 					}),
 				),
 			};
@@ -63,7 +68,7 @@ export function createLibraryPort(
 			const loaded = await store.load(id);
 			return loaded ? JSON.stringify(loaded.document) : null;
 		},
-		async receive(document, text) {
+		async receive(document, text, owner) {
 			let parsed: unknown;
 			try {
 				parsed = JSON.parse(text);
@@ -72,7 +77,7 @@ export function createLibraryPort(
 			}
 			const checked = validateDocument(parsed);
 			if (!checked.ok) return;
-			await store.receiveDocument(document, checked.document);
+			await store.receiveDocument(document, checked.document, owner);
 		},
 		newId,
 		now,
@@ -80,7 +85,7 @@ export function createLibraryPort(
 }
 
 function deviceDocument(meta: DocumentMeta): DeviceDocument {
-	return {
+	const doc: DeviceDocument = {
 		id: meta.id,
 		contentHash: meta.contentHash,
 		language: meta.language,
@@ -94,10 +99,24 @@ function deviceDocument(meta: DocumentMeta): DeviceDocument {
 		deviceOnly: meta.deviceOnly,
 		deviceOnlyChangedAt: meta.deviceOnlyChangedAt,
 	};
+	if (meta.deviceOnlyBy !== undefined) doc.deviceOnlyBy = meta.deviceOnlyBy;
+	if (meta.owner !== undefined) doc.owner = meta.owner;
+	if (meta.holdUntil !== undefined) doc.holdUntil = meta.holdUntil;
+	return doc;
 }
 
-function tombstone({ id, contentHash, deletedAt }: Tombstone): SyncTombstone {
-	return { id, contentHash, deletedAt };
+function tombstone({
+	id,
+	contentHash,
+	deletedAt,
+	owner,
+}: Tombstone): SyncTombstone {
+	return {
+		id,
+		contentHash,
+		deletedAt,
+		...ownedBy(owner),
+	};
 }
 
 function session(stored: StoredSession): SyncSession {
@@ -112,6 +131,7 @@ function session(stored: StoredSession): SyncSession {
 	};
 	if (stored.finished) out.finished = true;
 	if (stored.localOnly) out.localOnly = true;
+	if (stored.owner !== undefined) out.owner = stored.owner;
 	if (stored.language) out.language = stored.language;
 	return out;
 }

@@ -22,6 +22,8 @@ const PERIOD_END = Date.UTC(2027, 0, 10, 12, 0, 0);
 
 let mail: { subject?: string; text?: string }[];
 let ipCounter = 0;
+/** The Account each signed-in cookie is for, so a Sync call names it as the app does. */
+const accountOf = new Map<string, string>();
 
 const fakeEmail = {
 	async send(message: { subject?: string; text?: string }) {
@@ -35,11 +37,23 @@ async function call(
 	init: RequestInit & {
 		cookie?: string;
 		protocol?: number | null;
+		/** `x-sync-account`: the cookie's own Account unless named; null sends none. */
+		account?: string | null;
 		bindings?: Record<string, unknown>;
 	} = {},
 ) {
-	const { cookie, protocol = SYNC_PROTOCOL_CURRENT, bindings, ...rest } = init;
+	const {
+		cookie,
+		protocol = SYNC_PROTOCOL_CURRENT,
+		account,
+		bindings,
+		...rest
+	} = init;
 	const headers = new Headers(rest.headers);
+	const named =
+		account === undefined && cookie ? accountOf.get(cookie) : account;
+	if (named && path.startsWith("/api/sync/") && !headers.has("x-sync-account"))
+		headers.set("x-sync-account", named);
 	if (rest.method && rest.method !== "GET" && !headers.has("origin")) {
 		headers.set("origin", SITE);
 		headers.set("sec-fetch-site", "same-origin");
@@ -83,6 +97,7 @@ async function signIn(email: string, withPlus = true) {
 		new Request(`${SITE}/api/plan`, { headers: { cookie } }),
 	);
 	if (!session) throw new Error("sign-in failed");
+	accountOf.set(cookie, session.account.id);
 	if (withPlus) {
 		await env.DB.prepare(
 			`INSERT INTO billing_entitlements (account_id, plan, status, provider, period_end, first_active_at, as_of)
@@ -109,6 +124,7 @@ function sampleDoc(text: string): Document {
 
 beforeEach(async () => {
 	mail = [];
+	accountOf.clear();
 	vi.spyOn(clock, "now").mockReturnValue(NOW);
 	await env.DB.batch([
 		env.DB.prepare("DELETE FROM auth_accounts"),
@@ -130,17 +146,130 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Sync server: /api/sync/* (ticket 53)", () => {
-	it("enforces protocol version (accepts current & previous, refuses older), session, and Plus", async () => {
+	it("enforces protocol version (accepts only 3, refuses older), session, and Plus", async () => {
 		const free = await signIn("free-sync@example.com", false);
+		// 1 and 2 merge without owners: an app that old must update first (Gate H1).
+		for (const protocol of [0, 1, 2]) {
+			const refused = await call("/api/sync/pull", {
+				cookie: free.cookie,
+				protocol,
+			});
+			expect(refused.status).toBe(426);
+			expect(await refused.json()).toMatchObject({
+				error: "protocol_unsupported",
+				current: 3,
+				supported: [3],
+			});
+		}
 		expect(
-			(await call("/api/sync/pull", { cookie: free.cookie, protocol: 0 }))
-				.status,
-		).toBe(426);
-		expect(
-			(await call("/api/sync/pull", { cookie: free.cookie, protocol: 1 }))
+			(await call("/api/sync/pull", { cookie: free.cookie, protocol: 3 }))
 				.status,
 		).toBe(403);
-		expect((await call("/api/sync/pull", { protocol: 2 })).status).toBe(401);
+		expect((await call("/api/sync/pull", { protocol: 3 })).status).toBe(401);
+	});
+
+	it("names the session's Account on every pull, as the consent read does (issue 112, R2)", async () => {
+		const a = await signIn("reader-a@example.com");
+		const b = await signIn("reader-b@example.com");
+		for (const reader of [a, b]) {
+			const pulled = await call("/api/sync/pull", { cookie: reader.cookie });
+			expect(pulled.status).toBe(200);
+			expect(await pulled.json()).toMatchObject({ account: reader.accountId });
+			const consent = await call("/api/sync/consent", {
+				cookie: reader.cookie,
+			});
+			expect(await consent.json()).toMatchObject({ account: reader.accountId });
+		}
+		expect(a.accountId).not.toBe(b.accountId);
+	});
+
+	it("refuses a call for another Account than the session's before it reads or writes (Gate M1)", async () => {
+		const a = await signIn("pass-a@example.com");
+		const b = await signIn("pass-b@example.com");
+		const doc = sampleDoc("A's text, pushed after B signed in.");
+		const document = {
+			id: "doc_a",
+			contentHash: await hashDocument(doc),
+			language: "en",
+			title: "A's",
+			titleChangedAt: NOW,
+			languageOverride: null,
+			languageOverrideChangedAt: 0,
+			position: { block: 0, offset: 0 },
+			progress: 0,
+			positionChangedAt: NOW,
+		};
+		const json = { "content-type": "application/json" };
+		// A's pass pulled as A; the cookie is now B's.
+		const asA = { cookie: b.cookie, account: a.accountId, headers: json };
+		const calls = [
+			() =>
+				call("/api/sync/announce", {
+					...asA,
+					method: "POST",
+					body: JSON.stringify({ document, byteSize: 64 }),
+				}),
+			() =>
+				call("/api/sync/documents/doc_a", {
+					...asA,
+					method: "PUT",
+					body: JSON.stringify(doc),
+				}),
+			() =>
+				call("/api/sync/push", {
+					...asA,
+					method: "POST",
+					body: JSON.stringify({
+						documents: [document],
+						sessions: [
+							{
+								id: "s_a",
+								documentId: null,
+								date: "2026-12-10",
+								startedAt: NOW,
+								activeMs: 1_000,
+								wordsRead: 10,
+								wpm: 600,
+							},
+						],
+					}),
+				}),
+			() => call("/api/sync/pull", asA),
+			() => call("/api/sync/documents/doc_a", asA),
+		];
+		for (const send of calls) {
+			const refused = await send();
+			expect(refused.status).toBe(409);
+			expect(await refused.json()).toEqual({ error: "account_changed" });
+		}
+		// Nothing reached B's account.
+		const pulled = (await (
+			await call("/api/sync/pull", { cookie: b.cookie })
+		).json()) as { documents: unknown[]; sessions: unknown[] };
+		expect(pulled.documents).toEqual([]);
+		expect(pulled.sessions).toEqual([]);
+		const rows = await env.DB.prepare(
+			"SELECT COUNT(*) AS n FROM sync_documents WHERE account_id = ?1",
+		)
+			.bind(b.accountId)
+			.first<{ n: number }>();
+		expect(rows?.n).toBe(0);
+	});
+
+	it("refuses a call that changes the account without naming the Account it is for", async () => {
+		const { cookie } = await signIn("unnamed@example.com");
+		const unnamed = { cookie, account: null, method: "POST" };
+		const pushed = await call("/api/sync/push", {
+			...unnamed,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({}),
+		});
+		expect(pushed.status).toBe(400);
+		expect(await pushed.json()).toEqual({ error: "account_missing" });
+		// A read names it or not: the pull tells the app whose the session is.
+		expect(
+			(await call("/api/sync/pull", { cookie, account: null })).status,
+		).toBe(200);
 	});
 
 	it("runs announce -> upload (with shared hashDocument check) -> pull -> download -> export", async () => {
@@ -209,6 +338,29 @@ describe("Sync server: /api/sync/* (ticket 53)", () => {
 			body: JSON.stringify(sampleDoc("Tampered text!")),
 		});
 		expect(badUpload.status).toBe(400);
+
+		// The refused upload took its announce with it (R6): the device announces again.
+		const again = await call("/api/sync/announce", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				document: {
+					id: "doc_1",
+					contentHash,
+					language: "en",
+					title: "Synced Book",
+					titleChangedAt: NOW,
+					languageOverride: null,
+					languageOverrideChangedAt: 0,
+					position: { block: 0, offset: 0 },
+					progress: 0,
+					positionChangedAt: NOW,
+				},
+				byteSize: docBytes.byteLength,
+			}),
+		});
+		expect(again.status).toBe(200);
 
 		// Valid upload goes live and bumps cursor.
 		const upload = await call("/api/sync/documents/doc_1", {
@@ -407,7 +559,7 @@ describe("Sync server: /api/sync/* (ticket 53)", () => {
 		).toBe(200);
 
 		// C1: Announce d2, then saturate used_bytes near 1 GB before PUT so PUT loses the race.
-		// d2 must stay 'pending' (NOT 'live') and return 413.
+		// d2 must never go live and the PUT returns 413; its announce is forgotten (issue 110, M4).
 		await call("/api/sync/announce", {
 			method: "POST",
 			cookie,
@@ -448,7 +600,7 @@ describe("Sync server: /api/sync/* (ticket 53)", () => {
 		)
 			.bind(accountId)
 			.first<{ status: string }>();
-		expect(d2Row?.status).toBe("pending");
+		expect(d2Row).toBeNull();
 
 		// C2: Duplicate tombstones in one push cannot drain used_bytes below the live docs' sum.
 		await env.DB.prepare(

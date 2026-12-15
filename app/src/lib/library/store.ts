@@ -21,11 +21,18 @@ import {
 import type { SessionRecord } from "@speeedy/engine";
 import { type LocalWrite, pickLatest, type SyncDocument } from "@speeedy/sync";
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
+import { ownedBy } from "./owner.ts";
 
 /** Bump with a new `upgrade` step whenever a table changes shape. */
 export const SCHEMA_VERSION = 1;
 
 export const LIBRARY_DB_NAME = "speeedy-library";
+
+/**
+ * How long a new import stays off Sync, so the reader can still keep it on this device only.
+ * The page going away sends it sooner.
+ */
+export const IMPORT_HOLD_MS = 30_000;
 
 /** Where a document came from. Session analytics report it as an enum. */
 export type DocumentSource = "own" | "demo" | "share";
@@ -64,6 +71,15 @@ export type DocumentMeta = {
 	/** Kept off Sync on the reader's say-so. */
 	deviceOnly: boolean;
 	deviceOnlyChangedAt: number;
+	/**
+	 * The Account signed in when `deviceOnly` last changed; none signed out. Only the owner's
+	 * own choice deletes the document from its account.
+	 */
+	deviceOnlyBy?: string;
+	/** The Account signed in when it was made, or that it first synced to; none signed out. */
+	owner?: string;
+	/** A new import stays off Sync until then (`IMPORT_HOLD_MS`). */
+	holdUntil?: number;
 	sync: { pending: boolean; remoteId: string | null };
 };
 
@@ -72,9 +88,18 @@ export type Tombstone = {
 	kind: "document";
 	contentHash: string;
 	deletedAt: number;
+	/** The Account signed in when it was deleted, which alone is sent it; none signed out. */
+	owner?: string;
 };
 
-export type SettingEntry = { value: unknown; changedAt: number };
+export type SettingEntry = {
+	value: unknown;
+	changedAt: number;
+	/** The Account signed in when it changed, or that it synced to; none signed out. */
+	owner?: string;
+	/** Changed signed out and kept on this device only, at the question. */
+	localOnly?: true;
+};
 
 export type DailyGoalChange = {
 	id: string;
@@ -82,6 +107,10 @@ export type DailyGoalChange = {
 	/** The local calendar date the goal applies from, `YYYY-MM-DD`. */
 	effectiveDate: string;
 	changedAt: number;
+	/** The Account signed in when it was made, or that it first synced to; none signed out. */
+	owner?: string;
+	/** Kept on this device only by a First sync the reader answered Keep. */
+	localOnly?: true;
 };
 
 export type StoredSession = SessionRecord & {
@@ -89,6 +118,8 @@ export type StoredSession = SessionRecord & {
 	documentId: string | null;
 	/** Recorded while its document was kept on this device only: Sync never sends it. */
 	localOnly?: true;
+	/** The Account signed in when it was made, or that it first synced to; none signed out. */
+	owner?: string;
 	/**
 	 * The language its document was read in, as one primary language (`en` for `en-GB`), the
 	 * reader's choice first: recorded when it is saved, and again when its document is
@@ -103,6 +134,10 @@ export type TrainingResult = {
 	kind: string;
 	completedAt: number;
 	scores: Record<string, number>;
+	/** The Account signed in when it was made, or that it first synced to; none signed out. */
+	owner?: string;
+	/** Kept on this device only by a First sync the reader answered Keep. */
+	localOnly?: true;
 };
 
 /** Everything the backup file carries, read in one transaction. */
@@ -174,7 +209,8 @@ export class LibraryError extends Error {
 }
 
 type ContentRecord = { id: string; document: Document };
-type MetaRecord = { key: string; value: unknown };
+/** `at`: when the value was read, for a value a later reading must not lose to an older one. */
+type MetaRecord = { key: string; value: unknown; at?: number };
 type SettingRecord = SettingEntry & { key: string };
 
 interface LibrarySchema extends DBSchema {
@@ -207,6 +243,24 @@ interface LibrarySchema extends DBSchema {
 type LibraryDb = IDBPDatabase<LibrarySchema>;
 
 const CURRENT_KEY = "currentDocument";
+/** The Account signed in on this device now, stamped on every record made. */
+const SIGNED_IN_KEY = "signedIn";
+/** Every Account ever signed in on this device. */
+const ACCOUNTS_KEY = "accountsSeen";
+/** The owner field for a record made now, from the `meta` store of the write's transaction. */
+const signedInStamp = async (meta: {
+	get(key: string): Promise<MetaRecord | undefined>;
+}): Promise<{ owner?: string }> =>
+	ownedBy((await meta.get(SIGNED_IN_KEY))?.value);
+/** A setting as the device keeps it: its value, when, whose, and whether it stays here. */
+const settingEntry = (entry: SettingEntry): SettingEntry => ({
+	value: entry.value,
+	changedAt: entry.changedAt,
+	...ownedBy(entry.owner),
+	...(entry.localOnly === true ? { localOnly: true } : {}),
+});
+/** Where Sync re-keyed a document to, so a save under its old ID still lands (`moved:<old>`). */
+const movedKey = (id: string) => `moved:${id}`;
 const LANGUAGE_TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -238,7 +292,22 @@ export type LibraryStore = {
 		id: string,
 		language: string | null,
 	): Promise<DocumentMeta>;
-	savePosition(id: string, position: Position, progress: number): Promise<void>;
+	/**
+	 * Save where the reader is, under the ID the document was opened with. With the text's
+	 * `contentHash`, a Position saved after Sync re-keyed that text lands on it, never on
+	 * another text that has since taken the old ID.
+	 */
+	savePosition(
+		id: string,
+		position: Position,
+		progress: number,
+		contentHash?: string,
+		/**
+		 * `readAt`: a Position read then and kept since (a page that went away first). The
+		 * Library keeps a later read it already holds instead.
+		 */
+		options?: { readAt?: number },
+	): Promise<void>;
 	setDeviceOnly(id: string, deviceOnly: boolean): Promise<DocumentMeta>;
 	/**
 	 * Take a Position Sync brought from another device, with that device's read time, when it
@@ -275,6 +344,15 @@ export type LibraryStore = {
 	}): Promise<TrainingResult>;
 	trainingResults(): Promise<TrainingResult[]>;
 
+	/**
+	 * The Account signed in on this device, or null signed out. Every record made from now on
+	 * belongs to it. `at`, when the reading was taken (now by default): a reading older than
+	 * the one held is only added to `accountsSeen`, so a slow answer cannot undo a newer one.
+	 */
+	setSignedIn(account: string | null, at?: number): Promise<void>;
+	/** Every Account ever signed in on this device. */
+	accountsSeen(): Promise<string[]>;
+
 	/** Everything Sync reads, at one moment. */
 	syncRecords(): Promise<SyncRecords>;
 	/**
@@ -287,7 +365,11 @@ export type LibraryStore = {
 	 * Keep a document downloaded from the account, under the account's ID. False when its
 	 * text does not hash to the record's, or when this Library already holds that ID or text.
 	 */
-	receiveDocument(record: SyncDocument, document: Document): Promise<boolean>;
+	receiveDocument(
+		record: SyncDocument,
+		document: Document,
+		owner?: string,
+	): Promise<boolean>;
 
 	/** Everything the backup file carries, read at one moment. */
 	backupSnapshot(): Promise<LibrarySnapshot>;
@@ -355,6 +437,10 @@ function isMeta(value: unknown): value is DocumentMeta {
 		(value.lastReadAt === null || isNumber(value.lastReadAt)) &&
 		typeof value.deviceOnly === "boolean" &&
 		isNumber(value.deviceOnlyChangedAt) &&
+		(value.deviceOnlyBy === undefined ||
+			typeof value.deviceOnlyBy === "string") &&
+		(value.owner === undefined || typeof value.owner === "string") &&
+		(value.holdUntil === undefined || isNumber(value.holdUntil)) &&
 		isRecord(value.sync)
 	);
 }
@@ -403,6 +489,7 @@ function isSession(value: unknown): value is StoredSession {
 		(value.documentId === null || typeof value.documentId === "string") &&
 		(value.finished === undefined || value.finished === true) &&
 		(value.localOnly === undefined || value.localOnly === true) &&
+		(value.owner === undefined || typeof value.owner === "string") &&
 		(value.language === undefined || isSessionLanguage(value.language))
 	);
 }
@@ -509,7 +596,8 @@ export function createLibraryStore(
 			// Hash before the transaction opens: a transaction closes if it waits on anything else.
 			const contentHash = await hashDocument(checked.document);
 			const db = await database();
-			const tx = db.transaction(["documents", "contents"], "readwrite");
+			const tx = db.transaction(["documents", "contents", "meta"], "readwrite");
+			const stamp = await signedInStamp(tx.objectStore("meta"));
 			const existing = await tx
 				.objectStore("documents")
 				.index("byHash")
@@ -544,7 +632,9 @@ export function createLibraryStore(
 				// A stranger wrote a Share Link's text: Sync leaves it alone until the reader says so.
 				deviceOnly: source === "share",
 				deviceOnlyChangedAt: 0,
+				holdUntil: now() + IMPORT_HOLD_MS,
 				sync: { pending: false, remoteId: null },
+				...stamp,
 			};
 			await tx.objectStore("documents").put(meta);
 			await tx
@@ -621,33 +711,81 @@ export function createLibraryStore(
 			);
 		},
 
-		async savePosition(id, position, progress) {
+		async savePosition(given, position, progress, contentHash, options) {
 			if (!isPosition(position) || !isNumber(progress)) {
 				throw new LibraryError("invalid-argument", "Not a Position.");
 			}
 			const clock = now();
-			await update(id, (meta) => {
-				// A read is always later than the last one, so a clock behind the time a Position
-				// came with from another device cannot lose this read on the next sync.
-				const at = Math.max(clock, meta.positionChangedAt + 1);
-				return {
-					...meta,
-					position,
-					progress: Math.min(1, Math.max(0, progress)),
-					positionChangedAt: at,
-					lastReadAt: at,
-				};
+			const db = await database();
+			const tx = db.transaction(["documents", "meta"], "readwrite");
+			const documents = tx.objectStore("documents");
+			// The reader saves under the ID it opened: Sync may have re-keyed that text since, and
+			// another text may have taken the old ID. Follow the re-keys to the text it opened.
+			let meta: DocumentMeta | undefined;
+			let at = given;
+			for (let hop = 0; hop < 8; hop++) {
+				const held = await documents.get(at);
+				if (
+					isMeta(held) &&
+					(contentHash === undefined || held.contentHash === contentHash)
+				) {
+					meta = held;
+					break;
+				}
+				const moved = await tx.objectStore("meta").get(movedKey(at));
+				if (typeof moved?.value !== "string") break;
+				at = moved.value;
+			}
+			if (meta === undefined) {
+				tx.abort();
+				await tx.done.catch(() => undefined);
+				throw new LibraryError("not-found", "No such document.");
+			}
+			const kept = options?.readAt;
+			if (kept !== undefined && meta.positionChangedAt >= kept) {
+				await tx.done;
+				return;
+			}
+			// A read is always later than the last one, so a clock behind the time a Position
+			// came with from another device cannot lose this read on the next sync.
+			const readAt = Math.max(clock, meta.positionChangedAt + 1);
+			await documents.put({
+				...meta,
+				position,
+				progress: Math.min(1, Math.max(0, progress)),
+				positionChangedAt: readAt,
+				lastReadAt: readAt,
 			});
+			await tx.done;
 		},
 
 		async setDeviceOnly(id, deviceOnly) {
 			const at = now();
-			return update(id, (meta) =>
-				// A later time on an unchanged setting would revive a document deleted elsewhere.
-				meta.deviceOnly === deviceOnly
-					? meta
-					: { ...meta, deviceOnly, deviceOnlyChangedAt: at },
-			);
+			const db = await database();
+			const tx = db.transaction(["documents", "meta"], "readwrite");
+			const documents = tx.objectStore("documents");
+			const meta = await documents.get(id);
+			if (!isMeta(meta)) {
+				tx.abort();
+				await tx.done.catch(() => undefined);
+				throw new LibraryError("not-found", "No such document.");
+			}
+			// A later time on an unchanged setting would revive a document deleted elsewhere.
+			if (meta.deviceOnly === deviceOnly) {
+				await tx.done;
+				return meta;
+			}
+			const by = (await signedInStamp(tx.objectStore("meta"))).owner;
+			const { deviceOnlyBy: _before, ...rest } = meta;
+			const next: DocumentMeta = {
+				...rest,
+				deviceOnly,
+				deviceOnlyChangedAt: at,
+				...(by === undefined ? {} : { deviceOnlyBy: by }),
+			};
+			await documents.put(next);
+			await tx.done;
+			return next;
 		},
 
 		async applyRemotePosition(id, remote) {
@@ -718,11 +856,13 @@ export function createLibraryStore(
 			}
 			await tx.objectStore("documents").delete(id);
 			await tx.objectStore("contents").delete(id);
+			const stamp = await signedInStamp(tx.objectStore("meta"));
 			await tx.objectStore("tombstones").put({
 				id,
 				kind: "document",
 				contentHash: meta.contentHash,
 				deletedAt: now(),
+				...stamp,
 			});
 			const current = await tx.objectStore("meta").get(CURRENT_KEY);
 			if (current?.value === id)
@@ -778,7 +918,15 @@ export function createLibraryStore(
 				throw new LibraryError("invalid-argument", "A setting needs a name.");
 			}
 			const db = await database();
-			await db.put("settings", { key, value, changedAt: now() });
+			const tx = db.transaction(["settings", "meta"], "readwrite");
+			const stamp = await signedInStamp(tx.objectStore("meta"));
+			await tx.objectStore("settings").put({
+				key,
+				value,
+				changedAt: now(),
+				...stamp,
+			});
+			await tx.done;
 		},
 
 		async settings() {
@@ -797,14 +945,18 @@ export function createLibraryStore(
 				);
 			}
 			checkDate(effectiveDate);
+			const db = await database();
+			const tx = db.transaction(["dailyGoalChanges", "meta"], "readwrite");
+			const stamp = await signedInStamp(tx.objectStore("meta"));
 			const change: DailyGoalChange = {
 				id: newId(),
 				minutes,
 				effectiveDate,
 				changedAt: now(),
+				...stamp,
 			};
-			const db = await database();
-			await db.put("dailyGoalChanges", change);
+			await tx.objectStore("dailyGoalChanges").put(change);
+			await tx.done;
 			return change;
 		},
 
@@ -824,7 +976,9 @@ export function createLibraryStore(
 				throw new LibraryError("invalid-argument", "Not a Session.");
 			}
 			const db = await database();
-			const tx = db.transaction(["documents", "sessions"], "readwrite");
+			const tx = db.transaction(["documents", "sessions", "meta"], "readwrite");
+			const stamp = await signedInStamp(tx.objectStore("meta"));
+			Object.assign(stored, stamp);
 			const documentId = stored.documentId;
 			const meta =
 				documentId === null
@@ -850,20 +1004,54 @@ export function createLibraryStore(
 		},
 
 		async addTrainingResult(result) {
+			const db = await database();
+			const tx = db.transaction(["trainingResults", "meta"], "readwrite");
+			const stamp = await signedInStamp(tx.objectStore("meta"));
 			const stored: TrainingResult = {
 				id: newId(),
 				kind: result.kind,
 				completedAt: now(),
 				scores: result.scores,
+				...stamp,
 			};
-			const db = await database();
-			await db.put("trainingResults", stored);
+			await tx.objectStore("trainingResults").put(stored);
+			await tx.done;
 			return stored;
 		},
 
 		async trainingResults() {
 			const db = await database();
 			return db.getAllFromIndex("trainingResults", "byCompletedAt");
+		},
+
+		async setSignedIn(account, at = now()) {
+			const db = await database();
+			const tx = db.transaction("meta", "readwrite");
+			const store = tx.objectStore("meta");
+			const heldAt = (await store.get(SIGNED_IN_KEY))?.at;
+			// A reading older than the one held (a slow answer, another tab's) changes nothing. One
+			// held from the future is stale: the clock was put back since.
+			if (!isNumber(heldAt) || heldAt <= at || heldAt > now())
+				await store.put({ key: SIGNED_IN_KEY, value: account, at });
+			if (account !== null) {
+				const seen = await store.get(ACCOUNTS_KEY);
+				const accounts = Array.isArray(seen?.value)
+					? seen.value.filter(
+							(each): each is string => typeof each === "string",
+						)
+					: [];
+				if (!accounts.includes(account))
+					await store.put({ key: ACCOUNTS_KEY, value: [...accounts, account] });
+			}
+			await tx.done;
+		},
+
+		async accountsSeen() {
+			const db = await database();
+			const seen = await db.get("meta", ACCOUNTS_KEY);
+			return Array.isArray(seen?.value)
+				? seen.value.filter((each): each is string => typeof each === "string")
+				: [];
 		},
 
 		async syncRecords() {
@@ -894,10 +1082,7 @@ export function createLibraryStore(
 				tombstones,
 				sessions: sessions.filter(isSession),
 				settings: Object.fromEntries(
-					settings.map(({ key, value, changedAt }) => [
-						key,
-						{ value, changedAt },
-					]),
+					settings.map(({ key, ...entry }) => [key, settingEntry(entry)]),
 				),
 				dailyGoalChanges: goals,
 				trainingResults: training,
@@ -983,6 +1168,7 @@ export function createLibraryStore(
 						const current = await meta.get(CURRENT_KEY);
 						if (current?.value === write.from)
 							await meta.put({ key: CURRENT_KEY, value: write.to });
+						await meta.put({ key: movedKey(write.from), value: write.to });
 						break;
 					}
 					case "remove-document": {
@@ -1004,10 +1190,12 @@ export function createLibraryStore(
 					case "set-device-only": {
 						const held = await documents.get(write.id);
 						if (!isMeta(held)) break;
+						const { deviceOnlyBy: _before, ...rest } = held;
 						await documents.put({
-							...held,
+							...rest,
 							deviceOnly: true,
 							deviceOnlyChangedAt: write.at,
+							...(write.by === undefined ? {} : { deviceOnlyBy: write.by }),
 						});
 						break;
 					}
@@ -1020,8 +1208,7 @@ export function createLibraryStore(
 					case "put-setting":
 						await tx.objectStore("settings").put({
 							key: write.key,
-							value: write.entry.value,
-							changedAt: write.entry.changedAt,
+							...settingEntry(write.entry),
 						});
 						break;
 					case "put-goal-change":
@@ -1030,12 +1217,34 @@ export function createLibraryStore(
 					case "put-training-result":
 						await tx.objectStore("trainingResults").put(write.result);
 						break;
+					case "own": {
+						const owner = write.account;
+						for (const id of write.documents) {
+							const held = await documents.get(id);
+							if (isMeta(held)) await documents.put({ ...held, owner });
+						}
+						for (const id of write.sessions) {
+							const held = await sessions.get(id);
+							if (isSession(held)) await sessions.put({ ...held, owner });
+						}
+						const goals = tx.objectStore("dailyGoalChanges");
+						for (const id of write.dailyGoalChanges) {
+							const held = await goals.get(id);
+							if (held) await goals.put({ ...held, owner });
+						}
+						const results = tx.objectStore("trainingResults");
+						for (const id of write.trainingResults) {
+							const held = await results.get(id);
+							if (held) await results.put({ ...held, owner });
+						}
+						break;
+					}
 				}
 			}
 			await tx.done;
 		},
 
-		async receiveDocument(record, document) {
+		async receiveDocument(record, document, owner) {
 			const checked = validateDocument(document);
 			if (!checked.ok) return false;
 			// Hash before the transaction opens: a transaction closes if it waits on anything else.
@@ -1071,6 +1280,7 @@ export function createLibraryStore(
 				deviceOnly: false,
 				deviceOnlyChangedAt: 0,
 				sync: { pending: false, remoteId: record.id },
+				...ownedBy(owner),
 			};
 			await documents.put(meta);
 			await tx
@@ -1204,8 +1414,14 @@ export function createLibraryStore(
 					}
 				}
 				const writes: Promise<unknown>[] = [];
+				// A document new to this Library is an import: it waits before Sync sends it.
+				const holdUntil = now() + IMPORT_HOLD_MS;
 				for (const { meta, document } of plan.documents) {
-					writes.push(tx.objectStore("documents").put(meta));
+					writes.push(
+						tx
+							.objectStore("documents")
+							.put(document === undefined ? meta : { ...meta, holdUntil }),
+					);
 					if (document !== undefined) {
 						writes.push(
 							tx.objectStore("contents").put({ id: meta.id, document }),

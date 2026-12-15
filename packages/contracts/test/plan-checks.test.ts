@@ -105,7 +105,9 @@ describe("the source walker", () => {
 });
 
 describe("source outside the plans module", () => {
-	it("never checks the plan directly", () => {
+	// It reads every source file in the repo, which on a cold Windows disk takes longer than the
+	// default 5 s.
+	it("never checks the plan directly", { timeout: 30_000 }, () => {
 		const offenders: string[] = [];
 		for (const file of sourceFiles(root)) {
 			const rel = relative(root, file);

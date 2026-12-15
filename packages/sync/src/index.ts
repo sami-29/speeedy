@@ -15,5 +15,10 @@ export {
 	mergeTombstones,
 	pickLatest,
 } from "./merge.ts";
-export { applyPush, SYNCED_SETTINGS, syncDevice } from "./sync.ts";
+export {
+	applyPush,
+	SYNCED_SETTINGS,
+	syncDevice,
+	syncFields,
+} from "./sync.ts";
 export type * from "./types.ts";

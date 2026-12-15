@@ -149,11 +149,16 @@ export function applyWrites(
 				break;
 			case "set-device-only":
 				docs((all) =>
-					all.map((doc) =>
-						doc.id === write.id
-							? { ...doc, deviceOnly: true, deviceOnlyChangedAt: write.at }
-							: doc,
-					),
+					all.map((doc) => {
+						if (doc.id !== write.id) return doc;
+						const { deviceOnlyBy: _by, ...rest } = doc;
+						return {
+							...rest,
+							deviceOnly: true,
+							deviceOnlyChangedAt: write.at,
+							...(write.by === undefined ? {} : { deviceOnlyBy: write.by }),
+						};
+					}),
 				);
 				break;
 			case "drop-tombstone":
@@ -183,6 +188,23 @@ export function applyWrites(
 					trainingResults: upsert(next.trainingResults, write.result),
 				};
 				break;
+			case "own": {
+				const mark = <T extends { id: string }>(
+					records: T[],
+					ids: readonly string[],
+				): T[] =>
+					records.map((each) =>
+						ids.includes(each.id) ? { ...each, owner: write.account } : each,
+					);
+				next = {
+					...next,
+					documents: mark(next.documents, write.documents),
+					sessions: mark(next.sessions, write.sessions),
+					dailyGoalChanges: mark(next.dailyGoalChanges, write.dailyGoalChanges),
+					trainingResults: mark(next.trainingResults, write.trainingResults),
+				};
+				break;
+			}
 		}
 	}
 	return next;

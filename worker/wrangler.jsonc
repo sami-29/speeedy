@@ -102,6 +102,14 @@
 			"name": "SYNC_LIMITER",
 			"namespace_id": "1007",
 			"simple": { "limit": 10, "period": 60 }
+		},
+		// Sync texts (announce, upload, download), per Account: a First sync sends two
+		// requests per document. The quota does not bound announces; worker/src/sync.ts caps
+		// the ones waiting for their text.
+		{
+			"name": "SYNC_TEXT_LIMITER",
+			"namespace_id": "1008",
+			"simple": { "limit": 120, "period": 60 }
 		}
 	],
 	// One EU D1 for every module; each owns its prefixed tables.

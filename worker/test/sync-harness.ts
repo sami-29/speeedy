@@ -20,6 +20,8 @@ const PERIOD_END = Date.UTC(2027, 0, 10, 12, 0, 0);
 
 let mail: { subject?: string; text?: string }[] = [];
 let ipCounter = 0;
+/** The Account each signed-in cookie is for, so a Sync call names it as the app does. */
+const accountOf = new Map<string, string>();
 
 const fakeEmail = {
 	async send(message: { subject?: string; text?: string }) {
@@ -32,14 +34,29 @@ export type CallInit = RequestInit & {
 	cookie?: string;
 	/** The `x-sync-protocol` header; null sends none. */
 	protocol?: number | null;
+	/**
+	 * The `x-sync-account` header a Sync call sends: the cookie's own Account unless named;
+	 * null sends none.
+	 */
+	account?: string | null;
 	/** Bindings to replace for this request. */
 	bindings?: Record<string, unknown>;
 };
 
 /** One request to the Worker, as the browser on speeedy.app would send it. */
 export async function call(path: string, init: CallInit = {}) {
-	const { cookie, protocol = SYNC_PROTOCOL_CURRENT, bindings, ...rest } = init;
+	const {
+		cookie,
+		protocol = SYNC_PROTOCOL_CURRENT,
+		account,
+		bindings,
+		...rest
+	} = init;
 	const headers = new Headers(rest.headers);
+	const named =
+		account === undefined && cookie ? accountOf.get(cookie) : account;
+	if (named && path.startsWith("/api/sync/") && !headers.has("x-sync-account"))
+		headers.set("x-sync-account", named);
 	if (rest.method && rest.method !== "GET" && !headers.has("origin")) {
 		headers.set("origin", SITE);
 		headers.set("sec-fetch-site", "same-origin");
@@ -67,6 +84,7 @@ export async function call(path: string, init: CallInit = {}) {
 /** A rate limiter that never says no, for tests about something else. */
 export const UNLIMITED = {
 	SYNC_LIMITER: { limit: async () => ({ success: true }) },
+	SYNC_TEXT_LIMITER: { limit: async () => ({ success: true }) },
 };
 
 /**
@@ -88,6 +106,8 @@ export function browserFetch(
 			headers,
 			cookie,
 			protocol: null,
+			// The app names the Account itself.
+			account: null,
 			bindings,
 		});
 		return response;
@@ -118,6 +138,7 @@ export async function signIn(
 	);
 	if (!session) throw new Error("sign-in failed");
 	const accountId = session.account.id;
+	accountOf.set(cookie, accountId);
 	if (plus) {
 		await env.DB.prepare(
 			`INSERT INTO billing_entitlements (account_id, plan, status, provider, period_end, first_active_at, as_of)
@@ -140,6 +161,7 @@ export async function signIn(
 export function useSyncHarness() {
 	beforeEach(async () => {
 		mail = [];
+		accountOf.clear();
 		vi.spyOn(clock, "now").mockReturnValue(NOW);
 		await env.DB.batch([
 			env.DB.prepare("DELETE FROM auth_accounts"),

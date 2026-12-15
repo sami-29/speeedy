@@ -31,11 +31,25 @@ import { readJson } from "./body";
 import { json, notFound } from "./respond";
 import { refuseCrossSite } from "./same-site";
 
-/** Current Sync protocol version; current and previous (1, 2) are accepted. */
-export const SYNC_PROTOCOL_CURRENT = 2;
-const SUPPORTED_PROTOCOLS = new Set([1, 2]);
+/**
+ * The Sync protocol version, and the only one accepted. 3: an app that keeps each record's
+ * owning Account and names the Account a pass is for. An older app merges without either, so
+ * it gets 426 until it updates.
+ */
+export const SYNC_PROTOCOL_CURRENT = 3;
+const SUPPORTED_PROTOCOLS = new Set([3]);
 const MAX_PUSH_BYTES = 1_000_000;
 const MAX_ANNOUNCE_BYTES = 16_384;
+
+/**
+ * Announces an Account may have waiting for their text.
+ * An honest client uploads each text right after announcing it, so only a few ever wait;
+ * the cap bounds the rows the text limiter's 120 a minute could otherwise leave behind.
+ */
+export const MAX_PENDING_ANNOUNCES = 100;
+
+/** An announce older than this no longer counts against the cap; the daily sweep removes it. */
+const PENDING_WINDOW_MS = 60 * 60_000;
 const PULL_PAGE_DEFAULT = 100;
 const PULL_PAGE_MAX = 200;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -113,14 +127,35 @@ interface SyncGateOk {
 }
 
 /**
- * The checks every Sync route runs: same site, protocol, a session, Plus, and (unless
- * `needsConsent` is false, as for turning Sync off) the Account's consent to Sync.
+ * Which per-Account limit a route counts against. Texts (announce, upload, download) have
+ * their own, higher one: a First sync sends one announce and one upload per document. The
+ * storage quota does not bound these requests by itself: a pending announce costs no quota.
+ * What bounds them is `MAX_PENDING_ANNOUNCES`, the quota check before an upload reads its
+ * body, and dropping an announce whose upload could not go live.
+ */
+type SyncLimit = "records" | "texts";
+
+/**
+ * The Account a call is for (`x-sync-account`): the one the pass's pull answered for. A call
+ * that changes the account must name it, and any call that names another Account than the
+ * session's is refused with 409 `account_changed` before anything is read or written, so a
+ * sign-in elsewhere mid-pass moves no reader's records into another's account (security Gate
+ * of issue 112, M1).
+ */
+type NamedAccount = "required" | "checked";
+
+/**
+ * The checks every Sync route runs: same site, protocol, a session, the Account the call
+ * names, Plus, and (unless `needsConsent` is false, as for turning Sync off) the Account's
+ * consent to Sync.
  */
 async function gateSync(
 	request: Request,
 	env: AccountEnv,
 	mutating: boolean,
 	needsConsent = true,
+	counts: SyncLimit = "records",
+	named: NamedAccount = "checked",
 ): Promise<SyncGateOk | { ok: false; response: Response }> {
 	if (mutating) {
 		const refused = refuseCrossSite(request);
@@ -133,6 +168,8 @@ async function gateSync(
 	const signedIn = await requireSession(request);
 	if (!signedIn)
 		return { ok: false, response: json(401, { error: "signed_out" }) };
+	const wrongAccount = accountRefusal(request, signedIn.account.id, named);
+	if (wrongAccount) return { ok: false, response: wrongAccount };
 	const now = clock.now();
 	const entitlement = await entitlementOf(env, signedIn.account.id, now);
 	const account = entitlement ? { entitlement } : null;
@@ -143,9 +180,8 @@ async function gateSync(
 		// Nothing is stored or served until the Account has agreed on the consent screen.
 		return { ok: false, response: json(403, { error: "sync_off" }) };
 	}
-	const limited = await env.SYNC_LIMITER.limit({
-		key: `sync:${signedIn.account.id}`,
-	});
+	const limiter = counts === "texts" ? env.SYNC_TEXT_LIMITER : env.SYNC_LIMITER;
+	const limited = await limiter.limit({ key: `sync:${signedIn.account.id}` });
 	if (!limited.success) {
 		return { ok: false, response: json(429, { error: "rate_limited" }) };
 	}
@@ -470,6 +506,8 @@ async function pull(request: Request, env: AccountEnv): Promise<Response> {
 			reset,
 			hasMore,
 			usedBytes: state.used_bytes,
+			// Whose session this is: a tab still on another Account stops before it merges.
+			account: accountId,
 			documents: sliceDocs.map(rowToDoc),
 			tombstones: sliceTombs.map(
 				(r): SyncTombstone => ({
@@ -516,7 +554,7 @@ async function pull(request: Request, env: AccountEnv): Promise<Response> {
 
 /** `POST /api/sync/announce`: checks 100 MB doc cap, duplicate contentHash, and 1 GB cap. */
 async function announce(request: Request, env: AccountEnv): Promise<Response> {
-	const gate = await gateSync(request, env, true);
+	const gate = await gateSync(request, env, true, true, "texts", "required");
 	if (!gate.ok) return gate.response;
 	const { accountId, cookie, maxTotalBytes, maxDocBytes, now } = gate;
 	const body = (await readJson(request, MAX_ANNOUNCE_BYTES)) as
@@ -568,6 +606,18 @@ async function announce(request: Request, env: AccountEnv): Promise<Response> {
 		return json(413, { error: "library_full" }, { "set-cookie": cookie });
 	}
 
+	// Announced again, a waiting one keeps its row; a new one needs room among the waiting.
+	if (sameId?.status !== "pending") {
+		const waiting = await env.DB.prepare(
+			"SELECT COUNT(*) AS n FROM sync_documents WHERE account_id = ?1 AND status = 'pending' AND announced_at > ?2",
+		)
+			.bind(accountId, now - PENDING_WINDOW_MS)
+			.first<{ n: number }>();
+		if ((waiting?.n ?? 0) >= MAX_PENDING_ANNOUNCES) {
+			return json(429, { error: "too_many_pending" }, { "set-cookie": cookie });
+		}
+	}
+
 	const announced = await env.DB.prepare(
 		`INSERT INTO sync_documents (
 		   account_id, id, content_hash, language, title, title_changed_at,
@@ -613,7 +663,7 @@ async function uploadDocument(
 	env: AccountEnv,
 	docId: string,
 ): Promise<Response> {
-	const gate = await gateSync(request, env, true);
+	const gate = await gateSync(request, env, true, true, "texts", "required");
 	if (!gate.ok) return gate.response;
 	const { accountId, cookie, maxTotalBytes, maxDocBytes } = gate;
 	if (!SAFE_ID.test(docId)) return json(400, { error: "invalid_request" });
@@ -621,10 +671,10 @@ async function uploadDocument(
 
 	const stateBefore = await ensureSyncAccount(env, accountId);
 	const pending = await env.DB.prepare(
-		"SELECT content_hash, status FROM sync_documents WHERE account_id = ?1 AND id = ?2",
+		"SELECT content_hash, status, byte_size FROM sync_documents WHERE account_id = ?1 AND id = ?2",
 	)
 		.bind(accountId, docId)
-		.first<{ content_hash: string; status: string }>();
+		.first<{ content_hash: string; status: string; byte_size: number }>();
 	if (!pending) return json(404, { error: "not_announced" });
 	if (pending.status === "live") {
 		return json(
@@ -634,27 +684,38 @@ async function uploadDocument(
 		);
 	}
 
-	const rawBytes = await readCappedBytes(request, maxDocBytes);
-	if (rawBytes === null) {
-		return json(413, { error: "document_too_large" }, { "set-cookie": cookie });
+	// An announce that no longer fits is refused before its body is read, and forgotten, so
+	// the same upload cannot be sent at it again.
+	if (stateBefore.used_bytes + pending.byte_size > maxTotalBytes) {
+		await forgetPending(env, accountId, docId);
+		return json(413, { error: "library_full" }, { "set-cookie": cookie });
 	}
-	if (rawBytes.byteLength === 0) {
-		return json(400, { error: "invalid_document" });
-	}
+
+	// The body is read no further than the size announced, which the quota above was checked
+	// against. Any upload that is not the announced text forgets the announce.
+	const refuse = async (status: number, error: string) => {
+		await forgetPending(env, accountId, docId);
+		return json(status, { error }, { "set-cookie": cookie });
+	};
+	const rawBytes = await readCappedBytes(
+		request,
+		Math.min(maxDocBytes, pending.byte_size),
+	);
+	if (rawBytes === null) return refuse(413, "document_too_large");
+	if (rawBytes.byteLength === 0) return refuse(400, "invalid_document");
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(new TextDecoder().decode(rawBytes));
 	} catch {
-		return json(400, { error: "invalid_document" });
+		return refuse(400, "invalid_document");
 	}
 	const checked = validateDocument(parsed);
-	if (!checked.ok) return json(400, { error: "invalid_document" });
+	if (!checked.ok) return refuse(400, "invalid_document");
 
 	// Shared content hash from @speeedy/contracts (same function the device runs).
 	const computedHash = await hashDocument(checked.document);
-	if (computedHash !== pending.content_hash) {
-		return json(400, { error: "hash_mismatch" });
-	}
+	if (computedHash !== pending.content_hash)
+		return refuse(400, "hash_mismatch");
 
 	const key = documentR2Key(accountId, stateBefore.generation, docId);
 	await env.SYNC_BUCKET.put(key, rawBytes, {
@@ -715,8 +776,9 @@ async function uploadDocument(
 			);
 		}
 		// Losing racer filled the 1 GB cap, a twin went live, or Sync was turned off: delete our
-		// R2 object immediately.
+		// R2 object immediately, and the announce with it, so it cannot be uploaded again.
 		await env.SYNC_BUCKET.delete(key).catch(() => {});
+		await forgetPending(env, accountId, docId);
 		if (!(await consentIsOn(env, accountId))) {
 			return json(403, { error: "sync_off" }, { "set-cookie": cookie });
 		}
@@ -737,7 +799,7 @@ async function downloadDocument(
 	env: AccountEnv,
 	docId: string,
 ): Promise<Response> {
-	const gate = await gateSync(request, env, false);
+	const gate = await gateSync(request, env, false, true, "texts");
 	if (!gate.ok) return gate.response;
 	const { accountId, cookie } = gate;
 	if (!SAFE_ID.test(docId)) return json(400, { error: "invalid_request" });
@@ -773,7 +835,7 @@ async function push(
 	env: AccountEnv,
 	ctx: ExecutionContext,
 ): Promise<Response> {
-	const gate = await gateSync(request, env, true);
+	const gate = await gateSync(request, env, true, true, "records", "required");
 	if (!gate.ok) return gate.response;
 	const { accountId, cookie } = gate;
 
@@ -1161,7 +1223,7 @@ async function push(
 /**
  * Deletes the Account's server copy and records Sync as off, in one D1 batch. The
  * generation rotates, so every device runs First sync if Sync is turned back on, and only
- * the old generation's R2 prefix is purged, in `waitUntil` (M2).
+ * the old generation's R2 prefix is purged, in `waitUntil`.
  */
 async function wipeServerCopy(
 	env: AccountEnv,
@@ -1254,6 +1316,20 @@ function upsertConsent(
  * `{ consent }` records one; `off` turns Sync off, which deletes any server copy.
  * Needs a session but not Plus: the answer belongs to the Account, whatever its plan.
  */
+/** The refusal for a call naming another Account than the session's, or none when required. */
+function accountRefusal(
+	request: Request,
+	accountId: string,
+	named: NamedAccount,
+): Response | null {
+	const expected = request.headers.get("x-sync-account");
+	if (expected === null && named === "required")
+		return json(400, { error: "account_missing" });
+	if (expected !== null && expected !== accountId)
+		return json(409, { error: "account_changed" });
+	return null;
+}
+
 async function consent(
 	request: Request,
 	env: AccountEnv,
@@ -1288,6 +1364,10 @@ async function consent(
 			cookie,
 		);
 	}
+	// An answer names the Account whose settings it was given on: a tab left on another
+	// Account turns nothing on or off for this one.
+	const wrongAccount = accountRefusal(request, accountId, "required");
+	if (wrongAccount) return wrongAccount;
 	const limited = await env.SYNC_LIMITER.limit({ key: `sync:${accountId}` });
 	if (!limited.success) return json(429, { error: "rate_limited" });
 	const body = (await readJson(request, 1024)) as
@@ -1317,6 +1397,19 @@ async function hasServerCopy(
 		.bind(accountId)
 		.first();
 	return row !== null;
+}
+
+/** Drops an announce that will not go live. A live row with that ID is left alone. */
+async function forgetPending(
+	env: AccountEnv,
+	accountId: string,
+	docId: string,
+): Promise<void> {
+	await env.DB.prepare(
+		"DELETE FROM sync_documents WHERE account_id = ?1 AND id = ?2 AND status = 'pending'",
+	)
+		.bind(accountId, docId)
+		.run();
 }
 
 /** Clears announced-but-never-uploaded sync documents older than `cutoffMs` (ticket 51 / 53). */

@@ -6,6 +6,7 @@ import {
 	SYNCED_SETTINGS,
 	type SyncDocument,
 	syncDevice,
+	syncFields,
 } from "@speeedy/sync";
 import {
 	announceDocument,
@@ -36,7 +37,8 @@ export type SyncPort = {
 	/** A document's text on this device, or null when it holds none. */
 	textOf(id: string): Promise<string | null>;
 	/** Stores a document downloaded from the account, with its text. */
-	receive(document: SyncDocument, text: string): Promise<void>;
+	/** `owner`: the Account it was downloaded for, which owns it on this device. */
+	receive(document: SyncDocument, text: string, owner?: string): Promise<void>;
 	/** A fresh document ID, for a document that has to be uploaded again. */
 	newId(): string;
 	now(): number;
@@ -49,7 +51,12 @@ export type Place = { position: Position; progress: number };
 export type PositionMove = { id: string; from: Place; to: Place };
 
 export type SyncOutcome =
-	| { status: "question"; documents: number }
+	| {
+			status: "question";
+			documents: number;
+			/** Only when another Account used this device: reading records made signed out. */
+			records?: number;
+	  }
 	| {
 			status: "synced";
 			cursor: string;
@@ -60,10 +67,25 @@ export type SyncOutcome =
 			refused: number;
 			/** Positions another device moved, so an open document can say so. */
 			moved: PositionMove[];
+			/**
+			 * How long until the earliest new import this pass left held may go up; null when
+			 * none was held.
+			 */
+			holdLeftMs: number | null;
 	  }
 	| {
 			status: "unavailable";
-			reason: "offline" | "signed-out" | "not-plus" | "sync-off" | "error";
+			/**
+			 * `account-changed`: the session is now another Account's (a sign-in in another
+			 * tab, say). Nothing moved; Sync starts again for whoever is signed in.
+			 */
+			reason:
+				| "offline"
+				| "signed-out"
+				| "not-plus"
+				| "sync-off"
+				| "error"
+				| "account-changed";
 			detail?: string;
 	  };
 
@@ -77,8 +99,15 @@ export type SyncPass = {
 	cursor: string | null;
 	/** The reader's answer to First sync's one question, when they gave one. */
 	firstSyncAnswer?: FirstSyncAnswer;
-	/** This device last synced with another Account: First sync asks even of an empty one. */
-	otherAccount?: boolean;
+	/** The Account signed in. The pass stops if the server answers for another. */
+	account?: string;
+	/**
+	 * Another Account that was signed in on this device before: First sync asks about what was
+	 * made signed out even of an empty account, and keeps it here unless the reader adds it.
+	 */
+	otherAccount?: string;
+	/** The page is going away: new imports go up now, though their hold has not ended. */
+	sendHeld?: boolean;
 	syncedSettings?: readonly string[];
 };
 
@@ -87,7 +116,9 @@ export async function runSync({
 	fetcher = fetch,
 	cursor,
 	firstSyncAnswer,
-	otherAccount = false,
+	account,
+	otherAccount,
+	sendHeld,
 	syncedSettings = SYNCED_SETTINGS,
 }: SyncPass): Promise<SyncOutcome> {
 	// The merge reads the server's side as the whole account: a document or delete missing
@@ -95,41 +126,62 @@ export async function runSync({
 	// texts), and the cursor serves only to say which generation this device last saw.
 	const server = await pullAll(fetcher, null);
 	if (isSyncFailure(server)) return unavailable(server);
+	// The server says whose the session is. A tab still on an Account that signed out
+	// elsewhere must not merge its Library into the one signed in now.
+	if (account !== undefined && server.account !== account)
+		return { status: "unavailable", reason: "account-changed" };
+	// Every later call names that Account, and the server refuses it once the session is
+	// another's, so a sign-in elsewhere mid-pass moves nothing.
+	const pinned = server.account;
 
 	const device = await port.readDevice(generationOf(cursor));
+	const now = port.now();
 	const merged = syncDevice({
 		device,
 		server,
-		now: port.now(),
+		now,
 		newId: () => port.newId(),
 		firstSyncAnswer,
-		otherAccount,
+		...(account === undefined ? {} : { account }),
+		...(otherAccount === undefined ? {} : { otherAccount }),
+		...(sendHeld ? { sendHeld } : {}),
 		syncedSettings,
 	});
 	if (merged.status === "question")
-		return { status: "question", documents: merged.documents };
+		return merged.records === undefined
+			? { status: "question", documents: merged.documents }
+			: {
+					status: "question",
+					documents: merged.documents,
+					records: merged.records,
+				};
 
 	// Texts go up before the records that name them: the server refuses a document whose text
 	// it does not hold yet, and accepts the push only once the hashes line up.
 	let uploaded = 0;
+	const deviceDocs = new Map(
+		merged.device.documents.map((each) => [each.id, each]),
+	);
 	for (const id of merged.push.uploads) {
 		const text = await port.textOf(id);
 		if (text === null) continue;
-		const document = merged.device.documents.find((each) => each.id === id);
+		const document = deviceDocs.get(id);
 		if (!document) continue;
+		// Only what the account keeps: who owns it here, and who chose what, stay here.
 		const announced = await announceDocument(
 			fetcher,
-			document,
+			syncFields(document),
 			new TextEncoder().encode(text).length,
+			pinned,
 		);
 		if (isSyncFailure(announced)) return unavailable(announced);
 		if (announced.status !== "upload") continue;
-		const put = await uploadText(fetcher, id, text);
+		const put = await uploadText(fetcher, id, text, pinned);
 		if (put !== true) return unavailable(put);
 		uploaded++;
 	}
 
-	const pushed = await pushSync(fetcher, merged.push);
+	const pushed = await pushSync(fetcher, merged.push, pinned);
 	if (isSyncFailure(pushed)) return unavailable(pushed);
 
 	await port.applyWrites(merged.writes);
@@ -144,9 +196,9 @@ export async function runSync({
 	for (const id of merged.downloads) {
 		const document = documents.get(id);
 		if (!document) continue;
-		const text = await downloadText(fetcher, id);
+		const text = await downloadText(fetcher, id, pinned);
 		if (text === null) continue;
-		await port.receive(document, text);
+		await port.receive(document, text, account);
 		downloaded++;
 	}
 
@@ -158,6 +210,8 @@ export async function runSync({
 		downloaded,
 		refused: pushed.refused.length,
 		moved,
+		holdLeftMs:
+			merged.holdEnds === null ? null : Math.max(0, merged.holdEnds - now),
 	};
 }
 
@@ -200,7 +254,13 @@ export function generationOf(cursor: string | null): string | null {
 }
 
 function unavailable(failure: {
-	kind: "offline" | "signed-out" | "not-plus" | "sync-off" | "error";
+	kind:
+		| "offline"
+		| "signed-out"
+		| "not-plus"
+		| "sync-off"
+		| "account-changed"
+		| "error";
 	status?: number;
 	error?: string;
 }): SyncOutcome {

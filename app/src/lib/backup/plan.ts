@@ -12,6 +12,7 @@ import {
 	type SettingEntry,
 	type SyncDocument,
 } from "@speeedy/sync";
+import { ownedBy } from "../library/owner.ts";
 import type {
 	DocumentMeta,
 	RestoreBase,
@@ -99,23 +100,44 @@ export function planRestore(
 		if (twin !== undefined) {
 			documentsMatched += 1;
 			libraryId.set(entry.id, twin.id);
+			const lastReadAt = later(twin.lastReadAt, entry.lastReadAt ?? null);
+			// Another Account's copy: its choices are that Account's, and would reach this one's
+			// account with this copy's next pass. Only when it was last read merges.
+			if (twin.owner !== undefined && entry.owner !== twin.owner) {
+				const next: DocumentMeta = { ...twin, lastReadAt };
+				if (!same(next, twin)) documents.push({ meta: next });
+				continue;
+			}
 			const merged = mergeDocument(
 				syncFields(twin),
 				syncFields({ ...entry, id: twin.id, position }),
 			);
-			const deviceOnly = pickLatest(
-				{ value: twin.deviceOnly, at: twin.deviceOnlyChangedAt },
-				{
-					value: entry.deviceOnly ?? false,
-					at: entry.deviceOnlyChangedAt ?? 0,
-				},
-			);
+			// A copy nobody owned here takes the file's owner, but not its device-only choice,
+			// which deletes from that account only when its owner made it here.
+			const deviceOnly =
+				twin.owner === undefined && entry.owner !== undefined
+					? { value: twin.deviceOnly, at: twin.deviceOnlyChangedAt }
+					: pickLatest(
+							{ value: twin.deviceOnly, at: twin.deviceOnlyChangedAt },
+							{
+								value: entry.deviceOnly ?? false,
+								at: entry.deviceOnlyChangedAt ?? 0,
+							},
+						);
+			const owner = twin.owner ?? entry.owner;
+			// Who chose device-only is not in the file: a choice the file brings has no chooser.
+			const { deviceOnlyBy, ...rest } = twin;
+			const keptChoice =
+				deviceOnly.value === twin.deviceOnly &&
+				deviceOnly.at === twin.deviceOnlyChangedAt;
 			const next: DocumentMeta = {
-				...twin,
+				...rest,
 				...merged,
-				lastReadAt: later(twin.lastReadAt, entry.lastReadAt ?? null),
+				lastReadAt,
 				deviceOnly: deviceOnly.value,
 				deviceOnlyChangedAt: deviceOnly.at,
+				...(keptChoice && deviceOnlyBy !== undefined ? { deviceOnlyBy } : {}),
+				...ownedBy(owner),
 			};
 			if (!same(next, twin)) documents.push({ meta: next });
 			continue;
@@ -148,6 +170,7 @@ export function planRestore(
 		};
 		if (each.finished) incoming.finished = true;
 		if (each.localOnly) incoming.localOnly = true;
+		if (each.owner !== undefined) incoming.owner = each.owner;
 		if (each.language !== undefined) incoming.language = each.language;
 		const mine = held.get(each.id);
 		if (mine === undefined) {
@@ -156,11 +179,14 @@ export function planRestore(
 			continue;
 		}
 		const grown = mergeSession(mine, incoming);
-		// Kept on this device only once, kept on this device only for good.
-		const next: StoredSession =
-			mine.localOnly || incoming.localOnly
-				? { ...grown, localOnly: true }
-				: grown;
+		// Kept on this device only once, kept on this device only for good; owned here, owned
+		// by the same Account still.
+		const owner = mine.owner ?? incoming.owner;
+		const next: StoredSession = {
+			...grown,
+			...(mine.localOnly || incoming.localOnly ? { localOnly: true } : {}),
+			...ownedBy(owner),
+		};
 		if (!same(next, mine)) sessions.push(next);
 	}
 
@@ -232,6 +258,7 @@ function newDocument(
 					: null,
 		deviceOnly: entry.deviceOnly ?? false,
 		deviceOnlyChangedAt: entry.deviceOnlyChangedAt ?? 0,
+		...ownedBy(entry.owner),
 		sync: { pending: false, remoteId: null },
 	};
 }

@@ -51,6 +51,8 @@ type Calls = {
 	announce: unknown[];
 	put: { id: string; text: string }[];
 	get: string[];
+	/** The `x-sync-account` header of every call after the pull, in order. */
+	named: { path: string; account: string | null }[];
 };
 
 function fakeWorker(options: {
@@ -60,6 +62,10 @@ function fakeWorker(options: {
 	pullError?: string;
 	offline?: boolean;
 	text?: string;
+	/** The Account the session cookie is for, as the pull names it. */
+	account?: string;
+	/** What the push answers instead of taking it, as worker/src/sync.ts names it. */
+	pushRefused?: { status: number; error: string };
 }): { fetcher: typeof fetch; calls: Calls } {
 	const calls: Calls = {
 		pull: [],
@@ -67,6 +73,7 @@ function fakeWorker(options: {
 		announce: [],
 		put: [],
 		get: [],
+		named: [],
 	};
 	const json = (body: unknown, status = 200) =>
 		new Response(JSON.stringify(body), {
@@ -78,6 +85,11 @@ function fakeWorker(options: {
 		if (options.offline) throw new TypeError("network down");
 		const url = String(input);
 		const method = init?.method ?? "GET";
+		if (!url.startsWith("/api/sync/pull"))
+			calls.named.push({
+				path: url,
+				account: new Headers(init?.headers).get("x-sync-account"),
+			});
 		if (url.startsWith("/api/sync/pull")) {
 			calls.pull.push(url);
 			if (options.pullStatus)
@@ -88,9 +100,15 @@ function fakeWorker(options: {
 				reset: false,
 				hasMore: false,
 				usedBytes: 0,
+				account: options.account ?? "acct-1",
 			});
 		}
 		if (url === "/api/sync/push") {
+			if (options.pushRefused)
+				return json(
+					{ error: options.pushRefused.error },
+					options.pushRefused.status,
+				);
 			calls.push.push(JSON.parse(String(init?.body)));
 			return json({ cursor: `${server.generation}.10`, refused: [] });
 		}
@@ -147,6 +165,7 @@ describe("one Sync pass", () => {
 			downloaded: 0,
 			refused: 0,
 			moved: [],
+			holdLeftMs: null,
 		});
 		expect(calls.pull).toHaveLength(1);
 		expect(calls.push).toEqual([
@@ -161,6 +180,26 @@ describe("one Sync pass", () => {
 			},
 		]);
 		expect(writes).toEqual([]);
+	});
+
+	it("announces only what the account keeps of a document (issue 113, N3)", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const device = deviceState({
+			documents: [
+				{
+					...DOC,
+					deviceOnly: false,
+					deviceOnlyChangedAt: 5,
+					owner: "acct-1",
+					deviceOnlyBy: "acct-other",
+					holdUntil: 1,
+				},
+			],
+		});
+		const { port } = fakePort(device, { texts: { [DOC.id]: "the text" } });
+		await runSync({ port, fetcher, cursor: null, account: "acct-1" });
+		expect(calls.announce).toHaveLength(1);
+		expect((calls.announce[0] as { document: unknown }).document).toEqual(DOC);
 	});
 
 	it("uploads the text before pushing the record that names it", async () => {
@@ -208,8 +247,8 @@ describe("one Sync pass", () => {
 		expect(outcome).toEqual({ status: "question", documents: 1 });
 	});
 
-	it("asks even of an empty account when this device last synced with another Account", async () => {
-		const { fetcher, calls } = fakeWorker({});
+	it("asks even of an empty account when another Account used this device", async () => {
+		const { fetcher, calls } = fakeWorker({ account: "acct-b" });
 		const device = deviceState({
 			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
 		});
@@ -218,15 +257,16 @@ describe("one Sync pass", () => {
 			port,
 			fetcher,
 			cursor: null,
-			otherAccount: true,
+			account: "acct-b",
+			otherAccount: "acct-a",
 		});
-		expect(outcome).toEqual({ status: "question", documents: 1 });
+		expect(outcome).toEqual({ status: "question", documents: 1, records: 0 });
 		expect(calls.announce).toEqual([]);
 		expect(calls.push).toEqual([]);
 	});
 
-	it("sends another Account's documents nowhere when the reader keeps them here", async () => {
-		const { fetcher, calls } = fakeWorker({});
+	it("sends what was made signed out nowhere when the reader keeps it here", async () => {
+		const { fetcher, calls } = fakeWorker({ account: "acct-b" });
 		const device = deviceState({
 			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
 		});
@@ -237,7 +277,8 @@ describe("one Sync pass", () => {
 			port,
 			fetcher,
 			cursor: null,
-			otherAccount: true,
+			account: "acct-b",
+			otherAccount: "acct-a",
 			firstSyncAnswer: "keep",
 		});
 		expect(outcome).toMatchObject({ status: "synced", uploaded: 0 });
@@ -247,6 +288,110 @@ describe("one Sync pass", () => {
 			kind: "set-device-only",
 			id: DOC.id,
 			at: 1_000,
+			by: "acct-b",
+		});
+	});
+
+	it("stops before anything moves when the server answers for another Account (R2)", async () => {
+		// A tab still on Account B while Account A signed in elsewhere: the cookie is A's.
+		const { fetcher, calls } = fakeWorker({ account: "acct-a" });
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port, writes } = fakePort(device, { texts: { [DOC.id]: "b's" } });
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: "g1.3",
+			account: "acct-b",
+		});
+		expect(outcome).toEqual({
+			status: "unavailable",
+			reason: "account-changed",
+		});
+		expect(calls.announce).toEqual([]);
+		expect(calls.push).toEqual([]);
+		expect(writes).toEqual([]);
+	});
+
+	it("names the Account the pull answered for on every later call of the pass (Gate M1)", async () => {
+		const { fetcher, calls } = fakeWorker({
+			account: "acct-a",
+			server: serverState({
+				documents: [{ ...DOC, id: "doc-server", contentHash: "hash-2" }],
+			}),
+			text: "from the account",
+		});
+		const device = deviceState({
+			generation: "gen-1",
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port } = fakePort(device, { texts: { [DOC.id]: "mine" } });
+		// Run with no Account named, the pass still holds to the one the pull answered for.
+		const outcome = await runSync({ port, fetcher, cursor: "gen-1.3" });
+		expect(outcome.status).toBe("synced");
+		expect(calls.named.map((each) => each.path)).toEqual([
+			"/api/sync/announce",
+			`/api/sync/documents/${DOC.id}`,
+			"/api/sync/push",
+			"/api/sync/documents/doc-server",
+		]);
+		expect(calls.named.every((each) => each.account === "acct-a")).toBe(true);
+	});
+
+	it("changes nothing here when the server refuses the push for another Account (Gate M1)", async () => {
+		// The cookie changed to Account B after the pull answered for A.
+		const { fetcher } = fakeWorker({
+			account: "acct-a",
+			pushRefused: { status: 409, error: "account_changed" },
+		});
+		const device = deviceState({
+			documents: [{ ...DOC, deviceOnly: false, deviceOnlyChangedAt: 0 }],
+		});
+		const { port, writes } = fakePort(device, { texts: { [DOC.id]: "a's" } });
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			account: "acct-a",
+		});
+		expect(outcome).toEqual({
+			status: "unavailable",
+			reason: "account-changed",
+		});
+		expect(writes).toEqual([]);
+	});
+
+	it("leaves a new import out until its hold ends, and says how long that is (H2)", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const held = {
+			...DOC,
+			deviceOnly: false,
+			deviceOnlyChangedAt: 0,
+			holdUntil: 1_000 + 12_000,
+		};
+		const { port } = fakePort(deviceState({ documents: [held] }), {
+			texts: { [DOC.id]: "just imported" },
+		});
+		const outcome = await runSync({ port, fetcher, cursor: null });
+		expect(outcome).toMatchObject({
+			status: "synced",
+			uploaded: 0,
+			holdLeftMs: 12_000,
+		});
+		expect(calls.announce).toEqual([]);
+		expect((calls.push[0] as { documents: unknown[] }).documents).toEqual([]);
+
+		const leaving = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			sendHeld: true,
+		});
+		expect(leaving).toMatchObject({
+			status: "synced",
+			uploaded: 1,
+			holdLeftMs: null,
 		});
 	});
 

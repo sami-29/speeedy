@@ -6,8 +6,9 @@ import { m } from "#lib/paraglide/messages.js";
 // First sync's one question (ticket 49): this device holds documents the account lacks.
 // "Add" uploads them; "Keep" marks them device-only and keeps their earlier Sessions here.
 // Documents with the same text merge either way. Escape leaves it unanswered: Sync waits.
-// When this device last synced with another Account, the documents may be that Account's, so
-// "Keep" comes first and takes the focus: the default sends nothing anywhere.
+// When another Account was signed in on this device, what was made signed out may be that
+// reader's, so "Keep" comes first and takes the focus: the default sends nothing anywhere.
+// It can then be about reading history alone, with no document.
 
 let {
 	documents,
@@ -41,7 +42,11 @@ function answer(given: FirstSyncAnswer) {
 >
 	<div class="page-column py-s-5 grid content-start gap-s-4">
 		<h2 class="headline max-w-[24ch]" id="{uid}-title">
-			{documents === 1 ? m.sync_question_one() : m.sync_question({ count: documents })}
+			{documents === 0
+				? m.sync_question_history()
+				: documents === 1
+					? m.sync_question_one()
+					: m.sync_question({ count: documents })}
 		</h2>
 		<div class="flex flex-wrap items-center gap-s-2">
 			{#if keepFirst}

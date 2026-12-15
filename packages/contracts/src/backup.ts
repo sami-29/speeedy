@@ -55,6 +55,11 @@ export type BackupDocument = {
 	/** Kept off Sync on the reader's say-so; a restore keeps it that way. */
 	deviceOnly?: boolean;
 	deviceOnlyChangedAt?: number;
+	/**
+	 * The Account that owns it: signed in when it was made, or the one it first synced to.
+	 * Restored on another device, it still never goes up to any other Account.
+	 */
+	owner?: string;
 	document: Document;
 };
 
@@ -71,6 +76,11 @@ export type BackupSession = {
 	finished?: true;
 	/** Recorded while its document was kept on this device only. */
 	localOnly?: true;
+	/**
+	 * The Account that owns it: signed in when it was made, or the one it first synced to.
+	 * Restored on another device, it still never goes up to any other Account.
+	 */
+	owner?: string;
 	/** The primary language its document was read in (`en`, never `und`); see `isSessionLanguage`. */
 	language?: string;
 };
@@ -80,6 +90,13 @@ export type BackupTrainingResult = {
 	kind: string;
 	completedAt: number;
 	scores: Record<string, number>;
+	/** Kept on this device only by a First sync the reader answered Keep. */
+	localOnly?: true;
+	/**
+	 * The Account that owns it: signed in when it was made, or the one it first synced to.
+	 * Restored on another device, it still never goes up to any other Account.
+	 */
+	owner?: string;
 };
 
 export type BackupDailyGoalChange = {
@@ -88,6 +105,13 @@ export type BackupDailyGoalChange = {
 	/** The local calendar date the goal applies from, `YYYY-MM-DD`. */
 	effectiveDate: string;
 	changedAt: number;
+	/** Kept on this device only by a First sync the reader answered Keep. */
+	localOnly?: true;
+	/**
+	 * The Account that owns it: signed in when it was made, or the one it first synced to.
+	 * Restored on another device, it still never goes up to any other Account.
+	 */
+	owner?: string;
 };
 
 /** One setting with its own change time. A list, so a key can never be `__proto__` in effect. */
@@ -268,6 +292,7 @@ function readDocument(value: unknown, at: string): BackupDocument {
 			"lastReadAt",
 			"deviceOnly",
 			"deviceOnlyChangedAt",
+			"owner",
 			"document",
 		])
 	) {
@@ -356,7 +381,14 @@ function readDocument(value: unknown, at: string): BackupDocument {
 		}
 		out.deviceOnlyChangedAt = value.deviceOnlyChangedAt;
 	}
+	if (value.owner !== undefined) out.owner = readOwner(value.owner, at);
 	return out;
+}
+
+/** The Account a record is held for: an Account ID. */
+function readOwner(value: unknown, at: string): string {
+	if (!isId(value)) return fail(`${at}.owner`);
+	return value;
 }
 
 function readSession(value: unknown, at: string): BackupSession {
@@ -372,6 +404,7 @@ function readSession(value: unknown, at: string): BackupSession {
 			"wpm",
 			"finished",
 			"localOnly",
+			"owner",
 			"language",
 		])
 	) {
@@ -417,6 +450,7 @@ function readSession(value: unknown, at: string): BackupSession {
 		if (value.localOnly !== true) return fail(`${at}.localOnly`);
 		out.localOnly = true;
 	}
+	if (value.owner !== undefined) out.owner = readOwner(value.owner, at);
 	if (value.language !== undefined) {
 		if (!isSessionLanguage(value.language)) return fail(`${at}.language`);
 		out.language = value.language;
@@ -426,7 +460,16 @@ function readSession(value: unknown, at: string): BackupSession {
 
 function readTrainingResult(value: unknown, at: string): BackupTrainingResult {
 	if (!isRecord(value)) return fail(`${at} is not an object`);
-	if (!hasOnlyKeys(value, ["id", "kind", "completedAt", "scores"])) {
+	if (
+		!hasOnlyKeys(value, [
+			"id",
+			"kind",
+			"completedAt",
+			"scores",
+			"localOnly",
+			"owner",
+		])
+	) {
 		return fail(`${at} has a field this version does not know`);
 	}
 	if (!isId(value.id)) return fail(`${at}.id`);
@@ -454,17 +497,32 @@ function readTrainingResult(value: unknown, at: string): BackupTrainingResult {
 			configurable: true,
 		});
 	}
-	return {
+	const out: BackupTrainingResult = {
 		id: value.id,
 		kind: value.kind,
 		completedAt: value.completedAt,
 		scores,
 	};
+	if (value.localOnly !== undefined) {
+		if (value.localOnly !== true) return fail(`${at}.localOnly`);
+		out.localOnly = true;
+	}
+	if (value.owner !== undefined) out.owner = readOwner(value.owner, at);
+	return out;
 }
 
 function readGoalChange(value: unknown, at: string): BackupDailyGoalChange {
 	if (!isRecord(value)) return fail(`${at} is not an object`);
-	if (!hasOnlyKeys(value, ["id", "minutes", "effectiveDate", "changedAt"])) {
+	if (
+		!hasOnlyKeys(value, [
+			"id",
+			"minutes",
+			"effectiveDate",
+			"changedAt",
+			"localOnly",
+			"owner",
+		])
+	) {
 		return fail(`${at} has a field this version does not know`);
 	}
 	if (!isId(value.id)) return fail(`${at}.id`);
@@ -477,12 +535,18 @@ function readGoalChange(value: unknown, at: string): BackupDailyGoalChange {
 	}
 	if (!isDate(value.effectiveDate)) return fail(`${at}.effectiveDate`);
 	if (!isTime(value.changedAt)) return fail(`${at}.changedAt`);
-	return {
+	const out: BackupDailyGoalChange = {
 		id: value.id,
 		minutes: value.minutes as number,
 		effectiveDate: value.effectiveDate,
 		changedAt: value.changedAt,
 	};
+	if (value.localOnly !== undefined) {
+		if (value.localOnly !== true) return fail(`${at}.localOnly`);
+		out.localOnly = true;
+	}
+	if (value.owner !== undefined) out.owner = readOwner(value.owner, at);
+	return out;
 }
 
 function readSetting(value: unknown, at: string): BackupSetting {

@@ -55,6 +55,7 @@ const synced: SyncOutcome = {
 	downloaded: 0,
 	refused: 0,
 	moved: [],
+	holdLeftMs: null,
 };
 const offline: SyncOutcome = {
 	status: "unavailable",

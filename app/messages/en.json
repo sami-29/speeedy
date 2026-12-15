@@ -1244,6 +1244,7 @@
 	"sync_consent_failed": "Couldn't save your answer. Check your connection and try again.",
 	"sync_question": "This device has {count} documents and reading history that aren't in your account",
 	"sync_question_one": "This device has 1 document and reading history that aren't in your account",
+	"sync_question_history": "This device has reading history that isn't in your account",
 	"sync_question_add": "Add them to my account",
 	"sync_question_keep": "Keep them on this device only",
 	"sync_moved": "Moved to where you left off on another device",

@@ -27,11 +27,13 @@ export const SYNC_CURSOR_KEY = "speeedy.sync-cursor";
 
 /**
  * Signed in, Plus includes Sync, and the Account's answer to the consent screen, in one
- * request, with the Account it is for. Signed out, offline or on Free, Sync stays off.
+ * request, with the Account it is for. Signed out, offline or on Free, Sync stays off; only
+ * a signed-out answer says no Account is signed in.
  */
 export async function readGate(fetcher: typeof fetch): Promise<GateReading> {
 	const status = await readConsent(fetcher);
-	if (typeof status === "string") return { gate: "off", account: null };
+	if (status === "signed-out") return { gate: "off", account: null };
+	if (status === "failed") return { gate: "off", account: undefined };
 	const { account } = status;
 	if (!status.sync) return { gate: "off", account };
 	if (status.consent === "on") return { gate: "on", account };
@@ -70,16 +72,14 @@ function create(): SyncController {
 	return createSyncController({
 		gate: async () => {
 			const reading = await readGate(fetch);
-			emit({ kind: "gate", gate: reading.gate });
+			emit({ kind: "gate", gate: reading.gate, account: reading.account });
 			return reading;
 		},
-		pass: ({ cursor, firstSyncAnswer, otherAccount }) =>
-			runSync({
-				port: createLibraryPort(library()),
-				cursor,
-				firstSyncAnswer,
-				otherAccount,
-			}),
+		device: {
+			signedIn: (account, at) => library().setSignedIn(account, at),
+			accountsSeen: () => library().accountsSeen(),
+		},
+		pass: (input) => runSync({ port: createLibraryPort(library()), ...input }),
 		cursor: {
 			read: () => savedCursor(readJson(storage, SYNC_CURSOR_KEY)),
 			write: (saved) => writeJson(storage, SYNC_CURSOR_KEY, saved),
@@ -92,11 +92,27 @@ function create(): SyncController {
 		onQuestion: (documents, otherAccount) =>
 			emit({ kind: "question", documents, otherAccount }),
 		onOutcome: (outcome) => emit({ kind: "outcome", outcome }),
+		onAccountChanged: () => void restartSync(),
 	});
+}
+
+/** Tells this browser's other tabs that who is signed in, or what Sync may do, changed. */
+const ACCOUNT_CHANNEL = "speeedy.account";
+let channel: BroadcastChannel | undefined;
+
+function accountChannel(): BroadcastChannel | undefined {
+	if (channel === undefined && typeof BroadcastChannel !== "undefined") {
+		channel = new BroadcastChannel(ACCOUNT_CHANNEL);
+		// Another tab signed in or out: read the gate again here, so this tab's records and
+		// passes follow the Account signed in now.
+		channel.onmessage = () => void startOver();
+	}
+	return channel;
 }
 
 /** Starts Sync for this page, once. Resolves to the gate it read. */
 export function startSync(): Promise<SyncGate> {
+	accountChannel();
 	if (!controller) {
 		controller = create();
 		const running = controller;
@@ -121,9 +137,15 @@ export function answerFirstSync(
 
 /**
  * Forgets this page's Sync, so the next `startSync` reads the gate again: after the reader
- * answers the consent screen, turns Sync off, signs in or signs out.
+ * answers the consent screen, turns Sync off, signs in or signs out. The browser's other tabs
+ * read it again too.
  */
 export function restartSync(): Promise<SyncGate> {
+	accountChannel()?.postMessage("changed");
+	return startOver();
+}
+
+function startOver(): Promise<SyncGate> {
 	controller?.stop();
 	disconnect?.();
 	controller = undefined;

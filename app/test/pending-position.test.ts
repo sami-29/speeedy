@@ -162,6 +162,27 @@ describe("recoverPendingPosition", () => {
 		expect(storage.items.has(PENDING_POSITION_KEY)).toBe(false);
 	});
 
+	it("follows the text it was read in when Sync moved it to another ID (R7)", async () => {
+		const store = open();
+		const { meta } = await add(store);
+		const storage = memoryStorage();
+		const keeper = createPositionKeeper(
+			storage,
+			meta.id,
+			Date.now,
+			meta.contentHash,
+		);
+		keeper.keep(at(8), 0.2);
+		await store.applySync([
+			{ kind: "rekey-document", from: meta.id, to: "from-account" },
+		]);
+
+		await recoverPendingPosition(storage, store);
+
+		expect((await store.get("from-account"))?.position).toEqual(at(8));
+		expect(storage.items.has(PENDING_POSITION_KEY)).toBe(false);
+	});
+
 	it("leaves a later read the Library already holds alone", async () => {
 		const store = open();
 		const { meta } = await add(store);
