@@ -12,6 +12,7 @@ import {
 	type SettingEntry,
 	type SyncDocument,
 } from "@speeedy/sync";
+import { ownedBy } from "../library/owner.ts";
 import type {
 	DocumentMeta,
 	RestoreBase,
@@ -101,7 +102,7 @@ export function planRestore(
 			libraryId.set(entry.id, twin.id);
 			const lastReadAt = later(twin.lastReadAt, entry.lastReadAt ?? null);
 			// Another Account's copy: its choices are that Account's, and would reach this one's
-			// account with this copy's next pass. Only when it was last read merges (Gate M6).
+			// account with this copy's next pass. Only when it was last read merges.
 			if (twin.owner !== undefined && entry.owner !== twin.owner) {
 				const next: DocumentMeta = { ...twin, lastReadAt };
 				if (!same(next, twin)) documents.push({ meta: next });
@@ -136,7 +137,7 @@ export function planRestore(
 				deviceOnly: deviceOnly.value,
 				deviceOnlyChangedAt: deviceOnly.at,
 				...(keptChoice && deviceOnlyBy !== undefined ? { deviceOnlyBy } : {}),
-				...(owner === undefined ? {} : { owner }),
+				...ownedBy(owner),
 			};
 			if (!same(next, twin)) documents.push({ meta: next });
 			continue;
@@ -184,7 +185,7 @@ export function planRestore(
 		const next: StoredSession = {
 			...grown,
 			...(mine.localOnly || incoming.localOnly ? { localOnly: true } : {}),
-			...(owner === undefined ? {} : { owner }),
+			...ownedBy(owner),
 		};
 		if (!same(next, mine)) sessions.push(next);
 	}
@@ -257,7 +258,7 @@ function newDocument(
 					: null,
 		deviceOnly: entry.deviceOnly ?? false,
 		deviceOnlyChangedAt: entry.deviceOnlyChangedAt ?? 0,
-		...(entry.owner === undefined ? {} : { owner: entry.owner }),
+		...ownedBy(entry.owner),
 		sync: { pending: false, remoteId: null },
 	};
 }

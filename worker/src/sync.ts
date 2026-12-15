@@ -34,7 +34,7 @@ import { refuseCrossSite } from "./same-site";
 /**
  * The Sync protocol version, and the only one accepted. 3: an app that keeps each record's
  * owning Account and names the Account a pass is for. An older app merges without either, so
- * it gets 426 until it updates (security Gate of issue 112, H1).
+ * it gets 426 until it updates.
  */
 export const SYNC_PROTOCOL_CURRENT = 3;
 const SUPPORTED_PROTOCOLS = new Set([3]);
@@ -42,7 +42,7 @@ const MAX_PUSH_BYTES = 1_000_000;
 const MAX_ANNOUNCE_BYTES = 16_384;
 
 /**
- * Announces an Account may have waiting for their text (security review of issue 110, M4).
+ * Announces an Account may have waiting for their text.
  * An honest client uploads each text right after announcing it, so only a few ever wait;
  * the cap bounds the rows the text limiter's 120 a minute could otherwise leave behind.
  */
@@ -131,7 +131,7 @@ interface SyncGateOk {
  * their own, higher one: a First sync sends one announce and one upload per document. The
  * storage quota does not bound these requests by itself: a pending announce costs no quota.
  * What bounds them is `MAX_PENDING_ANNOUNCES`, the quota check before an upload reads its
- * body, and dropping an announce whose upload could not go live (issue 110, M4).
+ * body, and dropping an announce whose upload could not go live.
  */
 type SyncLimit = "records" | "texts";
 
@@ -506,7 +506,7 @@ async function pull(request: Request, env: AccountEnv): Promise<Response> {
 			reset,
 			hasMore,
 			usedBytes: state.used_bytes,
-			// Whose session this is: a tab still on another Account stops before it merges (R2).
+			// Whose session this is: a tab still on another Account stops before it merges.
 			account: accountId,
 			documents: sliceDocs.map(rowToDoc),
 			tombstones: sliceTombs.map(
@@ -685,14 +685,14 @@ async function uploadDocument(
 	}
 
 	// An announce that no longer fits is refused before its body is read, and forgotten, so
-	// the same upload cannot be sent at it again (M4).
+	// the same upload cannot be sent at it again.
 	if (stateBefore.used_bytes + pending.byte_size > maxTotalBytes) {
 		await forgetPending(env, accountId, docId);
 		return json(413, { error: "library_full" }, { "set-cookie": cookie });
 	}
 
 	// The body is read no further than the size announced, which the quota above was checked
-	// against. Any upload that is not the announced text forgets the announce (R6).
+	// against. Any upload that is not the announced text forgets the announce.
 	const refuse = async (status: number, error: string) => {
 		await forgetPending(env, accountId, docId);
 		return json(status, { error }, { "set-cookie": cookie });
@@ -1223,7 +1223,7 @@ async function push(
 /**
  * Deletes the Account's server copy and records Sync as off, in one D1 batch. The
  * generation rotates, so every device runs First sync if Sync is turned back on, and only
- * the old generation's R2 prefix is purged, in `waitUntil` (M2).
+ * the old generation's R2 prefix is purged, in `waitUntil`.
  */
 async function wipeServerCopy(
 	env: AccountEnv,
@@ -1365,7 +1365,7 @@ async function consent(
 		);
 	}
 	// An answer names the Account whose settings it was given on: a tab left on another
-	// Account turns nothing on or off for this one (issue 113, N4).
+	// Account turns nothing on or off for this one.
 	const wrongAccount = accountRefusal(request, accountId, "required");
 	if (wrongAccount) return wrongAccount;
 	const limited = await env.SYNC_LIMITER.limit({ key: `sync:${accountId}` });

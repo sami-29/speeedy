@@ -89,7 +89,7 @@ export function syncDevice(input: SyncInput): SyncResult {
 
 	// Deletes made here. One the server never knew about says nothing to it, and one made while
 	// another Account was signed in waits here for that Account. One made signed out on a
-	// device another Account used goes only once the reader adds it (issue 113, N2).
+	// device another Account used goes only once the reader adds it.
 	const deletes = new Map<string, SyncTombstone>();
 	let unownedDeletes = 0;
 	for (const stored of byId(device.tombstones)) {
@@ -110,7 +110,7 @@ export function syncDevice(input: SyncInput): SyncResult {
 	}
 	// Keep on this device only acts as a delete everywhere else, of that text only, and only
 	// when the Account that owns the document chose it: another reader of this device, or
-	// someone signed out, deletes nothing of an Account's (security Gate of issue 112, M2).
+	// someone signed out, deletes nothing of an Account's.
 	for (const doc of localDocs) {
 		const held = serverLive.get(doc.id);
 		if (
@@ -226,7 +226,7 @@ export function syncDevice(input: SyncInput): SyncResult {
 		: 0;
 	const unownedDocs = unmatched.filter((doc) => doc.owner === undefined);
 	// An import made signed out and still in its hold goes up once the hold ends, and that pass
-	// is no First sync: it is asked about now (security Gate of issue 112, M3).
+	// is no First sync: it is asked about now.
 	const heldUnowned = askUnowned
 		? localDocs.filter(
 				(doc) => plans.get(doc.id)?.kind === "held" && doc.owner === undefined,

@@ -6,6 +6,7 @@ import {
 	type JsonValue,
 } from "@speeedy/contracts";
 import { localDate } from "@speeedy/engine";
+import { ownedBy } from "../library/owner.ts";
 import type {
 	DocumentMeta,
 	LibraryStore,
@@ -45,8 +46,8 @@ function exportedDocument(
 		lastReadAt: meta.lastReadAt,
 		deviceOnly: meta.deviceOnly,
 		deviceOnlyChangedAt: meta.deviceOnlyChangedAt,
-		// Its Account's on any device it is restored to: no other Account takes it (issue 112).
-		...(meta.owner === undefined ? {} : { owner: meta.owner }),
+		// Its Account's on any device it is restored to: no other Account takes it.
+		...ownedBy(meta.owner),
 		document,
 	};
 }
@@ -99,7 +100,7 @@ export async function createBackup(
 				completedAt: each.completedAt,
 				scores: each.scores,
 				...(each.localOnly ? { localOnly: true } : {}),
-				...(each.owner === undefined ? {} : { owner: each.owner }),
+				...ownedBy(each.owner),
 			})),
 		)}`,
 		`,"dailyGoalChanges":${JSON.stringify(
@@ -109,7 +110,7 @@ export async function createBackup(
 				effectiveDate: each.effectiveDate,
 				changedAt: each.changedAt,
 				...(each.localOnly ? { localOnly: true } : {}),
-				...(each.owner === undefined ? {} : { owner: each.owner }),
+				...ownedBy(each.owner),
 			})),
 		)}`,
 		`,"settings":${JSON.stringify(settings)}}`,

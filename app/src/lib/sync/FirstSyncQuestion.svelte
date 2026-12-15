@@ -8,7 +8,7 @@ import { m } from "#lib/paraglide/messages.js";
 // Documents with the same text merge either way. Escape leaves it unanswered: Sync waits.
 // When another Account was signed in on this device, what was made signed out may be that
 // reader's, so "Keep" comes first and takes the focus: the default sends nothing anywhere.
-// It can then be about reading history alone, with no document (issue 111).
+// It can then be about reading history alone, with no document.
 
 let {
 	documents,

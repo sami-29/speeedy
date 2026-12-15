@@ -21,6 +21,7 @@ import {
 import type { SessionRecord } from "@speeedy/engine";
 import { type LocalWrite, pickLatest, type SyncDocument } from "@speeedy/sync";
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
+import { ownedBy } from "./owner.ts";
 
 /** Bump with a new `upgrade` step whenever a table changes shape. */
 export const SCHEMA_VERSION = 1;
@@ -28,8 +29,8 @@ export const SCHEMA_VERSION = 1;
 export const LIBRARY_DB_NAME = "speeedy-library";
 
 /**
- * How long a new import stays off Sync, so the reader can still keep it on this device only
- * (issue 110). The page going away sends it sooner.
+ * How long a new import stays off Sync, so the reader can still keep it on this device only.
+ * The page going away sends it sooner.
  */
 export const IMPORT_HOLD_MS = 30_000;
 
@@ -72,7 +73,7 @@ export type DocumentMeta = {
 	deviceOnlyChangedAt: number;
 	/**
 	 * The Account signed in when `deviceOnly` last changed; none signed out. Only the owner's
-	 * own choice deletes the document from its account (security Gate of issue 112, M2).
+	 * own choice deletes the document from its account.
 	 */
 	deviceOnlyBy?: string;
 	/** The Account signed in when it was made, or that it first synced to; none signed out. */
@@ -242,13 +243,15 @@ interface LibrarySchema extends DBSchema {
 type LibraryDb = IDBPDatabase<LibrarySchema>;
 
 const CURRENT_KEY = "currentDocument";
-/** The Account signed in on this device now, stamped on every record made (issue 112). */
+/** The Account signed in on this device now, stamped on every record made. */
 const SIGNED_IN_KEY = "signedIn";
 /** Every Account ever signed in on this device. */
 const ACCOUNTS_KEY = "accountsSeen";
-/** The owner field for a record made now. */
-const ownedBy = (account: unknown): { owner?: string } =>
-	typeof account === "string" && account !== "" ? { owner: account } : {};
+/** The owner field for a record made now, from the `meta` store of the write's transaction. */
+const signedInStamp = async (meta: {
+	get(key: string): Promise<MetaRecord | undefined>;
+}): Promise<{ owner?: string }> =>
+	ownedBy((await meta.get(SIGNED_IN_KEY))?.value);
 /** A setting as the device keeps it: its value, when, whose, and whether it stays here. */
 const settingEntry = (entry: SettingEntry): SettingEntry => ({
 	value: entry.value,
@@ -594,7 +597,7 @@ export function createLibraryStore(
 			const contentHash = await hashDocument(checked.document);
 			const db = await database();
 			const tx = db.transaction(["documents", "contents", "meta"], "readwrite");
-			const signedIn = await tx.objectStore("meta").get(SIGNED_IN_KEY);
+			const stamp = await signedInStamp(tx.objectStore("meta"));
 			const existing = await tx
 				.objectStore("documents")
 				.index("byHash")
@@ -631,7 +634,7 @@ export function createLibraryStore(
 				deviceOnlyChangedAt: 0,
 				holdUntil: now() + IMPORT_HOLD_MS,
 				sync: { pending: false, remoteId: null },
-				...ownedBy(signedIn?.value),
+				...stamp,
 			};
 			await tx.objectStore("documents").put(meta);
 			await tx
@@ -772,8 +775,7 @@ export function createLibraryStore(
 				await tx.done;
 				return meta;
 			}
-			const signedIn = await tx.objectStore("meta").get(SIGNED_IN_KEY);
-			const by = ownedBy(signedIn?.value).owner;
+			const by = (await signedInStamp(tx.objectStore("meta"))).owner;
 			const { deviceOnlyBy: _before, ...rest } = meta;
 			const next: DocumentMeta = {
 				...rest,
@@ -854,13 +856,13 @@ export function createLibraryStore(
 			}
 			await tx.objectStore("documents").delete(id);
 			await tx.objectStore("contents").delete(id);
-			const signedIn = await tx.objectStore("meta").get(SIGNED_IN_KEY);
+			const stamp = await signedInStamp(tx.objectStore("meta"));
 			await tx.objectStore("tombstones").put({
 				id,
 				kind: "document",
 				contentHash: meta.contentHash,
 				deletedAt: now(),
-				...ownedBy(signedIn?.value),
+				...stamp,
 			});
 			const current = await tx.objectStore("meta").get(CURRENT_KEY);
 			if (current?.value === id)
@@ -917,12 +919,12 @@ export function createLibraryStore(
 			}
 			const db = await database();
 			const tx = db.transaction(["settings", "meta"], "readwrite");
-			const signedIn = await tx.objectStore("meta").get(SIGNED_IN_KEY);
+			const stamp = await signedInStamp(tx.objectStore("meta"));
 			await tx.objectStore("settings").put({
 				key,
 				value,
 				changedAt: now(),
-				...ownedBy(signedIn?.value),
+				...stamp,
 			});
 			await tx.done;
 		},
@@ -945,13 +947,13 @@ export function createLibraryStore(
 			checkDate(effectiveDate);
 			const db = await database();
 			const tx = db.transaction(["dailyGoalChanges", "meta"], "readwrite");
-			const signedIn = await tx.objectStore("meta").get(SIGNED_IN_KEY);
+			const stamp = await signedInStamp(tx.objectStore("meta"));
 			const change: DailyGoalChange = {
 				id: newId(),
 				minutes,
 				effectiveDate,
 				changedAt: now(),
-				...ownedBy(signedIn?.value),
+				...stamp,
 			};
 			await tx.objectStore("dailyGoalChanges").put(change);
 			await tx.done;
@@ -975,8 +977,8 @@ export function createLibraryStore(
 			}
 			const db = await database();
 			const tx = db.transaction(["documents", "sessions", "meta"], "readwrite");
-			const signedIn = await tx.objectStore("meta").get(SIGNED_IN_KEY);
-			Object.assign(stored, ownedBy(signedIn?.value));
+			const stamp = await signedInStamp(tx.objectStore("meta"));
+			Object.assign(stored, stamp);
 			const documentId = stored.documentId;
 			const meta =
 				documentId === null
@@ -1004,13 +1006,13 @@ export function createLibraryStore(
 		async addTrainingResult(result) {
 			const db = await database();
 			const tx = db.transaction(["trainingResults", "meta"], "readwrite");
-			const signedIn = await tx.objectStore("meta").get(SIGNED_IN_KEY);
+			const stamp = await signedInStamp(tx.objectStore("meta"));
 			const stored: TrainingResult = {
 				id: newId(),
 				kind: result.kind,
 				completedAt: now(),
 				scores: result.scores,
-				...ownedBy(signedIn?.value),
+				...stamp,
 			};
 			await tx.objectStore("trainingResults").put(stored);
 			await tx.done;
@@ -1028,7 +1030,7 @@ export function createLibraryStore(
 			const store = tx.objectStore("meta");
 			const heldAt = (await store.get(SIGNED_IN_KEY))?.at;
 			// A reading older than the one held (a slow answer, another tab's) changes nothing. One
-			// held from the future is stale: the clock was put back since (issue 113, N1).
+			// held from the future is stale: the clock was put back since.
 			if (!isNumber(heldAt) || heldAt <= at || heldAt > now())
 				await store.put({ key: SIGNED_IN_KEY, value: account, at });
 			if (account !== null) {

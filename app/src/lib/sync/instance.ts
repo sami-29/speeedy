@@ -104,7 +104,7 @@ function accountChannel(): BroadcastChannel | undefined {
 	if (channel === undefined && typeof BroadcastChannel !== "undefined") {
 		channel = new BroadcastChannel(ACCOUNT_CHANNEL);
 		// Another tab signed in or out: read the gate again here, so this tab's records and
-		// passes follow the Account signed in now (R2).
+		// passes follow the Account signed in now.
 		channel.onmessage = () => void startOver();
 	}
 	return channel;

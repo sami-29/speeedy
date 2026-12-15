@@ -127,11 +127,11 @@ export async function runSync({
 	const server = await pullAll(fetcher, null);
 	if (isSyncFailure(server)) return unavailable(server);
 	// The server says whose the session is. A tab still on an Account that signed out
-	// elsewhere must not merge its Library into the one signed in now (R2).
+	// elsewhere must not merge its Library into the one signed in now.
 	if (account !== undefined && server.account !== account)
 		return { status: "unavailable", reason: "account-changed" };
 	// Every later call names that Account, and the server refuses it once the session is
-	// another's, so a sign-in elsewhere mid-pass moves nothing (security Gate of issue 112, M1).
+	// another's, so a sign-in elsewhere mid-pass moves nothing.
 	const pinned = server.account;
 
 	const device = await port.readDevice(generationOf(cursor));
@@ -159,12 +159,15 @@ export async function runSync({
 	// Texts go up before the records that name them: the server refuses a document whose text
 	// it does not hold yet, and accepts the push only once the hashes line up.
 	let uploaded = 0;
+	const deviceDocs = new Map(
+		merged.device.documents.map((each) => [each.id, each]),
+	);
 	for (const id of merged.push.uploads) {
 		const text = await port.textOf(id);
 		if (text === null) continue;
-		const document = merged.device.documents.find((each) => each.id === id);
+		const document = deviceDocs.get(id);
 		if (!document) continue;
-		// Only what the account keeps: who owns it here, and who chose what, stay here (N3).
+		// Only what the account keeps: who owns it here, and who chose what, stay here.
 		const announced = await announceDocument(
 			fetcher,
 			syncFields(document),

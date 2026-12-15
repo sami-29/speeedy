@@ -105,7 +105,7 @@
 		},
 		// Sync texts (announce, upload, download), per Account: a First sync sends two
 		// requests per document. The quota does not bound announces; worker/src/sync.ts caps
-		// the ones waiting for their text (issue 110, M4).
+		// the ones waiting for their text.
 		{
 			"name": "SYNC_TEXT_LIMITER",
 			"namespace_id": "1008",

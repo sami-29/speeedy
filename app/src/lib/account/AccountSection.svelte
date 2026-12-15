@@ -50,7 +50,7 @@ onMount(async () => {
 	if (account.kind !== "signed_in") return;
 	const status = await readConsent(fetch);
 	if (typeof status === "string") return;
-	// The settings shown are this Account's: a change to them names it (N4).
+	// The settings shown are this Account's: a change to them names it.
 	syncAccount = status.account;
 	if (status.sync && status.consent === "on") sync = "on";
 });

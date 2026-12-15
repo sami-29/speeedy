@@ -96,7 +96,7 @@ export function isSyncFailure(value: unknown): value is SyncFailure {
 
 /**
  * `GET /api/sync/pull`: one page. A page that names no Account comes from a server older than
- * this app, and is an error rather than another Account (security Gate of issue 112, L4).
+ * this app, and is an error rather than another Account.
  */
 export async function pullSync(
 	fetcher: typeof fetch,
@@ -119,7 +119,7 @@ export async function pullSync(
 
 /**
  * Every page of the account's state, oldest first, until the server says there is no more.
- * Every page is the first one's Account's, or the pull fails (security Gate of issue 112, M1).
+ * Every page is the first one's Account's, or the pull fails.
  */
 export async function pullAll(
 	fetcher: typeof fetch,
@@ -266,7 +266,7 @@ export async function readConsent(
 export async function saveConsent(
 	fetcher: typeof fetch,
 	consent: "on" | "off",
-	/** The Account whose screen it was answered on. The Worker refuses any other (N4). */
+	/** The Account whose screen it was answered on. The Worker refuses any other. */
 	account: string,
 ): Promise<boolean> {
 	const answer = await call(

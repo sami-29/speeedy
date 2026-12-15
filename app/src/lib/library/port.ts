@@ -6,6 +6,7 @@ import type {
 	SyncTombstone,
 } from "@speeedy/sync";
 import type { SyncPort } from "../sync/engine.ts";
+import { ownedBy } from "./owner.ts";
 import type {
 	DocumentMeta,
 	LibraryStore,
@@ -46,7 +47,7 @@ export function createLibraryPort(
 						minutes,
 						effectiveDate,
 						changedAt,
-						...(owner === undefined ? {} : { owner }),
+						...ownedBy(owner),
 						...(localOnly ? { localOnly } : {}),
 					}),
 				),
@@ -56,7 +57,7 @@ export function createLibraryPort(
 						kind,
 						completedAt,
 						scores,
-						...(owner === undefined ? {} : { owner }),
+						...ownedBy(owner),
 						...(localOnly ? { localOnly } : {}),
 					}),
 				),
@@ -114,7 +115,7 @@ function tombstone({
 		id,
 		contentHash,
 		deletedAt,
-		...(owner === undefined ? {} : { owner }),
+		...ownedBy(owner),
 	};
 }
 

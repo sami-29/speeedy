@@ -51,7 +51,7 @@ export type SyncControllerOptions = {
 	/**
 	 * Which Accounts this device has known. Told who is signed in at every gate reading, and
 	 * when that reading was taken, so the Library stamps what is made from then on with that
-	 * Account and keeps a newer reading over a slow one (issue 112).
+	 * Account and keeps a newer reading over a slow one.
 	 */
 	device: {
 		signedIn(account: string | null, at: number): Promise<void>;
@@ -149,7 +149,7 @@ export function createSyncController(
 		try {
 			// What was made signed out is asked about when someone else used this device: an
 			// Account it has known, or the one whose cursor is here, which a Library from before
-			// `accountsSeen` was kept may be all that says so (security Gate of issue 112, M5).
+			// `accountsSeen` was kept may be all that says so.
 			otherAccount =
 				(await options.device.accountsSeen()).find(
 					(each) => each !== account,
@@ -191,7 +191,7 @@ export function createSyncController(
 			}
 		}
 		if (outcome.status === "unavailable" && outcome.reason === "signed-out") {
-			// No one is signed in now: what is made from here on is nobody's (Gate L1).
+			// No one is signed in now: what is made from here on is nobody's.
 			await options.device.signedIn(null, startedAt).catch(() => undefined);
 		}
 		options.onOutcome?.(outcome);
@@ -252,10 +252,10 @@ export function createSyncController(
 	};
 
 	const visible = () => {
-		// Back before the page-leaving pass ran: held imports wait out their hold (R5).
+		// Back before the page-leaving pass ran: held imports wait out their hold.
 		leaving = false;
 		// Away long enough for a session to lapse or another tab to sign in: whoever made
-		// what comes next is read again before it is stamped (issue 113, L1).
+		// what comes next is read again before it is stamped.
 		if (now() - lastReading > GATE_STALE_MS) {
 			void readAgain().then(() => {
 				if (live()) void pull();
@@ -275,7 +275,7 @@ export function createSyncController(
 				if (reading.account !== undefined)
 					await options.device.signedIn(reading.account, readAt);
 				if (stopped || !reading.account) return gate;
-				// Signed in, whatever the gate: a page that comes back reads it again (L1).
+				// Signed in, whatever the gate: a page that comes back reads it again.
 				unwatch = options.page.watch({ hidden, visible });
 				if (gate !== "on") return gate;
 				account = reading.account;
