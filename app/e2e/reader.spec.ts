@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { settled } from "./motion.ts";
@@ -7,6 +9,11 @@ import { recordedWords, recordWords } from "./words.ts";
 const TEXT =
 	`one two three four five six seven eight nine ten eleven twelve ${"more ".repeat(60)}`.trim();
 const WORDS = TEXT.split(" ");
+
+const BOOK_FIXTURES = join(
+	import.meta.dirname,
+	"../../packages/parsers/test/fixtures",
+);
 
 /** Opens the text, which lands paused on its first word, and plays it. */
 async function start(page: Page, text: string) {
@@ -117,6 +124,27 @@ test.describe("drop to read", () => {
 		});
 		await expect(page.getByTestId("word")).toHaveText("Café");
 	});
+
+	// The /epub-speed-reader page says MOBI, AZW3 and FB2 books open; these are the parsers'
+	// fixtures, picked the way a reader picks them, with the MIME types browsers report.
+	for (const [path, mimeType, first] of [
+		["mobi/calibre.mobi", "application/x-mobipocket-ebook", "Bölüm"],
+		["mobi/calibre.azw3", "", "Bölüm"],
+		["fb2/lamp-keeper.fb2", "", "The"],
+	] as const) {
+		const name = path.split("/")[1] as string;
+		test(`choosing a DRM-free ${name.split(".")[1]?.toUpperCase()} book reads its words`, async ({
+			page,
+		}) => {
+			await page.goto("/reader");
+			await page.getByLabel("Choose a file").setInputFiles({
+				name,
+				mimeType,
+				buffer: readFileSync(join(BOOK_FIXTURES, path)),
+			});
+			await expect(page.getByTestId("word")).toHaveText(first);
+		});
+	}
 
 	test("a Word file with scrambled text says so and leaves the paste box to use", async ({
 		page,

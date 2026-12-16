@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Server Voices in Listen** let Plus readers hear English text with each word highlighted. If the server goes offline, a Device Voice takes over at the next sentence. Replaying audio saved on this device costs no Voice Hours.
+- **Links between the public pages**: the footer of the home page, the search pages, /learn and the other public pages lists every search page, the reading speed test and the /learn articles, and each search page ends with a few related pages.
 - **Two more search pages and questions**: /rsvp-reader and /docx-speed-reader explain what the reader does with a text or a Word file, and they, the PDF page and the EPUB page end with a few common questions, also given to search engines as FAQ structured data. Both new pages are in the sitemap.
 - **Sound**: Speeedy makes sound from the first run. In the app, buttons, links and switches make a short sound (the home page and the other public pages stay silent), and in the modes with no voice each word ticks, lower at a comma and lower still at the end of a sentence. Pomodoro plays 1.x's chimes. Sound settings has separate switches for interface sounds and the tick, the volumes, and five Sound Sets you can preview. A speaker button in the reader and Shift+S mute everything except a Listen voice.
 - **Ambient Beds**: white, pink and brown noise, plus recordings of rain, a café and a fire. Layer as many as you like; they play while you read, and each has a preview. A recording is downloaded when you first turn it on and then kept on this device. Sound settings credits all three, which are in the public domain (CC0).
@@ -37,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Arabic and Hebrew in RSVP** — words now read from right to left. Arabic letters stay joined across the highlighted letter.
+- **The EPUB page on Kindle files** — /epub-speed-reader said MOBI and AZW3 books do not open yet. They do, as do FB2 files, when they have no DRM; the page says so now.
 - **Two languages stays earned when you delete a text** — deleting a document no longer takes back Two languages or changes the date you earned it, on this device, after a backup restore, or when your other devices sync. Changing a text's language while it is still in your Library counts at once. ([#46](https://github.com/sami-29/speeedy/pull/46))
 - **Joined words with 2+ words per flash** — the space next to the highlighted letter no longer disappears, so "a book" no longer shows as "abook". ([#23](https://github.com/sami-29/speeedy/issues/23))
 - **Multi-word flashes on narrow screens** — a flash of several words now keeps its highlighted letter on the centre line. A flash too long for that moves left so it stays whole, as long as it fits the screen at all. ([#23](https://github.com/sami-29/speeedy/issues/23))

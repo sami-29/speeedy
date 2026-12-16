@@ -4,6 +4,7 @@ import {
 	KOKORO_ASSETS,
 	TOTAL_DOWNLOAD_BYTES,
 } from "../../packages/kokoro/src/assets.ts";
+import { parse } from "../../packages/parsers/src/parse.ts";
 import { MAX_BYTES, MAX_MILLIS } from "../../packages/parsers/src/types.ts";
 import { MAX_CHUNK_SIZE, MIN_CHUNK_SIZE } from "../src/lib/reader/settings.ts";
 import {
@@ -12,6 +13,12 @@ import {
 	WPM_MIN,
 	WPM_STEP,
 } from "../src/lib/reader/wpm.ts";
+import {
+	LEARN_LINKS,
+	READ_LINKS,
+	RELATED,
+	relatedLinks,
+} from "../src/lib/seo/links.ts";
 import { PUBLIC_PAGES } from "../src/lib/seo/pages.ts";
 import { PLANNED_PUBLIC_ROUTES } from "../src/lib/seo/planned.ts";
 
@@ -180,6 +187,25 @@ describe("/epub-speed-reader", () => {
 		expect(copy).toMatch(/Library/);
 		expect(copy).toMatch(/on this device/i);
 	});
+
+	it("says Kindle and FictionBook files open, as the parsers read them", async () => {
+		expect(copy).toMatch(/\bMOBI\b/);
+		expect(copy).toMatch(/\bAZW3\b/);
+		expect(copy).toMatch(/\bFB2\b/);
+		expect(copy).not.toMatch(/do not open yet/i);
+		const fixtures = "../../packages/parsers/test/fixtures";
+		for (const name of [
+			"mobi/calibre.mobi",
+			"mobi/calibre.azw3",
+			"fb2/lamp-keeper.fb2",
+		]) {
+			const bytes = new Uint8Array(
+				readFileSync(new URL(`${fixtures}/${name}`, import.meta.url)),
+			);
+			const outcome = await parse(bytes, name.split("/")[1] as string);
+			expect(outcome.ok, name).toBe(true);
+		}
+	});
 });
 
 describe("/adhd-reading-tool", () => {
@@ -323,4 +349,50 @@ describe("search page questions", () => {
 			}
 		});
 	}
+});
+
+describe("internal links between the public pages", () => {
+	const publicPaths = PUBLIC_PAGES.map((page) => page.path);
+	const guides = [...READ_LINKS, ...LEARN_LINKS];
+
+	it("point only at public pages, each listed once in the footer", () => {
+		const paths = guides.map((link) => link.path);
+		for (const path of paths) expect(publicPaths, path).toContain(path);
+		expect(new Set(paths).size).toBe(paths.length);
+	});
+
+	it("put every search page, the speed test and every /learn page in the footer", () => {
+		const paths = guides.map((link) => link.path);
+		for (const { path } of PAGES) expect(paths, path).toContain(path);
+		for (const path of publicPaths.filter(
+			(path) => path === "/reading-speed-test" || path.startsWith("/learn"),
+		)) {
+			expect(paths, path).toContain(path);
+		}
+	});
+
+	it("have a message behind every label, within the copy rules", () => {
+		for (const { labelKey } of guides) {
+			const label = messages[labelKey];
+			expect(label, labelKey).toBeTruthy();
+			expect(label, labelKey).not.toMatch(/\bbest\b/i);
+			expect(label, labelKey).not.toMatch(/\b\d+(\.\d+)?\s?(x|times)\b/i);
+		}
+	});
+
+	for (const { path } of PAGES) {
+		it(`${path} ends with related pages, never itself`, () => {
+			const related = relatedLinks(path);
+			expect(related.length).toBeGreaterThanOrEqual(3);
+			expect(related.map((link) => link.path)).toEqual(RELATED[path]);
+			expect(related.map((link) => link.path)).not.toContain(path);
+		});
+	}
+
+	it("keeps every label off what /adhd-reading-tool must not mention", () => {
+		// The footer is on that page too, so this covers every label, not only its related ones.
+		for (const { labelKey } of guides) {
+			expect(messages[labelKey], labelKey).not.toMatch(/bionic|font|overlay/i);
+		}
+	});
 });

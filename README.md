@@ -1,263 +1,104 @@
 # Speeedy
 
-**Open-source RSVP speed reading app for focus, comfort, and measurable progress.**
+**Open-source speed reader in your browser: one word at a time, at a pace you choose.**
 
-Speeedy is a local-first reading product that helps users read faster with **RSVP (Rapid Serial Visual Presentation)** and **ORP (Optimal Recognition Point)** alignment, while also supporting accessibility, benchmarking, analytics, profile sharing, and offline use.
+Paste text or open a file and read it with RSVP (Rapid Serial Visual Presentation): each word appears in the same spot, lined up on its ORP (Optimal Recognition Point) letter. Free, with no ads and no account. Files and pasted text are read in your browser and never uploaded. Anonymous usage events and crash reports go through Speeedy's server without your IP address and never include what you read; the [privacy policy](https://speeedy.app/privacy) says what is collected and [the event list](https://speeedy.app/privacy/events) names every event.
 
-**The best free open-source alternative to Spreeder and Outread.** A private, local-first speed reader for PDFs and EPUBs — no account, no ads, no data collection. Built-in ADHD and dyslexia support.
+→ **[speeedy.app](https://speeedy.app)**
 
-→ **[speeedy.pages.dev](https://speeedy.pages.dev)**
-
-> **Support the project:** If Speeedy saves you time, consider [supporting development](https://speeedy.pages.dev/#/donate) ❤️
+> **Support the project:** if Speeedy helps you read, see [the ways to help](https://speeedy.app/support).
 
 ---
 
-## Why Speeedy exists
+## What it does
 
-Traditional reading is slowed down by constant eye movement across lines of text. Speeedy reduces that overhead by presenting words in a fixed focal area so the eyes stay still and the brain can process text faster.
+### Reading Modes
+- **RSVP**: one word (or a few) at a time in a fixed spot, from 100 to 1600 WPM, with sentence, paragraph and comma pauses and an optional speed ramp.
+- **Pacer**: a highlight moves through the running text.
+- **Ticker**: one line of text scrolls sideways at your speed.
+- **Listen**: the text is read aloud and each word is highlighted as it is spoken. The built-in voice runs on your device after a one-time download; the browser's own voices are the fallback.
 
-It is not just a basic word flasher. It is a full reading system with:
-- a custom RSVP engine with adaptive timing
-- deep reading personalization
-- **accessibility-focused modes** — Dyslexia (OpenDyslexic), Bionic Reading, Irlen overlays
-- **ADHD support** — Pomodoro timer, focus/immersion mode, ambient noise, 20-20-20 reminders
-- reading benchmarks and progress tracking
-- local-first persistence with no account required
-- profile sharing and installable PWA support
+Press **M** to switch modes; your place is kept. Keyboard controls cover play and pause, rewinding by words, sentences, paragraphs and chapters, and speed (**?** lists them all).
 
----
+### Files
+PDF, EPUB, DOCX, DOC, ODT, RTF, MOBI, AZW3, FB2, HTML, Markdown, CSV and plain text, up to 100 MB. Books with DRM do not open, and Speeedy does not remove DRM. Scanned PDFs need OCR first.
 
-## What is RSVP and ORP?
+### Display and comfort
+- The theme's font, five monospace fonts or OpenDyslexic, with text size, weight, letter spacing and ORP offset and colour
+- Bionic emphasis, peripheral context words, and colours for quotes and asides
+- Colour tints (peach, mint, parchment), offered for comfort only: the evidence that tints help reading is weak
+- Three Themes (Speeedy, Editorial, Cozy), each in light and dark
+- Focus mode, a Pomodoro timer, interface sounds, a per-word tick and ambient noise (white, pink, brown, rain, café, fire)
 
-**RSVP** (Rapid Serial Visual Presentation) displays words one at a time in the same place on screen, reducing saccadic eye movement.
+### Progress
+- A [reading speed test](https://speeedy.app/reading-speed-test) with comprehension questions
+- Stats, Streaks, a daily goal and achievements
+- Training drills: speed sprints and chunk-width practice
+- A Library that keeps your place in every text, with backup and restore as one file
 
-**ORP** (Optimal Recognition Point) is the letter position within a word where recognition is fastest. Speeedy aligns words to that pivot so the eye does not have to search for the word's center every time.
+### Also
+- Share Links: the text travels inside the link, after the `#`, so it never reaches a server
+- An installable PWA that works offline
+- A browser extension that sends the current page to the reader
+- [Learn](https://speeedy.app/learn): short articles on what the reading research says, with sources
+- **Plus** (paid, optional, checkout not open yet): syncs your Library, Positions and stats between devices and adds server voices. Everything that runs on your device stays free.
+- Speeedy 1.x stays available at [`/classic`](https://speeedy.app/classic/), and a returning reader's 1.x Library is carried over to 2.0
 
----
-
-## Key Features
-
-### Core reading engine
-- **RSVP playback** with one-word
-- **ORP alignment** for every displayed word
-- **Smart speed** that adapts timing based on word complexity
-- **Sentence, paragraph, and contextual pause weighting**
-- **Speed ramp** to ease readers into faster sessions
-- **Resume from saved progress** with lookback context
-- **Keyboard-first controls** — Space, F (toggle focus mode), Arrows, R, Escape, ?
-
-### Reading customization
-- **100–1600 WPM control**
-- **Font size, font family, letter spacing, and font weight controls**
-- **Pivot offset adjustment**
-- **Pause view modes** (focus / context / full-text)
-- **Punctuation handling options**
-- **Peripheral context ghost words**
-- **ORP guide markers**
-- **Bionic reading mode**
-- **Quote and aside colorization**
-- **Seekable progress bar** — click or drag to jump to any position
-- **Focus mode (optional, off by default)** — enable in settings or press **F**; while playback (or the pre-roll countdown) runs, the reader hides the header, progress bar, bottom toolbar, and settings so only the word area shows. Pausing (tap the reading area or Space) brings controls back; focus mode stays enabled until you turn it off in settings or press **F** again
-
-### Accessibility and focus
-- **Dyslexia mode** with OpenDyslexic-style presentation, adjusted spacing, and font weight control
-- **Irlen-style tinted overlays** (peach, mint, parchment) with adjustable opacity
-- **Ambient white, pink, and brown noise** with crossfade loop
-- **Click-synchronized reading sounds** with pitch control
-- **Countdown before playback**
-- **Pomodoro timer** with focus/break/long-break phases, progress ring, session tracking, and auto pause/resume integration
-
-### Content ingestion
-- **Paste text directly**
-- **Import documents:** PDF, DOCX, DOC, TXT, Markdown, RTF, HTML, CSV, ODT, EPUB
-- **Shared reading links** for hash-based text sharing
-- **Local document library** with resume support and deduplication
-
-### Progress, tracking, and growth
-- **Reading baseline benchmark** with 10-question comprehension quiz
-- **Average WPM tracking** and improvement measurement
-- **Session history** with source title, WPM, words read, duration
-- **Daily word counts** and 14-day activity chart
-- **Current streak and best streak**
-- **Reading goals and daily progress bar**
-- **WPM trend sparkline chart**
-
-### Profile and sharing
-- **Local profile system** with name, emoji, and avatar image
-- **Profile export/import** as `.speeedy` backup files
-- **Shareable public reading profile links** with privacy opt-in
-- **Share cards** for stats and self-promotion
-
-### Product and platform features
-- **Installable PWA** with offline-friendly caching
-- **Local-first architecture** — reading data stays in IndexedDB, no account required
-- **Open-source codebase**
-- **Learn page** explaining RSVP, ORP, and reading science with interactive demos
-- **Donation/support page** with crypto wallets, QR codes, and supporters wall
-- **In-app changelog** and project support routes
+Speed reading has limits: comprehension tends to fall as speed rises well above your normal pace. The [Learn](https://speeedy.app/learn) articles cover what the studies found.
 
 ---
 
-## Product Surfaces
+## Repository layout
 
-Speeedy is more than a single reader screen. The app includes:
+A pnpm workspace:
 
-- **Marketing / landing page** with animated feature storytelling
-- **Main app intake page** with file upload and text paste
-- **Reader screen** with full settings panel
-- **Stats dashboard** with charts and session history
-- **Profile page** with library management and data portability
-- **Benchmark test** for baseline WPM + comprehension measurement
-- **Learn / science page** with educational content
-- **Share view** for public stat cards
-- **Donate/support page**
-- **Changelog page**
-- **Privacy and terms pages**
-
----
-
-## Tech Stack
-
-### Frontend
-- [Lit](https://lit.dev) — web components (light DOM)
-- [TypeScript](https://www.typescriptlang.org) — strict mode throughout
-- [Vite](https://vitejs.dev) — dev server and production bundling
-- [Tailwind CSS v4](https://tailwindcss.com) — utility-first styling
-- [DaisyUI v5](https://daisyui.com) — theme and UI component primitives
-- [Motion](https://motion.dev) — landing-page and learn-page animations
-- [Lucide](https://lucide.dev) — icon set
-
-### Parsing and document support
-- [pdfjs-dist](https://mozilla.github.io/pdf.js/) — PDF parsing
-- [mammoth](https://github.com/mwilliamson/mammoth.js) — DOCX/DOC parsing
-- [JSZip](https://stuk.github.io/jszip/) — EPUB and ODT archive parsing
-
-### Browser platform and utilities
-- [idb](https://github.com/jakearchibald/idb) — IndexedDB wrapper
-- [html-to-image](https://github.com/bubkoo/html-to-image) — share card export
-- [qrcode](https://github.com/soldair/node-qrcode) — donation QR generation
-
-### Quality and developer tooling
-- [Biome](https://biomejs.dev) — linting and formatting
-- [Vitest](https://vitest.dev) — unit testing
-- [jsdom](https://github.com/jsdom/jsdom) — browser-like test environment
-- [Husky](https://typicode.github.io/husky) — Git hooks
-- [lint-staged](https://github.com/lint-staged/lint-staged) — pre-commit file checks
+| Path | What it is |
+|------|------------|
+| `app/` | The web app: SvelteKit (static adapter), Svelte 5, Tailwind CSS 4, Paraglide for messages |
+| `packages/engine/` | The reading engine: tokenizer, ORP, pacing, timeline, stats and streaks |
+| `packages/parsers/` | File parsers, run in a Web Worker |
+| `packages/kokoro/` | The on-device Listen voice (Kokoro, run with ONNX Runtime Web) |
+| `packages/contracts/` | Types and schemas shared by the app, the Worker and the extension |
+| `packages/sync/` | The merge rules for Plus sync, shared by the app and the Worker |
+| `worker/` | The Cloudflare Worker: accounts, sync, billing, voice and newsletter endpoints |
+| `voice-server/` | The server voice for Plus (Python, on Modal) |
+| `extension/` | The browser extension |
+| `classic/` | Speeedy 1.x, frozen, served at `/classic/` |
+| `twa/` | Placeholder for the Android app wrapper |
+| `docs/` | Architecture decisions and notes |
 
 ---
 
-## Architecture Overview
+## Getting started
 
-```
-src/
-├── components/     Lit pages, UI elements, overlays, and product surfaces
-├── config.ts       Project-level constants and public links
-├── data/           Benchmark passages and other static content
-├── models/         Shared TypeScript interfaces and types
-├── services/       Engine, parsing, storage, profile, stats, theme, audio
-└── utils/          Events, icons, and text helpers
-```
-
-Key implementation files:
-
-- [`src/services/rsvp-engine.ts`](src/services/rsvp-engine.ts) — custom RSVP playback, token timing, pause logic, ORP flow
-- [`src/services/text-parser.ts`](src/services/text-parser.ts) — document parsing across multiple formats
-- [`src/services/storage-service.ts`](src/services/storage-service.ts) — IndexedDB persistence, deduplication, import/export
-- [`src/services/audio-service.ts`](src/services/audio-service.ts) — procedural click sounds and ambient noise generation
-- [`src/components/rsvp-reader.ts`](src/components/rsvp-reader.ts) — main reader experience
-- [`src/components/settings-panel.ts`](src/components/settings-panel.ts) — deep reader personalization
-- [`src/components/benchmark-test.ts`](src/components/benchmark-test.ts) — baseline WPM + comprehension flow
-- [`src/components/profile-page.ts`](src/components/profile-page.ts) — profile, library, and data management
-
----
-
-## Getting Started
-
-**Prerequisites:** [Node.js](https://nodejs.org) 20+ and [pnpm](https://pnpm.io)
+**Prerequisites:** [Node.js](https://nodejs.org) 22.22.2+ and [pnpm](https://pnpm.io) (the version is pinned in `packageManager`).
 
 ```bash
-# Clone and install
 git clone https://github.com/sami-29/speeedy.git
 cd speeedy
 pnpm install
 
-# Start dev server
-pnpm dev
-
-# Run tests
-pnpm test
-
-# Lint
-pnpm lint
-
-# Build for production
-pnpm build
-
-# Preview production build
-pnpm preview
+pnpm --filter @speeedy/app dev   # start the app's dev server
 ```
-
----
 
 ## Scripts
 
-- `pnpm dev` — start local development server
-- `pnpm build` — type-check and build production bundle
-- `pnpm preview` — preview the production build locally
-- `pnpm lint` — run Biome checks on source files
-- `pnpm lint:fix` — auto-fix Biome issues where possible
-- `pnpm test` — run unit tests once
-- `pnpm test:watch` — run Vitest in watch mode
+| Command | Description |
+|---------|-------------|
+| `pnpm build` | Build every package that has a build step |
+| `pnpm typecheck` | Type-check the root and every package |
+| `pnpm lint` | Biome, plus each package's own lint |
+| `pnpm test:unit` | The workspace-shape tests and each package's unit tests (Vitest) |
+| `pnpm test:worker` | The Worker's tests |
+| `pnpm e2e` | Playwright end-to-end and axe accessibility tests, against a production build |
 
----
-
-## Testing
-
-**Unit tests** (Vitest):
-
-- [`src/services/rsvp-engine.test.ts`](src/services/rsvp-engine.test.ts) — RSVP engine behavior
-- [`src/services/stats-service.test.ts`](src/services/stats-service.test.ts) — stats calculations
-- [`src/services/text-parser.test.ts`](src/services/text-parser.test.ts) — text parsing behavior
-- [`src/utils/text-utils.test.ts`](src/utils/text-utils.test.ts) — shared text utility logic
-
-**E2E tests** (Playwright):
-
-- [`e2e/landing.spec.ts`](e2e/landing.spec.ts) — marketing page loads and CTAs are visible
-- [`e2e/app-page.spec.ts`](e2e/app-page.spec.ts) — text paste and begin reading flow
-- [`e2e/reader.spec.ts`](e2e/reader.spec.ts) — RSVP reader playback and controls
-- [`e2e/benchmark.spec.ts`](e2e/benchmark.spec.ts) — full benchmark quiz flow
-- [`e2e/settings.spec.ts`](e2e/settings.spec.ts) — settings persistence across reload
-- [`e2e/keyboard.spec.ts`](e2e/keyboard.spec.ts) — keyboard shortcut smoke test
-
-Run E2E tests: `pnpm e2e` (requires the dev server to start automatically).
-
----
-
-## PWA and Deployment
-
-Speeedy is configured as an installable PWA with cached static assets and auto-updating service worker behavior.
-
-- [`vite.config.ts`](vite.config.ts) — PWA plugin, chunk splitting, runtime caching
-- [`public/manifest.webmanifest`](public/manifest.webmanifest) — web app manifest
-- [`wrangler.toml`](wrangler.toml) — Cloudflare-oriented asset deployment config
+See [CONTRIBUTING.md](CONTRIBUTING.md) for code style, the commit hook and how to open a PR.
 
 ---
 
 ## Versioning
 
-This project follows [Semantic Versioning](https://semver.org):
-
-- **MAJOR** (`1.x.x`) — breaking changes to data or public behavior
-- **MINOR** (`x.1.x`) — new backwards-compatible features
-- **PATCH** (`x.x.1`) — fixes and polish
-
-See [CHANGELOG.md](CHANGELOG.md) for the full release history.
-
----
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions, code style, and PR guidelines.
+This project follows [Semantic Versioning](https://semver.org). See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 ---
 

@@ -3,6 +3,7 @@ import { onMount } from "svelte";
 import "../app.css";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import { headerEnd } from "#lib/header-end.svelte.ts";
+import { say } from "#lib/learn/say.ts";
 import LegacyNotice from "#lib/legacy-import/LegacyNotice.svelte";
 import { legacyNotice } from "#lib/legacy-import/notice.svelte.ts";
 import NewsletterForm from "#lib/NewsletterForm.svelte";
@@ -11,6 +12,7 @@ import { m } from "#lib/paraglide/messages.js";
 import { deLocalizeUrl, localizeHref } from "#lib/paraglide/runtime.js";
 import UpdateNotice from "#lib/pwa/UpdateNotice.svelte";
 import { startUpdateWatch } from "#lib/pwa/updates.svelte.ts";
+import { LEARN_LINKS, READ_LINKS } from "#lib/seo/links.ts";
 import { startErrorCapture, trackPageview } from "#lib/telemetry.ts";
 import { theme } from "#lib/theme.svelte.ts";
 import {
@@ -92,6 +94,12 @@ function current(href: string): "page" | "true" | undefined {
 	if (path === href) return "page";
 	return path.startsWith(`${href}/`) ? "true" : undefined;
 }
+
+// Public pages end with links to the search pages and /learn, so each is a click from any other.
+const guides = $derived([
+	{ id: "read", title: m.guides_read_title(), links: READ_LINKS },
+	{ id: "learn", title: m.guides_learn_title(), links: LEARN_LINKS },
+]);
 
 const families = $derived<{ id: ThemeFamily; label: string }[]>([
 	{ id: "speeedy", label: m.theme_speeedy() },
@@ -188,6 +196,27 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 {#if path !== "/reader"}
 	<footer class="page-column mt-s-5 pb-s-4">
 		<div class="rule-heavy grid gap-s-3 pt-s-4">
+			{#if !inApp}
+				<nav aria-label={m.guides_label()} class="grid gap-s-3 sm:grid-cols-2">
+					{#each guides as group (group.id)}
+						<div>
+							<h2 id="guides-{group.id}" class="caption text-ink-2">{group.title}</h2>
+							<ul class="mt-s-1 grid gap-s-1" aria-labelledby="guides-{group.id}">
+								{#each group.links as link (link.path)}
+									<li>
+										<a
+											class="underline"
+											href={localizeHref(link.path)}
+											aria-current={path === link.path ? "page" : undefined}
+											>{say(link.labelKey)}</a
+										>
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{/each}
+				</nav>
+			{/if}
 			{#if showForm}
 				<NewsletterForm page={newsletterPageFor(path)} />
 			{/if}
