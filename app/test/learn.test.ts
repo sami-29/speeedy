@@ -41,11 +41,12 @@ const numbersIn = (value: string): string[] =>
 	(value.match(/\d[\d,]*/g) ?? []).map((n) => n.replace(/,$/, ""));
 
 describe("the /learn registry", () => {
-	it("has the hub and the three articles, in the route table of ticket 34", () => {
+	it("has the hub and the four articles: ticket 34's three and ticket 110's ORP", () => {
 		expect(HUB.path).toBe("/learn");
 		expect(slugs).toEqual([
 			"how-to-read-faster",
 			"what-is-rsvp",
+			"optimal-recognition-point",
 			"average-reading-speed",
 		]);
 		for (const item of ARTICLES) {
@@ -53,7 +54,7 @@ describe("the /learn registry", () => {
 		}
 	});
 
-	it("lists all four pages for the sitemap, each once, with a real lastmod", () => {
+	it("lists all five pages for the sitemap, each once, with a real lastmod", () => {
 		const paths = PUBLIC_PAGES.map((page) => page.path);
 		for (const path of [HUB.path, ...ARTICLES.map((item) => item.path)]) {
 			expect(paths.filter((p) => p === path)).toHaveLength(1);
@@ -235,6 +236,9 @@ describe("every claim cites a source from the reading-science research note", ()
 				"primativo2016",
 			]),
 		);
+		expect(articleSources(article("optimal-recognition-point"))).toEqual(
+			expect.arrayContaining(["oregan1992", "rayner1998", "benedetto2015"]),
+		);
 		expect(articleSources(article("average-reading-speed"))).toEqual(
 			expect.arrayContaining(["brysbaert2019"]),
 		);
@@ -371,6 +375,27 @@ describe("the RSVP article", () => {
 	});
 });
 
+describe("the ORP article", () => {
+	const copy = joined("learn_orp");
+
+	it("says how Speeedy picks the letter: by word length, from a flash's first word", () => {
+		expect(copy).toMatch(/two to five letters/);
+		expect(copy).toMatch(/from the first word/);
+	});
+
+	it("says nobody has shown that the ORP itself helps", () => {
+		expect(copy).toMatch(/nobody has shown/);
+		expect(copy).toMatch(/not been shown to help/);
+	});
+
+	it("is linked from the RSVP article's ORP section", () => {
+		const links = blocksOf(article("what-is-rsvp")).flatMap((block) =>
+			block.kind === "frame" && block.link ? [block.link.href] : [],
+		);
+		expect(links).toContain("/learn/optimal-recognition-point");
+	});
+});
+
 describe("the average-reading-speed article", () => {
 	const copy = joined("learn_avg");
 
@@ -432,6 +457,9 @@ describe("no 1.x Learn copy carries over", () => {
 		"Show 1–3 context words before and after the current word, dimmed.",
 		"The theory is that your brain uses the bolded anchors to predict and fill in the rest of the word faster.",
 		"Some readers find the fixed focal point easier to sustain than scanning across lines, regardless of speed.",
+		"O'Regan and Jacobs (1992) showed that word recognition is fastest when your eye lands on a specific letter, not the first letter or the middle.",
+		"In speed reading apps it is called the Optimal Recognition Point (ORP).",
+		"Speeedy lines up every word on this letter so your brain processes each word with less effort.",
 	];
 	const words = (value: string) =>
 		value

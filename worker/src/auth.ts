@@ -1,7 +1,7 @@
 import { env as workerEnv } from "cloudflare:workers";
 import { SURFACES, type Surface, TURNSTILE_ACTION } from "@speeedy/contracts";
 import { readJson } from "./body";
-import { emailAddress } from "./email";
+import { emailAddress, mailboxForm } from "./email";
 import { sendMail } from "./mail";
 import { json, notFound } from "./respond";
 import { refuseCrossSite } from "./same-site";
@@ -12,6 +12,8 @@ const CODE_TTL_MS = 10 * 60 * 1000;
 const WINDOW_MS = 15 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CODES_PER_DAY = 10;
+/** Code mails a day to one mailbox, however its address is spelled (`mailboxForm`). */
+const MAILBOX_CODES_PER_DAY = 20;
 /** Wrong tries that kill a code. */
 const TRIES_PER_CODE = 5;
 const CODE = /^\d{6}$/;
@@ -149,36 +151,104 @@ async function sendCode(request: Request, env: Env): Promise<Response> {
 	// Lowercased, so one person's address is one Account however they type it.
 	const email = emailAddress(body?.email)?.toLowerCase();
 	if (!email) return json(400, { error: "invalid_request" });
-	const code = await storeCode(env, await keyed(env, email));
-	if (!code) return json(429, { error: "rate_limited" });
+	const counted = await countSend(env, [
+		await mailboxRow(env, email),
+		{ key: await keyed(env, email) },
+	]);
+	if (!counted) return json(429, { error: "rate_limited" });
+	const { code } = counted;
 	const mailed = await sendMail(env, {
 		to: email,
 		subject: `${code} is your Speeedy code`,
 		text: `${code}\n\nEnter this code in Speeedy to sign in. It works once, for 10 minutes.\n\nIf you did not ask for it, ignore this email.`,
 	});
-	if (!mailed) return json(502, { error: "mail_failed" });
+	if (!mailed) {
+		await giveBack(env, counted.rows);
+		return json(502, { error: "mail_failed" });
+	}
 	return json(200, { ok: true });
 }
 
+/** How many sends a row takes: 3 in any 15 minutes when `windowed`, and `perDay` a day. */
+interface Limits {
+	windowed: boolean;
+	perDay: number;
+}
+
+const PER_ADDRESS: Limits = { windowed: true, perDay: CODES_PER_DAY };
+
 /**
- * Makes a new code for the row `key` and stores its keyed hash, or returns null when the row
- * is over its limits (3 in any 15 minutes, 10 a day). A sign-in row's key is the keyed
- * address; an email change has its own rows (`changeKey`), so neither purpose's code passes
- * the other, or uses up the other's allowance. With `live` false the send is counted and timed
- * the same, but no code is kept: nothing can pass for it.
+ * A row in `auth_codes` that a send counts against. With `live` false the send is counted and
+ * timed the same, but no code is kept: nothing can pass for it.
+ */
+interface Row {
+	key: string;
+	live?: boolean;
+	limits?: Limits;
+}
+
+/** A send counted on a row: what `giveBack` needs to take it off again. */
+interface Counted {
+	key: string;
+	sentAt: number;
+	hash: string | null;
+}
+
+/**
+ * The row that caps code mail to one mailbox: every spelling of an address that
+ * `mailboxForm` folds together shares it. It only counts sends; it never keeps a code or
+ * picks an Account. The space in its key cannot be in an address, so the key never meets an
+ * address's or an email change's row.
+ */
+async function mailboxRow(env: Env, email: string): Promise<Row> {
+	return {
+		key: await keyed(env, `mailbox ${mailboxForm(email)}`),
+		live: false,
+		limits: { windowed: false, perDay: MAILBOX_CODES_PER_DAY },
+	};
+}
+
+/**
+ * Makes a new code and counts one send of it on each of `rows`, in order, or on none: when a
+ * row is over its limits, the rows already counted are given back and null comes back. The
+ * live row goes last, so a refused send never replaces the code a reader is waiting on. A
+ * sign-in row's key is the keyed address; an email change has its own rows (`changeKey`), so
+ * neither purpose's code passes the other, or uses up the other's allowance. When the mail
+ * does not go out, `giveBack` takes the send off every row again.
+ */
+async function countSend(
+	env: Env,
+	rows: Row[],
+): Promise<{ code: string; rows: Counted[] } | null> {
+	const code = newCode();
+	const hash = await keyed(env, code);
+	const counted: Counted[] = [];
+	for (const row of rows) {
+		const one = await storeCode(env, row, hash);
+		if (!one) {
+			await giveBack(env, counted);
+			return null;
+		}
+		counted.push(one);
+	}
+	return { code, rows: counted };
+}
+
+/**
+ * Counts a send on `row`, keeping the code's keyed hash when the row is live, or returns null
+ * when the row is over its limits (`PER_ADDRESS` unless it says otherwise).
  */
 async function storeCode(
 	env: Env,
-	key: string,
-	live = true,
-): Promise<string | null> {
-	const code = newCode();
-	const hash = await keyed(env, code);
+	{ key, live = true, limits = PER_ADDRESS }: Row,
+	codeHash: string,
+): Promise<Counted | null> {
+	const hash = live ? codeHash : null;
 	const now = clock.now();
 	// One statement stores the code and counts it, so two requests at once cannot both pass
 	// a limit. The row keeps the times of the last three codes: a fourth may go out once the
-	// oldest of them is 15 minutes old. Over either limit the row is left as it was and
-	// nothing comes back.
+	// oldest of them is 15 minutes old, unless the row has no such window. Over either limit
+	// the row is left as it was and nothing comes back.
 	const stored = await env.DB.prepare(
 		`INSERT INTO auth_codes (email_key, code_hash, expires_at, tries, sent_1, day_start, day_count)
 		 VALUES (?1, ?2, ?3, 0, ?4, ?4, 1)
@@ -191,21 +261,51 @@ async function storeCode(
 		   sent_1 = ?4,
 		   day_start = CASE WHEN auth_codes.day_start <= ?4 - ?6 THEN ?4 ELSE auth_codes.day_start END,
 		   day_count = CASE WHEN auth_codes.day_start <= ?4 - ?6 THEN 1 ELSE auth_codes.day_count + 1 END
-		 WHERE (auth_codes.sent_3 IS NULL OR auth_codes.sent_3 <= ?4 - ?5)
+		 WHERE (?8 = 0 OR auth_codes.sent_3 IS NULL OR auth_codes.sent_3 <= ?4 - ?5)
 		   AND (auth_codes.day_start <= ?4 - ?6 OR auth_codes.day_count < ?7)
 		 RETURNING email_key`,
 	)
 		.bind(
 			key,
-			live ? hash : null,
-			live ? now + CODE_TTL_MS : null,
+			hash,
+			hash ? now + CODE_TTL_MS : null,
 			now,
 			WINDOW_MS,
 			DAY_MS,
-			CODES_PER_DAY,
+			limits.perDay,
+			limits.windowed ? 1 : 0,
 		)
 		.first();
-	return stored ? code : null;
+	return stored ? { key, sentAt: now, hash } : null;
+}
+
+/**
+ * Takes sends back off their rows, for mail that did not go out: each row's day count and
+ * send times return to what they were before it, and its code is cleared, so nothing can pass
+ * for a code that never arrived. One statement a row, and only while that send is still the
+ * row's latest: if another request has counted a send there since, this one stays counted,
+ * which never lets more mail through than the limits allow.
+ */
+async function giveBack(env: Env, counted: Counted[]): Promise<void> {
+	if (counted.length === 0) return;
+	// The send pushed the row's oldest time out of `sent_3`. It went out only because that
+	// time was empty or more than 15 minutes old, so an empty `sent_3` counts the same. A row
+	// this send made gets `sent_1` 0, as if its last send were long ago; the sweep deletes it.
+	await env.DB.batch(
+		counted.map(({ key, sentAt, hash }) =>
+			env.DB.prepare(
+				`UPDATE auth_codes SET
+				   code_hash = NULL,
+				   expires_at = NULL,
+				   tries = 0,
+				   sent_1 = COALESCE(sent_2, 0),
+				   sent_2 = sent_3,
+				   sent_3 = NULL,
+				   day_count = day_count - 1
+				 WHERE email_key = ?1 AND sent_1 = ?2 AND code_hash IS ?3`,
+			).bind(key, sentAt, hash),
+		),
+	);
 }
 
 /**
@@ -232,16 +332,19 @@ async function sendEmailChangeCode(
 	if (!email) return json(400, { error: "invalid_request" });
 	if (email === signedIn.account.email)
 		return json(400, { error: "same_email" });
-	// The Account's own allowance across every address it tries, kept in D1 because the
-	// limiter counts per Cloudflare location. Its row keeps no code.
 	const id = signedIn.account.id;
-	if (!(await storeCode(env, await keyed(env, `change-cap:${id}`), false)))
-		return json(429, { error: "rate_limited" });
-	// A taken address's row counts and times its sends as a free one's does, but keeps no
-	// code, so its limits and its answer are the same and nothing can pass for it.
 	const taken = await accountWith(env, email);
-	const code = await storeCode(env, await changeKey(env, id, email), !taken);
-	if (!code) return json(429, { error: "rate_limited" });
+	const counted = await countSend(env, [
+		// The Account's own allowance across every address it tries, kept in D1 because the
+		// limiter counts per Cloudflare location. Its row keeps no code.
+		{ key: await keyed(env, `change-cap:${id}`), live: false },
+		await mailboxRow(env, email),
+		// A taken address's row counts and times its sends as a free one's does, but keeps no
+		// code, so its limits and its answer are the same and nothing can pass for it.
+		{ key: await changeKey(env, id, email), live: !taken },
+	]);
+	if (!counted) return json(429, { error: "rate_limited" });
+	const { code } = counted;
 	const mailed = await sendMail(
 		env,
 		taken
@@ -256,7 +359,10 @@ async function sendEmailChangeCode(
 					text: `${code}\n\nEnter this code in Speeedy to change the email address of your Speeedy Account to this one. It works once, for 10 minutes.\n\nIf you did not ask for it, ignore this email.`,
 				},
 	);
-	if (!mailed) return json(502, { error: "mail_failed" });
+	if (!mailed) {
+		await giveBack(env, counted.rows);
+		return json(502, { error: "mail_failed" });
+	}
 	return json(200, { ok: true }, { "set-cookie": signedIn.cookie });
 }
 
