@@ -18,25 +18,27 @@ const SAME_MAILBOXES: Record<string, string> = {
 
 /**
  * The domain as mail servers read it: Unicode and full-width spellings in their ASCII
- * (punycode) form, through the WHATWG host parser, which applies UTS-46. A domain the parser
+ * (punycode) form, through the WHATWG host parser, which applies UTS-46, without trailing
+ * dots (`gmail.com。` passes `EMAIL` and parses as `gmail.com.`). A domain the parser
  * refuses is kept as it was written, lowercased: no mail server takes it either.
  */
 function domainForm(domain: string): string {
 	let ascii = domain.toLowerCase();
 	try {
-		ascii = new URL(`http://${domain}`).hostname;
+		ascii = new URL(`http://${domain}`).hostname.replace(/\.+$/, "");
 	} catch {}
 	return SAME_MAILBOXES[ascii] ?? ascii;
 }
 
 /**
- * The mailbox an address most likely reaches: lowercased, with any `+tag` and every dot of the
- * local part dropped, as Gmail reads it, and the domain in the form mail servers read
- * (`domainForm`). Only for a coarse cap on how much mail one mailbox gets: elsewhere two
- * addresses that differ in dots are different people, so this never picks an Account.
+ * The mailbox an address most likely reaches: lowercased, with any `+tag` of the local part
+ * dropped, and the domain in the form mail servers read (`domainForm`). Dots of the local part
+ * are dropped only at Gmail: elsewhere two addresses that differ in dots are different people.
+ * Only for a coarse cap on how much mail one mailbox gets; it never picks an Account.
  */
 export function mailboxForm(address: string): string {
 	const at = address.lastIndexOf("@");
 	const local = address.slice(0, at).toLowerCase().split("+")[0] ?? "";
-	return `${local.replaceAll(".", "")}@${domainForm(address.slice(at + 1))}`;
+	const domain = domainForm(address.slice(at + 1));
+	return `${domain === "gmail.com" ? local.replaceAll(".", "") : local}@${domain}`;
 }

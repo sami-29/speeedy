@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { mailboxForm } from "../src/email";
 
 describe("mailboxForm (issue 97)", () => {
-	it("drops the dots of the local part, as Gmail does", () => {
+	it("drops the dots of the local part at gmail.com, as Gmail does", () => {
 		expect(mailboxForm("v.ic.tim@gmail.com")).toBe("victim@gmail.com");
 	});
 
-	it("drops a +tag", () => {
+	it("drops a +tag at any domain", () => {
 		expect(mailboxForm("victim+1@gmail.com")).toBe("victim@gmail.com");
 		expect(mailboxForm("victim+a+b@gmail.com")).toBe("victim@gmail.com");
+		expect(mailboxForm("John.Smith+1@corp.com")).toBe("john.smith@corp.com");
 	});
 
 	it("drops both together, and lowercases", () => {
@@ -19,8 +20,11 @@ describe("mailboxForm (issue 97)", () => {
 		expect(mailboxForm("reader@example.com")).toBe("reader@example.com");
 	});
 
-	it("keeps the dots of the domain", () => {
-		expect(mailboxForm("a.b@mail.example.co.uk")).toBe("ab@mail.example.co.uk");
+	it("keeps the dots at every other domain, where they tell people apart", () => {
+		expect(mailboxForm("john.smith@corp.com")).toBe("john.smith@corp.com");
+		expect(mailboxForm("a.b@gmail.example.co.uk")).toBe(
+			"a.b@gmail.example.co.uk",
+		);
 	});
 
 	it("gives an empty local part when nothing is left of it", () => {
@@ -33,10 +37,15 @@ describe("mailboxForm (issue 97)", () => {
 	});
 
 	it("reads a domain written in Unicode or full-width letters as its ASCII form", () => {
-		expect(mailboxForm("victim@ｇｍａｉｌ.com")).toBe("victim@gmail.com");
+		expect(mailboxForm("v.ictim@ｇｍａｉｌ.com")).toBe("victim@gmail.com");
 		expect(mailboxForm("reader@bücher.example")).toBe(
 			"reader@xn--bcher-kva.example",
 		);
+	});
+
+	it("reads a domain with trailing dots, however they are written, as the domain", () => {
+		expect(mailboxForm("v.ictim@gmail.com。")).toBe("victim@gmail.com");
+		expect(mailboxForm("v.ictim@googlemail.com｡｡")).toBe("victim@gmail.com");
 	});
 
 	it("keeps a domain the host parser refuses as it was written, lowercased", () => {
