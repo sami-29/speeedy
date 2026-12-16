@@ -256,6 +256,47 @@ describe("Sync server: /api/sync/* (ticket 53)", () => {
 		expect(rows?.n).toBe(0);
 	});
 
+	it("keeps the language a document delete wrote over a copy from before it, in either order (ticket 114)", async () => {
+		const json = { "content-type": "application/json" };
+		const copy = (over: Record<string, unknown>) => ({
+			id: "s_lang",
+			documentId: null,
+			date: "2026-12-10",
+			startedAt: NOW,
+			wordsRead: 10,
+			wpm: 600,
+			...over,
+		});
+		// German sorts before French, so keeping the later code would bring French back.
+		const rewritten = copy({
+			activeMs: 1_000,
+			language: "de",
+			languageChangedAt: NOW,
+		});
+		const before = copy({ activeMs: 5_000, language: "fr" });
+		for (const [index, order] of [
+			[rewritten, before],
+			[before, rewritten],
+		].entries()) {
+			const { cookie } = await signIn(`language-${index}@example.com`);
+			for (const session of order) {
+				const res = await call("/api/sync/push", {
+					cookie,
+					method: "POST",
+					headers: json,
+					body: JSON.stringify({ sessions: [session] }),
+				});
+				expect(res.status).toBe(200);
+			}
+			const pulled = (await (
+				await call("/api/sync/pull", { cookie })
+			).json()) as { sessions: unknown[] };
+			expect(pulled.sessions).toEqual([
+				{ ...before, language: "de", languageChangedAt: NOW },
+			]);
+		}
+	});
+
 	it("refuses a call that changes the account without naming the Account it is for", async () => {
 		const { cookie } = await signIn("unnamed@example.com");
 		const unnamed = { cookie, account: null, method: "POST" };

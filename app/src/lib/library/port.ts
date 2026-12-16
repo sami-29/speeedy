@@ -133,5 +133,7 @@ function session(stored: StoredSession): SyncSession {
 	if (stored.localOnly) out.localOnly = true;
 	if (stored.owner !== undefined) out.owner = stored.owner;
 	if (stored.language) out.language = stored.language;
+	if (stored.languageChangedAt !== undefined)
+		out.languageChangedAt = stored.languageChangedAt;
 	return out;
 }

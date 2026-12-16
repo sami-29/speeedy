@@ -77,13 +77,16 @@ const sessionCopy = (ids: readonly string[]) =>
 			wpm: fc.constantFrom(200, 300),
 			finished: fc.boolean(),
 			language: fc.constantFrom(undefined, "en", "fr", "de"),
+			/** When a document delete last rewrote the language; few times, so ties are common. */
+			languageChangedAt: fc.constantFrom(undefined, 1, 2),
 		})
 		.map(
-			({ finished, language, ...fields }): SyncSession => ({
+			({ finished, language, languageChangedAt, ...fields }): SyncSession => ({
 				date: "2026-11-01",
 				...fields,
 				...(finished ? { finished } : {}),
 				...(language === undefined ? {} : { language }),
+				...(languageChangedAt === undefined ? {} : { languageChangedAt }),
 			}),
 		);
 
@@ -244,8 +247,15 @@ describe("the finished flag never sways a Session merge", () => {
 
 describe("a Session's language never sways a Session merge", () => {
 	// The Two languages deletion fix: a Session records the language it was read in. It
-	// rides on Sync like `finished` and changes no merge rule.
-	const strip = ({ language: _, ...rest }: SyncSession) => rest;
+	// rides on Sync like `finished` and changes no merge rule. Deleting the document rewrites
+	// it and stamps the time (ticket 114).
+	const strip = ({
+		language: _,
+		languageChangedAt: _at,
+		...rest
+	}: SyncSession) => rest;
+	const neverRewritten = (each: SyncSession) =>
+		each.languageChangedAt === undefined;
 
 	it("picks the same winner as it would with the language left off both copies", () => {
 		fc.assert(
@@ -265,7 +275,7 @@ describe("a Session's language never sways a Session merge", () => {
 		expect(mergeSession(older, read)).toEqual({ ...older, language: "fr" });
 	});
 
-	it("keeps the alphabetically later language when the copies differ, whichever wins", () => {
+	it("keeps the alphabetically later language when neither copy was rewritten, whichever wins", () => {
 		// `de` < `fr`: the merge keeps `fr`, the tie-break a document's detected language uses.
 		const german = session("s", { activeMs: 90, language: "de" });
 		const french = session("s", { activeMs: 10, language: "fr" });
@@ -273,13 +283,52 @@ describe("a Session's language never sways a Session merge", () => {
 		expect(mergeSession(french, german)).toEqual({ ...german, language: "fr" });
 	});
 
-	it("has a language exactly when either copy has one, and never an empty one", () => {
+	it("has a language exactly when either copy has one, when neither was rewritten", () => {
 		fc.assert(
 			fc.property(sessionCopy(["s"]), sessionCopy(["s"]), (a, b) => {
+				fc.pre(neverRewritten(a) && neverRewritten(b));
 				const merged = mergeSession(a, b);
 				const either = a.language !== undefined || b.language !== undefined;
 				expect(Object.hasOwn(merged, "language")).toBe(either);
+				expect(Object.hasOwn(merged, "languageChangedAt")).toBe(false);
 				if (either) expect([a.language, b.language]).toContain(merged.language);
+			}),
+			RUNS,
+		);
+	});
+
+	it("keeps the German a delete wrote over a French copy from before it, whichever wins", () => {
+		const rewritten = session("s", {
+			activeMs: 10,
+			language: "de",
+			languageChangedAt: 5,
+		});
+		const before = session("s", { activeMs: 90, language: "fr" });
+		const expected = { ...before, language: "de", languageChangedAt: 5 };
+		expect(mergeSession(rewritten, before)).toEqual(expected);
+		expect(mergeSession(before, rewritten)).toEqual(expected);
+	});
+
+	it("keeps no language when a delete recorded none, over a copy from before it", () => {
+		const rewritten = session("s", { languageChangedAt: 5 });
+		const before = session("s", { language: "fr" });
+		expect(mergeSession(rewritten, before)).toEqual(rewritten);
+		expect(mergeSession(before, rewritten)).toEqual(rewritten);
+	});
+
+	it("takes the language, or its absence, from the copy a delete rewrote last", () => {
+		const rewrittenAt = (each: SyncSession) =>
+			each.languageChangedAt ?? Number.NEGATIVE_INFINITY;
+		fc.assert(
+			fc.property(sessionCopy(["s"]), sessionCopy(["s"]), (a, b) => {
+				fc.pre(rewrittenAt(a) !== rewrittenAt(b));
+				const last = rewrittenAt(a) > rewrittenAt(b) ? a : b;
+				const merged = mergeSession(a, b);
+				expect(merged.language).toBe(last.language);
+				expect(merged.languageChangedAt).toBe(last.languageChangedAt);
+				expect(Object.hasOwn(merged, "language")).toBe(
+					last.language !== undefined,
+				);
 			}),
 			RUNS,
 		);
@@ -444,6 +493,9 @@ const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 const distinct = (values: readonly string[]) =>
 	new Set(values).size === values.length;
 
+/** The language a document is read in: the reader's choice first, as the Library's. */
+const readIn = (doc: SyncDocument) => doc.languageOverride ?? doc.language;
+
 class World {
 	devices: DeviceState[] = Array.from({ length: DEVICES }, () =>
 		device({ generation: null }),
@@ -517,6 +569,16 @@ class World {
 				if (target === undefined) return;
 				this.devices[op.device] = {
 					...local,
+					// As the Library does: its Sessions keep the language it is read in now.
+					sessions: local.sessions.map((each) =>
+						each.documentId === target.id && each.language !== readIn(target)
+							? {
+									...each,
+									language: readIn(target),
+									languageChangedAt: op.at,
+								}
+							: each,
+					),
 					documents: local.documents.filter((doc) => doc.id !== target.id),
 					tombstones: [
 						...local.tombstones.filter((each) => each.id !== target.id),
@@ -542,6 +604,7 @@ class World {
 							activeMs: op.activeMs,
 							wordsRead: op.activeMs * 10,
 							wpm: 200,
+							...(target === undefined ? {} : { language: readIn(target) }),
 						},
 					],
 				};
@@ -845,6 +908,62 @@ describe("devices syncing one Account", () => {
 				},
 			),
 			{ numRuns: 300 },
+		);
+	}, 120_000);
+
+	it("bring no older language back after a delete, whichever device syncs first (ticket 114)", () => {
+		const language = fc.constantFrom(null, "de", "fr");
+		fc.assert(
+			fc.property(
+				language,
+				language,
+				fc.integer({ min: 0, max: 3 }),
+				fc.constantFrom([0, 1], [1, 0]),
+				(before, after, grown, order) => {
+					const world = new World();
+					// Device 0 reads a text in one language; device 1 gets it, and the Session.
+					world.change({ kind: "import", device: 0, text: 0 });
+					world.change({
+						kind: "override",
+						device: 0,
+						doc: 0,
+						language: before,
+						at: 1,
+					});
+					world.change({ kind: "session", device: 0, doc: 0, activeMs: 2 });
+					world.sync(0, "add", 1);
+					world.sync(1, "add", 1);
+					const [held] = world.devices[1]?.documents ?? [];
+					expect(held).toBeDefined();
+
+					// Device 0 corrects the language, then deletes the text. Device 1, still
+					// offline, holds the Session in the older language and adds time to it.
+					world.change({
+						kind: "override",
+						device: 0,
+						doc: 0,
+						language: after,
+						at: 2,
+					});
+					world.change({ kind: "delete", device: 0, doc: 0, at: 3 });
+					world.change({
+						kind: "resend",
+						device: 1,
+						session: 0,
+						change: grown,
+					});
+					for (const index of order) world.sync(index, "add", 4);
+					settle(world);
+
+					const readNow = after ?? "en";
+					for (const state of [...world.devices, world.server]) {
+						for (const each of state.sessions)
+							expect(each.language).toBe(readNow);
+					}
+				},
+			),
+			// 72 inputs in all, and each run settles three devices.
+			{ numRuns: 200 },
 		);
 	}, 120_000);
 });

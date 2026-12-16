@@ -259,6 +259,36 @@ function rowToDoc(row: DocRow): SyncDocument {
 	};
 }
 
+interface SessionRow {
+	id: string;
+	document_id: string | null;
+	date: string;
+	started_at: number;
+	active_ms: number;
+	words_read: number;
+	wpm: number;
+	finished: number;
+	language: string | null;
+	language_changed_at: number | null;
+}
+
+function rowToSession(row: SessionRow): SyncSession {
+	const out: SyncSession = {
+		id: row.id,
+		documentId: row.document_id,
+		date: row.date,
+		startedAt: row.started_at,
+		activeMs: row.active_ms,
+		wordsRead: row.words_read,
+		wpm: row.wpm,
+	};
+	if (row.finished === 1) out.finished = true;
+	if (row.language !== null) out.language = row.language;
+	if (row.language_changed_at !== null)
+		out.languageChangedAt = row.language_changed_at;
+	return out;
+}
+
 function parseCursor(raw: string | null): {
 	generation: string;
 	counter: number;
@@ -339,7 +369,9 @@ function validSession(s: unknown): s is SyncSession {
 		(x.language === undefined ||
 			(typeof x.language === "string" &&
 				x.language.length > 0 &&
-				x.language.length <= 35))
+				x.language.length <= 35)) &&
+		(x.languageChangedAt === undefined ||
+			(isFiniteNum(x.languageChangedAt) && x.languageChangedAt >= 0))
 	);
 }
 
@@ -415,18 +447,7 @@ async function pull(request: Request, env: AccountEnv): Promise<Response> {
 			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
 		)
 			.bind(accountId, afterSeq, pageLimit + 1)
-			.all<{
-				id: string;
-				document_id: string | null;
-				date: string;
-				started_at: number;
-				active_ms: number;
-				words_read: number;
-				wpm: number;
-				finished: number;
-				language: string | null;
-				seq: number;
-			}>(),
+			.all<SessionRow & { seq: number }>(),
 		env.DB.prepare(
 			`SELECT key, value_json, changed_at, seq FROM sync_settings
 			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
@@ -516,20 +537,7 @@ async function pull(request: Request, env: AccountEnv): Promise<Response> {
 					deletedAt: r.deleted_at,
 				}),
 			),
-			sessions: sliceSess.map((r): SyncSession => {
-				const out: SyncSession = {
-					id: r.id,
-					documentId: r.document_id,
-					date: r.date,
-					startedAt: r.started_at,
-					activeMs: r.active_ms,
-					wordsRead: r.words_read,
-					wpm: r.wpm,
-				};
-				if (r.finished === 1) out.finished = true;
-				if (r.language !== null) out.language = r.language;
-				return out;
-			}),
+			sessions: sliceSess.map(rowToSession),
 			settings,
 			dailyGoalChanges: sliceGoals.map(
 				(r): DailyGoalChange => ({
@@ -1017,46 +1025,20 @@ async function push(
 			"SELECT * FROM sync_sessions WHERE account_id = ?1 AND id = ?2",
 		)
 			.bind(accountId, sess.id)
-			.first<{
-				id: string;
-				document_id: string | null;
-				date: string;
-				started_at: number;
-				active_ms: number;
-				words_read: number;
-				wpm: number;
-				finished: number;
-				language: string | null;
-			}>();
-		const merged = existing
-			? mergeSession(
-					{
-						id: existing.id,
-						documentId: existing.document_id,
-						date: existing.date,
-						startedAt: existing.started_at,
-						activeMs: existing.active_ms,
-						wordsRead: existing.words_read,
-						wpm: existing.wpm,
-						...(existing.finished === 1 ? { finished: true as const } : {}),
-						...(existing.language !== null
-							? { language: existing.language }
-							: {}),
-					},
-					sess,
-				)
-			: sess;
+			.first<SessionRow>();
+		const merged = existing ? mergeSession(rowToSession(existing), sess) : sess;
 		bumpSeq();
 		statements.push(
 			env.DB.prepare(
 				`INSERT INTO sync_sessions (
 				   account_id, id, document_id, date, started_at, active_ms,
-				   words_read, wpm, finished, language, seq
-				 ) SELECT ?1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ${curSeqSub} WHERE ${sameGen}
+				   words_read, wpm, finished, language, language_changed_at, seq
+				 ) SELECT ?1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ${curSeqSub} WHERE ${sameGen}
 				 ON CONFLICT (account_id, id) DO UPDATE SET
 				   active_ms = excluded.active_ms, words_read = excluded.words_read,
 				   wpm = excluded.wpm, finished = excluded.finished,
-				   language = excluded.language, seq = excluded.seq`,
+				   language = excluded.language,
+				   language_changed_at = excluded.language_changed_at, seq = excluded.seq`,
 			).bind(
 				accountId,
 				state.generation,
@@ -1069,6 +1051,7 @@ async function push(
 				merged.wpm,
 				merged.finished ? 1 : 0,
 				merged.language ?? null,
+				merged.languageChangedAt ?? null,
 			),
 		);
 	}
@@ -1461,30 +1444,10 @@ export function d1SyncExportSource(env: AccountEnv): ExportSource {
 				 ORDER BY id ASC LIMIT ?3`,
 			)
 				.bind(accountId, cursor, pageLimit)
-				.all<{
-					id: string;
-					document_id: string | null;
-					date: string;
-					started_at: number;
-					active_ms: number;
-					words_read: number;
-					wpm: number;
-					finished: number;
-					language: string | null;
-				}>();
+				.all<SessionRow>();
 			return results.map((r) => ({
 				cursor: r.id,
-				row: {
-					id: r.id,
-					documentId: r.document_id,
-					date: r.date,
-					startedAt: r.started_at,
-					activeMs: r.active_ms,
-					wordsRead: r.words_read,
-					wpm: r.wpm,
-					...(r.finished === 1 ? { finished: true } : {}),
-					...(r.language !== null ? { language: r.language } : {}),
-				},
+				row: { ...rowToSession(r) },
 			}));
 		},
 		async trainingResults(accountId, cursor, pageLimit) {

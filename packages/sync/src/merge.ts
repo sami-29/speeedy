@@ -94,26 +94,47 @@ export function mergeDocument(a: SyncDocument, b: SyncDocument): SyncDocument {
 }
 
 /**
+ * The copy whose language a Session keeps: the one a document delete rewrote last; between
+ * copies never rewritten, or rewritten at one time, any language over none, then the
+ * alphabetically later one, as a document's detected language. A total order, so the merge
+ * stays symmetric.
+ */
+function laterLanguage(a: SyncSession, b: SyncSession): SyncSession {
+	const x = ordered(a.languageChangedAt ?? Number.NEGATIVE_INFINITY);
+	const y = ordered(b.languageChangedAt ?? Number.NEGATIVE_INFINITY);
+	if (x !== y) return x > y ? a : b;
+	if (a.language === b.language) return larger(a, b);
+	if (a.language === undefined) return b;
+	if (b.language === undefined) return a;
+	return larger(a.language, b.language) === a.language ? a : b;
+}
+
+/**
  * A Session only grows: the copy with more active time wins. One that any copy says reached
- * the last word stays finished, whichever copy wins. Its language is kept from either copy;
- * when the two disagree, the alphabetically later one is kept, as a document's detected
- * language is, so the merge stays symmetric.
+ * the last word stays finished, whichever copy wins. Its language, and when a delete wrote
+ * it, come from the copy `laterLanguage` picks, whichever copy won.
  */
 export function mergeSession(a: SyncSession, b: SyncSession): SyncSession {
-	// Both are set aside while the copies are compared, so neither sways which one wins.
-	const { finished: finishedA, language: languageA, ...x } = a;
-	const { finished: finishedB, language: languageB, ...y } = b;
+	// All are set aside while the copies are compared, so none sways which one wins.
+	const {
+		finished: finishedA,
+		language: _languageA,
+		languageChangedAt: _changedA,
+		...x
+	} = a;
+	const {
+		finished: finishedB,
+		language: _languageB,
+		languageChangedAt: _changedB,
+		...y
+	} = b;
 	const grown: SyncSession = laterBy(x, y, (each) => each.activeMs);
-	const language =
-		languageA === undefined
-			? languageB
-			: languageB === undefined
-				? languageA
-				: larger(languageA, languageB);
+	const { language, languageChangedAt } = laterLanguage(a, b);
 	return {
 		...grown,
 		...(finishedA || finishedB ? { finished: true as const } : {}),
 		...(language === undefined ? {} : { language }),
+		...(languageChangedAt === undefined ? {} : { languageChangedAt }),
 	};
 }
 

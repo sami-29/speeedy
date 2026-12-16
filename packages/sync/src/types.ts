@@ -80,10 +80,16 @@ export type SyncSession = {
 	 */
 	localOnly?: true;
 	/**
-	 * The primary language its document was read in (`en`), never `und`. When copies
-	 * disagree the merge keeps the alphabetically later one; it never sways which copy wins.
+	 * The primary language its document was read in (`en`), never `und`. It never sways which
+	 * copy wins. When copies disagree the merge keeps the one a delete rewrote last, then the
+	 * alphabetically later one.
 	 */
 	language?: string;
+	/**
+	 * When deleting its document last rewrote `language` (to none, for `und`). Recorded on
+	 * that rewrite only, so a copy from before the delete never brings the older one back.
+	 */
+	languageChangedAt?: number;
 };
 
 export type SettingEntry = {

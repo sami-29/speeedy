@@ -54,7 +54,8 @@ const isSession = (each: unknown) =>
 	isCount(each.wordsRead) &&
 	isCount(each.wpm) &&
 	(each.finished === undefined || each.finished === true) &&
-	(each.language === undefined || isSessionLanguage(each.language));
+	(each.language === undefined || isSessionLanguage(each.language)) &&
+	(each.languageChangedAt === undefined || isCount(each.languageChangedAt));
 
 const isSetting = (entry: unknown) =>
 	isRecord(entry) && isCount(entry.changedAt);

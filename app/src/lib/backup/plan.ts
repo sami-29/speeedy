@@ -77,8 +77,8 @@ const later = (a: number | null, b: number | null): number | null =>
  *   delete; then it takes a fresh one, so a file can never overwrite another document.
  * - Sessions only grow. One held here stays on its document, in its language, whatever the
  *   file says: a delete rewrites that language, so the file may be from before it, and a
- *   restore must not earn or take back Two languages. Sync keeps the later language code
- *   instead, because devices have to reach one answer in any order. Sessions the file adds
+ *   restore must not earn or take back Two languages. (Sync orders the same rewrite by its
+ *   time instead, because devices have to reach one answer in any order.) Sessions the file adds
  *   can still move an achievement's `earnedAt` earlier when they are older than the ones
  *   here: achievements are worked out from Sessions, and those came first.
  * - Training results and Daily Goal changes are inserted once, and each setting wins by its
@@ -184,7 +184,11 @@ export function planRestore(
 			sessionsAdded += 1;
 			continue;
 		}
-		const { language: _either, ...grown } = mergeSession(mine, incoming);
+		const {
+			language: _either,
+			languageChangedAt: _when,
+			...grown
+		} = mergeSession(mine, incoming);
 		// Kept on this device only once, kept on this device only for good; owned here, owned
 		// by the same Account still.
 		const owner = mine.owner ?? incoming.owner;
@@ -192,6 +196,9 @@ export function planRestore(
 			...grown,
 			documentId: mine.documentId,
 			...(mine.language === undefined ? {} : { language: mine.language }),
+			...(mine.languageChangedAt === undefined
+				? {}
+				: { languageChangedAt: mine.languageChangedAt }),
 			...(mine.localOnly || incoming.localOnly ? { localOnly: true } : {}),
 			...ownedBy(owner),
 		};

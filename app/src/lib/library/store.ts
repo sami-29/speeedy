@@ -127,6 +127,8 @@ export type StoredSession = SessionRecord & {
 	 * document has left the Library.
 	 */
 	language?: string;
+	/** When deleting its document last rewrote `language`, so Sync keeps that rewrite. */
+	languageChangedAt?: number;
 };
 
 export type TrainingResult = {
@@ -490,7 +492,8 @@ function isSession(value: unknown): value is StoredSession {
 		(value.finished === undefined || value.finished === true) &&
 		(value.localOnly === undefined || value.localOnly === true) &&
 		(value.owner === undefined || typeof value.owner === "string") &&
-		(value.language === undefined || isSessionLanguage(value.language))
+		(value.language === undefined || isSessionLanguage(value.language)) &&
+		(value.languageChangedAt === undefined || isNumber(value.languageChangedAt))
 	);
 }
 
@@ -839,8 +842,10 @@ export function createLibraryStore(
 				throw new LibraryError("not-found", "No such document.");
 			}
 			const content = await tx.objectStore("contents").get(id);
-			// Its Sessions keep the language it is read in now, so leaving takes nothing back.
+			// Its Sessions keep the language it is read in now, so leaving takes nothing back. The
+			// time lets Sync keep it over a copy from before the delete.
 			const language = languageReadIn(meta);
+			const rewrittenAt = now();
 			let cursor = await tx.objectStore("sessions").openCursor();
 			while (cursor) {
 				const session = cursor.value;
@@ -850,7 +855,11 @@ export function createLibraryStore(
 					(session.language ?? null) !== language
 				) {
 					const { language: _recorded, ...rest } = session;
-					await cursor.update(language === null ? rest : { ...rest, language });
+					await cursor.update({
+						...rest,
+						...(language === null ? {} : { language }),
+						languageChangedAt: rewrittenAt,
+					});
 				}
 				cursor = await cursor.continue();
 			}
@@ -1176,10 +1185,15 @@ export function createLibraryStore(
 						if (!isMeta(held)) break;
 						// As a delete here: its Sessions keep the language it was read in.
 						const language = languageReadIn(held);
+						const rewrittenAt = now();
 						await moveSessions(write.id, (session) => {
 							if ((session.language ?? null) === language) return session;
 							const { language: _recorded, ...rest } = session;
-							return language === null ? rest : { ...rest, language };
+							return {
+								...rest,
+								...(language === null ? {} : { language }),
+								languageChangedAt: rewrittenAt,
+							};
 						});
 						await documents.delete(write.id);
 						await contents.delete(write.id);
