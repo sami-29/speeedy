@@ -35,9 +35,11 @@ import { takeNotice } from "#lib/reader/handoff.ts";
 import { createReaderLoader, type ReaderSource } from "#lib/reader/open.ts";
 import { loadReaderSettings } from "#lib/reader/prefs.ts";
 import { startDemo, startReader, startSample } from "#lib/reader/start.ts";
+import { recordReaderSettings } from "#lib/reader/synced-settings.ts";
 import LibraryLine from "#lib/stats/LibraryLine.svelte";
 import SurveyCard from "#lib/surveys/SurveyCard.svelte";
 import { holdSync } from "#lib/sync/changes.ts";
+import { onSync } from "#lib/sync/events.ts";
 import { goto } from "$app/navigation";
 
 /** How long a delete can be undone. */
@@ -62,6 +64,7 @@ let words = $state<Record<string, number>>({});
 let editing = $state<string | undefined>();
 let pending = $state.raw<{ removed: RemovedDocument; title: string }>();
 let undoTimer: ReturnType<typeof setTimeout> | undefined;
+let undoButton = $state<HTMLButtonElement>();
 /** Sync holds a delete's push while it can still be undone (ticket 49). */
 let releaseSync: (() => void) | undefined;
 
@@ -151,6 +154,19 @@ $effect(() => {
 	if (asking) keepButton?.focus();
 });
 
+// Sync changed the Library, or a text arrived: the list shows it.
+onMount(() =>
+	onSync((event) => {
+		if (
+			(event.kind === "outcome" &&
+				event.outcome.status === "synced" &&
+				event.outcome.writes > 0) ||
+			(event.kind === "download" && event.progress.done > 0)
+		)
+			void refresh();
+	}),
+);
+
 /** The site a launcher page came from, for the question. Empty when the address is unreadable. */
 function sourceHost(page: LauncherPage): string {
 	try {
@@ -227,6 +243,10 @@ async function read(doc: DocumentMeta) {
 }
 
 async function remove(doc: DocumentMeta) {
+	// Undo takes the focus only from the row it removes, which takes the focus with it.
+	const fromRow =
+		document.activeElement?.closest(`[data-doc="${CSS.escape(doc.id)}"]`) !==
+		null;
 	// Held before the delete lands, so it is not pushed before Undo has had its 5 seconds.
 	const release = holdSync();
 	try {
@@ -241,6 +261,10 @@ async function remove(doc: DocumentMeta) {
 		}, UNDO_MS);
 		if (editing === doc.id) editing = undefined;
 		await refresh();
+		if (fromRow) {
+			await tick();
+			undoButton?.focus();
+		}
 	} catch {
 		release();
 		storageError = m.library_error_storage();
@@ -315,7 +339,11 @@ async function undo() {
 					type="button"
 					class="turn-on"
 					onclick={() => {
+						const before = loadReaderSettings(storage);
 						turnOnDyslexiaFont(storage);
+						void recordReaderSettings(library(), before, {
+							dyslexiaFont: true,
+						}).catch(() => undefined);
 						dyslexia = "on";
 					}}>{m.library_dyslexia_turn_on()}</button
 				>
@@ -350,14 +378,20 @@ async function undo() {
 		</div>
 	</div>
 	<div>
-		<div role="status">
+		<div role="status" aria-live="polite">
 			{#if pending}
-				<p class="label mb-s-2 flex flex-wrap items-center gap-s-2">
-					<span>{m.library_deleted({ title: pending.title })}</span>
-					<button type="button" class="segment border-2 border-ink" onclick={undo}>
-						{m.library_undo()}
-					</button>
-				</p>
+				<!-- The hairline drains over Undo's 5 seconds; the line goes when it has. -->
+				<div class="deleted mb-s-2">
+					<p class="label flex flex-wrap items-center gap-s-2">
+						<span>{m.library_deleted({ title: pending.title })}</span>
+						<button type="button" class="text-button" bind:this={undoButton} onclick={undo}>
+							{m.library_undo()}
+						</button>
+					</p>
+					{#key pending}
+						<span class="drain" style:animation-duration="{UNDO_MS}ms" aria-hidden="true"></span>
+					{/key}
+				</div>
 			{/if}
 		</div>
 
@@ -392,9 +426,15 @@ async function undo() {
 				</thead>
 				<tbody>
 					{#each docs as doc (doc.id)}
-						<tr class="border-b-2 border-rule align-top hover:bg-paper-2">
+						<tr class="border-b-2 border-rule align-top hover:bg-paper-2" data-doc={doc.id}>
 							<td class="py-s-2 pr-s-2 [overflow-wrap:anywhere]">{doc.title}</td>
-							<td class="py-s-2 pr-s-2 whitespace-nowrap">{Math.round(doc.progress * 100)}%</td>
+							<td class="py-s-2 pr-s-2 whitespace-nowrap">
+								{#if doc.awaitingText}
+									<span class="text-ink-2">{m.library_not_downloaded()}</span>
+								{:else}
+									{Math.round(doc.progress * 100)}%
+								{/if}
+							</td>
 							<td class="hidden py-s-2 pr-s-2 whitespace-nowrap min-[861px]:table-cell">
 								{doc.lastReadAt === null ? m.library_never_read() : lastRead.format(doc.lastReadAt)}
 							</td>
@@ -461,6 +501,48 @@ async function undo() {
 </div>
 
 <style>
+	/* A text action: underlined like a link, with a 44px target. */
+	.text-button {
+		min-height: 44px;
+		padding: 0;
+		background: none;
+		border: 0;
+		color: var(--link-color);
+		font: inherit;
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+		cursor: pointer;
+	}
+
+	.text-button:hover {
+		color: var(--color-red-ink);
+	}
+
+	.drain {
+		display: block;
+		height: 1px;
+		background: var(--color-ink);
+		transform-origin: left;
+		animation-name: drain;
+		animation-timing-function: linear;
+		animation-fill-mode: forwards;
+	}
+
+	@keyframes drain {
+		from {
+			transform: scaleX(1);
+		}
+		to {
+			transform: scaleX(0);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.drain {
+			animation: none;
+		}
+	}
+
 	.turn-on {
 		min-height: 44px;
 		color: var(--color-accent-ink);

@@ -5,7 +5,11 @@ import type {
 	SyncDocument,
 } from "@speeedy/sync";
 import { describe, expect, it } from "vitest";
-import { runSync, type SyncPort } from "../src/lib/sync/engine.ts";
+import {
+	downloadTexts,
+	runSync,
+	type SyncPort,
+} from "../src/lib/sync/engine.ts";
 
 // A Worker that answers like worker/src/sync.ts, and a Library that is two arrays. Neither
 // touches the network or IndexedDB, so a whole Sync pass runs in milliseconds.
@@ -66,6 +70,8 @@ function fakeWorker(options: {
 	account?: string;
 	/** What the push answers instead of taking it, as worker/src/sync.ts names it. */
 	pushRefused?: { status: number; error: string };
+	/** The 413 `error` an announce answers for each document ID it refuses. */
+	announceRefused?: Record<string, string>;
 }): { fetcher: typeof fetch; calls: Calls } {
 	const calls: Calls = {
 		pull: [],
@@ -113,8 +119,13 @@ function fakeWorker(options: {
 			return json({ cursor: `${server.generation}.10`, refused: [] });
 		}
 		if (url === "/api/sync/announce") {
-			calls.announce.push(JSON.parse(String(init?.body)));
-			return json({ status: "upload", id: DOC.id });
+			const body = JSON.parse(String(init?.body)) as {
+				document: { id: string };
+			};
+			calls.announce.push(body);
+			const refused = options.announceRefused?.[body.document.id];
+			if (refused) return json({ error: refused }, 413);
+			return json({ status: "upload", id: body.document.id });
 		}
 		if (url.startsWith("/api/sync/documents/")) {
 			const id = decodeURIComponent(url.split("/").pop() ?? "");
@@ -141,11 +152,23 @@ function fakePort(
 		readDevice: async (generation) => ({ ...device, generation }),
 		applyWrites: async (applied) => {
 			writes.push(...applied);
+			// Kept on this device only: the next read of the device says so.
+			for (const write of applied)
+				if (write.kind === "set-device-only")
+					device.documents = device.documents.map((doc) =>
+						doc.id === write.id ? { ...doc, deviceOnly: true } : doc,
+					);
 		},
 		textOf: async (id) => texts[id] ?? null,
 		receive: async (document) => {
 			received.push(document.id);
 		},
+		awaitingText: async () =>
+			writes.flatMap((write) =>
+				write.kind === "add-document" && !received.includes(write.document.id)
+					? [write.document]
+					: [],
+			),
 		newId: () => "new-id",
 		now: () => 1_000,
 	};
@@ -162,8 +185,9 @@ describe("one Sync pass", () => {
 			cursor: "gen-1.10",
 			writes: 0,
 			uploaded: 0,
-			downloaded: 0,
 			refused: 0,
+			usedBytes: 0,
+			keptHere: [],
 			moved: [],
 			holdLeftMs: null,
 		});
@@ -219,18 +243,72 @@ describe("one Sync pass", () => {
 		expect(pushed.uploads).toEqual([DOC.id]);
 	});
 
-	it("downloads a document the account has and this device does not", async () => {
+	it("lists a document the account has and this device does not, and leaves its text for later (ticket 55)", async () => {
 		const { fetcher, calls } = fakeWorker({
 			server: serverState({ documents: [DOC] }),
 			text: "from the account",
 		});
-		const { port, received } = fakePort(deviceState());
+		const { port, received, writes } = fakePort(deviceState());
 		const outcome = await runSync({ port, fetcher, cursor: null });
 		expect(outcome.status).toBe("synced");
-		if (outcome.status !== "synced") return;
-		expect(outcome.downloaded).toBe(1);
+		expect(writes).toContainEqual({ kind: "add-document", document: DOC });
+		// The pass downloads no text: the background download does, afterwards.
+		expect(calls.get).toEqual([]);
+		expect(received).toEqual([]);
+		expect(await downloadTexts({ port, fetcher, account: "acct-1" })).toEqual({
+			downloaded: 1,
+			left: 0,
+			stopped: false,
+		});
 		expect(calls.get).toEqual([DOC.id]);
 		expect(received).toEqual([DOC.id]);
+	});
+
+	it("keeps a new document on this device when the account is full or it is too big (ticket 55)", async () => {
+		const big = { ...DOC, id: "doc-big", contentHash: "hash-big" };
+		const fits = { ...DOC, id: "doc-fits", contentHash: "hash-fits" };
+		const { fetcher, calls } = fakeWorker({
+			announceRefused: {
+				[DOC.id]: "library_full",
+				[big.id]: "document_too_large",
+			},
+		});
+		const device = deviceState({
+			documents: [DOC, big, fits].map((doc) => ({
+				...doc,
+				deviceOnly: false,
+				deviceOnlyChangedAt: 0,
+				owner: "acct-1",
+			})),
+		});
+		const { port, writes } = fakePort(device, {
+			texts: { [DOC.id]: "a", [big.id]: "b", [fits.id]: "c" },
+		});
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			account: "acct-1",
+		});
+		expect(outcome).toMatchObject({
+			status: "synced",
+			uploaded: 1,
+			usedBytes: 1,
+			keptHere: [
+				{ id: DOC.id, reason: "full" },
+				{ id: big.id, reason: "too-big" },
+			],
+		});
+		expect(writes).toContainEqual({
+			kind: "set-device-only",
+			id: DOC.id,
+			at: 1_000,
+			by: "acct-1",
+		});
+		// Only the push after they were kept here went out, and it names neither.
+		expect(calls.push).toHaveLength(1);
+		const pushed = calls.push[0] as { documents: { id: string }[] };
+		expect(pushed.documents.map((doc) => doc.id)).toEqual([fits.id]);
 	});
 
 	it("asks First sync's one question when both sides hold documents", async () => {
@@ -334,7 +412,6 @@ describe("one Sync pass", () => {
 			"/api/sync/announce",
 			`/api/sync/documents/${DOC.id}`,
 			"/api/sync/push",
-			"/api/sync/documents/doc-server",
 		]);
 		expect(calls.named.every((each) => each.account === "acct-a")).toBe(true);
 	});
@@ -413,13 +490,10 @@ describe("one Sync pass", () => {
 			cursor: null,
 			firstSyncAnswer: "add",
 		});
-		expect(outcome).toMatchObject({
-			status: "synced",
-			uploaded: 1,
-			downloaded: 1,
-		});
+		expect(outcome).toMatchObject({ status: "synced", uploaded: 1 });
 		expect(calls.put.map((each) => each.id)).toEqual([DOC.id]);
-		expect(received).toEqual([theirs.id]);
+		expect(writes).toContainEqual({ kind: "add-document", document: theirs });
+		expect(received).toEqual([]);
 		expect(writes.some((write) => write.kind === "set-device-only")).toBe(
 			false,
 		);
@@ -445,7 +519,7 @@ describe("one Sync pass", () => {
 				},
 			],
 		});
-		const { port, received, writes } = fakePort(device, {
+		const { port, writes } = fakePort(device, {
 			texts: { [DOC.id]: "mine" },
 		});
 		const outcome = await runSync({
@@ -454,11 +528,7 @@ describe("one Sync pass", () => {
 			cursor: null,
 			firstSyncAnswer: "keep",
 		});
-		expect(outcome).toMatchObject({
-			status: "synced",
-			uploaded: 0,
-			downloaded: 1,
-		});
+		expect(outcome).toMatchObject({ status: "synced", uploaded: 0 });
 		expect(calls.announce).toEqual([]);
 		expect(calls.put).toEqual([]);
 		const pushed = calls.push[0] as {
@@ -472,7 +542,7 @@ describe("one Sync pass", () => {
 			id: DOC.id,
 			at: 1_000,
 		});
-		expect(received).toEqual([theirs.id]);
+		expect(writes).toContainEqual({ kind: "add-document", document: theirs });
 	});
 
 	it("says which open document another device moved, and from where", async () => {

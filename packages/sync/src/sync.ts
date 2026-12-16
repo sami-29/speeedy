@@ -8,6 +8,7 @@ import {
 	mergeTombstone,
 	mergeTombstones,
 } from "./merge.ts";
+import { SYNCED_SETTINGS } from "./settings.ts";
 import type {
 	DeviceDocument,
 	DeviceState,
@@ -23,9 +24,6 @@ import type {
 	SyncTombstone,
 } from "./types.ts";
 import { checkPush } from "./validate.ts";
-
-/** The settings that sync. Every other key stays on the device. */
-export const SYNCED_SETTINGS: readonly string[] = ["libraryLineHidden"];
 
 const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 

@@ -6,6 +6,7 @@ import { audio } from "#lib/audio/instance.ts";
 import { attachReadingSound } from "#lib/audio/reading-sound.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import Icon from "#lib/Icon.svelte";
+import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { profile } from "#lib/profile/state.svelte.ts";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
@@ -51,6 +52,7 @@ import {
 	type ReaderCommand,
 	WORD_REWIND,
 } from "./shortcuts.ts";
+import { recordReaderSettings } from "./synced-settings.ts";
 import { positionAt } from "./tap.ts";
 import { applyTint } from "./tint/apply.ts";
 import WpmSlider from "./WpmSlider.svelte";
@@ -393,12 +395,19 @@ function stopForFeedback() {
 	reading.engine.pause();
 }
 
-/** A change the reader made: it applies at once and is kept on this device. */
+/**
+ * A change the reader made: it applies at once and is kept on this device. The reading
+ * preferences among it are kept in the Library too, which Sync sends (ticket 55).
+ */
 function setSettings(change: Partial<ReaderSettings>) {
+	const before = settings;
 	settings = { ...settings, ...change };
 	reading.live.change(enginePatch(change, settings));
 	saveReaderSettings(deviceStorage(), settings);
 	pomodoro.follow();
+	void Promise.resolve()
+		.then(() => recordReaderSettings(library(), before, change))
+		.catch(() => undefined);
 }
 
 function closeSettings() {

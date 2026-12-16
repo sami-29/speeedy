@@ -9,6 +9,7 @@ import type {
 } from "@speeedy/sync";
 import { describe, expect, it } from "vitest";
 import {
+	downloadTexts,
 	runSync,
 	type SyncOutcome,
 	type SyncPort,
@@ -40,8 +41,12 @@ function device(
 	cookie: string,
 	name: string,
 	bindings: Record<string, unknown> = UNLIMITED,
+	/** The Account signed in: with it, texts download after each pass, as in the app. */
+	account?: string,
 ) {
 	const documents = new Map<string, Held>();
+	/** Listed by the account, with the text still to download (ticket 55). */
+	const awaiting = new Map<string, SyncDocument>();
 	const library: Omit<DeviceState, "generation" | "documents"> = {
 		tombstones: [],
 		sessions: [],
@@ -56,6 +61,7 @@ function device(
 	const apply = (write: LocalWrite) => {
 		switch (write.kind) {
 			case "add-document":
+				awaiting.set(write.document.id, write.document);
 				break;
 			case "update-document": {
 				const held = documents.get(write.document.id);
@@ -125,9 +131,15 @@ function device(
 			const held = documents.get(id);
 			return held ? JSON.stringify(held.text) : null;
 		},
+		async awaitingText() {
+			return [...awaiting.values()].sort(
+				(a, b) => b.positionChangedAt - a.positionChangedAt,
+			);
+		},
 		async receive(record: SyncDocument, text: string) {
 			const parsed = JSON.parse(text) as Document;
 			if ((await hashDocument(parsed)) !== record.contentHash) return;
+			awaiting.delete(record.id);
 			documents.set(record.id, {
 				meta: { ...record, deviceOnly: false, deviceOnlyChangedAt: 0 },
 				text: parsed,
@@ -199,17 +211,23 @@ function device(
 				wpm: 300,
 			});
 		},
-		async sync(firstSyncAnswer?: FirstSyncAnswer): Promise<SyncOutcome> {
+		async sync(
+			firstSyncAnswer?: FirstSyncAnswer,
+		): Promise<SyncOutcome & { downloaded?: number }> {
+			// Ten Sync requests a minute per Account is the Worker's limit; these tests make
+			// more, and are about what the requests carry.
+			const fetcher = browserFetch(cookie, bindings);
 			const outcome = await runSync({
 				port,
-				// Ten Sync requests a minute per Account is the Worker's limit; these tests make
-				// more, and are about what the requests carry.
-				fetcher: browserFetch(cookie, bindings),
+				fetcher,
 				cursor,
 				firstSyncAnswer,
 			});
-			if (outcome.status === "synced") cursor = outcome.cursor;
-			return outcome;
+			if (outcome.status !== "synced") return outcome;
+			cursor = outcome.cursor;
+			if (account === undefined) return outcome;
+			const { downloaded } = await downloadTexts({ port, fetcher, account });
+			return { ...outcome, downloaded };
 		},
 	};
 }
@@ -220,8 +238,8 @@ async function twoDevices(email: string) {
 	const phone = await signIn(email, { plus: false, consent: null });
 	return {
 		accountId: laptop.accountId,
-		laptop: device(laptop.cookie, "laptop"),
-		phone: device(phone.cookie, "phone"),
+		laptop: device(laptop.cookie, "laptop", UNLIMITED, laptop.accountId),
+		phone: device(phone.cookie, "phone", UNLIMITED, phone.accountId),
 	};
 }
 
@@ -263,6 +281,50 @@ describe("two devices of one Account, through the real Worker", () => {
 		// Nothing more to do on either side.
 		expect(await laptop.sync()).toMatchObject({ uploaded: 0, downloaded: 0 });
 		expect(await phone.sync()).toMatchObject({ uploaded: 0, downloaded: 0 });
+	});
+
+	it("history and reading preferences made on one device reach the other (ticket 55)", async () => {
+		const { laptop, phone } = await twoDevices("history@example.com");
+		laptop.session(await laptop.add(doc("Read on the laptop.")), "s-laptop");
+		laptop.library.settings = {
+			wpm: { value: 420, changedAt: laptop.tick() },
+			// Stays on the laptop: the theme is the device's own.
+			theme: { value: "dark", changedAt: laptop.tick() },
+		};
+		laptop.library.dailyGoalChanges.push({
+			id: "goal-1",
+			minutes: 20,
+			effectiveDate: "2026-12-10",
+			changedAt: laptop.tick(),
+		});
+		laptop.library.trainingResults.push({
+			id: "result-1",
+			kind: "benchmark",
+			completedAt: laptop.tick(),
+			scores: { wpm: 410, comprehension: 0.8 },
+		});
+		expect(await laptop.sync()).toMatchObject({ status: "synced" });
+
+		// The phone changes the speed later; both sides end with the later one.
+		phone.tick(60_000);
+		expect(await phone.sync()).toMatchObject({ status: "synced" });
+		expect(phone.library.sessions.map((each) => each.id)).toEqual(["s-laptop"]);
+		expect(phone.library.settings).toEqual({
+			wpm: { value: 420, changedAt: expect.any(Number) },
+		});
+		expect(phone.library.dailyGoalChanges.map((each) => each.id)).toEqual([
+			"goal-1",
+		]);
+		expect(phone.library.trainingResults.map((each) => each.id)).toEqual([
+			"result-1",
+		]);
+
+		phone.library.settings = {
+			wpm: { value: 500, changedAt: phone.tick(120_000) },
+		};
+		await phone.sync();
+		await laptop.sync();
+		expect(laptop.library.settings.wpm?.value).toBe(500);
 	});
 
 	it("a delete on one device removes the document from the other, and its Sessions stay", async () => {

@@ -297,6 +297,39 @@ describe("Sync server: /api/sync/* (ticket 53)", () => {
 		}
 	});
 
+	it("keeps the reading settings that sync, each only with a value of its kind (ticket 55)", async () => {
+		const json = { "content-type": "application/json" };
+		const { cookie } = await signIn("settings@example.com");
+		const push = (settings: Record<string, unknown>) =>
+			call("/api/sync/push", {
+				cookie,
+				method: "POST",
+				headers: json,
+				body: JSON.stringify({ settings }),
+			});
+		expect(
+			(await push({ wpm: { value: "fast", changedAt: NOW } })).status,
+		).toBe(400);
+		expect(
+			(
+				await push({
+					wpm: { value: 420, changedAt: NOW },
+					bionic: { value: true, changedAt: NOW },
+					theme: { value: "dark", changedAt: NOW },
+				})
+			).status,
+		).toBe(200);
+		const pulled = (await (
+			await call("/api/sync/pull", { cookie })
+		).json()) as {
+			settings: Record<string, unknown>;
+		};
+		expect(pulled.settings).toEqual({
+			wpm: { value: 420, changedAt: NOW },
+			bionic: { value: true, changedAt: NOW },
+		});
+	});
+
 	it("refuses a call that changes the account without naming the Account it is for", async () => {
 		const { cookie } = await signIn("unnamed@example.com");
 		const unnamed = { cookie, account: null, method: "POST" };

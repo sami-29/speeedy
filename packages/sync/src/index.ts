@@ -16,9 +16,10 @@ export {
 	pickLatest,
 } from "./merge.ts";
 export {
-	applyPush,
+	isSettingValue,
+	SETTING_KINDS,
 	SYNCED_SETTINGS,
-	syncDevice,
-	syncFields,
-} from "./sync.ts";
+	type SyncedSetting,
+} from "./settings.ts";
+export { applyPush, syncDevice, syncFields } from "./sync.ts";
 export type * from "./types.ts";

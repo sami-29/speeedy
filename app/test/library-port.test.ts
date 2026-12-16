@@ -349,12 +349,15 @@ describe("applying the merge's writes", () => {
 		expect((await store.trainingResults())[0]).toMatchObject({ id: "t-1" });
 	});
 
-	it("leaves the document's text to the download, not to the record", async () => {
+	it("lists the document now and leaves its text to the download (ticket 55)", async () => {
 		await port().applyWrites([
 			{ kind: "add-document", document: await synced("not here yet") },
 		]);
-		// A record without its text would show a broken card; the download adds both.
-		expect(await store.get("from-account")).toBeNull();
+		// The card says "Not downloaded yet" until the background download brings the text.
+		expect(await store.get("from-account")).toMatchObject({
+			awaitingText: true,
+		});
+		expect(await store.load("from-account")).toBeNull();
 	});
 });
 

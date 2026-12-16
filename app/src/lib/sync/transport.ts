@@ -213,20 +213,25 @@ export async function uploadText(
 	return true;
 }
 
-/** `GET /api/sync/documents/<id>`: the text, or null when the call failed. */
+/** `GET /api/sync/documents/<id>`: the text, or why the call failed. */
 export async function downloadText(
 	fetcher: typeof fetch,
 	id: string,
 	account: string,
-): Promise<string | null> {
+): Promise<string | SyncFailure> {
 	const answer = await call(
 		fetcher,
 		`/api/sync/documents/${encodeURIComponent(id)}`,
 		{ method: "GET" },
 		account,
 	);
-	if (isFailure(answer) || answer.status !== 200) return null;
-	return await answer.text();
+	if (isFailure(answer)) return answer;
+	if (answer.status !== 200) return failureOf(answer);
+	try {
+		return await answer.text();
+	} catch {
+		return { kind: "offline" };
+	}
 }
 
 /** The Account's answer to the Sync consent screen: none until it has been shown and answered. */

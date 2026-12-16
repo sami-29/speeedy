@@ -45,7 +45,7 @@ function actionLabel(progress: number): string {
 <ul class="recent-cards">
 	{#each docs as doc (doc.id)}
 		{@const label = actionLabel(doc.progress)}
-		<li class="recent-card" data-testid="recent-card">
+		<li class="recent-card" data-testid="recent-card" data-doc={doc.id}>
 			<div>
 				<h3>{doc.title}</h3>
 				<p class="recent-meta">
@@ -56,9 +56,14 @@ function actionLabel(progress: number): string {
 					{#if doc.source === "demo"}<span>{m.library_card_sample()}</span>{/if}
 				</p>
 			</div>
-			<div class="recent-bar" aria-hidden="true">
-				<div style:width="{Math.round(doc.progress * 100)}%"></div>
-			</div>
+			{#if doc.awaitingText}
+				<!-- Its text is still on its way from the account (ticket 55). -->
+				<p class="recent-meta">{m.library_not_downloaded()}</p>
+			{:else}
+				<div class="recent-bar" aria-hidden="true">
+					<div style:width="{Math.round(doc.progress * 100)}%"></div>
+				</div>
+			{/if}
 			{#if editing === doc.id}
 				<DocumentEditForm
 					{doc}

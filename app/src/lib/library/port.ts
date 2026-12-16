@@ -1,9 +1,10 @@
 import { validateDocument } from "@speeedy/contracts";
-import type {
-	DeviceDocument,
-	DeviceState,
-	SyncSession,
-	SyncTombstone,
+import {
+	type DeviceDocument,
+	type DeviceState,
+	type SyncSession,
+	type SyncTombstone,
+	syncFields,
 } from "@speeedy/sync";
 import type { SyncPort } from "../sync/engine.ts";
 import { ownedBy } from "./owner.ts";
@@ -26,7 +27,7 @@ export type LibraryPortOptions = {
 export function createLibraryPort(
 	store: Pick<
 		LibraryStore,
-		"syncRecords" | "applySync" | "receiveDocument" | "load"
+		"syncRecords" | "applySync" | "receiveDocument" | "load" | "list"
 	>,
 	options: LibraryPortOptions = {},
 ): SyncPort {
@@ -64,6 +65,17 @@ export function createLibraryPort(
 			};
 		},
 		applyWrites: (writes) => store.applySync(writes),
+		async awaitingText() {
+			const listed = await store.list();
+			return listed
+				.filter((meta) => meta.awaitingText === true)
+				.sort(
+					(a, b) =>
+						b.positionChangedAt - a.positionChangedAt ||
+						(a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+				)
+				.map((meta) => syncFields(deviceDocument(meta)));
+		},
 		async textOf(id) {
 			const loaded = await store.load(id);
 			return loaded ? JSON.stringify(loaded.document) : null;

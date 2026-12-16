@@ -6,6 +6,7 @@ import {
 } from "@speeedy/contracts";
 import {
 	type DailyGoalChange,
+	isSettingValue,
 	mergeDocument,
 	mergeInsertOnce,
 	mergeSession,
@@ -1056,7 +1057,7 @@ async function push(
 		);
 	}
 
-	// 4. Settings (only allowlisted SYNCED_SETTINGS keys).
+	// 4. Settings (only allowlisted SYNCED_SETTINGS keys, each with a value of its kind).
 	if (body.settings && typeof body.settings === "object") {
 		const { results: currentRows } = await env.DB.prepare(
 			"SELECT key, value_json, changed_at FROM sync_settings WHERE account_id = ?1",
@@ -1077,6 +1078,7 @@ async function push(
 				!raw ||
 				typeof raw !== "object" ||
 				!Object.hasOwn(raw, "value") ||
+				!isSettingValue(k, (raw as SettingEntry).value) ||
 				!isFiniteNum((raw as SettingEntry).changedAt)
 			) {
 				return json(400, { error: "invalid_request" });

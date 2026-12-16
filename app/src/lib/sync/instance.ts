@@ -2,6 +2,7 @@ import type { FirstSyncAnswer } from "@speeedy/sync";
 import { deviceStorage, readJson, writeJson } from "../device-storage.ts";
 import { library } from "../library/instance.ts";
 import { createLibraryPort } from "../library/port.ts";
+import { takeSyncedSettings } from "../reader/synced-settings.ts";
 import { connectLibrary } from "./changes.ts";
 import {
 	createSyncController,
@@ -11,7 +12,7 @@ import {
 	type SyncController,
 	type SyncGate,
 } from "./controller.ts";
-import { runSync, type SyncOutcome } from "./engine.ts";
+import { downloadTexts, runSync, type SyncOutcome } from "./engine.ts";
 import { emitSync as emit } from "./events.ts";
 import { readConsent } from "./transport.ts";
 
@@ -66,12 +67,57 @@ const browserPage: PageEvents = {
 
 let controller: SyncController | undefined;
 let disconnect: (() => void) | undefined;
+/** The texts downloading after a pass, and the Account they are for. */
+let downloading: { account: string; run: Promise<void> } | undefined;
+
+/**
+ * After a pass, the texts of documents the account listed here download one at a time,
+ * newest Position first, with their progress on the account page (ticket 55). One run at a
+ * time: a run in progress already picks up what the next pass lists.
+ */
+function downloadInBackground(account: string): void {
+	if (downloading) return;
+	const run = downloadTexts({
+		port: createLibraryPort(library()),
+		account,
+		onProgress: (progress) => emit({ kind: "download", progress }),
+	})
+		.then(() => undefined)
+		.catch(() => undefined)
+		.finally(() => {
+			if (downloading?.run === run) downloading = undefined;
+			// Drop the line: what is left waits for the next pass.
+			emit({ kind: "download", progress: { done: 0, total: 0 } });
+		});
+	downloading = { account, run };
+}
+
+/** The Account Sync runs for on this page, once its gate reads `on`; null otherwise. */
+let syncingFor: string | null = null;
+
+/**
+ * Downloads one document's text now: the reader is opening it. False when it could not,
+ * because the device is offline, Sync is not on here, or the account no longer has it.
+ */
+export async function fetchDocument(id: string): Promise<boolean> {
+	if ((await startSync()) !== "on" || syncingFor === null) return false;
+	const result = await downloadTexts({
+		port: createLibraryPort(library()),
+		account: syncingFor,
+		only: id,
+	}).catch(() => null);
+	return result !== null && result.downloaded > 0;
+}
 
 function create(): SyncController {
 	const storage = deviceStorage();
 	return createSyncController({
 		gate: async () => {
 			const reading = await readGate(fetch);
+			syncingFor =
+				reading.gate === "on" && typeof reading.account === "string"
+					? reading.account
+					: null;
 			emit({ kind: "gate", gate: reading.gate, account: reading.account });
 			return reading;
 		},
@@ -79,7 +125,19 @@ function create(): SyncController {
 			signedIn: (account, at) => library().setSignedIn(account, at),
 			accountsSeen: () => library().accountsSeen(),
 		},
-		pass: (input) => runSync({ port: createLibraryPort(library()), ...input }),
+		pass: async (input) => {
+			const outcome = await runSync({
+				port: createLibraryPort(library()),
+				...input,
+			});
+			if (outcome.status === "synced" && input.account !== undefined) {
+				// Reading preferences changed on another device apply from the next text opened.
+				if (outcome.writes > 0)
+					await takeSyncedSettings(storage, library()).catch(() => false);
+				downloadInBackground(input.account);
+			}
+			return outcome;
+		},
 		cursor: {
 			read: () => savedCursor(readJson(storage, SYNC_CURSOR_KEY)),
 			write: (saved) => writeJson(storage, SYNC_CURSOR_KEY, saved),

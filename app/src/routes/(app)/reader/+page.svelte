@@ -32,7 +32,7 @@ import { type ReaderSettings, withPreset } from "#lib/reader/settings.ts";
 import { startSurveys } from "#lib/surveys/instance.ts";
 import { libraryChanged } from "#lib/sync/changes.ts";
 import { onSync, takeMove } from "#lib/sync/events.ts";
-import { pullSync } from "#lib/sync/instance.ts";
+import { fetchDocument, pullSync } from "#lib/sync/instance.ts";
 import { goto, replaceState } from "$app/navigation";
 import { navigating, page } from "$app/state";
 
@@ -56,6 +56,11 @@ let moved = $state.raw<Position>();
 // each change the reader makes; a page preset below applies for this text only.
 let settings = $state<ReaderSettings>(loadReaderSettings(deviceStorage()));
 let failed = $state(false);
+/**
+ * The current document came from the account and its text has not arrived (ticket 55): it is
+ * being fetched, or the device could not fetch it.
+ */
+let awaiting = $state<"getting" | "missing">();
 let session = $state.raw<{
 	reading: Reading;
 	document: Document;
@@ -168,7 +173,7 @@ function show(
  * already going somewhere else.
  */
 function toLibrary(why?: string) {
-	if (gone || session || opening) return;
+	if (gone || session || opening || awaiting) return;
 	const next = navigating.to?.url.pathname;
 	if (next && next !== page.url.pathname) return;
 	if (why) leaveNotice(why);
@@ -258,7 +263,15 @@ async function restore() {
 		const store = library();
 		const id = await store.currentId();
 		if (!id || session) return;
-		const loaded = await store.load(id);
+		let loaded = await store.load(id);
+		if (!loaded && (await store.get(id))?.awaitingText) {
+			// Not downloaded yet: fetch it first, or say it will come once online.
+			awaiting = "getting";
+			// The background download may bring it first: read the Library either way.
+			await fetchDocument(id);
+			loaded = await store.load(id);
+			awaiting = loaded ? undefined : "missing";
+		}
 		if (!loaded || session) return;
 		const { meta, document } = loaded;
 		const startAt = resumeAt(meta.position, meta.progress);
@@ -361,6 +374,15 @@ async function leave() {
 			moved={moved ? { onback: goBack } : undefined}
 		/>
 	{/key}
+{:else if awaiting === "getting"}
+	<section class="page-column pt-s-4" data-testid="reader-getting">
+		<p class="label text-ink-2" role="status">{m.reader_getting_document()}</p>
+	</section>
+{:else if awaiting === "missing"}
+	<section class="page-column pt-s-4 grid gap-s-2" data-testid="reader-not-downloaded">
+		<p class="label text-ink-2" role="status">{m.reader_not_downloaded()}</p>
+		<a class="label underline" href={localizeHref("/library")}>{m.nav_library()}</a>
+	</section>
 {:else}
 	<section class="page-column pt-s-4" data-testid="reader-opening">
 		<p class="label" role="status">{m.reader_opening()}</p>

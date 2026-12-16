@@ -1,9 +1,10 @@
 <script lang="ts">
-import type { Surface } from "@speeedy/contracts";
+import { PLANS, type Surface } from "@speeedy/contracts";
 import { onMount } from "svelte";
 import { PLUS_ON_SALE } from "#lib/legal/status.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { plusOffer } from "#lib/support.ts";
+import { onSync, type SyncSummary, syncSummary } from "#lib/sync/events.ts";
 import { readConsent, saveConsent } from "#lib/sync/transport.ts";
 import { visitContext } from "#lib/visit.ts";
 import VoiceHours from "#lib/voice/VoiceHours.svelte";
@@ -48,6 +49,25 @@ let sync = $state<"on" | "off" | null>(null);
 let syncProblem = $state("");
 /** The Account the Sync setting was read for. */
 let syncAccount: string | undefined;
+/** Room used, the last document kept here and the texts downloading (ticket 55). */
+let summary = $state.raw<SyncSummary>(syncSummary());
+onMount(() =>
+	onSync(() => {
+		summary = syncSummary();
+	}),
+);
+
+const { syncBytes, syncDocumentBytes } = PLANS.plus.limits;
+const limitLabel = `${syncBytes / 1_000_000_000} GB`;
+const documentLimitLabel = `${syncDocumentBytes / 1_000_000} MB`;
+const gigabytes = new Intl.NumberFormat(undefined, {
+	maximumFractionDigits: 1,
+});
+/** The meter shows past this share of the room; below it the sentence is enough. */
+const SHOW_METER_FROM = 0.8;
+const usedShare = $derived(
+	summary.usedBytes === null ? 0 : Math.min(1, summary.usedBytes / syncBytes),
+);
 
 onMount(async () => {
 	// The Android app carries no payment UI, so no billing portal (Google Play's policy).
@@ -265,6 +285,51 @@ async function manageBilling() {
 						{sync === "on" ? m.account_sync_on() : m.account_sync_off()}
 					</p>
 				</div>
+				{#if sync === "on" && summary.download}
+					{@const { done, total } = summary.download}
+					<div class="meter-row" data-testid="account-sync-download">
+						<p class="muted" id="sync-download-label">
+							{m.account_sync_downloading({ done, total })}
+						</p>
+						<div
+							class="track"
+							role="progressbar"
+							aria-labelledby="sync-download-label"
+							aria-valuemin={0}
+							aria-valuemax={total}
+							aria-valuenow={done}
+						>
+							<div class="fill" style:transform="scaleX({total > 0 ? done / total : 0})"></div>
+						</div>
+					</div>
+				{/if}
+				{#if sync === "on" && summary.usedBytes !== null}
+					<div class="meter-row" data-testid="account-sync-storage">
+						<p class="muted" id="sync-storage-label">
+							{m.account_sync_used({
+								used: gigabytes.format(summary.usedBytes / 1_000_000_000),
+								limit: limitLabel,
+							})}
+						</p>
+						{#if usedShare >= SHOW_METER_FROM}
+							<div
+								class="track"
+								role="meter"
+								aria-labelledby="sync-storage-label"
+								aria-valuemin={0}
+								aria-valuemax={100}
+								aria-valuenow={Math.round(usedShare * 100)}
+							>
+								<div class="fill" style:transform="scaleX({usedShare})"></div>
+							</div>
+						{/if}
+						{#if summary.keptHere === "full"}
+							<p class="muted">{m.account_sync_full({ limit: limitLabel })}</p>
+						{:else if summary.keptHere === "too-big"}
+							<p class="muted">{m.account_sync_too_big({ limit: documentLimitLabel })}</p>
+						{/if}
+					</div>
+				{/if}
 				{#if sync === "on"}
 					<button class="text-button" type="button" disabled={busy} onclick={() => setSync("off")}
 						>{m.account_sync_turn_off()}</button
@@ -445,6 +510,32 @@ async function manageBilling() {
 
 	.problem {
 		font-weight: 600;
+	}
+
+	.meter-row {
+		display: grid;
+		gap: 0.375rem;
+	}
+
+	/* The Listen download bar's meter, in ink: red marks only the reading position. */
+	.track {
+		width: min(12rem, 40vw);
+		height: 8px;
+		background: var(--color-rule);
+		overflow: hidden;
+	}
+
+	.fill {
+		height: 100%;
+		background: var(--color-ink);
+		transform-origin: left;
+		transition: transform 200ms var(--ease-out);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.fill {
+			transition: none;
+		}
 	}
 
 	.note,

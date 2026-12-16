@@ -1,5 +1,6 @@
 import { isSessionLanguage } from "@speeedy/contracts";
 import { SyncError } from "./errors.ts";
+import { isSettingValue, SYNCED_SETTINGS } from "./settings.ts";
 import type { Push } from "./types.ts";
 
 /**
@@ -57,8 +58,13 @@ const isSession = (each: unknown) =>
 	(each.language === undefined || isSessionLanguage(each.language)) &&
 	(each.languageChangedAt === undefined || isCount(each.languageChangedAt));
 
-const isSetting = (entry: unknown) =>
-	isRecord(entry) && isCount(entry.changedAt);
+const synced = new Set(SYNCED_SETTINGS);
+
+/** A setting that syncs holds a value of its kind; any other key is dropped by the merge. */
+const isSetting = ([key, entry]: [string, unknown]) =>
+	isRecord(entry) &&
+	isCount(entry.changedAt) &&
+	(!synced.has(key) || isSettingValue(key, entry.value));
 
 const isGoalChange = (each: unknown) =>
 	isRecord(each) &&
@@ -89,7 +95,7 @@ export function checkPush(push: unknown): asserts push is Push {
 		every(push.tombstones, isTombstone) &&
 		every(push.sessions, isSession) &&
 		isRecord(push.settings) &&
-		Object.values(push.settings).every(isSetting) &&
+		Object.entries(push.settings).every(isSetting) &&
 		every(push.dailyGoalChanges, isGoalChange) &&
 		every(push.trainingResults, isTrainingResult);
 	if (!valid) {

@@ -1,6 +1,7 @@
 <script lang="ts">
-import { untrack } from "svelte";
+import { tick, untrack } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { syncIsOn } from "#lib/sync/events.ts";
 import { library } from "./instance.ts";
 import { LANGUAGES, languageName } from "./languages.ts";
 import { type DocumentMeta, LibraryError } from "./store.ts";
@@ -19,6 +20,18 @@ let title = $state(untrack(() => doc.title));
 let language = $state(untrack(() => doc.languageOverride ?? ""));
 let deviceOnly = $state(untrack(() => doc.deviceOnly));
 let error = $state("");
+let confirmDialog = $state<HTMLDialogElement>();
+let cancelButton = $state<HTMLButtonElement>();
+
+/**
+ * Keeping a synced document on this device only deletes it everywhere else (ticket 55), so
+ * that is asked first. A new import still in its hold has not synced yet.
+ */
+const removesElsewhere = () =>
+	deviceOnly &&
+	!doc.deviceOnly &&
+	syncIsOn() &&
+	!(doc.holdUntil !== undefined && doc.holdUntil > Date.now());
 
 async function save(event: SubmitEvent) {
 	event.preventDefault();
@@ -26,6 +39,26 @@ async function save(event: SubmitEvent) {
 		error = m.library_error_title();
 		return;
 	}
+	if (removesElsewhere()) {
+		confirmDialog?.showModal();
+		await tick();
+		cancelButton?.focus();
+		return;
+	}
+	await commit();
+}
+
+/** The reader answered the dialog: keep it here (and save), or leave it as it was. */
+async function answer(keep: boolean) {
+	confirmDialog?.close();
+	if (!keep) {
+		deviceOnly = false;
+		return;
+	}
+	await commit();
+}
+
+async function commit() {
 	try {
 		const store = library();
 		if (title.trim() !== doc.title) await store.rename(doc.id, title);
@@ -84,6 +117,7 @@ const choices = $derived<string[]>(
 			<input
 				type="checkbox"
 				bind:checked={deviceOnly}
+				disabled={doc.awaitingText}
 				aria-describedby="device-only-note-{doc.id}"
 			/>
 			<span>{m.library_field_device_only()}</span>
@@ -103,7 +137,46 @@ const choices = $derived<string[]>(
 	</div>
 </form>
 
+<dialog
+	bind:this={confirmDialog}
+	oncancel={() => (deviceOnly = false)}
+	onkeydown={(event) => event.stopPropagation()}
+	aria-labelledby="device-only-confirm-{doc.id}"
+	data-testid="device-only-confirm"
+>
+	<div class="page-column py-s-5 grid content-start gap-s-4">
+		<h2 class="headline max-w-[24ch]" id="device-only-confirm-{doc.id}">
+			{m.library_device_only_confirm()}
+		</h2>
+		<div class="flex flex-wrap items-center gap-s-2">
+			<button type="button" class="button-primary" onclick={() => answer(true)}
+				>{m.library_field_device_only()}</button
+			>
+			<button
+				type="button"
+				class="segment border-2 border-ink"
+				bind:this={cancelButton}
+				onclick={() => answer(false)}>{m.library_cancel()}</button
+			>
+		</div>
+	</div>
+</dialog>
+
 <style>
+	dialog {
+		width: 100%;
+		max-width: 100%;
+		height: 100dvh;
+		max-height: 100dvh;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		background: var(--color-paper);
+		color: var(--color-ink);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+
 	.check {
 		display: flex;
 		align-items: center;

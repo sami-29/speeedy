@@ -14,6 +14,7 @@ import {
 	isSyncFailure,
 	pullAll,
 	pushSync,
+	type SyncFailure,
 	uploadText,
 } from "./transport.ts";
 
@@ -36,6 +37,8 @@ export type SyncPort = {
 	applyWrites(writes: readonly LocalWrite[]): Promise<void>;
 	/** A document's text on this device, or null when it holds none. */
 	textOf(id: string): Promise<string | null>;
+	/** Documents from the account whose text has not arrived yet, newest Position first. */
+	awaitingText(): Promise<SyncDocument[]>;
 	/** Stores a document downloaded from the account, with its text. */
 	/** `owner`: the Account it was downloaded for, which owns it on this device. */
 	receive(document: SyncDocument, text: string, owner?: string): Promise<void>;
@@ -46,6 +49,9 @@ export type SyncPort = {
 
 /** Where a document was read to, and how far through it that is. */
 export type Place = { position: Position; progress: number };
+
+/** Why a new document stays on this device only. */
+export type KeptHere = { id: string; reason: "full" | "too-big" };
 
 /** A document whose Position this pass moved: read further (or back) on another device. */
 export type PositionMove = { id: string; from: Place; to: Place };
@@ -62,9 +68,15 @@ export type SyncOutcome =
 			cursor: string;
 			writes: number;
 			uploaded: number;
-			downloaded: number;
 			/** Documents the server would not take this pass; the next pass re-runs them. */
 			refused: number;
+			/** The bytes of text the account holds, as of this pass. */
+			usedBytes: number;
+			/**
+			 * New documents that stay on this device only: the account was full, or the
+			 * document too big to sync (ticket 55).
+			 */
+			keptHere: KeptHere[];
 			/** Positions another device moved, so an open document can say so. */
 			moved: PositionMove[];
 			/**
@@ -111,7 +123,45 @@ export type SyncPass = {
 	syncedSettings?: readonly string[];
 };
 
-export async function runSync({
+/** Passes in a row that may end on documents the account will not take. */
+const MAX_KEPT_HERE_ROUNDS = 4;
+
+export async function runSync(pass: SyncPass): Promise<SyncOutcome> {
+	const keptHere: KeptHere[] = [];
+	// Each refusal ends a pass early and marks those documents, so the next pass leaves them
+	// out. A document the Library would not mark comes back: then the pass gives up.
+	for (let round = 0; ; round++) {
+		const outcome = await runPass(pass);
+		if (outcome.status === "kept-here" && round >= MAX_KEPT_HERE_ROUNDS)
+			return { status: "unavailable", reason: "error", detail: "kept here" };
+		if (outcome.status !== "kept-here")
+			return outcome.status === "synced" && keptHere.length > 0
+				? { ...outcome, keptHere: [...keptHere, ...outcome.keptHere] }
+				: outcome;
+		// The account would not take them: they are kept on this device only, and the pass
+		// runs again without them, so nothing about them goes up (ticket 49).
+		keptHere.push(...outcome.keptHere);
+		const now = pass.port.now();
+		await pass.port.applyWrites(
+			outcome.keptHere.map(({ id }) => ({
+				kind: "set-device-only" as const,
+				id,
+				at: now,
+				...(pass.account === undefined ? {} : { by: pass.account }),
+			})),
+		);
+	}
+}
+
+/** A refusal that keeps the document on this device only, or null for any other failure. */
+function keptHereReason(failure: SyncFailure): KeptHere["reason"] | null {
+	if (failure.kind !== "error" || failure.status !== 413) return null;
+	if (failure.error === "library_full") return "full";
+	if (failure.error === "document_too_large") return "too-big";
+	return null;
+}
+
+async function runPass({
 	port,
 	fetcher = fetch,
 	cursor,
@@ -120,7 +170,9 @@ export async function runSync({
 	otherAccount,
 	sendHeld,
 	syncedSettings = SYNCED_SETTINGS,
-}: SyncPass): Promise<SyncOutcome> {
+}: SyncPass): Promise<
+	SyncOutcome | { status: "kept-here"; keptHere: KeptHere[] }
+> {
 	// The merge reads the server's side as the whole account: a document or delete missing
 	// from it counts as unknown there. So every pass pulls everything (records only, never
 	// texts), and the cursor serves only to say which generation this device last saw.
@@ -159,6 +211,8 @@ export async function runSync({
 	// Texts go up before the records that name them: the server refuses a document whose text
 	// it does not hold yet, and accepts the push only once the hashes line up.
 	let uploaded = 0;
+	let usedBytes = server.usedBytes;
+	const keptHere: KeptHere[] = [];
 	const deviceDocs = new Map(
 		merged.device.documents.map((each) => [each.id, each]),
 	);
@@ -167,19 +221,33 @@ export async function runSync({
 		if (text === null) continue;
 		const document = deviceDocs.get(id);
 		if (!document) continue;
+		const bytes = new TextEncoder().encode(text).length;
 		// Only what the account keeps: who owns it here, and who chose what, stay here.
 		const announced = await announceDocument(
 			fetcher,
 			syncFields(document),
-			new TextEncoder().encode(text).length,
+			bytes,
 			pinned,
 		);
-		if (isSyncFailure(announced)) return unavailable(announced);
+		if (isSyncFailure(announced)) {
+			const reason = keptHereReason(announced);
+			if (reason === null) return unavailable(announced);
+			keptHere.push({ id, reason });
+			continue;
+		}
 		if (announced.status !== "upload") continue;
 		const put = await uploadText(fetcher, id, text, pinned);
-		if (put !== true) return unavailable(put);
+		if (put !== true) {
+			const reason = keptHereReason(put);
+			if (reason === null) return unavailable(put);
+			keptHere.push({ id, reason });
+			continue;
+		}
 		uploaded++;
+		usedBytes += bytes;
 	}
+	// Run again without them: the push would name documents whose text the account refused.
+	if (keptHere.length > 0) return { status: "kept-here", keptHere };
 
 	const pushed = await pushSync(fetcher, merged.push, pinned);
 	if (isSyncFailure(pushed)) return unavailable(pushed);
@@ -187,32 +255,67 @@ export async function runSync({
 	await port.applyWrites(merged.writes);
 	const moved = positionMoves(device, merged.writes);
 
-	// Downloads come last: the records are already in the Library, so an interrupted download
-	// leaves a document without text (which the next pass fills) rather than a lost record.
-	let downloaded = 0;
-	const documents = new Map(
-		merged.server.documents.map((document) => [document.id, document]),
-	);
-	for (const id of merged.downloads) {
-		const document = documents.get(id);
-		if (!document) continue;
-		const text = await downloadText(fetcher, id, pinned);
-		if (text === null) continue;
-		await port.receive(document, text, account);
-		downloaded++;
-	}
-
+	// Texts are not downloaded here: the documents are listed now, and `downloadTexts` brings
+	// their texts afterwards, in the background (ticket 55).
 	return {
 		status: "synced",
 		cursor: pushed.cursor,
 		writes: merged.writes.length,
 		uploaded,
-		downloaded,
 		refused: pushed.refused.length,
+		usedBytes,
+		keptHere,
 		moved,
 		holdLeftMs:
 			merged.holdEnds === null ? null : Math.max(0, merged.holdEnds - now),
 	};
+}
+
+export type DownloadProgress = { done: number; total: number };
+
+export type DownloadPass = {
+	port: SyncPort;
+	fetcher?: typeof fetch;
+	/** The Account the texts are downloaded for. */
+	account: string;
+	/** Only this document: the reader is opening it. */
+	only?: string;
+	onProgress?: (progress: DownloadProgress) => void;
+};
+
+/**
+ * Downloads the texts of documents the account listed on this device, newest Position first
+ * (ticket 55). A text the account no longer serves is passed over, and the device going
+ * offline, signed out or off Sync stops the run (`stopped`): the next one starts from there.
+ */
+export async function downloadTexts({
+	port,
+	fetcher = fetch,
+	account,
+	only,
+	onProgress,
+}: DownloadPass): Promise<{
+	downloaded: number;
+	left: number;
+	stopped: boolean;
+}> {
+	const waiting = (await port.awaitingText()).filter(
+		(document) => only === undefined || document.id === only,
+	);
+	const total = waiting.length;
+	let done = 0;
+	onProgress?.({ done, total });
+	for (const document of waiting) {
+		const text = await downloadText(fetcher, document.id, account);
+		if (isSyncFailure(text)) {
+			if (text.kind === "error") continue;
+			return { downloaded: done, left: total - done, stopped: true };
+		}
+		await port.receive(document, text, account);
+		done++;
+		onProgress?.({ done, total });
+	}
+	return { downloaded: done, left: total - done, stopped: false };
 }
 
 /** The documents whose Position the writes change, from where this device had them. */

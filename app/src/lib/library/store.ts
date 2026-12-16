@@ -80,6 +80,11 @@ export type DocumentMeta = {
 	owner?: string;
 	/** A new import stays off Sync until then (`IMPORT_HOLD_MS`). */
 	holdUntil?: number;
+	/**
+	 * From the account, with its text still to download (ticket 55): listed, but not readable
+	 * until `receiveDocument` brings the text.
+	 */
+	awaitingText?: true;
 	sync: { pending: boolean; remoteId: string | null };
 };
 
@@ -358,14 +363,15 @@ export type LibraryStore = {
 	/** Everything Sync reads, at one moment. */
 	syncRecords(): Promise<SyncRecords>;
 	/**
-	 * Apply the writes a Sync merge made, in order and in one transaction. `add-document` is
-	 * left to `receiveDocument`, which brings the text with the record; a write naming a
-	 * document this Library no longer holds is skipped.
+	 * Apply the writes a Sync merge made, in order and in one transaction. `add-document` lists
+	 * the document with its text still awaited, which `receiveDocument` brings later; a write
+	 * naming a document this Library no longer holds is skipped.
 	 */
 	applySync(writes: readonly LocalWrite[]): Promise<void>;
 	/**
-	 * Keep a document downloaded from the account, under the account's ID. False when its
-	 * text does not hash to the record's, or when this Library already holds that ID or text.
+	 * Keep a document downloaded from the account, under the account's ID, or the text of one
+	 * listed while it was awaited. False when its text does not hash to the record's, or when
+	 * this Library already holds that ID or text.
 	 */
 	receiveDocument(
 		record: SyncDocument,
@@ -443,6 +449,7 @@ function isMeta(value: unknown): value is DocumentMeta {
 			typeof value.deviceOnlyBy === "string") &&
 		(value.owner === undefined || typeof value.owner === "string") &&
 		(value.holdUntil === undefined || isNumber(value.holdUntil)) &&
+		(value.awaitingText === undefined || value.awaitingText === true) &&
 		isRecord(value.sync)
 	);
 }
@@ -498,6 +505,30 @@ function isSession(value: unknown): value is StoredSession {
 }
 
 const recency = (meta: DocumentMeta) => meta.lastReadAt ?? meta.createdAt;
+
+/** A document from the account, as this Library first keeps it. */
+function fromAccount(record: SyncDocument, createdAt: number): DocumentMeta {
+	return {
+		id: record.id,
+		title: record.title,
+		titleChangedAt: record.titleChangedAt,
+		language: record.language,
+		languageOverride: record.languageOverride,
+		languageOverrideChangedAt: record.languageOverrideChangedAt,
+		contentHash: record.contentHash,
+		source: "own",
+		// The account never holds one: it stays on the device that kept the page.
+		sourceUrl: null,
+		position: record.position,
+		positionChangedAt: record.positionChangedAt,
+		progress: record.progress,
+		createdAt,
+		lastReadAt: record.positionChangedAt > 0 ? record.positionChangedAt : null,
+		deviceOnly: false,
+		deviceOnlyChangedAt: 0,
+		sync: { pending: false, remoteId: record.id },
+	};
+}
 
 export function createLibraryStore(
 	options: LibraryStoreOptions = {},
@@ -605,6 +636,16 @@ export function createLibraryStore(
 				.objectStore("documents")
 				.index("byHash")
 				.get(contentHash);
+			if (isMeta(existing) && existing.awaitingText === true) {
+				// The account's copy, still awaited here: this import is its text.
+				const { awaitingText: _awaited, ...meta } = existing;
+				await tx.objectStore("documents").put(meta);
+				await tx
+					.objectStore("contents")
+					.put({ id: meta.id, document: checked.document });
+				await tx.done;
+				return { meta, duplicate: true };
+			}
 			if (isMeta(existing)) {
 				await tx.done;
 				return { meta: existing, duplicate: true };
@@ -1137,8 +1178,19 @@ export function createLibraryStore(
 
 			for (const write of writes) {
 				switch (write.kind) {
-					case "add-document":
+					case "add-document": {
+						const theirs = write.document;
+						const taken =
+							(await documents.get(theirs.id)) !== undefined ||
+							(await documents.index("byHash").get(theirs.contentHash)) !==
+								undefined;
+						if (!taken)
+							await documents.put({
+								...fromAccount(theirs, now()),
+								awaitingText: true,
+							});
 						break;
+					}
 					case "update-document": {
 						const held = await documents.get(write.document.id);
 						if (!isMeta(held)) break;
@@ -1267,35 +1319,25 @@ export function createLibraryStore(
 			const db = await database();
 			const tx = db.transaction(["documents", "contents"], "readwrite");
 			const documents = tx.objectStore("documents");
-			const taken =
-				(await documents.get(record.id)) !== undefined ||
-				(await documents.index("byHash").get(record.contentHash)) !== undefined;
-			if (taken) {
+			const held = await documents.get(record.id);
+			let meta: DocumentMeta;
+			if (
+				isMeta(held) &&
+				held.awaitingText === true &&
+				held.contentHash === record.contentHash
+			) {
+				// Listed while its text was on its way: whatever changed since stays.
+				const { awaitingText: _awaited, ...rest } = held;
+				meta = rest;
+			} else if (
+				held !== undefined ||
+				(await documents.index("byHash").get(record.contentHash)) !== undefined
+			) {
 				await tx.done;
 				return false;
+			} else {
+				meta = { ...fromAccount(record, now()), ...ownedBy(owner) };
 			}
-			const meta: DocumentMeta = {
-				id: record.id,
-				title: record.title,
-				titleChangedAt: record.titleChangedAt,
-				language: record.language,
-				languageOverride: record.languageOverride,
-				languageOverrideChangedAt: record.languageOverrideChangedAt,
-				contentHash: record.contentHash,
-				source: "own",
-				// The account never holds one: it stays on the device that kept the page.
-				sourceUrl: null,
-				position: record.position,
-				positionChangedAt: record.positionChangedAt,
-				progress: record.progress,
-				createdAt: now(),
-				lastReadAt:
-					record.positionChangedAt > 0 ? record.positionChangedAt : null,
-				deviceOnly: false,
-				deviceOnlyChangedAt: 0,
-				sync: { pending: false, remoteId: record.id },
-				...ownedBy(owner),
-			};
 			await documents.put(meta);
 			await tx
 				.objectStore("contents")
@@ -1333,6 +1375,8 @@ export function createLibraryStore(
 			const documents: LibrarySnapshot["documents"] = [];
 			let skipped = 0;
 			for (const meta of metas.sort((a, b) => a.id.localeCompare(b.id))) {
+				// Still on its way from the account, which holds it: nothing to back up yet.
+				if (isMeta(meta) && meta.awaitingText === true) continue;
 				const checked = isMeta(meta)
 					? validateDocument(texts.get(meta.id))
 					: null;

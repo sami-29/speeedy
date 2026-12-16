@@ -105,13 +105,16 @@ const tombstoneList = fc.uniqueArray(tombstoneCopy(["a", "b", "c"]), {
 	selector: (each) => each.id,
 });
 
-const settings = fc.dictionary(
-	fc.constantFrom("wpm", "chunkSize", "libraryLineHidden"),
-	fc.record({
-		value: fc.oneof(fc.integer({ min: 0, max: 2 }), fc.boolean()),
-		changedAt: time,
-	}),
-	{ noNullPrototype: true },
+// Each synced setting holds one kind of value (ticket 55): a number or a switch.
+const entry = <T>(value: fc.Arbitrary<T>) =>
+	fc.record({ value, changedAt: time });
+const settings = fc.record(
+	{
+		wpm: entry(fc.integer({ min: 0, max: 2 })),
+		chunkSize: entry(fc.integer({ min: 0, max: 2 })),
+		libraryLineHidden: entry(fc.boolean()),
+	},
+	{ requiredKeys: [] },
 );
 
 /** Insert-once records whose content follows from their ID, as every real copy does. */
@@ -448,7 +451,7 @@ const localOp = fc.oneof(
 	fc.record({
 		kind: fc.constant("setting" as const),
 		device: deviceIndex,
-		key: fc.constantFrom("libraryLineHidden", "wpm", "theme"),
+		key: fc.constantFrom("chunkSize", "wpm", "theme"),
 		value: fc.integer({ min: 0, max: 3 }),
 		at,
 	}),
