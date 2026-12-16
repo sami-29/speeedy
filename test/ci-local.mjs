@@ -23,8 +23,9 @@ const steps = [
 	`${voice} run --no-sync python -m speeedy_voice.assets`,
 	`${voice} run --no-sync pytest`,
 	"pnpm --filter @speeedy/app exec playwright install chromium",
-	// More workers than this run out of time in fixture teardown on a 16-thread machine.
-	"pnpm e2e --workers=4",
+	// More workers than this run out of time in fixture teardown on a 16-thread machine, and so
+	// does recording a trace on every first attempt: the trace is kept for the retry only.
+	"pnpm e2e --workers=4 --trace=on-first-retry",
 ];
 
 // CI makes Playwright retry a failed test once, refuse `test.only`, and start its own server
