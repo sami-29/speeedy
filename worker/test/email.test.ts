@@ -27,4 +27,19 @@ describe("mailboxForm (issue 97)", () => {
 		expect(mailboxForm("...@gmail.com")).toBe("@gmail.com");
 		expect(mailboxForm(".+x@gmail.com")).toBe("@gmail.com");
 	});
+
+	it("reads googlemail.com as gmail.com, which delivers to the same mailbox", () => {
+		expect(mailboxForm("V.ictim+1@GoogleMail.com")).toBe("victim@gmail.com");
+	});
+
+	it("reads a domain written in Unicode or full-width letters as its ASCII form", () => {
+		expect(mailboxForm("victim@ｇｍａｉｌ.com")).toBe("victim@gmail.com");
+		expect(mailboxForm("reader@bücher.example")).toBe(
+			"reader@xn--bcher-kva.example",
+		);
+	});
+
+	it("keeps a domain the host parser refuses as it was written, lowercased", () => {
+		expect(mailboxForm("reader@exa%mple.com")).toBe("reader@exa%mple.com");
+	});
 });

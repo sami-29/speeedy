@@ -26,6 +26,10 @@ let sent: Mail[];
 let undelivered: Mail[];
 let turnstilePasses: boolean;
 let mailFails: boolean;
+/** While set, the fake provider holds every message until it settles. */
+let mailHeld: Promise<void> | undefined;
+/** Messages the fake provider is holding. */
+let waiting = 0;
 /** What siteverify reports about where the token was made. */
 let turnstileSays: { hostname: string; action: string };
 let seq = 0;
@@ -42,6 +46,11 @@ const fresh = () => {
 
 const fakeEmail = {
 	async send(message: Mail) {
+		if (mailHeld) {
+			waiting += 1;
+			await mailHeld;
+			waiting -= 1;
+		}
 		if (mailFails) {
 			undelivered.push(message);
 			throw new Error(`cannot deliver to ${String(message.to)}`);
@@ -66,6 +75,8 @@ beforeEach(() => {
 	undelivered = [];
 	turnstilePasses = true;
 	mailFails = false;
+	mailHeld = undefined;
+	waiting = 0;
 	turnstileSays = { hostname: "speeedy.app", action: TURNSTILE_ACTION };
 	network.use(
 		http.post(SITEVERIFY, () =>
@@ -937,6 +948,34 @@ describe("email-change codes after the security gate (ticket 47)", () => {
 		expect(signedIn.status).toBe(200);
 	});
 
+	it("shares no row with a sign-in to an address spelled like the change's key", async () => {
+		const { email: mine } = fresh();
+		const here = await signInOn(mine, "web");
+		const account = await env.DB.prepare(
+			"SELECT id FROM auth_accounts WHERE email = ?1",
+		)
+			.bind(mine)
+			.first<{ id: string }>();
+		const { email: next, ip } = fresh();
+		await post("email-code", { email: next }, { cookie: here });
+		const changeCode = codeIn(sent.at(-1));
+		// A valid address, which a change's key once spelled out in full.
+		const crafted = `change:${account?.id}:${next}`;
+		expect((await sendCode(crafted, ip)).status).toBe(200);
+		const asSignIn = await post("verify", {
+			email: crafted,
+			code: changeCode,
+			surface: "web",
+		});
+		expect(asSignIn.status).toBe(400);
+		const moved = await post(
+			"email-verify",
+			{ email: next, code: changeCode },
+			{ cookie: here },
+		);
+		expect(moved.status).toBe(200);
+	});
+
 	it("works only for the Account that asked for it", async () => {
 		const asker = await signInOn(fresh().email, "web");
 		const other = await signInOn(fresh().email, "web");
@@ -1291,6 +1330,28 @@ describe("a failed code mail uses up nothing (issue 97)", () => {
 		);
 	});
 
+	it("gives back two sends to one address whose mails fail while both are on their way", async () => {
+		const { email, ip } = fresh();
+		clockAt(START);
+		let release = () => {};
+		mailHeld = new Promise((resolve) => {
+			release = resolve;
+		});
+		mailFails = true;
+		const both = [sendCode(email, `${ip}1`), sendCode(email, `${ip}2`)];
+		await vi.waitFor(() => expect(waiting).toBe(2));
+		release();
+		const failed = await Promise.all(both);
+		expect(failed.map((response) => response.status)).toEqual([502, 502]);
+		mailHeld = undefined;
+		mailFails = false;
+		clockAt(START + MINUTE);
+		const statuses = [];
+		for (const n of [3, 4, 5])
+			statuses.push((await sendCode(email, `${ip}${n}`)).status);
+		expect(statuses).toEqual([200, 200, 200]);
+	});
+
 	it("does not take the code of a sign-in mail that failed", async () => {
 		const { email, ip } = fresh();
 		mailFails = true;
@@ -1408,5 +1469,32 @@ describe("one cap for every spelling of a mailbox (issue 97)", () => {
 		for (const [n, email] of others.slice(0, 17).entries())
 			statuses.push((await sendCode(email, `${ip}${n + 10}`)).status);
 		expect(statuses).toEqual(Array(17).fill(200));
+	});
+
+	// Email change needs no Turnstile, so if its mail counted on the sign-in cap, two throwaway
+	// Accounts could fill a victim's cap every day and keep them from signing in anywhere new.
+	it("keeps email-change mail off the sign-in cap, and caps it at 10 a day of its own", async () => {
+		const { ip } = fresh();
+		const local = `victim${seq}`;
+		const unlimited = {
+			AUTH_LIMITER: { limit: async () => ({ success: true }) },
+		};
+		clockAt(START);
+		const accounts = [
+			await signInOn(fresh().email, "web"),
+			await signInOn(fresh().email, "web"),
+		];
+		const statuses: number[] = [];
+		for (const [n, email] of spellings(local).entries()) {
+			// Each Account's 3 in 15 minutes, so the Account's own limits never refuse.
+			clockAt(START + Math.floor(n / 6) * 16 * MINUTE);
+			const cookie = accounts[n % 2] ?? "";
+			statuses.push(
+				(await post("email-code", { email }, { cookie, bindings: unlimited }))
+					.status,
+			);
+		}
+		expect(statuses).toEqual([...Array(10).fill(200), ...Array(10).fill(429)]);
+		expect((await sendCode(`${local}@gmail.com`, `${ip}1`)).status).toBe(200);
 	});
 });

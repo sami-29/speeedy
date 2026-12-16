@@ -12,8 +12,14 @@ const CODE_TTL_MS = 10 * 60 * 1000;
 const WINDOW_MS = 15 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CODES_PER_DAY = 10;
-/** Code mails a day to one mailbox, however its address is spelled (`mailboxForm`). */
+/** Sign-in code mails a day to one mailbox, however its address is spelled (`mailboxForm`). */
 const MAILBOX_CODES_PER_DAY = 20;
+/**
+ * Email-change mails a day to one mailbox. Counted apart from sign-in, because asking for one
+ * needs only a Sign-in and no Turnstile: on the sign-in cap, two throwaway Accounts could use
+ * up a victim's sign-in codes every day.
+ */
+const MAILBOX_CHANGES_PER_DAY = 10;
 /** Wrong tries that kill a code. */
 const TRIES_PER_CODE = 5;
 const CODE = /^\d{6}$/;
@@ -152,7 +158,7 @@ async function sendCode(request: Request, env: Env): Promise<Response> {
 	const email = emailAddress(body?.email)?.toLowerCase();
 	if (!email) return json(400, { error: "invalid_request" });
 	const counted = await countSend(env, [
-		await mailboxRow(env, email),
+		await mailboxRow(env, email, "sign-in"),
 		{ key: await keyed(env, email) },
 	]);
 	if (!counted) return json(429, { error: "rate_limited" });
@@ -181,31 +187,43 @@ const PER_ADDRESS: Limits = { windowed: true, perDay: CODES_PER_DAY };
  * A row in `auth_codes` that a send counts against. With `live` false the send is counted and
  * timed the same, but no code is kept: nothing can pass for it.
  */
-interface Row {
+interface CodeLimitRow {
 	key: string;
 	live?: boolean;
 	limits?: Limits;
 }
 
 /** A send counted on a row: what `giveBack` needs to take it off again. */
-interface Counted {
+interface CountedSend {
 	key: string;
 	sentAt: number;
 	hash: string | null;
 }
 
 /**
- * The row that caps code mail to one mailbox: every spelling of an address that
- * `mailboxForm` folds together shares it. It only counts sends; it never keeps a code or
- * picks an Account. The space in its key cannot be in an address, so the key never meets an
- * address's or an email change's row.
+ * The row that caps one purpose's mail to one mailbox: every spelling of an address that
+ * `mailboxForm` folds together shares it. Sign-in and email change each have their own, so
+ * neither can use up the other's. It only counts sends; it never keeps a code or picks an
+ * Account. The space in its key cannot be in an address, so the key never meets an
+ * address's row.
  */
-async function mailboxRow(env: Env, email: string): Promise<Row> {
-	return {
-		key: await keyed(env, `mailbox ${mailboxForm(email)}`),
-		live: false,
-		limits: { windowed: false, perDay: MAILBOX_CODES_PER_DAY },
-	};
+async function mailboxRow(
+	env: Env,
+	email: string,
+	purpose: "sign-in" | "change",
+): Promise<CodeLimitRow> {
+	const form = mailboxForm(email);
+	return purpose === "sign-in"
+		? {
+				key: await keyed(env, `mailbox ${form}`),
+				live: false,
+				limits: { windowed: false, perDay: MAILBOX_CODES_PER_DAY },
+			}
+		: {
+				key: await keyed(env, `mailbox-change ${form}`),
+				live: false,
+				limits: { windowed: false, perDay: MAILBOX_CHANGES_PER_DAY },
+			};
 }
 
 /**
@@ -218,18 +236,18 @@ async function mailboxRow(env: Env, email: string): Promise<Row> {
  */
 async function countSend(
 	env: Env,
-	rows: Row[],
-): Promise<{ code: string; rows: Counted[] } | null> {
+	rows: CodeLimitRow[],
+): Promise<{ code: string; rows: CountedSend[] } | null> {
 	const code = newCode();
 	const hash = await keyed(env, code);
-	const counted: Counted[] = [];
+	const counted: CountedSend[] = [];
 	for (const row of rows) {
-		const one = await storeCode(env, row, hash);
-		if (!one) {
+		const receipt = await storeCode(env, row, hash);
+		if (!receipt) {
 			await giveBack(env, counted);
 			return null;
 		}
-		counted.push(one);
+		counted.push(receipt);
 	}
 	return { code, rows: counted };
 }
@@ -240,9 +258,9 @@ async function countSend(
  */
 async function storeCode(
 	env: Env,
-	{ key, live = true, limits = PER_ADDRESS }: Row,
+	{ key, live = true, limits = PER_ADDRESS }: CodeLimitRow,
 	codeHash: string,
-): Promise<Counted | null> {
+): Promise<CountedSend | null> {
 	const hash = live ? codeHash : null;
 	const now = clock.now();
 	// One statement stores the code and counts it, so two requests at once cannot both pass
@@ -280,29 +298,31 @@ async function storeCode(
 }
 
 /**
- * Takes sends back off their rows, for mail that did not go out: each row's day count and
- * send times return to what they were before it, and its code is cleared, so nothing can pass
- * for a code that never arrived. One statement a row, and only while that send is still the
- * row's latest: if another request has counted a send there since, this one stays counted,
- * which never lets more mail through than the limits allow.
+ * Takes sends back off their rows, for mail that did not go out: each row's day count drops by
+ * one, the send's time leaves the row's last three, and its code is cleared, so nothing can
+ * pass for a code that never arrived. One statement a row, so two requests at once cannot
+ * both take the same send back. Sends counted on the row since are left as they are: their
+ * times and their code stay. A row whose day has started again since the send keeps its new
+ * count, which never held this send.
  */
-async function giveBack(env: Env, counted: Counted[]): Promise<void> {
+async function giveBack(env: Env, counted: CountedSend[]): Promise<void> {
 	if (counted.length === 0) return;
-	// The send pushed the row's oldest time out of `sent_3`. It went out only because that
-	// time was empty or more than 15 minutes old, so an empty `sent_3` counts the same. A row
-	// this send made gets `sent_1` 0, as if its last send were long ago; the sweep deletes it.
+	// The send pushed the row's oldest time out of the last three. It went out only because
+	// that time was empty or more than 15 minutes old, so an empty slot counts the same. A row
+	// left with no time gets `sent_1` 0, as if its last send were long ago; the sweep deletes
+	// it. SQLite reads every column here as it was before this statement.
 	await env.DB.batch(
 		counted.map(({ key, sentAt, hash }) =>
 			env.DB.prepare(
 				`UPDATE auth_codes SET
-				   code_hash = NULL,
-				   expires_at = NULL,
-				   tries = 0,
-				   sent_1 = COALESCE(sent_2, 0),
-				   sent_2 = sent_3,
-				   sent_3 = NULL,
+				   code_hash = CASE WHEN code_hash IS ?3 THEN NULL ELSE code_hash END,
+				   expires_at = CASE WHEN code_hash IS ?3 THEN NULL ELSE expires_at END,
+				   tries = CASE WHEN code_hash IS ?3 THEN 0 ELSE tries END,
+				   sent_1 = CASE WHEN sent_1 = ?2 THEN COALESCE(sent_2, 0) ELSE sent_1 END,
+				   sent_2 = CASE WHEN sent_1 = ?2 OR sent_2 = ?2 THEN sent_3 ELSE sent_2 END,
+				   sent_3 = CASE WHEN sent_1 = ?2 OR sent_2 = ?2 OR sent_3 = ?2 THEN NULL ELSE sent_3 END,
 				   day_count = day_count - 1
-				 WHERE email_key = ?1 AND sent_1 = ?2 AND code_hash IS ?3`,
+				 WHERE email_key = ?1 AND day_start <= ?2 AND day_count > 0`,
 			).bind(key, sentAt, hash),
 		),
 	);
@@ -337,8 +357,8 @@ async function sendEmailChangeCode(
 	const counted = await countSend(env, [
 		// The Account's own allowance across every address it tries, kept in D1 because the
 		// limiter counts per Cloudflare location. Its row keeps no code.
-		{ key: await keyed(env, `change-cap:${id}`), live: false },
-		await mailboxRow(env, email),
+		{ key: await keyed(env, `change-cap ${id}`), live: false },
+		await mailboxRow(env, email, "change"),
 		// A taken address's row counts and times its sends as a free one's does, but keeps no
 		// code, so its limits and its answer are the same and nothing can pass for it.
 		{ key: await changeKey(env, id, email), live: !taken },
@@ -366,9 +386,13 @@ async function sendEmailChangeCode(
 	return json(200, { ok: true }, { "set-cookie": signedIn.cookie });
 }
 
-/** The row of the code that moves Account `accountId` to `email`, and only that Account. */
+/**
+ * The row of the code that moves Account `accountId` to `email`, and only that Account. The
+ * spaces in its key, as in the Account's `change-cap` key, cannot be in an address, so no
+ * sign-in row can share it.
+ */
 const changeKey = (env: Env, accountId: string, email: string) =>
-	keyed(env, `change:${accountId}:${email}`);
+	keyed(env, `change ${accountId} ${email}`);
 
 /** What auth tells the rest of the Worker when an Account's address changes. */
 export interface EmailChanged {

@@ -13,6 +13,10 @@ CREATE TABLE auth_accounts (
 -- address, never the address itself. The code is stored only as a keyed hash and is cleared
 -- when it is used, killed or replaced. The times of the last three codes enforce 3 in any 15
 -- minutes, and the day counter 10 a day; a row whose day has passed is deleted.
+-- Rows that only count sends share the table and keep no code: one per mailbox (a keyed hash
+-- of the address with dots and any +tag removed, one row for sign-in and one for email
+-- change, issue 97), one per Account's email changes, and one per Account and new address.
+-- (This comment was brought up to date after the migration ran; comments change no schema.)
 CREATE TABLE auth_codes (
 	email_key TEXT PRIMARY KEY,
 	code_hash TEXT,

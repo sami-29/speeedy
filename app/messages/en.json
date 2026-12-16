@@ -922,7 +922,7 @@
 	"privacy_keep_codes_kept": "Hashed, 10 minutes",
 	"privacy_keep_sessions_data": "Sign-ins",
 	"privacy_keep_sessions_kept": "1 year from last use",
-	"privacy_keep_limits_data": "Code limits: a keyed hash of the address and when its last codes went out",
+	"privacy_keep_limits_data": "Code limits: a keyed hash of the address, and of the address with dots and any +tag removed, with when its last codes went out",
 	"privacy_keep_limits_kept": "About a day, then deleted",
 	"privacy_keep_adult_data": "When you ticked \"I am 18 or older\"",
 	"privacy_keep_adult_kept": "As long as the Account exists",
