@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openHydrated } from "./hydrated.ts";
 import { chooseTheme, saveTheme } from "./theme.ts";
 
 const appRoutes = [
@@ -125,7 +126,7 @@ test.describe("landing /", () => {
 		page,
 	}) => {
 		await page.emulateMedia({ colorScheme: "dark" });
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await expect(page.locator("main h1")).toBeVisible();
 		expect(await ground(page)).toEqual({
 			theme: "speeedy",
@@ -143,7 +144,8 @@ test.describe("landing /", () => {
 	}) => {
 		await page.emulateMedia({ colorScheme: "light" });
 		await saveTheme(page, "cozy", "dark");
-		await page.goto("/");
+		// The theme-color bar is set once the page hydrates, not by the inline script.
+		await openHydrated(page, "/");
 		await expect(page.locator("main h1")).toBeVisible();
 		expect(await ground(page)).toEqual({
 			theme: "cozy",
