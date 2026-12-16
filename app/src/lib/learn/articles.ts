@@ -19,7 +19,11 @@ export type Block =
 export type Section = { titleKey: string; blocks: readonly Block[] };
 
 export type Article = {
-	slug: "how-to-read-faster" | "what-is-rsvp" | "average-reading-speed";
+	slug:
+		| "how-to-read-faster"
+		| "what-is-rsvp"
+		| "optimal-recognition-point"
+		| "average-reading-speed";
 	path: `/learn/${string}`;
 	/** Message key prefix: `<prefix>_title`, `_description`, `_headline`, `_lead`, `_summary`. */
 	prefix: string;
@@ -235,6 +239,14 @@ export const ARTICLES: readonly Article[] = [
 						key: "learn_rsvp_orp_untested",
 						cite: ["benedetto2015"],
 					},
+					{
+						kind: "frame",
+						key: "learn_rsvp_orp_more",
+						link: {
+							href: "/learn/optimal-recognition-point",
+							labelKey: "learn_rsvp_orp_more_link",
+						},
+					},
 				],
 			},
 			{
@@ -249,6 +261,68 @@ export const ARTICLES: readonly Article[] = [
 						kind: "frame",
 						key: "learn_rsvp_use_try",
 						link: { href: "/", labelKey: "learn_rsvp_use_try_link" },
+					},
+				],
+			},
+		],
+	},
+	{
+		slug: "optimal-recognition-point",
+		path: "/learn/optimal-recognition-point",
+		prefix: "learn_orp",
+		sections: [
+			{
+				titleKey: "learn_orp_origin_title",
+				blocks: [
+					{ kind: "claim", key: "learn_orp_origin_ovp", cite: ["oregan1992"] },
+					{ kind: "frame", key: "learn_orp_origin_rsvp" },
+				],
+			},
+			{
+				titleKey: "learn_orp_pick_title",
+				blocks: [
+					{ kind: "frame", key: "learn_orp_pick_length" },
+					{ kind: "frame", key: "learn_orp_pick_line" },
+					{ kind: "frame", key: "learn_orp_pick_flash" },
+					{ kind: "frame", key: "learn_orp_pick_position" },
+				],
+			},
+			{
+				titleKey: "learn_orp_evidence_title",
+				blocks: [
+					{
+						kind: "claim",
+						key: "learn_orp_evidence_saccades",
+						cite: ["rayner1998"],
+					},
+					{
+						kind: "claim",
+						key: "learn_orp_evidence_untested",
+						cite: ["benedetto2015"],
+					},
+					{
+						kind: "claim",
+						key: "learn_orp_evidence_spritz",
+						cite: ["benedetto2015"],
+					},
+					{
+						kind: "claim",
+						key: "learn_orp_evidence_sum",
+						cite: ["oregan1992", "benedetto2015"],
+					},
+				],
+			},
+			{
+				titleKey: "learn_orp_use_title",
+				blocks: [
+					{ kind: "frame", key: "learn_orp_use_comfort" },
+					{
+						kind: "frame",
+						key: "learn_orp_use_rsvp",
+						link: {
+							href: "/learn/what-is-rsvp",
+							labelKey: "learn_orp_use_rsvp_link",
+						},
 					},
 				],
 			},
