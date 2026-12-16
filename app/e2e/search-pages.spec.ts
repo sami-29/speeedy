@@ -39,6 +39,20 @@ const PAGES = [
 		description: undefined,
 		wpm: "250 WPM",
 	},
+	{
+		path: "/rsvp-reader",
+		title: "RSVP Reader: Free, Open Source, in Your Browser | Speeedy",
+		description:
+			"Read any text with RSVP: one word at a time in one spot, each word lined up on a red letter. 100 to 1600 WPM. Free, no account, nothing uploaded.",
+		wpm: "250 WPM",
+	},
+	{
+		path: "/docx-speed-reader",
+		title: "Word Document Speed Reader, DOCX and DOC | Speeedy",
+		description:
+			"Open a Word file and read it one word at a time at a pace you choose. It is read in your browser and never uploaded. Free, no account.",
+		wpm: "250 WPM",
+	},
 ] as const;
 
 // How the HTML writes an apostrophe in an attribute or the title.
@@ -241,4 +255,32 @@ test.describe("/spreeder-alternative content", () => {
 		const html = await (await request.get("/spreeder-alternative")).text();
 		expect(html).toMatch(/href="https:\/\/www\.spreeder\.com\/app\.html"/);
 	});
+});
+
+test.describe("FAQ structured data", () => {
+	for (const path of [
+		"/rsvp-reader",
+		"/docx-speed-reader",
+		"/pdf-speed-reader",
+		"/epub-speed-reader",
+	]) {
+		test(`${path} carries FAQPage JSON-LD that matches the questions on the page`, async ({
+			request,
+		}) => {
+			const html = await (await request.get(path)).text();
+			const blocks = [
+				...html.matchAll(
+					/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g,
+				),
+			].map((match) => JSON.parse(match[1] ?? "null"));
+			const faq = blocks.find((block) => block?.["@type"] === "FAQPage");
+			expect(faq).toBeTruthy();
+			const body = bodyText(html);
+			expect(faq.mainEntity.length).toBeGreaterThanOrEqual(3);
+			for (const entry of faq.mainEntity) {
+				expect(body).toContain(entry.name);
+				expect(body).toContain(entry.acceptedAnswer.text);
+			}
+		});
+	}
 });

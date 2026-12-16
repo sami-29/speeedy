@@ -1,7 +1,14 @@
 <script lang="ts">
+import FaqSection from "#lib/FaqSection.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import SearchPage from "#lib/SearchPage.svelte";
 import SearchSection from "#lib/SearchSection.svelte";
+
+const faq = [
+	{ question: m.epub_faq_drm_q(), answer: m.epub_faq_drm_a() },
+	{ question: m.epub_faq_place_q(), answer: m.epub_faq_place_a() },
+	{ question: m.epub_faq_free_q(), answer: m.epub_faq_free_a() },
+];
 </script>
 
 <SearchPage
@@ -28,4 +35,5 @@ import SearchSection from "#lib/SearchSection.svelte";
 	<SearchSection title={m.epub_other_title()}>
 		<p>{m.epub_other_text()}</p>
 	</SearchSection>
+	<FaqSection items={faq} />
 </SearchPage>

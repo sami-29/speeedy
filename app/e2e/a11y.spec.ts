@@ -11,6 +11,8 @@ const publicRoutes = [
 	"/",
 	"/pdf-speed-reader",
 	"/epub-speed-reader",
+	"/rsvp-reader",
+	"/docx-speed-reader",
 	"/adhd-reading-tool",
 	"/reading-speed-test",
 	"/text-to-speech-reader",
