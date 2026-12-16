@@ -2,7 +2,7 @@
 // upload. Run as `pnpm deploy:app` from the repository root.
 //
 //   --without-extensions   deploy a Library that trusts no extension
-//   --dry-run              build and check, but do not upload
+//   --dry-run              build and check, but upload nothing: no source maps either
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,15 +34,12 @@ if (!existsSync(file)) {
 	);
 }
 
-let settings: ReturnType<typeof deploySettings>;
-try {
-	settings = deploySettings(readFileSync(file, "utf8"), process.env, {
-		withoutExtensions: flags["without-extensions"],
-	});
-} catch (error) {
-	fail((error as Error).message);
-}
+const settings = deploySettings(readFileSync(file, "utf8"), process.env, {
+	withoutExtensions: flags["without-extensions"],
+	dryRun: flags["dry-run"],
+});
 for (const line of settings.report) console.log(`deploy: ${line}`);
+if (settings.stop) fail(settings.stop);
 
 function run(command: string): void {
 	console.log(`deploy: ${command}`);

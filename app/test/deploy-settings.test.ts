@@ -40,16 +40,55 @@ describe("deploySettings", () => {
 		expect(settings.env.POSTHOG_CLI_API_KEY).toBeUndefined();
 	});
 
-	it("stops when no extension origin is set", () => {
+	it("stops when no extension origin is set, after reporting every setting", () => {
 		for (const file of ["", "SPEEEDY_EXTENSION_ORIGINS=  "]) {
-			expect(() => deploySettings(file, {})).toThrow(
+			const settings = deploySettings(file, {});
+			expect(settings.stop).toMatch(
 				/SPEEEDY_EXTENSION_ORIGINS.*--without-extensions/,
 			);
+			expect(settings.report).toHaveLength(4);
 		}
+	});
+
+	it("stops on an origin the Library would drop, so a typo cannot pass the build check", () => {
+		const settings = deploySettings(
+			`SPEEEDY_EXTENSION_ORIGINS=${ORIGIN},chrome-extension://typo`,
+			{},
+		);
+		expect(settings.stop).toMatch(/entry 2 of 2/);
+		expect(settings.stop).not.toContain("typo");
+	});
+
+	it("keeps the Firefox and ask: forms the Library takes", () => {
+		const origins = [`ask:${ORIGIN}`, "moz-extension://*"];
+		const settings = deploySettings(
+			`SPEEEDY_EXTENSION_ORIGINS=${origins.join(" , ")}`,
+			{},
+		);
+		expect(settings.stop).toBeUndefined();
+		expect(settings.origins).toEqual(origins);
+	});
+
+	it("leaves the PostHog settings out of a dry run, so it uploads no source maps", () => {
+		const settings = deploySettings(
+			[
+				`SPEEEDY_EXTENSION_ORIGINS=${ORIGIN}`,
+				"POSTHOG_CLI_API_KEY=phx_secret",
+				"POSTHOG_CLI_PROJECT_ID=123",
+			].join("\n"),
+			{},
+			{ dryRun: true },
+		);
+		expect(settings.env.POSTHOG_CLI_API_KEY).toBeUndefined();
+		expect(settings.env.POSTHOG_CLI_PROJECT_ID).toBeUndefined();
+		expect(settings.report).toContain(
+			"POSTHOG_CLI_API_KEY: set, left out of the dry run",
+		);
 	});
 
 	it("builds with no trusted extension when that is asked for", () => {
 		const settings = deploySettings("", {}, { withoutExtensions: true });
+		expect(settings.stop).toBeUndefined();
 		expect(settings.origins).toEqual([]);
 	});
 });

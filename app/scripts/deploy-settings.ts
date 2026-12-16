@@ -1,46 +1,62 @@
 // The settings `pnpm deploy:app` builds with, read from the root `.env.deploy`.
 import { parseEnv } from "node:util";
+// config.ts has no imports, so Node can load it straight from the app's source.
+import { parseTrustedOrigins } from "../src/lib/launcher/config.ts";
 
 const ORIGINS = "SPEEEDY_EXTENSION_ORIGINS";
+/** The settings that upload source maps to PostHog during the app build. */
+const POSTHOG = ["POSTHOG_CLI_API_KEY", "POSTHOG_CLI_PROJECT_ID"];
 
 export const DEPLOY_SETTINGS = [
 	ORIGINS,
 	"SPEEEDY_CLASSIC_RETIREMENT_DATE",
-	"POSTHOG_CLI_API_KEY",
-	"POSTHOG_CLI_PROJECT_ID",
+	...POSTHOG,
 ] as const;
 
 /**
  * The build's environment: the shell's, with the four settings taken from the file alone, so
- * a value left over in the shell never ships. `report` names each one and never its value.
+ * a value left over in the shell never ships. `report` names each one and never its value. A
+ * dry run leaves the PostHog settings out, so its build uploads nothing. `stop` says why the
+ * deploy must not go on; the report is complete either way, so it can be printed first.
  */
 export function deploySettings(
 	file: string,
 	shell: Record<string, string | undefined>,
-	options: { withoutExtensions?: boolean } = {},
+	options: { withoutExtensions?: boolean; dryRun?: boolean } = {},
 ): {
 	env: Record<string, string | undefined>;
 	report: string[];
 	origins: string[];
+	stop?: string;
 } {
 	const values = parseEnv(file);
 	const env = { ...shell };
 	const report = DEPLOY_SETTINGS.map((name) => {
 		delete env[name];
 		const value = values[name]?.trim();
-		if (value) env[name] = value;
-		return `${name}: ${value ? "set" : "not set"}`;
+		if (!value) return `${name}: not set`;
+		if (options.dryRun && POSTHOG.includes(name))
+			return `${name}: set, left out of the dry run`;
+		env[name] = value;
+		return `${name}: set`;
 	});
-	const origins = (env[ORIGINS] ?? "")
+	const entries = (env[ORIGINS] ?? "")
 		.split(",")
 		.map((origin) => origin.trim())
 		.filter(Boolean);
-	if (origins.length === 0 && !options.withoutExtensions) {
-		throw new Error(
-			`${ORIGINS} is not set in .env.deploy, so the Library would trust no extension. Set it, or pass --without-extensions to deploy that way on purpose.`,
-		);
+	// The Library keeps only the entries it can read (`parseTrustedOrigins`), so one it would
+	// drop has to stop the deploy here: the build check below only sees what was written.
+	const origins = parseTrustedOrigins(env[ORIGINS]);
+	const dropped = entries.flatMap((entry, index) =>
+		origins.includes(entry) ? [] : [index + 1],
+	);
+	let stop: string | undefined;
+	if (dropped.length > 0) {
+		stop = `${ORIGINS} has entries the Library would drop (entry ${dropped.join(", ")} of ${entries.length}). Each must be chrome-extension://<32 letters a-p>, ask: before one, or moz-extension://*.`;
+	} else if (origins.length === 0 && !options.withoutExtensions) {
+		stop = `${ORIGINS} is not set in .env.deploy, so the Library would trust no extension. Set it, or pass --without-extensions to deploy that way on purpose.`;
 	}
-	return { env, report, origins };
+	return { env, report, origins, ...(stop ? { stop } : {}) };
 }
 
 /** The origins that none of the built chunks holds. */
