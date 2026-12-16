@@ -58,6 +58,7 @@ for (const route of publicRoutes) {
 const routes = [
 	"/learn/how-to-read-faster",
 	"/learn/what-is-rsvp",
+	"/learn/optimal-recognition-point",
 	"/learn/average-reading-speed",
 	"/library",
 	"/stats",

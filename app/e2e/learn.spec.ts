@@ -17,6 +17,11 @@ const ARTICLES = [
 		h1: "What is RSVP?",
 	},
 	{
+		path: "/learn/optimal-recognition-point",
+		title: "What Is the Optimal Recognition Point (ORP)? | Speeedy",
+		h1: "What is the Optimal Recognition Point?",
+	},
+	{
 		path: "/learn/average-reading-speed",
 		title: "Average Reading Speed: 238 WPM for Non-Fiction | Speeedy",
 		h1: "Average reading speed.",
@@ -185,7 +190,7 @@ for (const article of ARTICLES) {
 			await expect(target).toContainText(/\(\d{4}\)|\d{4}/);
 		});
 
-		test("links to the hub and the other two articles", async ({ page }) => {
+		test("links to the hub and the other articles", async ({ page }) => {
 			await page.goto(article.path);
 			await expect(page.locator(`main a[href="/learn"]`).first()).toBeVisible();
 			for (const other of ARTICLES.filter((a) => a.path !== article.path)) {
@@ -198,7 +203,7 @@ for (const article of ARTICLES) {
 }
 
 test.describe("/learn", () => {
-	test("lists the three articles and each link reaches its page", async ({
+	test("lists the four articles and each link reaches its page", async ({
 		page,
 	}) => {
 		await page.goto("/learn");
@@ -221,7 +226,7 @@ test.describe("/learn", () => {
 		expect(html).toMatch(/href="\/learn"/);
 	});
 
-	test("is in the sitemap with its three articles", async ({ request }) => {
+	test("is in the sitemap with its four articles", async ({ request }) => {
 		const xml = await (await request.get("/sitemap.xml")).text();
 		for (const path of ["/learn", ...ARTICLES.map((a) => a.path)]) {
 			expect(xml).toMatch(new RegExp(`<loc>https?://[^<]+${path}</loc>`));
@@ -253,6 +258,28 @@ test.describe("/learn/what-is-rsvp content", () => {
 			.getAttribute("href");
 		expect(href).toBe("/adhd-reading-tool");
 		expect((await request.get("/adhd-reading-tool")).status()).toBe(200);
+	});
+});
+
+test.describe("/learn/optimal-recognition-point content", () => {
+	test("says how Speeedy picks the letter and that the benefit is untested", async ({
+		request,
+	}) => {
+		const body = bodyText(
+			await (await request.get("/learn/optimal-recognition-point")).text(),
+		);
+		expect(body).toContain("O'Regan");
+		expect(body).toContain("two to five letters");
+		expect(body).toContain("from the first word");
+		expect(body).toContain("nobody has shown");
+		expect(body).toContain("Benedetto");
+	});
+
+	test("the RSVP article links to it", async ({ page }) => {
+		await page.goto("/learn/what-is-rsvp");
+		await expect(
+			page.locator('main a[href="/learn/optimal-recognition-point"]').first(),
+		).toBeVisible();
 	});
 });
 
