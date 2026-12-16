@@ -22,6 +22,7 @@ export const LEARN_LINKS: readonly GuideLink[] = [
 	{ path: "/learn", labelKey: "learn_all_link" },
 	{ path: "/learn/what-is-rsvp", labelKey: "learn_rsvp_headline" },
 	{ path: "/learn/how-to-read-faster", labelKey: "learn_faster_headline" },
+	{ path: "/learn/optimal-recognition-point", labelKey: "learn_orp_headline" },
 	{ path: "/learn/average-reading-speed", labelKey: "learn_avg_headline" },
 ];
 
