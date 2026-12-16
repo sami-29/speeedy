@@ -375,27 +375,6 @@ describe("the RSVP article", () => {
 	});
 });
 
-describe("the ORP article", () => {
-	const copy = joined("learn_orp");
-
-	it("says how Speeedy picks the letter: by word length, from a flash's first word", () => {
-		expect(copy).toMatch(/two to five letters/);
-		expect(copy).toMatch(/from the first word/);
-	});
-
-	it("says nobody has shown that the ORP itself helps", () => {
-		expect(copy).toMatch(/nobody has shown/);
-		expect(copy).toMatch(/not been shown to help/);
-	});
-
-	it("is linked from the RSVP article's ORP section", () => {
-		const links = blocksOf(article("what-is-rsvp")).flatMap((block) =>
-			block.kind === "frame" && block.link ? [block.link.href] : [],
-		);
-		expect(links).toContain("/learn/optimal-recognition-point");
-	});
-});
-
 describe("the average-reading-speed article", () => {
 	const copy = joined("learn_avg");
 

@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { settled } from "./motion.ts";
+import { storedSessions } from "./sessions.ts";
 
 const WORDS = Array.from({ length: 400 }, (_, i) => `word${i + 1}`);
 const TEXT = WORDS.join(" ");
@@ -95,32 +96,6 @@ const lineChoiceSaved = (page: Page, hidden: boolean) =>
 			),
 		)
 		.toBe(hidden);
-
-/** Waits until the Library holds a Session, for the same reason. */
-const sessionSaved = (page: Page) =>
-	expect
-		.poll(() =>
-			page.evaluate(
-				() =>
-					new Promise<number>((resolve, reject) => {
-						const open = indexedDB.open("speeedy-library");
-						open.onerror = () => reject(open.error);
-						open.onsuccess = () => {
-							const db = open.result;
-							const count = db
-								.transaction("sessions")
-								.objectStore("sessions")
-								.count();
-							count.onerror = () => reject(count.error);
-							count.onsuccess = () => {
-								db.close();
-								resolve(count.result);
-							};
-						};
-					}),
-			),
-		)
-		.toBe(1);
 
 test.describe("the Library line", () => {
 	test("shows today's minutes, the goal and the Streak", async ({ page }) => {
@@ -249,7 +224,8 @@ test.describe("reading", () => {
 			timeout: 4000,
 		});
 		await page.getByRole("button", { name: "New text" }).click();
-		await sessionSaved(page);
+		// The Session is written after the click; /stats must not load before it lands.
+		await expect.poll(async () => (await storedSessions(page)).length).toBe(1);
 		await page.goto("/stats");
 		await expect(page.getByTestId("session-row")).toHaveCount(1);
 		await expect(page.getByTestId("stats-today-minutes")).toHaveText("0");

@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { settled } from "./motion.ts";
+import { recordedWords, recordWords } from "./words.ts";
 
 // Long enough that a slow runner cannot reach the end before a test pauses.
 const TEXT =
@@ -46,25 +47,10 @@ test.describe("paste to read", () => {
 	test("words arrive in order, none skipped, from the first", async ({
 		page,
 	}) => {
-		// Recorded in the page from before Start, so polling cannot miss a word.
-		await page.addInitScript(() => {
-			const seen: string[] = [];
-			(window as unknown as { __words: string[] }).__words = seen;
-			new MutationObserver(() => {
-				const text =
-					document.querySelector('[data-testid="word"]')?.textContent ?? "";
-				if (text && text !== seen[seen.length - 1]) seen.push(text);
-			}).observe(document, {
-				subtree: true,
-				childList: true,
-				characterData: true,
-			});
-		});
+		await recordWords(page);
 		await start(page, TEXT);
 		await page.waitForTimeout(1000);
-		const seen = await page.evaluate(
-			() => (window as unknown as { __words: string[] }).__words,
-		);
+		const seen = await recordedWords(page);
 		expect(seen.slice(0, 3)).toEqual(["one", "two", "three"]);
 	});
 

@@ -4,56 +4,29 @@
  * another language for the same Session. For a Session this Library already holds, the restore
  * keeps the device's document and language: the delete is the newer fact. An achievement already
  * earned keeps its `earnedAt` through the restore, and one not earned is not earned by it.
+ * The one exception: a file with older Sessions this Library lacks (say, after it was cleared
+ * and read in again) can move `earnedAt` earlier, since achievements are worked out from the
+ * Sessions and those Sessions did come first.
  */
 import "fake-indexeddb/auto";
-import type { Document } from "@speeedy/contracts";
 import fc from "fast-check";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createBackup } from "../src/lib/backup/create.ts";
 import { restoreBackup } from "../src/lib/backup/restore.ts";
-import {
-	createLibraryStore,
-	LIBRARY_DB_NAME,
-	type LibraryStore,
-} from "../src/lib/library/store.ts";
-import { buildAchievements } from "../src/lib/stats/achievements.ts";
+import type { LibraryStore } from "../src/lib/library/store.ts";
+import { achievementsOf, doc, libraryDevices } from "./library-devices.ts";
 
-let counter = 0;
-let ids = 0;
 let clock = 1_000_000;
-const stores: LibraryStore[] = [];
-
-afterEach(() => {
-	for (const each of stores.splice(0)) each.close();
-});
-
-const device = (): LibraryStore => {
-	const label = `lang-${++counter}`;
-	const store = createLibraryStore({
-		name: `${LIBRARY_DB_NAME}-restore-language-${label}`,
-		now: () => ++clock,
-		newId: () => `${label}-${++ids}`,
-	});
-	stores.push(store);
-	return store;
-};
-
-const doc = (text: string): Document => ({
-	version: 1,
-	blocks: [{ kind: "paragraph", text, spans: [] }],
-});
+// Every write moves the clock on, so each Session and document change has a time of its own.
+const { device } = libraryDevices("restore-language", () => ++clock);
 
 const backupOf = async (store: LibraryStore) =>
 	(await createBackup(store, { now: () => clock })).blob.text();
 
 const twoLanguages = async (store: LibraryStore) => {
-	const found = buildAchievements({
-		sessions: await store.sessions(),
-		trainingResults: await store.trainingResults(),
-		documents: await store.list(),
-		goalChanges: await store.dailyGoalChanges(),
-		timeZone: "UTC",
-	}).find((each) => each.id === "two-languages");
+	const found = (await achievementsOf(store)).find(
+		(each) => each.id === "two-languages",
+	);
 	if (found === undefined) throw new Error("no two-languages achievement");
 	return found;
 };
@@ -63,8 +36,9 @@ const twoLanguages = async (store: LibraryStore) => {
  * copies of a Session the merge keeps can turn on how the two document IDs sort, so the tests
  * choose: `z…` sorts after every ID the stores above make, `0…` before.
  */
+let restored = 0;
 const restoreAs = (prefix: "0" | "z") => ({
-	newId: () => `${prefix}-restored-${++ids}`,
+	newId: () => `${prefix}-restored-${++restored}`,
 });
 
 const session = (documentId: string | null, startedAt: number) => ({
@@ -101,7 +75,7 @@ async function twoDocuments(
 
 describe("restoring a backup made before a document was deleted (ticket 93)", () => {
 	it("keeps the device's language for a Session, and does not earn Two languages", async () => {
-		const store = device();
+		const store = device("lang");
 		const { alpha, early } = await twoDocuments(store, "fr", "de");
 		// Taken while Alpha is French: Two languages is earned, at the second Session.
 		const backup = await backupOf(store);
@@ -124,7 +98,7 @@ describe("restoring a backup made before a document was deleted (ticket 93)", ()
 	});
 
 	it("keeps an earned Two languages and its earnedAt through the restore", async () => {
-		const store = device();
+		const store = device("lang");
 		const { alpha } = await twoDocuments(store, "en", "en");
 		const backup = await backupOf(store);
 
@@ -139,7 +113,7 @@ describe("restoring a backup made before a document was deleted (ticket 93)", ()
 	});
 
 	it("leaves a Session with no language when the delete recorded none", async () => {
-		const store = device();
+		const store = device("lang");
 		const { alpha, early } = await twoDocuments(store, "fr", "de");
 		const backup = await backupOf(store);
 
@@ -183,7 +157,7 @@ describe("restoring a backup made before a document was deleted (ticket 93)", ()
 				history,
 				sorts,
 				async ({ documents, sessions }, prefix) => {
-					const store = device();
+					const store = device("lang");
 					const added: { id: string; correction: string | null }[] = [];
 					for (const [index, each] of documents.entries()) {
 						const { meta } = await store.addDocument({

@@ -13,61 +13,22 @@ import {
 	BACKUP_VERSION,
 	type BackupFile,
 	CANARY,
-	type Document,
 } from "@speeedy/contracts";
 import fc from "fast-check";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createBackup } from "../src/lib/backup/create.ts";
 import { restoreBackup, restoreBackupFile } from "../src/lib/backup/restore.ts";
 import { saveLauncherPage } from "../src/lib/launcher/save.ts";
-import {
-	createLibraryStore,
-	LIBRARY_DB_NAME,
-	type LibraryStore,
-} from "../src/lib/library/store.ts";
-import { buildAchievements } from "../src/lib/stats/achievements.ts";
+import type { LibraryStore } from "../src/lib/library/store.ts";
+import { achievementsOf, doc, libraryDevices } from "./library-devices.ts";
 
 const SECRET_URL = "https://private.example/inbox?token=sekrit-4471";
 
-let counter = 0;
 let clock = 1_000_000;
-let ids = 0;
-const stores: LibraryStore[] = [];
-
-const openAs = (name: string, label: string): LibraryStore => {
-	const store = createLibraryStore({
-		name,
-		now: () => clock,
-		newId: () => `${label}-${++ids}`,
-	});
-	stores.push(store);
-	return store;
-};
-
-const device = (label: string): LibraryStore =>
-	openAs(`${LIBRARY_DB_NAME}-backup-${label}-${++counter}`, label);
+const { device, openAs, freshName } = libraryDevices("backup", () => clock);
 
 beforeEach(() => {
 	clock = 1_000_000;
-});
-
-/** The achievements a store's Library gives, read in `timeZone` (UTC unless named). */
-const achievementsOf = async (store: LibraryStore, timeZone = "UTC") =>
-	buildAchievements({
-		sessions: await store.sessions(),
-		trainingResults: await store.trainingResults(),
-		documents: await store.list(),
-		goalChanges: await store.dailyGoalChanges(),
-		timeZone,
-	});
-
-afterEach(() => {
-	for (const each of stores.splice(0)) each.close();
-});
-
-const doc = (...paragraphs: string[]): Document => ({
-	version: 1,
-	blocks: paragraphs.map((text) => ({ kind: "paragraph", text, spans: [] })),
 });
 
 const session = (
@@ -450,7 +411,7 @@ describe("round trip", () => {
 	});
 
 	it("export, wipe, restore gives the same Library", async () => {
-		const name = `${LIBRARY_DB_NAME}-backup-wipe-${++counter}`;
+		const name = freshName("wipe");
 		const before = openAs(name, "a");
 		await populate(before);
 		const text = await textOf(before);
