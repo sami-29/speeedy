@@ -9,7 +9,13 @@
 import { createHash } from "node:crypto";
 
 /** Inline scripts only: a `src=` script is covered by 'self'. */
-const INLINE_SCRIPT = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
+const INLINE_SCRIPT = /<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/gi;
+
+/**
+ * A JSON data block, such as the JSON-LD a search page carries. A browser never runs it, so
+ * script-src does not apply and its hash would only take room on Pages' 2,000-character line.
+ */
+const DATA_BLOCK = /\btype\s*=\s*["']?application\/(?:ld\+)?json\b/i;
 
 const TURNSTILE = "https://challenges.cloudflare.com";
 
@@ -27,7 +33,8 @@ const VOICE_DOWNLOADS = [
 export function inlineScriptHashes(html: string): string[] {
 	const hashes = new Set<string>();
 	for (const match of html.matchAll(INLINE_SCRIPT)) {
-		const body = match[1] ?? "";
+		if (DATA_BLOCK.test(match[1] ?? "")) continue;
+		const body = match[2] ?? "";
 		if (body.trim() === "") continue;
 		const digest = createHash("sha256").update(body, "utf8").digest("base64");
 		hashes.add(`'sha256-${digest}'`);

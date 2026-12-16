@@ -5,6 +5,13 @@ import {
 	TOTAL_DOWNLOAD_BYTES,
 } from "../../packages/kokoro/src/assets.ts";
 import { MAX_BYTES, MAX_MILLIS } from "../../packages/parsers/src/types.ts";
+import { MAX_CHUNK_SIZE, MIN_CHUNK_SIZE } from "../src/lib/reader/settings.ts";
+import {
+	WPM_BIG_STEP,
+	WPM_MAX,
+	WPM_MIN,
+	WPM_STEP,
+} from "../src/lib/reader/wpm.ts";
 import { PUBLIC_PAGES } from "../src/lib/seo/pages.ts";
 import { PLANNED_PUBLIC_ROUTES } from "../src/lib/seo/planned.ts";
 
@@ -49,6 +56,20 @@ const PAGES = [
 		title: "Free Spreeder Alternative, Open Source | Speeedy",
 		description: undefined,
 	},
+	{
+		prefix: "rsvp",
+		path: "/rsvp-reader",
+		title: "RSVP Reader: Free, Open Source, in Your Browser | Speeedy",
+		description:
+			"Read any text with RSVP: one word at a time in one spot, each word lined up on a red letter. 100 to 1600 WPM. Free, no account, nothing uploaded.",
+	},
+	{
+		prefix: "docx",
+		path: "/docx-speed-reader",
+		title: "Word Document Speed Reader, DOCX and DOC | Speeedy",
+		description:
+			"Open a Word file and read it one word at a time at a pace you choose. It is read in your browser and never uploaded. Free, no account.",
+	},
 ] as const;
 
 /** Every message that belongs to one page, by key prefix. */
@@ -61,7 +82,7 @@ const allCopy = (prefix: string): string =>
 		.join("\n");
 
 describe("search pages registry", () => {
-	it("lists all five search routes for the sitemap, each once", () => {
+	it("lists every search route for the sitemap, each once", () => {
 		const paths = PUBLIC_PAGES.map((page) => page.path);
 		for (const { path } of PAGES) expect(paths).toContain(path);
 		expect(new Set(paths).size).toBe(paths.length);
@@ -244,4 +265,62 @@ describe("/spreeder-alternative", () => {
 	it("says it is not affiliated", () => {
 		expect(copy).toMatch(/not affiliated/i);
 	});
+});
+
+describe("/rsvp-reader", () => {
+	const copy = allCopy("rsvp");
+
+	it("states the reader's real speed range and steps", () => {
+		expect(copy).toContain(`${WPM_MIN} to ${WPM_MAX} words per minute`);
+		expect(copy).toContain(`by ${WPM_STEP}, or by ${WPM_BIG_STEP} with Shift`);
+		expect(messages.rsvp_description).toContain(`${WPM_MIN} to ${WPM_MAX} WPM`);
+	});
+
+	it("states the words-per-flash range the settings allow", () => {
+		expect(MIN_CHUNK_SIZE).toBe(1);
+		expect(copy).toContain(
+			`up to ${["one", "two", "three", "four", "five"][MAX_CHUNK_SIZE - 1]} together`,
+		);
+	});
+
+	it("says the research is mixed and links to it, rather than promising a speed", () => {
+		expect(copy).toMatch(/mixed/);
+		expect(copy).toMatch(/comprehension fell/);
+	});
+});
+
+describe("/docx-speed-reader", () => {
+	const copy = allCopy("docx");
+
+	it("quotes the parser's own messages for protected and pre-97 Word files", () => {
+		for (const file of ["docx.ts", "doc.ts"]) {
+			const source = readFileSync(
+				new URL(`../../packages/parsers/src/${file}`, import.meta.url),
+				"utf8",
+			);
+			const quoted = [...source.matchAll(/"(This (?:is a )?Word file[^"]+)"/g)]
+				.map((match) => match[1] as string)
+				.filter((message) => copy.includes(message));
+			expect(quoted.length, file).toBeGreaterThan(0);
+		}
+	});
+
+	it("states the size limit the parser enforces", () => {
+		expect(copy).toContain(`${MAX_BYTES / 1_000_000} MB`);
+	});
+});
+
+describe("search page questions", () => {
+	for (const prefix of ["rsvp", "docx", "pdf", "epub"]) {
+		it(`${prefix} pairs every question with an answer`, () => {
+			const questions = copyOf(`${prefix}_faq`).filter(([key]) =>
+				key.endsWith("_q"),
+			);
+			expect(questions.length).toBeGreaterThanOrEqual(3);
+			for (const [key, question] of questions) {
+				expect(question.endsWith("?"), key).toBe(true);
+				expect(messages[key.replace(/_q$/, "_a")], key).toBeTruthy();
+			}
+		});
+	}
 });

@@ -32,6 +32,11 @@ describe("inlineScriptHashes", () => {
 		expect(changed).not.toEqual(HASHES);
 	});
 
+	it("skips JSON-LD and other JSON data blocks, which a browser never runs", () => {
+		const withData = `${PAGE}<script type="application/ld+json">{"@type":"FAQPage"}</script><script type='application/json'>{}</script>`;
+		expect(inlineScriptHashes(withData)).toEqual(HASHES);
+	});
+
 	it("leaves a page with no inline script empty, rather than pretending it has one", () => {
 		expect(inlineScriptHashes("<p>no scripts</p>")).toEqual([]);
 	});

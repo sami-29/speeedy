@@ -16,8 +16,10 @@ export type PublicPage = {
 export const PUBLIC_PAGES: PublicPage[] = [
 	{ path: "/", lastmod: "2026-11-03" },
 	{ path: "/reading-speed-test", lastmod: "2026-11-26" },
-	{ path: "/pdf-speed-reader", lastmod: "2026-11-03" },
-	{ path: "/epub-speed-reader", lastmod: "2026-11-03" },
+	{ path: "/rsvp-reader", lastmod: "2026-12-16" },
+	{ path: "/pdf-speed-reader", lastmod: "2026-12-16" },
+	{ path: "/epub-speed-reader", lastmod: "2026-12-16" },
+	{ path: "/docx-speed-reader", lastmod: "2026-12-16" },
 	{ path: "/adhd-reading-tool", lastmod: "2026-11-03" },
 	{ path: "/text-to-speech-reader", lastmod: "2026-11-03" },
 	{ path: "/spreeder-alternative", lastmod: "2026-11-03" },
