@@ -1,10 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./motion.ts";
 import { recordedWords, recordWords } from "./words.ts";
-
-// Ticket 110: 1.x claimed "Arabic & CJK". This reads a short Arabic and a short Chinese and
-// Japanese text from the Library, to see that each one opens, plays and is split into words.
-// It checks what the reader does with the text, not how the letters are drawn: see the
-// ticket for what was seen on screen.
 
 // Arabic separates words with spaces. Repeated so that a slow runner cannot reach the end
 // before the test pauses.
@@ -20,16 +16,75 @@ const JAPANESE =
 		6,
 	);
 
-/**
- * Opens `text` the way a reader would, through the Library's paste box rather than the reader's
- * own, since the Library is where 1.x readers will bring these texts. Returns the words shown.
- */
-async function read(page: Page, text: string): Promise<string[]> {
+/** Open a text through the Library's paste box, paused on the first word. */
+async function open(page: Page, text: string) {
 	await page.goto("/library");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
 	await page.getByRole("button", { name: "Start", exact: true }).click();
 	await expect(page).toHaveURL(/\/reader$/);
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
+}
+
+for (const [language, text, letter] of [
+	["Arabic", "القراءة", "ق"],
+	["Hebrew", "שלום", "ל"],
+] as const) {
+	test(`RSVP draws ${language} right to left around the marked letter`, async ({
+		page,
+	}) => {
+		await open(page, `${text} ${text} ${text}.`);
+		await settled(page);
+		const word = page.getByTestId("word");
+		await expect(word).toHaveText(text);
+		const marked = word.locator('[data-part="pivot"]');
+		await expect(marked).toHaveText(letter);
+		const [before, pivot, after] = await Promise.all([
+			word.locator('[data-part="before"]').boundingBox(),
+			marked.boundingBox(),
+			word.locator('[data-part="after"]').boundingBox(),
+		]);
+		const stage = await page.getByTestId("stage").boundingBox();
+		if (!stage || !before || !pivot || !after)
+			throw new Error("The word is hidden");
+		await expect(word).toHaveCSS("direction", "rtl");
+		await expect(marked).not.toHaveCSS(
+			"color",
+			await word.evaluate((node) => getComputedStyle(node).color),
+		);
+		expect(Math.abs(before.x - (pivot.x + pivot.width))).toBeLessThan(1);
+		expect(Math.abs(after.x + after.width - pivot.x)).toBeLessThan(1);
+		expect(
+			Math.abs(pivot.x + pivot.width / 2 - (stage.x + stage.width / 2)),
+		).toBeLessThan(1);
+
+		if (language === "Arabic") {
+			// Joiners on both sides give us the medial ق in this browser's fallback font.
+			const { joined, isolated, whole } = await word.evaluate((node) => {
+				const sample = document.createElement("span");
+				sample.style.position = "absolute";
+				sample.style.width = "max-content";
+				node.append(sample);
+				const width = (text: string) => {
+					sample.textContent = text;
+					return sample.getBoundingClientRect().width;
+				};
+				const joined = width("\u200dق\u200d");
+				const isolated = width("ق");
+				const whole = width("القراءة");
+				sample.remove();
+				return { joined, isolated, whole };
+			});
+			expect(Math.abs(joined - isolated)).toBeGreaterThan(1);
+			expect(Math.abs(pivot.width - joined)).toBeLessThan(1);
+			expect(Math.abs(before.x + before.width - after.x - whole)).toBeLessThan(
+				1,
+			);
+		}
+	});
+}
+
+async function read(page: Page, text: string): Promise<string[]> {
+	await open(page, text);
 	await page.getByRole("button", { name: "Play", exact: true }).click();
 	await page.waitForTimeout(2500);
 	await page.getByRole("button", { name: "Pause" }).click();

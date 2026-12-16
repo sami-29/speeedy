@@ -135,16 +135,29 @@ function fitWord() {
 	const width = stage.clientWidth;
 	if (width === 0) return;
 	const at = width * (0.5 + aids.pivotOffset / 100);
+	const rtl = word.matches(":dir(rtl)");
+	// The CSS build rewrites :dir() to :lang(), but a word can differ from the page.
+	word.toggleAttribute("data-rtl", rtl);
+	const mark = pivot.getBoundingClientRect();
 	const next = fitScale({
 		half: Math.min(at, width - at),
 		pad: EDGE,
 		stage: width,
-		chunk: word.hasAttribute("data-chunk"),
+		chunk: !rtl && word.hasAttribute("data-chunk"),
 		scale,
 		before: before.getBoundingClientRect().width,
-		pivot: pivot.getBoundingClientRect().width,
+		pivot: mark.width,
 		after: after.getBoundingClientRect().width,
 	});
+	if (rtl) {
+		// The joined word has no grid columns. Its pivot's share of the width stays the
+		// same when the word shrinks to fit or grows during the flash.
+		const box = word.getBoundingClientRect();
+		if (box.width) {
+			const anchor = (mark.left + mark.width / 2 - box.left) / box.width;
+			word.style.setProperty("--anchor", `${anchor * 100}%`);
+		}
+	}
 	if (next === scale) return;
 	scale = next;
 	if (next === 1) word.style.removeProperty("--fit");
@@ -278,6 +291,7 @@ $effect(() => {
 		{/if}
 		<p
 			class="word"
+			dir="auto"
 			class:counting
 			data-testid="{testPrefix}word"
 			data-bionic={aids.bionic ? "" : undefined}
@@ -422,6 +436,18 @@ $effect(() => {
 		min-width: max-content;
 	}
 
+	/* Keep all three spans in one line of text so the browser shapes Arabic across the
+	   colour changes. Measure from the right edge for the reader's offset. */
+	.word:global([data-rtl]) {
+		display: block;
+		/* WebKit's monospace fallback gives Arabic letters fixed, separate cells. */
+		font-family: Arial, sans-serif;
+		width: max-content;
+		margin-left: calc(100cqi - var(--at));
+		translate: calc(-1 * var(--anchor, 50%)) 0;
+		transform-origin: var(--anchor, 50%) center;
+	}
+
 	/* The number stands where the word will be, so the word keeps its room and does not shift. */
 	.word.counting {
 		visibility: hidden;
@@ -460,8 +486,11 @@ $effect(() => {
 
 	/* Guide marks, as in 1.x: a short red tick above the letter and one below it, in the
 	   reader's pivot colour if they picked one. Neither touches the letter. */
-	.word[data-guides] .pivot::before,
-	.word[data-guides] .pivot::after {
+	/* In WebKit even an absolutely positioned tick inside the line breaks joining. */
+	.word[data-guides]:not([data-rtl]) .pivot::before,
+	.word[data-guides]:not([data-rtl]) .pivot::after,
+	.word[data-guides]:global([data-rtl])::before,
+	.word[data-guides]:global([data-rtl])::after {
 		content: "";
 		position: absolute;
 		left: calc(50% - var(--aid-spacing, 0em) / 2 - 1px);
@@ -470,11 +499,18 @@ $effect(() => {
 		background: var(--aid-pivot, var(--color-red));
 	}
 
-	.word[data-guides] .pivot::before {
+	.word[data-guides]:global([data-rtl])::before,
+	.word[data-guides]:global([data-rtl])::after {
+		left: calc(var(--anchor, 50%) - 1px);
+	}
+
+	.word[data-guides] .pivot::before,
+	.word[data-guides]:global([data-rtl])::before {
 		bottom: calc(100% + 0.06em);
 	}
 
-	.word[data-guides] .pivot::after {
+	.word[data-guides] .pivot::after,
+	.word[data-guides]:global([data-rtl])::after {
 		top: calc(100% + 0.06em);
 	}
 

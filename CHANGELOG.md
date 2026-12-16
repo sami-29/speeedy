@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sign-in code limits per mailbox**: all the ways of writing one address (`+tags`, capitals, and dots at Gmail) share one limit of 20 sign-in codes a day, and email-change mail has its own limit of 10 a day, so no one can flood a mailbox with codes or use up its sign-in codes by asking to move an Account there. A code whose email fails to send no longer counts against any limit.
 
 ### Fixed
+- **Arabic and Hebrew in RSVP** — words now read from right to left. Arabic letters stay joined across the highlighted letter.
 - **Two languages stays earned when you delete a text** — deleting a document no longer takes back Two languages or changes the date you earned it, on this device, after a backup restore, or when your other devices sync. Changing a text's language while it is still in your Library counts at once. ([#46](https://github.com/sami-29/speeedy/pull/46))
 - **Joined words with 2+ words per flash** — the space next to the highlighted letter no longer disappears, so "a book" no longer shows as "abook". ([#23](https://github.com/sami-29/speeedy/issues/23))
 - **Multi-word flashes on narrow screens** — a flash of several words now keeps its highlighted letter on the centre line. A flash too long for that moves left so it stays whole, as long as it fits the screen at all. ([#23](https://github.com/sami-29/speeedy/issues/23))
