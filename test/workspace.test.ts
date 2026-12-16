@@ -177,29 +177,31 @@ describe("CI", () => {
 		assert.match(yaml, /pull_request:\n\s+branches: \[main, "2\.0"\]/);
 	});
 
-	it("has lint, typecheck, unit, worker and e2e jobs", () => {
-		for (const job of ["lint", "typecheck", "unit", "worker", "e2e"]) {
-			assert.match(ci(), new RegExp(`^  ${job}:$`, "m"), job);
+	it("runs Biome, tsc and the unit tests in one job", () => {
+		const jobs = ci().slice(ci().indexOf("\njobs:\n"));
+		assert.deepEqual(jobs.match(/^ {2}[\w-]+:$/gm), ["  check:"]);
+		for (const script of ["lint", "typecheck", "test:unit"]) {
+			assert.match(jobs, new RegExp(`run: pnpm ${script}$`, "m"), script);
+		}
+	});
+
+	it("leaves the slow suites to the local command", () => {
+		const { scripts } = json("package.json") as {
+			scripts: Record<string, string>;
+		};
+		assert.equal(scripts["ci:local"], "node test/ci-local.mjs");
+		const local = read("test/ci-local.mjs");
+		for (const step of [
+			"pnpm test:worker",
+			"run --no-sync pytest",
+			"pnpm e2e",
+		]) {
+			assert.ok(local.includes(step), step);
 		}
 	});
 
 	it("stops a stale run when a new push arrives", () => {
 		assert.match(ci(), /^concurrency:\n.*\n {2}cancel-in-progress: true$/m);
-	});
-
-	it("checks the voice server image for GPL, on what the image installs", () => {
-		const job = ci().slice(ci().indexOf("\n  voice-server:\n"));
-		const sync = job.indexOf(
-			"uv sync --frozen --no-dev --no-binary-package av",
-		);
-		const check = job.indexOf("python -m speeedy_voice.licences");
-		assert.ok(sync > 0 && check > sync, "image packages, then the check");
-		assert.ok(
-			job.indexOf("uv sync --frozen --no-binary-package av") > check,
-			"dev tools are installed after the check",
-		);
-		assert.match(job, /build-ffmpeg\.sh/);
-		assert.match(job, /REQUIRE_KOKORO_ASSETS/);
 	});
 
 	it("uses Node 22.22 or newer and the pinned pnpm from packageManager", () => {

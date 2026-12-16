@@ -1,8 +1,8 @@
 """REAL-MODEL tests: Kokoro-82M's own weights, read from voice-server/.cache/kokoro.
 
 Skipped when the weights are not there (`uv run python -m speeedy_voice.assets` fetches the
-pinned revision, about 350 MB, with no account). CI sets REQUIRE_KOKORO_ASSETS=1, which
-turns the skip into a failure.
+pinned revision, about 350 MB, with no account). `pnpm ci:local` sets
+REQUIRE_KOKORO_ASSETS=1, which turns the skip into a failure.
 """
 
 import io

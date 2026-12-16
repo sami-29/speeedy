@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openHydrated } from "./hydrated.ts";
 
 const TEXT =
 	`one two three four five six seven eight nine ten eleven twelve ${"more ".repeat(60)}`.trim();
@@ -113,7 +114,7 @@ for (const page of PAGES) {
 		test("paste, Start opens the reader and reads the text", async ({
 			page: tab,
 		}) => {
-			await tab.goto(page.path);
+			await openHydrated(tab, page.path);
 			await tab.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 			await tab.getByRole("button", { name: "Start" }).click();
 			await expect(tab).toHaveURL(/\/reader$/);
@@ -124,14 +125,14 @@ for (const page of PAGES) {
 		test("Start with nothing pasted says so and stays on the page", async ({
 			page: tab,
 		}) => {
-			await tab.goto(page.path);
+			await openHydrated(tab, page.path);
 			await tab.getByRole("button", { name: "Start" }).click();
 			await expect(tab.getByRole("alert")).toHaveText("Paste some text first.");
 			await expect(tab).toHaveURL(new RegExp(`${page.path}$`));
 		});
 
 		test("choosing a file opens the reader with it", async ({ page: tab }) => {
-			await tab.goto(page.path);
+			await openHydrated(tab, page.path);
 			await tab.locator('input[type="file"]').setInputFiles({
 				name: "note.txt",
 				mimeType: "text/plain",
@@ -176,7 +177,7 @@ test.describe("/adhd-reading-tool content", () => {
 	test("the preset starts the reader at 220 WPM, and the speed can still change", async ({
 		page,
 	}) => {
-		await page.goto("/adhd-reading-tool");
+		await openHydrated(page, "/adhd-reading-tool");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page.getByTestId("wpm")).toHaveText("220 WPM");
@@ -187,11 +188,11 @@ test.describe("/adhd-reading-tool content", () => {
 	test("the front door still starts at 250 WPM after a preset visit", async ({
 		page,
 	}) => {
-		await page.goto("/adhd-reading-tool");
+		await openHydrated(page, "/adhd-reading-tool");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page.getByTestId("wpm")).toHaveText("220 WPM");
-		await page.goto("/");
+		await openHydrated(page, "/");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page.getByTestId("wpm")).toHaveText("250 WPM");

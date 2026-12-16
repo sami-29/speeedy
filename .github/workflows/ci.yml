@@ -11,11 +11,15 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# One quick job: Biome, tsc and the unit tests, in under 5 minutes. The build, the Worker,
+# voice-server and e2e suites run locally with `pnpm ci:local`, before a push to an integration
+# branch (issue 67).
+#
 # pnpm/action-setup reads the version from `packageManager` in package.json.
 # Node 22.22.2 is the floor: jsdom 30 needs it, lint-staged 17 needs 22.22.1, and posthog-node,
 # wrangler and pnpm 11+ need 22.22. 22.22 here resolves to the newest 22.22.x.
 jobs:
-  lint:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,30 +30,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
-
-  typecheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm build
-
-  unit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
       # The Kokoro model, voice and lexicon are never committed. They are fetched once per
       # pinned set (keyed on assets.ts) so the golden and real-model tests run in CI.
       - uses: actions/cache@v4
@@ -58,83 +39,3 @@ jobs:
           key: kokoro-assets-${{ hashFiles('packages/kokoro/src/assets.ts') }}
       - run: pnpm --filter @speeedy/kokoro fetch:assets
       - run: pnpm test:unit
-
-  worker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @speeedy/worker typecheck
-      - run: pnpm test:worker
-
-  # Playwright e2e and the axe smoke test run against the built static app (`app/e2e`).
-  e2e:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @speeedy/app exec playwright install --with-deps chromium
-      - uses: actions/cache@v4
-        with:
-          path: packages/kokoro/.cache
-          key: kokoro-assets-${{ hashFiles('packages/kokoro/src/assets.ts') }}
-      - run: pnpm --filter @speeedy/kokoro fetch:assets
-      - run: pnpm e2e
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: playwright-report
-          path: app/test-results
-
-  # The server voice (Python). The licence check runs over exactly what the Modal image
-  # installs: no dev tools, and PyAV built against the image's own LGPL FFmpeg, because the
-  # one in PyAV's wheel is GPL. The tests then run on those same packages.
-  voice-server:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: voice-server
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: 0.13.1
-          python-version: 3.12
-          enable-cache: true
-          # uv keeps the PyAV it built, which was built against this FFmpeg.
-          cache-dependency-glob: |
-            voice-server/uv.lock
-            voice-server/scripts/build-ffmpeg.sh
-      - uses: actions/cache@v4
-        with:
-          path: ~/ffmpeg
-          key: ffmpeg-${{ runner.os }}-${{ hashFiles('voice-server/scripts/build-ffmpeg.sh') }}
-      - run: bash scripts/build-ffmpeg.sh "$HOME/ffmpeg"
-      - run: |
-          echo "PKG_CONFIG_PATH=$HOME/ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$HOME/ffmpeg/lib" >> "$GITHUB_ENV"
-      - run: uv sync --frozen --no-dev --no-binary-package av
-      - name: Licence check (no GPL in the image)
-        run: uv run --no-sync python -m speeedy_voice.licences "$HOME/ffmpeg"
-      - run: uv sync --frozen --no-binary-package av
-      - run: uv run --no-sync ruff check .
-      - run: uv run --no-sync ruff format --check .
-      # Kokoro-82M's weights are fetched once per pinned revision, for the real-model tests.
-      - uses: actions/cache@v4
-        with:
-          path: voice-server/.cache/kokoro
-          key: kokoro-82m-${{ hashFiles('voice-server/speeedy_voice/assets.py') }}
-      - run: uv run --no-sync python -m speeedy_voice.assets
-      - run: uv run --no-sync pytest
-        env:
-          REQUIRE_KOKORO_ASSETS: "1"

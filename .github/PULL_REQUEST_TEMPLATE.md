@@ -12,9 +12,7 @@
 
 ## Checklist
 
-- [ ] `pnpm typecheck` and `pnpm build` pass
-- [ ] `pnpm test:unit` passes
-- [ ] `pnpm lint` passes
+- [ ] `pnpm ci:local` passes
 - [ ] Changes are focused — one feature or fix per PR
 - [ ] [CHANGELOG.md](../CHANGELOG.md) updated if this is a user-facing change
 

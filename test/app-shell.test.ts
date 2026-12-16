@@ -277,10 +277,9 @@ describe("README and CI", () => {
 		assert.doesNotMatch(readme, /index\.html/);
 	});
 
-	it("runs the Playwright e2e and axe smoke test in CI", () => {
-		const ci = read(".github/workflows/ci.yml");
-		assert.match(ci, /playwright install/);
-		assert.match(ci, /pnpm e2e/);
-		assert.doesNotMatch(ci, /Placeholder until the app exists/);
+	it("runs the Playwright e2e and axe smoke test in the local command", () => {
+		const local = read("test/ci-local.mjs");
+		assert.match(local, /playwright install/);
+		assert.match(local, /pnpm e2e/);
 	});
 });

@@ -41,7 +41,7 @@ uv run pytest
 uv run ruff check . && uv run ruff format --check .
 ```
 
-- `test/test_real_model.py` is the only file that uses Kokoro's weights. It is skipped without them; CI sets `REQUIRE_KOKORO_ASSETS=1`.
+- `test/test_real_model.py` is the only file that uses Kokoro's weights. It is skipped without them; `pnpm ci:local`, which runs all of the above, sets `REQUIRE_KOKORO_ASSETS=1`.
 - Everything else uses a fake model (a tone, three frames per input id). The G2P tests use the real misaki lexicons, gruut and spaCy, which are installed packages.
 - `test/fixtures/engine-words.json` is written by `node voice-server/scripts/engine-words.ts`; `golden-phonemes.json` by `uv run python scripts/golden_phonemes.py`.
 
@@ -49,7 +49,7 @@ The first import is slow (torch, transformers and spaCy).
 
 ## Licences
 
-See [NOTICE.md](NOTICE.md). The CI job `voice-server` fails on GPL code in what the image installs.
+See [NOTICE.md](NOTICE.md). Building the image fails on GPL code in what it installs.
 
 ## Deploy (owner)
 
