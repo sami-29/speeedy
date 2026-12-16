@@ -236,6 +236,29 @@ describe("Listen: speaking", () => {
 });
 
 describe("Listen: what a voice that prepares its audio is told", () => {
+	it("offers enough short sentences for a Server Voice to fill its queue", () => {
+		const { engine, speech } = setup(
+			paragraphs("One. Two. Three. Four. Five."),
+			{
+				voice: {
+					voiceURI: "speeedy:server/af_heart",
+					lang: "en-US",
+					name: "Heart",
+					localService: false,
+					default: false,
+					sentencesAhead: 15,
+				},
+			},
+		);
+		engine.play();
+		expect(speech.last().job.next).toEqual([
+			"Two.",
+			"Three.",
+			"Four.",
+			"Five.",
+		]);
+	});
+
 	it("gives the whole sentence and where the spoken text starts in it", () => {
 		const { engine, speech } = setup(DOC);
 		engine.seek({ block: 0, offset: 15 });

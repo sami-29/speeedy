@@ -28,6 +28,23 @@ const deviceData = (page: Page) =>
 	page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
 
 test.describe("the Account section (ticket 47)", () => {
+	test("shows Voice Hours and the billing reset date", async ({ page }) => {
+		await fakeApi(page, "/api/auth/sign-ins", account());
+		await fakeApi(page, "/api/voice/usage", [
+			200,
+			{
+				usedSeconds: 44640,
+				limitSeconds: 72000,
+				periodKey: "sub:1796256000000",
+			},
+		]);
+		await openHydrated(page, "/account");
+		await expect(section(page)).toContainText("Voice Hours");
+		await expect(section(page)).toContainText(
+			"12.4 of 20 h used · resets 3 Dec",
+		);
+	});
+
 	test("is absent for a reader who is not signed in, and the Profile still shows", async ({
 		page,
 	}) => {

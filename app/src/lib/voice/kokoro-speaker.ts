@@ -88,8 +88,7 @@ export function createKokoroSpeaker(options: KokoroSpeakerOptions): Speaker {
 	const slowRatio = options.slowRatio ?? 1;
 
 	let token = 0;
-	let playing: Playing | undefined;
-	let voiceOn = false;
+	const player = createClipPlayer(audio, clock, options.onPlayed);
 	let failed = false;
 	let toldSlow = false;
 	let warmedUp = false;
@@ -164,6 +163,73 @@ export function createKokoroSpeaker(options: KokoroSpeakerOptions): Speaker {
 			void want(sentence, speed).catch(() => {});
 	};
 
+	const giveWay = (job: SpeakJob, handlers: SpeakHandlers) => {
+		if (!failed) {
+			failed = true;
+			for (const running of inflight.values()) running.controller.abort();
+			inflight.clear();
+			options.onFallback?.("failed");
+		}
+		if (options.fallback) {
+			options.fallback.speak({ ...job, voice: undefined }, handlers);
+		} else {
+			handlers.error("failed");
+		}
+	};
+
+	return {
+		speak(job, handlers) {
+			player.stop();
+			const mine = ++token;
+			if (failed) {
+				giveWay(job, handlers);
+				return;
+			}
+			// Inside the reader's gesture, before anything waits: browsers start sound only here.
+			const unlocking = audio.unlock();
+			const speed = clampSpeed(job.rate);
+			const sentence = job.sentence?.text ?? job.text;
+			const at = job.sentence ? job.sentence.at : 0;
+			prepare([sentence, ...(job.next ?? []).slice(0, ahead)], speed);
+			const done = ready.get(clipKey(sentence, "", speed));
+			if (done && audio.context?.state === "running") {
+				// Already made: start now, so one sentence runs into the next without a gap.
+				keep(clipKey(sentence, "", speed), done);
+				player.play(done, at, handlers, () => giveWay(job, handlers));
+				return;
+			}
+			Promise.all([unlocking, want(sentence, speed)]).then(
+				([unlocked, clip]) => {
+					if (mine !== token) return;
+					if (!unlocked && audio.context) {
+						handlers.error("blocked");
+						return;
+					}
+					player.play(clip, at, handlers, () => giveWay(job, handlers));
+				},
+				(error: unknown) => {
+					if (mine !== token || codeOf(error) === "cancelled") return;
+					giveWay(job, handlers);
+				},
+			);
+		},
+		cancel() {
+			token++;
+			player.stop();
+			if (failed) options.fallback?.cancel();
+		},
+	};
+}
+
+/** Plays timed audio from either Kokoro model on the same clock and voice bus. */
+export function createClipPlayer(
+	audio: VoiceAudio,
+	clock: Clock,
+	onPlayed?: (seconds: number) => void,
+) {
+	let token = 0;
+	let playing: Playing | undefined;
+	let voiceOn = false;
 	const setActive = (on: boolean) => {
 		if (voiceOn === on) return;
 		voiceOn = on;
@@ -185,34 +251,20 @@ export function createKokoroSpeaker(options: KokoroSpeakerOptions): Speaker {
 		was.source.disconnect();
 		const heard = clock.now() / 1000 - was.startedAt;
 		const seconds = Math.min(Math.max(heard, 0), was.seconds);
-		if (seconds > 0) options.onPlayed?.(seconds);
-	};
-
-	const giveWay = (job: SpeakJob, handlers: SpeakHandlers) => {
-		if (!failed) {
-			failed = true;
-			for (const running of inflight.values()) running.controller.abort();
-			inflight.clear();
-			options.onFallback?.("failed");
-		}
-		if (options.fallback) {
-			options.fallback.speak({ ...job, voice: undefined }, handlers);
-		} else {
-			handlers.error("failed");
-		}
+		if (seconds > 0) onPlayed?.(seconds);
 	};
 
 	const play = (
-		mine: number,
 		clip: Rendered,
 		at: number,
-		job: SpeakJob,
 		handlers: SpeakHandlers,
+		unavailable: () => void,
 	) => {
+		const mine = ++token;
 		const context = audio.context;
 		const bus = audio.buses?.voice;
 		if (!context || !bus) {
-			giveWay(job, handlers);
+			unavailable();
 			return;
 		}
 		// The word the spoken text starts on, and its time in the sentence's audio.
@@ -273,46 +325,11 @@ export function createKokoroSpeaker(options: KokoroSpeakerOptions): Speaker {
 	};
 
 	return {
-		speak(job, handlers) {
-			stopPlaying();
-			const mine = ++token;
-			if (failed) {
-				giveWay(job, handlers);
-				return;
-			}
-			// Inside the reader's gesture, before anything waits: browsers start sound only here.
-			const unlocking = audio.unlock();
-			const speed = clampSpeed(job.rate);
-			const sentence = job.sentence?.text ?? job.text;
-			const at = job.sentence ? job.sentence.at : 0;
-			prepare([sentence, ...(job.next ?? []).slice(0, ahead)], speed);
-			const done = ready.get(clipKey(sentence, "", speed));
-			if (done && audio.context?.state === "running") {
-				// Already made: start now, so one sentence runs into the next without a gap.
-				keep(clipKey(sentence, "", speed), done);
-				play(mine, done, at, job, handlers);
-				return;
-			}
-			Promise.all([unlocking, want(sentence, speed)]).then(
-				([unlocked, clip]) => {
-					if (mine !== token) return;
-					if (!unlocked && audio.context) {
-						handlers.error("blocked");
-						return;
-					}
-					play(mine, clip, at, job, handlers);
-				},
-				(error: unknown) => {
-					if (mine !== token || codeOf(error) === "cancelled") return;
-					giveWay(job, handlers);
-				},
-			);
-		},
-		cancel() {
+		play,
+		stop() {
 			token++;
 			stopPlaying();
 			setActive(false);
-			if (failed) options.fallback?.cancel();
 		},
 	};
 }

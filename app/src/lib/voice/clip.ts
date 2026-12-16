@@ -131,29 +131,38 @@ async function make(
 		const [head, tail] = halves;
 		const first = await make(generate, head, speed, signal);
 		const second = await make(generate, tail, speed, signal);
-		const sampleRate = first.samples.length
-			? first.sampleRate
-			: second.sampleRate;
-		const samples = new Float32Array(
-			first.samples.length + second.samples.length,
-		);
-		samples.set(first.samples, 0);
-		samples.set(second.samples, first.samples.length);
-		const delay = first.samples.length / first.sampleRate;
-		return {
-			samples,
-			sampleRate,
-			words: [
-				...first.words,
-				...second.words.map((word) => ({
-					offset: word.offset + head.length,
-					start: word.start + delay,
-					end: word.end + delay,
-				})),
-			],
-			ms: first.ms + second.ms,
-		};
+		return joinClips(first, second, head.length);
 	}
+}
+
+/** The second part starts after the first one's text and decoded audio. */
+export function joinClips(
+	first: Clip & { ms: number },
+	second: Clip & { ms: number },
+	shift: number,
+) {
+	const sampleRate = first.samples.length
+		? first.sampleRate
+		: second.sampleRate;
+	const samples = new Float32Array(
+		first.samples.length + second.samples.length,
+	);
+	samples.set(first.samples, 0);
+	samples.set(second.samples, first.samples.length);
+	const delay = first.samples.length / first.sampleRate;
+	return {
+		samples,
+		sampleRate,
+		words: [
+			...first.words,
+			...second.words.map((word) => ({
+				offset: word.offset + shift,
+				start: word.start + delay,
+				end: word.end + delay,
+			})),
+		],
+		ms: first.ms + second.ms,
+	};
 }
 
 /** Sentences' audio in one voice, kept per sentence and speed in `cache`. */

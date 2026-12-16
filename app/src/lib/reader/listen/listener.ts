@@ -265,12 +265,13 @@ export function createListener(options: ListenerOptions): Listener {
 		}
 	};
 
-	/** The text of up to `SENTENCES_AHEAD` sentences after the one ending at Frame `last`. */
+	/** Following sentences, up to the voice's lookahead. */
 	const sentencesAfter = (last: number): string[] => {
 		const all = frames();
 		const found: string[] = [];
 		let index = last + 1;
-		while (index < all.length && found.length < SENTENCES_AHEAD) {
+		const limit = voice?.sentencesAhead ?? SENTENCES_AHEAD;
+		while (index < all.length && found.length < limit) {
 			const { from, to } = sentenceBounds(all, index);
 			const first = all[from] as Frame;
 			const end = all[to] as Frame;

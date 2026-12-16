@@ -1,17 +1,26 @@
 <script lang="ts">
-import { baseLanguage, listenLanguage } from "@speeedy/contracts";
+import {
+	baseLanguage,
+	listenLanguage,
+	readPlan,
+	snapshotHasFeature,
+} from "@speeedy/contracts";
 import {
 	createAudioClock,
 	findChapters,
 	type SpeechClock,
 } from "@speeedy/engine";
-import { onDestroy, untrack } from "svelte";
+import { onDestroy, onMount, untrack } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
 import { gainFor } from "#lib/audio/system.ts";
 import { languageName } from "#lib/library/languages.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { trackEvent } from "#lib/telemetry.ts";
-import { canUseOnDeviceVoice, onDeviceVoice } from "#lib/voice/instance.ts";
+import {
+	canUseOnDeviceVoice,
+	onDeviceVoice,
+	voiceCache,
+} from "#lib/voice/instance.ts";
 import {
 	createKokoroSpeaker,
 	type FallbackReason,
@@ -28,7 +37,14 @@ import {
 	sampleVoiceLike,
 } from "#lib/voice/sample-audio.ts";
 import { createSampleSpeaker } from "#lib/voice/sample-speaker.ts";
-import { deviceStorage } from "../device-storage.ts";
+import { createServerRenderer } from "#lib/voice/server-renderer.ts";
+import {
+	createServerSpeaker,
+	type VoiceStatus,
+} from "#lib/voice/server-speaker.ts";
+import { serverVoice, serverVoices } from "#lib/voice/server-voices.ts";
+import { readVoiceHours, type VoiceHours } from "#lib/voice/voice-hours.ts";
+import { deviceStorage, readJson, writeJson } from "../device-storage.ts";
 import ListenControls from "./ListenControls.svelte";
 import { browserSpeech } from "./listen/browser.ts";
 import { createListener, type Listener } from "./listen/listener.ts";
@@ -96,7 +112,84 @@ const sampleVoices = sample
 		)
 	: [];
 let sampleChoice = $state<string | null>(sampleVoices[0]?.voiceURI ?? null);
-const canSpeak = Boolean(speech || sampleVoices.length > 0);
+const consentKey = "speeedy.server-voices";
+const code = $derived(baseLanguage(language));
+let consent = $state(readJson(storage, consentKey));
+let pending = $state<string>();
+let plus = $state(false);
+let hours = $state.raw<VoiceHours>();
+let voiceStatus = $state<VoiceStatus>(null);
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+async function refreshHours() {
+	const current = await readVoiceHours();
+	if (current) hours = current;
+}
+
+// A burst of short sentences needs one meter update, after outstanding reservations settle.
+function scheduleRefresh() {
+	if (refreshTimer) return;
+	refreshTimer = setTimeout(() => {
+		refreshTimer = undefined;
+		void refreshHours();
+	}, 5000);
+}
+
+onMount(() => {
+	if (sample || code !== "en") return;
+	let live = true;
+	void readPlan((path) => fetch(path)).then((plan) => {
+		if (!live || !snapshotHasFeature(plan, "serverVoices")) return;
+		plus = true;
+		void refreshHours();
+	});
+	return () => {
+		live = false;
+		clearTimeout(refreshTimer);
+	};
+});
+
+const selectedServer = $derived(
+	plus && consent === true && code === "en"
+		? serverVoice(prefs.voices.en)
+		: undefined,
+);
+const canSpeak = $derived(
+	Boolean(speech || sampleVoices.length || selectedServer),
+);
+
+$effect(() => {
+	if (!selectedServer) return;
+	const controller = new AbortController();
+	void fetch("/api/voice/warm", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: "{}",
+		signal: controller.signal,
+	}).catch(() => {});
+	return () => controller.abort();
+});
+
+const serverNote = $derived.by(() => {
+	switch (voiceStatus) {
+		case "preparing":
+			return m.listen_server_preparing();
+		case "starting":
+			return m.listen_server_starting();
+		case "offline":
+			return m.listen_server_offline();
+		case "ended":
+			return m.listen_server_ended();
+		case "cap":
+			return hours
+				? m.listen_server_cap({ date: hours.reset })
+				: m.listen_server_cap_no_date();
+		case "busy":
+			return m.listen_server_busy();
+		default:
+			return null;
+	}
+});
 
 // The on-device voice speaks English only, and needs a worker, Cache Storage and Web Audio.
 // Checking whether it is downloaded reads the cache alone: no worker starts and no host is
@@ -133,7 +226,6 @@ onDestroy(() => {
 	speech?.voices.dispose();
 });
 
-const code = $derived(baseLanguage(language));
 const pickedSample = $derived(
 	sampleChoice
 		? sampleVoices.find((voice) => voice.voiceURI === sampleChoice)
@@ -144,20 +236,19 @@ const pickedSample = $derived(
 const choice = $derived(
 	pickedSample
 		? { voice: pickedSample, matched: true }
-		: deviceReady && prefs.voices[code ?? "und"] === KOKORO_VOICE.voiceURI
-			? { voice: deviceVoice, matched: true }
-			: pickVoice(voices, language, prefs.voices[code ?? "und"]),
+		: selectedServer
+			? { voice: selectedServer, matched: true }
+			: deviceReady && prefs.voices[code ?? "und"] === KOKORO_VOICE.voiceURI
+				? { voice: deviceVoice, matched: true }
+				: pickVoice(voices, language, prefs.voices[code ?? "und"]),
 );
-/** The voices worth offering: sample Server Voices (on samples), on-device, then browser. */
+/** The Device Voices for this document, downloaded and browser. */
 const offered = $derived.by(() => {
 	const same = code
 		? voices.filter((voice) => baseLanguage(voice.lang) === code)
 		: [];
 	const browser = same.length > 0 ? same : voices;
-	const withDevice = deviceReady ? [deviceVoice, ...browser] : browser;
-	return sampleVoices.length > 0
-		? [...sampleVoices, ...withDevice]
-		: withDevice;
+	return deviceReady ? [deviceVoice, ...browser] : browser;
 });
 
 // A change of voice or speed, from the reader or from a late voice list, carries on from the
@@ -213,12 +304,11 @@ function speakerFor(
 	device: OnDeviceVoice | undefined,
 ) {
 	const fallback = browser ?? unavailableSpeaker;
-	if (!device && !sample) return fallback;
 	const sound = voiceFade.audio;
 	const clock = createAudioClock(() => sound.context);
 	let own: Speaker | undefined;
 	const sampleSpeakers = new Map<string, Speaker>();
-	const makeDevice = () => {
+	const makeDevice = (temporary = false) => {
 		if (!device) return fallback;
 		return createKokoroSpeaker({
 			render: (sentence, speed, signal) =>
@@ -227,6 +317,7 @@ function speakerFor(
 			clock,
 			fallback,
 			onFallback: (reason) => {
+				if (temporary) return;
 				gaveWay = reason;
 				// A failed voice is made again if the reader picks it again.
 				if (reason === "failed") own = undefined;
@@ -246,7 +337,37 @@ function speakerFor(
 				sampleChoice = null;
 			},
 		});
+	let server: { id: string; speaker: Speaker } | undefined;
+	let backup: Speaker | undefined;
+	const deviceFallback = routeSpeaker(() => {
+		if (!deviceReady || device?.state.phase === "failed") return fallback;
+		backup ??= makeDevice(true);
+		return backup;
+	});
 	return routeSpeaker((voice) => {
+		const remote = serverVoice(voice?.voiceURI);
+		if (remote && remote === selectedServer) {
+			if (server?.id !== remote.id) {
+				server = {
+					id: remote.id,
+					speaker: createServerSpeaker({
+						audio: sound,
+						clock,
+						fallback: deviceFallback,
+						status: (note) => {
+							voiceStatus = note;
+						},
+						render: createServerRenderer({
+							audio: sound,
+							cache: voiceCache,
+							voice: remote.id,
+							onUsageChange: scheduleRefresh,
+						}),
+					}),
+				};
+			}
+			return server.speaker;
+		}
 		if (sample && isSampleVoice(voice)) {
 			const voiceId = sampleVoiceId(voice);
 			if (voiceId) {
@@ -348,6 +469,15 @@ function follow(view: PacerDom, pane: HTMLElement) {
 }
 
 function chooseVoice(uri: string | undefined) {
+	pending = undefined;
+	if (serverVoice(uri)) {
+		if (!plus || code !== "en") return;
+		if (consent !== true) {
+			pending = uri;
+			return;
+		}
+		gaveWay = null;
+	}
 	if (sample && uri && sampleVoices.some((voice) => voice.voiceURI === uri)) {
 		sampleChoice = uri;
 		return;
@@ -356,6 +486,14 @@ function chooseVoice(uri: string | undefined) {
 	if (uri === KOKORO_VOICE.voiceURI) gaveWay = null;
 	prefs = withVoice(prefs, language, uri);
 	savePrefs(storage, prefs);
+}
+
+function answerConsent(allow: boolean) {
+	const uri = pending;
+	pending = undefined;
+	consent = allow;
+	writeJson(storage, consentKey, allow);
+	if (allow) chooseVoice(uri);
 }
 
 /** The reader agreed to the download: fetch the voice, then read with it. */
@@ -385,6 +523,13 @@ function changeRate(direction: 1 | -1) {
 	{#snippet below()}
 		<ListenControls
 			voices={offered}
+			servers={sample ? sampleVoices : plus ? serverVoices : []}
+			english={code === "en"}
+			{hours}
+			{serverNote}
+			{pending}
+			showNotice={consent !== false}
+			onconsent={answerConsent}
 			selected={choice.voice}
 			rate={prefs.rate}
 			onvoice={chooseVoice}

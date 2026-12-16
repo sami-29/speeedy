@@ -7,6 +7,8 @@ export type VoiceLike = {
 	lang: string;
 	localService: boolean;
 	default: boolean;
+	/** How many following sentences to offer a voice that prepares audio. */
+	sentencesAhead?: number;
 };
 
 export type VoiceChoice = {

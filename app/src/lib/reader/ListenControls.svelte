@@ -1,12 +1,21 @@
 <script lang="ts">
 import { m } from "#lib/paraglide/messages.js";
 import type { OnDeviceState } from "#lib/voice/on-device.ts";
+import VoiceHours from "#lib/voice/VoiceHours.svelte";
+import type { VoiceHours as Usage } from "#lib/voice/voice-hours.ts";
 import { RATE_MAX, RATE_MIN } from "./listen/prefs.ts";
 import { SLEEP_MINUTES, type SleepChoice } from "./listen/sleep.ts";
 import type { VoiceLike } from "./listen/voices.ts";
 
 let {
 	voices,
+	servers,
+	english,
+	hours,
+	serverNote,
+	pending,
+	showNotice,
+	onconsent,
 	selected,
 	rate,
 	onvoice,
@@ -23,6 +32,13 @@ let {
 }: {
 	/** The voices to choose from. */
 	voices: readonly VoiceLike[];
+	servers: readonly VoiceLike[];
+	english: boolean;
+	hours: Usage | undefined;
+	serverNote: string | null;
+	pending: string | undefined;
+	showNotice: boolean;
+	onconsent: (allow: boolean) => void;
 	/** The voice in use, or undefined while the browser chooses. */
 	selected: VoiceLike | undefined;
 	rate: number;
@@ -71,15 +87,43 @@ const share = $derived(
 		<select
 			id="listen-voice"
 			class="select border-2 border-ink bg-paper text-ink"
-			value={selected?.voiceURI ?? ""}
+			value={pending ?? selected?.voiceURI ?? ""}
 			onchange={(event) => onvoice(event.currentTarget.value || undefined)}
 		>
-			<option value="">{m.listen_voice_default()}</option>
-			{#each voices as voice (voice.voiceURI)}
-				<option value={voice.voiceURI}>{voice.name}</option>
-			{/each}
+			{#if english}
+				<optgroup label={m.plus_voices_title()}>
+					{#each servers as voice (voice.voiceURI)}
+						<option value={voice.voiceURI}>{voice.name}</option>
+					{:else}
+						<option disabled value="plus">{m.listen_server_plus()}</option>
+					{/each}
+				</optgroup>
+			{/if}
+			<optgroup label={m.listen_server_device()}>
+				<option value="">{m.listen_voice_default()}</option>
+				{#each voices as voice (voice.voiceURI)}
+					<option value={voice.voiceURI}>{voice.name}</option>
+				{/each}
+			</optgroup>
 		</select>
+		{#if !english}
+			<p class="about caption text-ink-2">{m.listen_server_english()}</p>
+		{:else if !servers.length}
+			<a class="about link" href="/plus">{m.support_plus_link()}</a>
+		{:else if pending}
+			<div class="about consent">
+				{#if showNotice}
+					<strong>{m.privacy_voices_consent_head()}</strong>
+					<p class="caption text-ink-2">{m.privacy_voices_consent_text()}</p>
+				{/if}
+				<button type="button" class="text-button" onclick={()=>onconsent(true)}>{m.listen_server_use()}</button>
+				<button type="button" class="text-button" onclick={()=>onconsent(false)}>{m.sync_consent_not_now()}</button>
+			</div>
+		{/if}
 	</div>
+	{#if hours}
+		<div class="row"><VoiceHours {hours} /></div>
+	{/if}
 	{#if device && offerDownload}
 		<div class="row device" data-testid="listen-device">
 			<span id="listen-device-label" class="label">{m.listen_on_device()}</span>
@@ -165,10 +209,13 @@ const share = $derived(
 		</div>
 	{/if}
 	<div class="notes" role="status">
+		{#if serverNote}
+			<p class="caption note text-ink-2">{serverNote}</p>
+		{/if}
 		{#if languageNote}
 			<p class="caption note text-ink-2" data-testid="listen-note">{languageNote}</p>
 		{/if}
-		{#if sentenceNote}
+		{#if sentenceNote && !serverNote}
 			<p class="caption note text-ink-2">{m.listen_note_sentence()}</p>
 		{/if}
 		{#if device?.error === "download"}
@@ -206,6 +253,15 @@ const share = $derived(
 	   no more, so a narrow screen never scrolls across. */
 	.pick {
 		grid-template-columns: auto minmax(0, 1fr);
+		row-gap: var(--spacing-s-1);
+	}
+
+	.consent .text-button {
+		min-height: 44px;
+		margin-inline-end: var(--spacing-s-2);
+		font-weight: 750;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 
 	.select {

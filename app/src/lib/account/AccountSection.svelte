@@ -6,6 +6,11 @@ import { m } from "#lib/paraglide/messages.js";
 import { plusOffer } from "#lib/support.ts";
 import { readConsent, saveConsent } from "#lib/sync/transport.ts";
 import { visitContext } from "#lib/visit.ts";
+import VoiceHours from "#lib/voice/VoiceHours.svelte";
+import {
+	readVoiceHours,
+	type VoiceHours as Usage,
+} from "#lib/voice/voice-hours.ts";
 import {
 	ACCOUNT_EXPORT_PATH,
 	type AccountResult,
@@ -25,6 +30,7 @@ import {
 
 let account = $state.raw<AccountResult | null>(null);
 let billing = $state(false);
+let hours = $state.raw<Usage>();
 let busy = $state(false);
 /** Said after signing out, outside the section that goes away. */
 let note = $state("");
@@ -48,6 +54,9 @@ onMount(async () => {
 	billing = plusOffer(visitContext().surface, PLUS_ON_SALE).portal;
 	account = await readAccount();
 	if (account.kind !== "signed_in") return;
+	void readVoiceHours().then((value) => {
+		hours = value;
+	});
 	const status = await readConsent(fetch);
 	if (typeof status === "string") return;
 	// The settings shown are this Account's: a change to them names it.
@@ -271,11 +280,14 @@ async function manageBilling() {
 			</div>
 		{/if}
 
-		{#if billing}
+		{#if billing || hours}
 			<div class="part">
+				{#if hours}<VoiceHours {hours} />{/if}
+				{#if billing}
 				<button class="text-button" type="button" disabled={busy} onclick={manageBilling}
 					>{m.account_billing()}</button
 				>
+				{/if}
 			</div>
 		{/if}
 

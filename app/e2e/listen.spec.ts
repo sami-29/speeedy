@@ -436,6 +436,12 @@ test.describe("Listen with browser voices", () => {
 		const french =
 			"Le chat est assis sur le tapis et regarde par la fenetre. Il pleut depuis ce matin, et les enfants sont restes a la maison pour jouer avec leurs amis. Nous irons au marche demain si le temps le permet.";
 		await openListen(page, french);
+		await expect(
+			page.getByText("Server Voices speak English for now"),
+		).toBeVisible();
+		await expect(page.locator('optgroup[label="Server Voices"]')).toHaveCount(
+			0,
+		);
 		await page.getByRole("button", { name: "Play" }).click();
 		await expect
 			.poll(async () => (await spoken(page)).length)
@@ -465,6 +471,106 @@ test.describe("Listen with browser voices", () => {
 		).toBeVisible();
 		await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
 	});
+});
+
+test("English Server Voices need Plus", async ({ page }) => {
+	await stubSpeech(page);
+	await openListen(page, ENGLISH);
+	await expect(
+		page.getByRole("option", { name: "Server Voices come with Plus" }),
+	).toBeDisabled();
+	await expect(
+		page.getByRole("link", { name: "What Plus adds" }),
+	).toHaveAttribute("href", "/plus");
+});
+
+test("Server Voices ask once, continue on this device and return with word timings", async ({
+	page,
+}) => {
+	await stubSpeech(page, { msPerWord: 180 });
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({
+			json: {
+				plan: "plus",
+				features: { sync: true, serverVoices: true },
+				limits: {
+					voiceHoursPerMonth: 20,
+					syncBytes: 1000000000,
+					syncDocumentBytes: 100000000,
+				},
+			},
+		}),
+	);
+	await page.route("**/api/voice/usage", (route) =>
+		route.fulfill({
+			json: {
+				usedSeconds: 64800,
+				limitSeconds: 72000,
+				periodKey: "sub:1796256000000",
+			},
+		}),
+	);
+	let warms = 0;
+	await page.route("**/api/voice/warm", (route) => {
+		warms++;
+		return route.fulfill({ status: 204 });
+	});
+	const requests: string[] = [];
+	await page.route("**/api/voice/speak", (route) => {
+		const { text } = route.request().postDataJSON() as { text: string };
+		requests.push(text);
+		if (text.startsWith("The quick"))
+			return route.fulfill({
+				status: 503,
+				json: { error: "voice_budget_paused" },
+			});
+		const timings = [...text.matchAll(/\S+/g)].map((match, index) => [
+			match.index,
+			index * 0.3,
+			(index + 1) * 0.3,
+		]);
+		return route.fulfill({
+			path: "static/sample-audio/welcome.af_heart.m4a",
+			contentType: "audio/mp4",
+			headers: { "x-word-timings": JSON.stringify(timings) },
+		});
+	});
+	await openListen(page, ENGLISH);
+	const select = page.getByLabel("Voice", { exact: true });
+	await expect(
+		page.getByText(
+			"18.0 of 20 h used · resets 3 Dec Two hours left this month.",
+		),
+	).toBeVisible();
+	const device = await select.inputValue();
+	await select.selectOption("speeedy:server/af_heart");
+	await expect(
+		page.getByText("Use server voices?", { exact: true }),
+	).toBeVisible();
+	await page.getByRole("button", { name: "Not now" }).click();
+	await expect(select).toHaveValue(device);
+	expect(warms).toBe(0);
+	expect(requests).toEqual([]);
+	await select.selectOption("speeedy:server/bf_lily");
+	await expect(
+		page.getByText("Use server voices?", { exact: true }),
+	).toHaveCount(0);
+	await page.getByRole("button", { name: "Use Server Voices" }).click();
+	await expect.poll(() => warms).toBe(1);
+	await page.getByRole("button", { name: "Play" }).click();
+	const busy = page.getByText(
+		"Server Voices are busy. Using a Device Voice for now.",
+	);
+	await expect(busy).toBeVisible();
+	await expect
+		.poll(() => nowText(page), { timeout: 12000, intervals: [50] })
+		.toMatch(/^(We|will|see|what)$/);
+	await expect(busy).toHaveCount(0);
+	await expect(pane(page)).toHaveAttribute("data-granularity", "word");
+	expect((await spoken(page)).map((job) => job.text)).toEqual([
+		"The quick brown fox jumps over the lazy dog.",
+	]);
+	expect(requests.filter((text) => text.startsWith("We will"))).toHaveLength(1);
 });
 
 test.describe("Listen start", () => {

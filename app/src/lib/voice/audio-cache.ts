@@ -1,7 +1,7 @@
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 import type { Clip, ClipWord } from "./clip.ts";
 
-/** What the on-device voice may keep of its audio, across every document, voice and speed. */
+/** Shared across Device and Server Voices, every document and speed. */
 export const AUDIO_CACHE_BYTES = 500_000_000;
 
 /** The database the voice's audio is kept in. */
@@ -9,15 +9,36 @@ export const AUDIO_CACHE_NAME = "speeedy-voice-audio";
 
 /**
  * Sentences' audio, kept so a sentence heard again (a rewind, a second read) plays at once.
- * Only the samples count toward the cap; when a new clip would go over it, the clips played
+ * Only the audio counts toward the cap; when a new clip would go over it, the clips played
  * longest ago go first. A clip bigger than the whole cap is not kept.
  */
-export type AudioCache = {
-	get(key: string): Promise<Clip | undefined>;
-	put(key: string, clip: Clip): Promise<void>;
+type Encoded = { audio: ArrayBuffer; words: ClipWord[] };
+type Stored = Clip | Encoded;
+type Store = {
+	get(key: string): Promise<Stored | undefined>;
+	put(key: string, clip: Stored): Promise<void>;
 	/** Bytes of audio kept. */
 	size(): Promise<number>;
 };
+
+export type AudioCache = Omit<Store, "get"> & {
+	get(key: string): Promise<Clip | undefined>;
+	getEncoded(key: string): Promise<Encoded | undefined>;
+};
+
+function audioCache(store: Store): AudioCache {
+	return {
+		...store,
+		async get(key) {
+			const clip = await store.get(key);
+			return clip && "samples" in clip ? clip : undefined;
+		},
+		async getEncoded(key) {
+			const clip = await store.get(key);
+			return clip && "audio" in clip ? clip : undefined;
+		},
+	};
+}
 
 type CacheOptions = {
 	cap?: number;
@@ -25,15 +46,16 @@ type CacheOptions = {
 	now?: () => number;
 };
 
-const bytesOf = (clip: Clip) => clip.samples.byteLength;
+const bytesOf = (clip: Stored) =>
+	"audio" in clip ? clip.audio.byteLength : clip.samples.byteLength;
 
 /** The audio cache in memory: for tests, and for a browser without IndexedDB. */
 export function memoryAudioCache(options: CacheOptions = {}): AudioCache {
 	const cap = options.cap ?? AUDIO_CACHE_BYTES;
 	const now = options.now ?? Date.now;
-	const kept = new Map<string, { clip: Clip; used: number }>();
+	const kept = new Map<string, { clip: Stored; used: number }>();
 	let total = 0;
-	return {
+	return audioCache({
 		async get(key) {
 			const found = kept.get(key);
 			if (!found) return undefined;
@@ -60,19 +82,14 @@ export function memoryAudioCache(options: CacheOptions = {}): AudioCache {
 		async size() {
 			return total;
 		},
-	};
+	});
 }
 
 interface AudioSchema extends DBSchema {
 	/** The audio itself, read only when played. */
 	clips: {
 		key: string;
-		value: {
-			key: string;
-			samples: Float32Array;
-			sampleRate: number;
-			words: ClipWord[];
-		};
+		value: Stored & { key: string };
 	};
 	/** Each clip's size and when it was last played, small enough to scan on every put. */
 	meta: {
@@ -101,7 +118,7 @@ export function createAudioCache(
 		return opened;
 	};
 
-	return {
+	return audioCache({
 		async get(key) {
 			try {
 				const database = await db();
@@ -117,11 +134,8 @@ export function createAudioCache(
 				}
 				await tx.objectStore("meta").put({ ...meta, used: now() });
 				await tx.done;
-				return {
-					samples: clip.samples,
-					sampleRate: clip.sampleRate,
-					words: clip.words,
-				};
+				const { key: _key, ...stored } = clip;
+				return stored;
 			} catch {
 				return undefined;
 			}
@@ -148,12 +162,7 @@ export function createAudioCache(
 					}
 					cursor = await cursor.continue();
 				}
-				await clips.put({
-					key,
-					samples: clip.samples,
-					sampleRate: clip.sampleRate,
-					words: clip.words,
-				});
+				await clips.put({ ...clip, key });
 				await meta.put({ key, bytes, used: now() });
 				await tx.done;
 			} catch {
@@ -170,5 +179,5 @@ export function createAudioCache(
 				return 0;
 			}
 		},
-	};
+	});
 }

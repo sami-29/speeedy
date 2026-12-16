@@ -4,6 +4,7 @@ import KokoroWorker from "./kokoro.worker.ts?worker";
 import { createOnDeviceVoice, type OnDeviceVoice } from "./on-device.ts";
 
 let instance: OnDeviceVoice | undefined;
+export const voiceCache = createAudioCache();
 
 /**
  * Whether this browser can keep and run the on-device voice: a worker, Cache Storage for
@@ -25,7 +26,7 @@ export function onDeviceVoice(): OnDeviceVoice {
 	instance ??= createOnDeviceVoice({
 		createWorker: () => new KokoroWorker({ name: "kokoro" }),
 		openCache: () => caches.open(KOKORO_CACHE),
-		audioCache: createAudioCache(),
+		audioCache: voiceCache,
 	});
 	return instance;
 }
