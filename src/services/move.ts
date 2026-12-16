@@ -226,6 +226,11 @@ function remember(value: Remembered): void {
  */
 export async function startMove(): Promise<boolean> {
 	if (location.hostname !== PAGES_DEV_HOST) return true;
+	// A reader who already moved or declined goes straight on, even if storage fails now.
+	if (!asksForMove(location.search) && remembered() !== null) {
+		location.replace(targetUrl(location));
+		return false;
+	}
 	const payload = await readLibrary();
 	if (!payload) {
 		showScreen(null);
@@ -277,11 +282,15 @@ function showScreen(data: MovePayload | null): void {
 		render(
 			`<h1>We couldn’t open your Library</h1>
  <p>Nothing was deleted. Close other Speeedy tabs, check that this browser allows site storage, then try again.</p>
- <div class="move-actions"><button class="move-primary">Try again</button><a class="move-button" href="https://speeedy.app/">Open Speeedy without moving</a></div>`,
-			(scope) =>
+ <div class="move-actions"><button class="move-primary">Try again</button><a class="move-button" href="${SPEEEDY_APP}/">Open Speeedy without moving</a></div>`,
+			(scope) => {
 				scope
 					.querySelector("button")
-					?.addEventListener("click", () => location.reload()),
+					?.addEventListener("click", () => location.reload());
+				// Set as a property, never inside the HTML: the address comes from the URL.
+				const link = scope.querySelector<HTMLAnchorElement>("a");
+				if (link) link.href = targetUrl(location);
+			},
 		);
 		return;
 	}
