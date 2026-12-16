@@ -22,6 +22,8 @@ interface Mail {
 }
 
 let sent: Mail[];
+/** Mail the fake provider was handed but did not deliver. */
+let undelivered: Mail[];
 let turnstilePasses: boolean;
 let mailFails: boolean;
 /** What siteverify reports about where the token was made. */
@@ -40,7 +42,10 @@ const fresh = () => {
 
 const fakeEmail = {
 	async send(message: Mail) {
-		if (mailFails) throw new Error(`cannot deliver to ${String(message.to)}`);
+		if (mailFails) {
+			undelivered.push(message);
+			throw new Error(`cannot deliver to ${String(message.to)}`);
+		}
 		sent.push(message);
 		return { messageId: `m${sent.length}` };
 	},
@@ -58,6 +63,7 @@ afterEach(() => vi.restoreAllMocks());
 
 beforeEach(() => {
 	sent = [];
+	undelivered = [];
 	turnstilePasses = true;
 	mailFails = false;
 	turnstileSays = { hostname: "speeedy.app", action: TURNSTILE_ACTION };
@@ -1258,5 +1264,149 @@ describe("undoing an email change from the old address (issue 104)", () => {
 		await sweepAt(START + 7 * 24 * 60 * MINUTE);
 		expect(await held()).toBeNull();
 		expect(token).toBeDefined();
+	});
+});
+
+describe("a failed code mail uses up nothing (issue 97)", () => {
+	/** Ten sends to `email`, far enough apart for the 15-minute limit, from `at` on. */
+	async function tenSends(email: string, ip: string, from: number) {
+		const statuses: number[] = [];
+		let at = from;
+		for (let n = 1; n <= 10; n++) {
+			if (n > 1 && (n - 1) % 3 === 0) at += 16 * MINUTE;
+			clockAt(at);
+			statuses.push((await sendCode(email, `${ip}${n}`)).status);
+		}
+		return statuses;
+	}
+
+	it("still sends ten sign-in codes that day after one that failed", async () => {
+		const { email, ip } = fresh();
+		clockAt(START);
+		mailFails = true;
+		expect((await sendCode(email, `${ip}0`)).status).toBe(502);
+		mailFails = false;
+		expect(await tenSends(email, ip, START + MINUTE)).toEqual(
+			Array(10).fill(200),
+		);
+	});
+
+	it("does not take the code of a sign-in mail that failed", async () => {
+		const { email, ip } = fresh();
+		mailFails = true;
+		expect((await sendCode(email, ip)).status).toBe(502);
+		const lost = codeIn(undelivered.at(-1));
+		expect(lost).toMatch(/^\d{6}$/);
+		const response = await post("verify", {
+			email,
+			code: lost,
+			surface: "web",
+		});
+		expect(response.status).toBe(400);
+	});
+	it("still sends an Account three change codes after one whose mail failed", async () => {
+		const here = await signInOn(fresh().email, "web");
+		const { email: next } = fresh();
+		const unlimited = {
+			AUTH_LIMITER: { limit: async () => ({ success: true }) },
+		};
+		const ask = (email: string) =>
+			post("email-code", { email }, { cookie: here, bindings: unlimited });
+		mailFails = true;
+		expect((await ask(next)).status).toBe(502);
+		const lost = codeIn(undelivered.at(-1));
+		mailFails = false;
+		const statuses = [];
+		for (const email of [next, next, next])
+			statuses.push((await ask(email)).status);
+		expect(statuses).toEqual([200, 200, 200]);
+		// The code of the failed mail was replaced; it must not have come back either.
+		if (lost !== codeIn(sent.at(-1))) {
+			const response = await post(
+				"email-verify",
+				{ email: next, code: lost },
+				{ cookie: here },
+			);
+			expect(response.status).toBe(400);
+		}
+	});
+
+	it("does not take the code of an email-change mail that failed", async () => {
+		const here = await signInOn(fresh().email, "web");
+		const { email: next } = fresh();
+		mailFails = true;
+		expect(
+			(await post("email-code", { email: next }, { cookie: here })).status,
+		).toBe(502);
+		mailFails = false;
+		const response = await post(
+			"email-verify",
+			{ email: next, code: codeIn(undelivered.at(-1)) },
+			{ cookie: here },
+		);
+		expect(response.status).toBe(400);
+	});
+});
+
+describe("one cap for every spelling of a mailbox (issue 97)", () => {
+	/** Twenty spellings of one Gmail mailbox: +tags, dots anywhere, a trailing dot, capitals. */
+	const spellings = (local: string) =>
+		Array.from({ length: 20 }, (_, i) => {
+			if (i % 4 === 0) return `${local}+${i}@gmail.com`;
+			if (i % 4 === 1)
+				return `${local.slice(0, 1)}${".".repeat(i)}${local.slice(1)}@gmail.com`;
+			if (i % 4 === 2) return `${local}${".".repeat(i)}+x@GMail.com`;
+			return `${local.toUpperCase()}.+${i}@gmail.com`;
+		});
+
+	it("sends 20 codes a day across all spellings of one mailbox, then refuses any of them", async () => {
+		const { ip } = fresh();
+		const local = `mailbox${seq}`;
+		clockAt(START);
+		const statuses = [];
+		for (const [n, email] of spellings(local).entries())
+			statuses.push((await sendCode(email, `${ip}${n}`)).status);
+		expect(statuses).toEqual(Array(20).fill(200));
+		expect(new Set(sent.map((mail) => mail.to)).size).toBe(20);
+		expect((await sendCode(`${local}+new@gmail.com`, `${ip}21`)).status).toBe(
+			429,
+		);
+		expect((await sendCode(`${local}@gmail.com`, `${ip}22`)).status).toBe(429);
+		expect(sent).toHaveLength(20);
+		// Another mailbox still gets its codes.
+		expect((await sendCode(`other${local}@gmail.com`, `${ip}23`)).status).toBe(
+			200,
+		);
+	});
+	it("keeps the pending code when the mailbox's cap refuses a send", async () => {
+		const { ip } = fresh();
+		const local = `pending${seq}`;
+		const address = `${local}@gmail.com`;
+		clockAt(START);
+		expect((await sendCode(address, `${ip}0`)).status).toBe(200);
+		const pending = codeIn(sent.at(-1));
+		for (const [n, email] of spellings(local).slice(1).entries())
+			expect((await sendCode(email, `${ip}${n + 1}`)).status).toBe(200);
+		expect((await sendCode(address, `${ip}99`)).status).toBe(429);
+		const response = await post("verify", {
+			email: address,
+			code: pending,
+			surface: "web",
+		});
+		expect(response.status).toBe(200);
+	});
+	it("does not count a send the address's own limit refused against the mailbox", async () => {
+		const { ip } = fresh();
+		const local = `refused${seq}`;
+		const [first = "", ...others] = spellings(local);
+		clockAt(START);
+		for (const n of [1, 2, 3])
+			expect((await sendCode(first, `${ip}${n}`)).status).toBe(200);
+		for (const n of [4, 5, 6, 7, 8])
+			expect((await sendCode(first, `${ip}${n}`)).status).toBe(429);
+		const statuses = [];
+		for (const [n, email] of others.slice(0, 17).entries())
+			statuses.push((await sendCode(email, `${ip}${n + 10}`)).status);
+		expect(statuses).toEqual(Array(17).fill(200));
 	});
 });
