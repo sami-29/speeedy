@@ -12,11 +12,30 @@ declare global {
 				data: Record<string, string | number | boolean>,
 			): void;
 			track(
-				callback: (
-					props: Record<string, string>,
-				) => Record<string, string | number | boolean>,
+				callback: (props: Record<string, string>) => Record<string, unknown>,
 			): void;
 		};
+	}
+}
+
+/**
+ * The route of a hash address, and nothing after it: `#/read/<text>` becomes `/read`.
+ * 1.x puts readers' text in the hash, so this is the only address Umami ever gets.
+ */
+export function routePath(hash: string): string {
+	const route = hash.replace(/^#\/?/, "").split(/[/?]/)[0];
+	return route ? `/${route}` : "/";
+}
+
+type UmamiPayload = Record<string, unknown>;
+
+function send(extra: UmamiPayload): void {
+	try {
+		if (!window.umami) return;
+		const url = routePath(window.location.hash);
+		window.umami.track((props) => ({ ...props, url, ...extra }));
+	} catch {
+		/* no-op */
 	}
 }
 
@@ -24,30 +43,12 @@ export function trackEvent(
 	event: string,
 	data?: Record<string, string | number | boolean>,
 ): void {
-	try {
-		if (!window.umami) return;
-		if (data) {
-			window.umami.track(event, data);
-		} else {
-			window.umami.track(event);
-		}
-	} catch {
-		/* no-op */
-	}
+	send({ name: event, ...(data ? { data } : {}) });
 }
 
-/** Manual pageview for hash SPA routes (Umami auto-tracks first load only). */
+/** Manual pageview for hash SPA routes, carrying the route only. */
 export function trackPageview(path: string, title?: string): void {
-	try {
-		if (!window.umami) return;
-		window.umami.track((props) => ({
-			...props,
-			url: path,
-			...(title ? { title } : {}),
-		}));
-	} catch {
-		/* no-op */
-	}
+	send({ url: path, ...(title ? { title } : {}) });
 }
 
 /** Coarse WPM bracket for analytics (not exact values). */

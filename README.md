@@ -4,7 +4,7 @@
 
 Speeedy is a local-first reading product that helps users read faster with **RSVP (Rapid Serial Visual Presentation)** and **ORP (Optimal Recognition Point)** alignment, while also supporting accessibility, benchmarking, analytics, profile sharing, and offline use.
 
-**The best free open-source alternative to Spreeder and Outread.** A private, local-first speed reader for PDFs and EPUBs — no account, no ads, no data collection. Built-in ADHD and dyslexia support.
+**A free open-source speed reader** for PDFs and EPUBs, with no ads. No account. Anonymous, cookieless usage stats; your text never leaves your device.
 
 → **[speeedy.pages.dev](https://speeedy.pages.dev)**
 
@@ -14,13 +14,13 @@ Speeedy is a local-first reading product that helps users read faster with **RSV
 
 ## Why Speeedy exists
 
-Traditional reading is slowed down by constant eye movement across lines of text. Speeedy reduces that overhead by presenting words in a fixed focal area so the eyes stay still and the brain can process text faster.
+Speeedy shows text one word (or a few words) at a time in a fixed spot, at the speed you set.
 
 It is not just a basic word flasher. It is a full reading system with:
 - a custom RSVP engine with adaptive timing
 - deep reading personalization
 - **accessibility-focused modes** — Dyslexia (OpenDyslexic), Bionic Reading, Irlen overlays
-- **ADHD support** — Pomodoro timer, focus/immersion mode, ambient noise, 20-20-20 reminders
+- **focus tools** — Pomodoro timer, focus/immersion mode, ambient noise, 20-20-20 reminders
 - reading benchmarks and progress tracking
 - local-first persistence with no account required
 - profile sharing and installable PWA support
@@ -31,7 +31,7 @@ It is not just a basic word flasher. It is a full reading system with:
 
 **RSVP** (Rapid Serial Visual Presentation) displays words one at a time in the same place on screen, reducing saccadic eye movement.
 
-**ORP** (Optimal Recognition Point) is the letter position within a word where recognition is fastest. Speeedy aligns words to that pivot so the eye does not have to search for the word's center every time.
+**ORP** (Optimal Recognition Point) is a pivot letter, usually just left of a word's center. Speeedy highlights it and aligns every word on it, so each word lands in the same place.
 
 ---
 
@@ -70,7 +70,7 @@ It is not just a basic word flasher. It is a full reading system with:
 
 ### Content ingestion
 - **Paste text directly**
-- **Import documents:** PDF, DOCX, DOC, TXT, Markdown, RTF, HTML, CSV, ODT, EPUB
+- **Import documents:** PDF, DOCX, TXT, Markdown, HTML, CSV, ODT, EPUB
 - **Shared reading links** for hash-based text sharing
 - **Local document library** with resume support and deduplication
 
@@ -130,7 +130,7 @@ Speeedy is more than a single reader screen. The app includes:
 
 ### Parsing and document support
 - [pdfjs-dist](https://mozilla.github.io/pdf.js/) — PDF parsing
-- [mammoth](https://github.com/mwilliamson/mammoth.js) — DOCX/DOC parsing
+- [mammoth](https://github.com/mwilliamson/mammoth.js) — DOCX parsing
 - [JSZip](https://stuk.github.io/jszip/) — EPUB and ODT archive parsing
 
 ### Browser platform and utilities
