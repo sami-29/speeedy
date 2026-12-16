@@ -3,7 +3,8 @@
 // and e2e. It stops at the first step that fails and exits with that step's code.
 //
 // It needs uv (https://docs.astral.sh/uv/). The first run downloads Chromium, the voice
-// server's Python packages and about 350 MB of Kokoro weights.
+// server's Python packages and about 350 MB of Kokoro weights. With Docker, it also builds
+// FFmpeg and PyAV in a Linux container, for the licence check.
 import { spawnSync } from "node:child_process";
 
 const voice = "uv --directory voice-server";
@@ -15,9 +16,11 @@ const steps = [
 	"pnpm --filter @speeedy/kokoro fetch:assets",
 	"pnpm test:unit",
 	"pnpm test:worker",
-	// The GPL licence check is not here: it needs the LGPL FFmpeg that only the Linux image
-	// builds, and voice-server/app.py runs it while building that image.
 	`${voice} sync --frozen`,
+	// The GPL licence check, over what the Modal image installs: it builds that image's steps
+	// in a Linux container, and is skipped without Docker. The packages synced above are not
+	// what it reads: PyAV's own wheel there carries a GPL FFmpeg.
+	`${voice} run --no-sync python scripts/image_licences.py`,
 	`${voice} run --no-sync ruff check .`,
 	`${voice} run --no-sync ruff format --check .`,
 	`${voice} run --no-sync python -m speeedy_voice.assets`,

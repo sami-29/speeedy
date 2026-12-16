@@ -282,4 +282,12 @@ describe("README and CI", () => {
 		assert.match(local, /playwright install/);
 		assert.match(local, /pnpm e2e/);
 	});
+
+	it("runs the voice image's licence check in the local command", () => {
+		const local = read("test/ci-local.mjs");
+		assert.match(
+			local,
+			/sync --frozen`[\s\S]*python scripts\/image_licences\.py`/,
+		);
+	});
 });

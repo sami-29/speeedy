@@ -49,7 +49,14 @@ The first import is slow (torch, transformers and spaCy).
 
 ## Licences
 
-See [NOTICE.md](NOTICE.md). Building the image fails on GPL code in what it installs.
+See [NOTICE.md](NOTICE.md). `python -m speeedy_voice.licences` fails on GPL code in what the image installs. It runs in two places:
+
+- When Modal builds the image.
+- In `pnpm ci:local`, before a push. `scripts/image_licences.py` takes the build steps from `app.py`, up to the check, and runs them in a local `linux/amd64` container with Docker. The first run builds FFmpeg and PyAV; later runs reuse Docker's layers. Without a running Docker it prints `licence check skipped: no Docker` and passes, so the image build is then the first check.
+
+To run it alone, from `voice-server/`: `uv run python scripts/image_licences.py`.
+
+A new kind of build step in `app.py` (another `modal.Image` method) stops the script until it learns that step. The GitHub CI job does not run the check.
 
 ## Deploy (owner)
 
