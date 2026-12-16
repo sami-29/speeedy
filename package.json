@@ -10,6 +10,7 @@
 	"scripts": {
 		"prepare": "husky",
 		"build": "pnpm -r --if-present build",
+		"deploy:app": "node app/scripts/deploy.ts",
 		"lint": "biome check . && pnpm -r --if-present lint",
 		"lint:fix": "biome check --write .",
 		"typecheck": "tsc --noEmit && pnpm -r --if-present typecheck",
