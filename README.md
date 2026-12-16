@@ -62,7 +62,6 @@ It is not just a basic word flasher. It is a full reading system with:
 ### Accessibility and focus
 - **Dyslexia mode** with OpenDyslexic-style presentation, adjusted spacing, and font weight control
 - **Irlen-style tinted overlays** (peach, mint, parchment) with adjustable opacity
-- **RTL-aware reading support** for Arabic, Hebrew, and other RTL scripts
 - **Ambient white, pink, and brown noise** with crossfade loop
 - **Click-synchronized reading sounds** with pitch control
 - **Countdown before playback**

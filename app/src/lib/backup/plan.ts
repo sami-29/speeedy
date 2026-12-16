@@ -78,7 +78,9 @@ const later = (a: number | null, b: number | null): number | null =>
  * - Sessions only grow. One held here stays on its document, in its language, whatever the
  *   file says: a delete rewrites that language, so the file may be from before it, and a
  *   restore must not earn or take back Two languages. Sync keeps the later language code
- *   instead, because devices have to reach one answer in any order.
+ *   instead, because devices have to reach one answer in any order. Sessions the file adds
+ *   can still move an achievement's `earnedAt` earlier when they are older than the ones
+ *   here: achievements are worked out from Sessions, and those came first.
  * - Training results and Daily Goal changes are inserted once, and each setting wins by its
  *   own change time.
  * - Running it again on its own output writes nothing.

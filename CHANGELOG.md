@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Display settings**: choose the theme's font, one of five monospace fonts or OpenDyslexic, and set the text size, weight, letter spacing, ORP offset, ORP colour and guide marks, or hide trailing punctuation. Pacer and Listen take the font, size and spacing.
 - **Word settings**: Bionic emphasis, the focus position, 1 to 3 words of peripheral context on each side, and a colour each for quotes and asides. None of these changes the timing.
 - **Training drills**: speed sprints and chunk-width practice on built-in passages, each followed by questions, with an optional warm-up ramp. Each drill keeps its own chart and table of results, and the Training page shows the latest one.
+- **An article on the Optimal Recognition Point**: a new /learn page says where the idea of the marked letter comes from, how Speeedy picks it, and that no study has shown the marked letter itself helps.
+- **Sign-in code limits per mailbox**: all the ways of writing one address (dots, `+tags`, capitals) share one limit of 20 sign-in codes a day, and email-change mail has its own limit of 10 a day, so no one can flood a mailbox with codes or use up its sign-in codes by asking to move an Account there. A code whose email fails to send no longer counts against any limit.
 
 ### Fixed
 - **Two languages stays earned when you delete a text** — deleting a document no longer takes back Two languages or changes the date you earned it, on this device or after a backup restore. Changing a text's language while it is still in your Library counts at once. ([#46](https://github.com/sami-29/speeedy/pull/46))
