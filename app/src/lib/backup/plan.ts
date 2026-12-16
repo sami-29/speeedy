@@ -69,14 +69,18 @@ const later = (a: number | null, b: number | null): number | null =>
 /**
  * What a restore writes, worked out from the Library as it is and a file that has already
  * been read and checked. Pure: no storage, no clock. The rules are Sync's (`@speeedy/sync`),
- * so a restore and a sync of the same records agree.
+ * apart from one: a Session held here keeps its document and its language.
  *
  * - A document whose text (content hash) is already here keeps its copy: the later Position,
- *   title and language override win, and its own source address stays. Its Sessions move to it.
+ *   title and language override win, and its own source address stays. The file's new Sessions move to it.
  * - A new document keeps its ID unless this Library already uses it, for a document or a
  *   delete; then it takes a fresh one, so a file can never overwrite another document.
- * - Sessions only grow, Training results and Daily Goal changes are inserted once, and each
- *   setting wins by its own change time.
+ * - Sessions only grow. One held here stays on its document, in its language, whatever the
+ *   file says: a delete rewrites that language, so the file may be from before it, and a
+ *   restore must not earn or take back Two languages. Sync keeps the later language code
+ *   instead, because devices have to reach one answer in any order.
+ * - Training results and Daily Goal changes are inserted once, and each setting wins by its
+ *   own change time.
  * - Running it again on its own output writes nothing.
  */
 export function planRestore(
@@ -178,12 +182,14 @@ export function planRestore(
 			sessionsAdded += 1;
 			continue;
 		}
-		const grown = mergeSession(mine, incoming);
+		const { language: _either, ...grown } = mergeSession(mine, incoming);
 		// Kept on this device only once, kept on this device only for good; owned here, owned
 		// by the same Account still.
 		const owner = mine.owner ?? incoming.owner;
 		const next: StoredSession = {
 			...grown,
+			documentId: mine.documentId,
+			...(mine.language === undefined ? {} : { language: mine.language }),
 			...(mine.localOnly || incoming.localOnly ? { localOnly: true } : {}),
 			...ownedBy(owner),
 		};
