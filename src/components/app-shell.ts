@@ -22,7 +22,7 @@ import "./share-view.ts";
 import "./stats-dashboard.ts";
 import "./toast-container.ts";
 import "./onboarding-modal.ts";
-import { trackPageview } from "../utils/analytics.js";
+import { routePath, trackPageview } from "../utils/analytics.js";
 import { showToast } from "../utils/events.js";
 
 @customElement("app-shell")
@@ -175,9 +175,8 @@ export class AppShell extends LitElement {
 			this.route = "landing";
 		}
 		window.scrollTo(0, 0);
-		// Hash SPA: Umami only auto-tracks the first load.
-		const path = hash ? `/${hash.split("/")[0]}` : "/";
-		trackPageview(path);
+		// Umami never tracks on its own: every route, the first load included, sends its route only.
+		trackPageview(routePath(window.location.hash));
 	};
 
 	private handleNavigate = (e: Event): void => {

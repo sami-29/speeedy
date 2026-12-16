@@ -49,9 +49,7 @@
       "biome check --write"
     ]
   },
-  "pnpm": {
-    "overrides": {
-      "vite": "^8.0.3"
-    }
+  "engines": {
+    "pnpm": ">=10"
   }
 }

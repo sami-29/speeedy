@@ -142,7 +142,7 @@ export class LegalPage extends LitElement {
       <section>
         <h2 class="text-base font-medium text-base-content mb-2">3. Your content</h2>
         <p>
-          Text you paste or upload is processed entirely in your browser and is never transmitted to any server.
+          Text you paste or upload is processed in your browser and never leaves your device. For usage analytics, Speeedy collects anonymous, cookieless statistics, described in the Privacy Policy.
           You retain full ownership of your content. Speeedy does not claim any rights over it.
         </p>
       </section>
