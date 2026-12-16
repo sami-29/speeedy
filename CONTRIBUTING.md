@@ -28,6 +28,7 @@ The repo is a pnpm workspace: `app`, `worker`, `packages/engine`, `packages/pars
 | `pnpm lint:fix` | Auto-fix lint errors |
 | `pnpm test:unit` | Run the workspace-shape test and each package's unit tests |
 | `pnpm test:worker` | Run the Worker tests |
+| `pnpm ci:local` | Run everything: lint, typecheck, build, unit, Worker, voice-server and e2e tests. Needs [uv](https://docs.astral.sh/uv/) |
 | `pnpm e2e` | Run the app's Playwright tests. They build and serve the site on port 4173; set `PW_PORT` to use another port (a busy port fails the run, it is never reused) |
 | `pnpm --filter @speeedy/app sample-audio` | Regenerate the built-in samples' Listen audio and timings. Run it by hand (it needs the Kokoro model) whenever a sample's text changes; `pnpm test:unit` fails until you have |
 
@@ -44,12 +45,10 @@ The repo is a pnpm workspace: `app`, `worker`, `packages/engine`, `packages/pars
 
 1. Fork the repo and create a branch from `2.0`
 2. Make your changes
-3. Run `pnpm typecheck` and `pnpm build` — must pass with no TypeScript errors
-4. Run `pnpm test:unit` and `pnpm test:worker` — all tests must pass
-5. Run `pnpm lint` — no lint errors
-6. Open a PR with a clear title and description
+3. Run `pnpm ci:local` — every step must pass. GitHub's CI runs only lint, typecheck and the unit tests
+4. Open a PR with a clear title and description
 
-`pnpm install` sets up a commit hook (`.husky/pre-commit`) that runs Biome on your staged files, then `pnpm typecheck` and `pnpm test:unit`. It takes about 2 minutes per commit. `git commit --no-verify` skips it for a work-in-progress commit; CI runs the same checks on the PR.
+`pnpm install` sets up a commit hook (`.husky/pre-commit`) that runs Biome on your staged files, then `pnpm typecheck`. It runs no tests. `git commit --no-verify` skips it for a work-in-progress commit.
 
 **PR title format:** `fix: short description` / `feat: short description` / `chore: short description`
 

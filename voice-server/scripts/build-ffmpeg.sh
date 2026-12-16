@@ -2,7 +2,7 @@
 # An LGPL FFmpeg for PyAV, with only what the voice server uses: AAC in MP4.
 #
 # PyAV's published wheels carry an FFmpeg built with x264 and x265, which are GPL. The image
-# and CI build FFmpeg with this script and PyAV from source against it
+# builds FFmpeg with this script and PyAV from source against it
 # (`uv sync --no-binary-package av`). Without --enable-gpl and --enable-nonfree, and with
 # nothing picked up from the system, FFmpeg is LGPL 2.1.
 #

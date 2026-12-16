@@ -1,5 +1,5 @@
-# Biome on the staged files, a full typecheck, then the unit suites for the packages this commit
-# touches only (.husky/precommit-tests.mjs). CI runs the rest on every push to main and 2.0.
+# Biome on the staged files, then a full typecheck. Tests do not run here: CI runs the unit
+# tests on each pull request, and `pnpm ci:local` runs everything before a push to an
+# integration branch.
 pnpm exec lint-staged
 pnpm typecheck
-node .husky/precommit-tests.mjs
