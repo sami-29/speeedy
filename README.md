@@ -2,7 +2,7 @@
 
 **Open-source RSVP speed reading app for focus, comfort, and measurable progress.**
 
-Speeedy is a local-first reading product that helps users read faster with **RSVP (Rapid Serial Visual Presentation)** and **ORP (Optimal Recognition Point)** alignment, while also supporting accessibility, benchmarking, analytics, profile sharing, and offline use.
+Speeedy is a local-first reader built on **RSVP (Rapid Serial Visual Presentation)** and **ORP (Optimal Recognition Point)** alignment, while also supporting accessibility, benchmarking, analytics, profile sharing, and offline use.
 
 **A free open-source speed reader** for PDFs and EPUBs, with no ads. No account. Anonymous, cookieless usage stats; your text never leaves your device.
 
@@ -29,7 +29,7 @@ It is not just a basic word flasher. It is a full reading system with:
 
 ## What is RSVP and ORP?
 
-**RSVP** (Rapid Serial Visual Presentation) displays words one at a time in the same place on screen, reducing saccadic eye movement.
+**RSVP** (Rapid Serial Visual Presentation) displays words one at a time in the same place on screen.
 
 **ORP** (Optimal Recognition Point) is a pivot letter, usually just left of a word's center. Speeedy highlights it and aligns every word on it, so each word lands in the same place.
 
@@ -252,7 +252,7 @@ Speeedy uses [Umami](https://umami.is) (cookieless, privacy-first) for anonymous
 
 ```html
 <!-- Remove or replace this with your own Umami instance -->
-<script defer src="https://cloud.umami.is/script.js" data-website-id="YOUR-ID-HERE"></script>
+<script defer src="https://cloud.umami.is/script.js" data-website-id="YOUR-ID-HERE" data-auto-track="false" data-exclude-hash="true" data-exclude-search="true"></script>
 ```
 
 To remove analytics entirely, delete that `<script>` tag. Speeedy functions identically without it — no features depend on Umami being present.

@@ -106,6 +106,21 @@ describe("whether this browser holds a Library", () => {
 		).toBe(true);
 	});
 
+	it("counts a profile with Sessions or a benchmark, even with nothing read", () => {
+		expect(
+			hasLibrary({
+				documents: [],
+				profile: { totalWordsRead: 0, sessions: [{}] },
+			}),
+		).toBe(true);
+		expect(
+			hasLibrary({
+				documents: [],
+				profile: { totalWordsRead: 0, baselineWpm: 310 },
+			}),
+		).toBe(true);
+	});
+
 	it("ignores an empty database and an untouched profile", () => {
 		expect(hasLibrary({ documents: [], profile: null })).toBe(false);
 		expect(hasLibrary({ documents: [], profile: { totalWordsRead: 0 } })).toBe(
@@ -183,6 +198,21 @@ describe("handing the Library over", () => {
 		emit(SPEEEDY_APP, {}, { type: "speeedy:move:ready", version: 1 });
 		expect(sent).toEqual([]);
 		expect(await done).toEqual({ ok: false, reason: "timeout" });
+	});
+
+	it("sends the Library again when the reader reloads speeedy.app's window", async () => {
+		const { win, popup, sent, emit } = fakeWindows();
+		void handOver({ win, popup, payload: PAYLOAD, timeoutMs: 20 });
+		emit(SPEEEDY_APP, popup, { type: "speeedy:move:ready", version: 1 });
+		emit(SPEEEDY_APP, popup, { type: "speeedy:move:ready", version: 1 });
+		expect(sent).toHaveLength(2);
+	});
+
+	it("stops waiting when the reader closes speeedy.app's window", async () => {
+		const { win, popup } = fakeWindows();
+		const done = handOver({ win, popup, payload: PAYLOAD, timeoutMs: 60_000 });
+		popup.closed = true;
+		expect(await done).toEqual({ ok: false, reason: "closed" });
 	});
 
 	it("reports speeedy.app's error", async () => {

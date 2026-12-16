@@ -19,13 +19,31 @@ declare global {
 }
 
 /**
- * The route of a hash address, and nothing after it: `#/read/<text>` becomes `/read`.
+ * The route of a hash address, and nothing after it: `#/read/<text>` becomes `/read`, and a
+ * hash that names no known route becomes `/`.
  * 1.x puts readers' text in the hash, so this is the only address Umami ever gets.
  */
 export function routePath(hash: string): string {
 	const route = hash.replace(/^#\/?/, "").split(/[/?]/)[0];
-	return route ? `/${route}` : "/";
+	return ROUTES.has(route) ? `/${route}` : "/";
 }
+
+/** The app's hash routes (app-shell). Anything else is reported as the landing page. */
+const ROUTES = new Set([
+	"app",
+	"benchmark",
+	"changelog",
+	"donate",
+	"learn",
+	"privacy",
+	"profile",
+	"promote",
+	"read",
+	"reader",
+	"share",
+	"stats",
+	"terms",
+]);
 
 type UmamiPayload = Record<string, unknown>;
 

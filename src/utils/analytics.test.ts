@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { trackEvent, trackPageview } from "./analytics.js";
+import { routePath, trackEvent, trackPageview } from "./analytics.js";
 
 // What Umami's tracker builds on its own: the full address, hash and all. A 1.x share link
 // puts the reader's text in the hash (`#/read/<base64 text>`), so that address must never
@@ -60,6 +60,21 @@ describe("what reaches Umami", () => {
 		window.location.hash = "";
 		trackEvent("demo-loaded");
 		expect(sent[0]).toMatchObject({ name: "demo-loaded", url: "/" });
+	});
+});
+
+describe("the route a hash reports", () => {
+	it("names a known route, with or without the slash", () => {
+		expect(routePath(`#/read/${SECRET}`)).toBe("/read");
+		expect(routePath(`#read/${SECRET}`)).toBe("/read");
+		expect(routePath("#/benchmark")).toBe("/benchmark");
+		expect(routePath("")).toBe("/");
+	});
+
+	it("reports anything it does not know as the landing page, so no text gets through", () => {
+		expect(routePath(`#/read%2F${SECRET}`)).toBe("/");
+		expect(routePath(`#${SECRET}`)).toBe("/");
+		expect(routePath(`#/${SECRET}?x=1`)).toBe("/");
 	});
 });
 

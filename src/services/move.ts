@@ -49,14 +49,22 @@ export function targetUrl(location: {
 	return `${SPEEEDY_APP}${location.pathname}${search}${location.hash}`;
 }
 
-/** Saved documents, or a profile that has read something. */
+/** Saved documents, or a profile that has read something, kept Sessions or taken the benchmark. */
 export function hasLibrary(
 	payload: Pick<MovePayload, "documents" | "profile">,
 ): boolean {
 	if (payload.documents.length > 0) return true;
-	const profile = payload.profile as { totalWordsRead?: unknown } | null;
+	const profile = payload.profile as {
+		totalWordsRead?: unknown;
+		sessions?: unknown;
+		baselineWpm?: unknown;
+	} | null;
+	if (!profile) return false;
 	return (
-		typeof profile?.totalWordsRead === "number" && profile.totalWordsRead > 0
+		(typeof profile.totalWordsRead === "number" &&
+			profile.totalWordsRead > 0) ||
+		(Array.isArray(profile.sessions) && profile.sessions.length > 0) ||
+		(typeof profile.baselineWpm === "number" && profile.baselineWpm > 0)
 	);
 }
 
@@ -76,7 +84,10 @@ export type MoveWindow = {
 
 export type HandOverResult =
 	| { ok: true; imported: number; duplicate: number; skipped: number }
-	| { ok: false; reason: "timeout" | "invalid-payload" | "import-failed" };
+	| {
+			ok: false;
+			reason: "timeout" | "closed" | "invalid-payload" | "import-failed";
+	  };
 
 /**
  * Waits for speeedy.app/move in `popup` to say it is ready, sends it the Library, and
@@ -84,25 +95,34 @@ export type HandOverResult =
  */
 export function handOver(options: {
 	win: MoveWindow;
-	popup: { postMessage(message: unknown, targetOrigin: string): void };
+	popup: {
+		postMessage(message: unknown, targetOrigin: string): void;
+		readonly closed?: boolean;
+	};
 	payload: MovePayload;
 	timeoutMs?: number;
 }): Promise<HandOverResult> {
 	const { win, popup, payload, timeoutMs = 180_000 } = options;
 	return new Promise((resolve) => {
-		let sent = false;
+		let watch = 0;
 		const finish = (result: HandOverResult) => {
 			win.removeEventListener("message", onMessage);
 			win.clearTimeout(timer);
+			win.clearTimeout(watch);
 			resolve(result);
+		};
+		// A closed window never answers, so stop waiting for it.
+		const watchClosed = () => {
+			if (popup.closed) finish({ ok: false, reason: "closed" });
+			else watch = win.setTimeout(watchClosed, 500);
 		};
 		const onMessage: MoveListener = (event) => {
 			if (event.origin !== SPEEEDY_APP || event.source !== popup) return;
 			const data = event.data as Record<string, unknown> | null;
 			if (!data || typeof data !== "object" || data.version !== MOVE_VERSION)
 				return;
-			if (data.type === "speeedy:move:ready" && !sent) {
-				sent = true;
+			// Every ready gets the Library: a reloaded window is a new receiver that has none.
+			if (data.type === "speeedy:move:ready") {
 				popup.postMessage(
 					{ type: "speeedy:move:payload", version: MOVE_VERSION, payload },
 					SPEEEDY_APP,
@@ -129,6 +149,7 @@ export function handOver(options: {
 			timeoutMs,
 		);
 		win.addEventListener("message", onMessage);
+		watch = win.setTimeout(watchClosed, 500);
 	});
 }
 
@@ -367,7 +388,9 @@ function showScreen(data: MovePayload | null): void {
 		failed(
 			result.reason === "timeout"
 				? "speeedy.app did not answer in time."
-				: "speeedy.app could not read it.",
+				: result.reason === "closed"
+					? "The speeedy.app window closed before it finished."
+					: "speeedy.app could not read it.",
 		);
 	}
 
