@@ -431,7 +431,8 @@ function selectMode(id: ModeId) {
 	if (id === modeId) return;
 	const next = readerModes.get(id);
 	if (!next) return;
-	autoplay = reading.engine.playing;
+	// Never auto-start audio when switching into Listen; let the reader press Play.
+	autoplay = id === "listen" ? false : reading.engine.playing;
 	countdown.cancel();
 	// Each Clock keeps its own time, so the Engine stops before it changes Clock and the next
 	// mode plays on from the same Position.

@@ -700,6 +700,30 @@ header,
 	display: none;
 }
 
+/* Token-driven thin scrollbars across all Themes (replaces raw OS chrome). */
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--color-rule) transparent;
+}
+
+::-webkit-scrollbar {
+	width: 6px;
+	height: 6px;
+}
+
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+	background: var(--color-rule);
+	border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+	background: var(--color-ink-3);
+}
+
 /* Reduced motion has to beat every utility and component rule, hence !important. */
 @media (prefers-reduced-motion: reduce) {
 	*,
