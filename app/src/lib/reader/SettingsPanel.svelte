@@ -21,6 +21,7 @@ import {
 import ReadingSettings from "./ReadingSettings.svelte";
 import SpeedZones from "./SpeedZones.svelte";
 import {
+	DEFAULT_READER_SETTINGS,
 	PAUSE_VIEWS,
 	type PauseView,
 	type ReaderSettings,
@@ -61,6 +62,22 @@ let {
 } = $props();
 
 let close: HTMLButtonElement | undefined = $state();
+let resetDialog: HTMLDialogElement | undefined = $state();
+
+function openResetDialog() {
+	resetDialog?.showModal();
+}
+
+function closeResetDialog() {
+	resetDialog?.close();
+}
+
+function confirmResetAll() {
+	onchange({ ...DEFAULT_READER_SETTINGS });
+	onfocusonplay(false);
+	status = m.reader_reset_done();
+	resetDialog?.close();
+}
 
 // Opening moves keyboard focus into the panel, so Tab walks its settings first.
 $effect(() => {
@@ -370,6 +387,17 @@ function remove(preset: Preset) {
 		{/if}
 	</section>
 
+	<section aria-labelledby="group-reset">
+		<h3 id="group-reset" class="group label">{m.reader_group_reset()}</h3>
+		<p class="caption text-ink-2">{m.reader_reset_all_note()}</p>
+		<button
+			type="button"
+			class="segment reset-btn border-2 border-ink"
+			data-testid="reset-all-settings"
+			onclick={openResetDialog}>{m.reader_reset_all()}</button
+		>
+	</section>
+
 	<section aria-labelledby="group-classic">
 		<h3 id="group-classic" class="group label">{m.reader_group_classic()}</h3>
 		<p class="caption text-ink-2">{m.reader_classic_note()}</p>
@@ -377,6 +405,29 @@ function remove(preset: Preset) {
 		<a class="classic label underline" href="/classic/" data-sveltekit-reload>{m.reader_classic_link()}</a>
 	</section>
 </aside>
+
+<dialog
+	bind:this={resetDialog}
+	class="reset-dialog border-2 border-ink bg-paper text-ink"
+	aria-labelledby="reset-dialog-title"
+	aria-describedby="reset-dialog-body"
+>
+	<h2 id="reset-dialog-title" class="title">{m.reader_reset_confirm_title()}</h2>
+	<p id="reset-dialog-body" class="label text-ink-2">{m.reader_reset_confirm_body()}</p>
+	<div class="reset-dialog-actions">
+		<button type="button" class="segment border-2 border-ink" onclick={closeResetDialog}>
+			{m.reader_reset_cancel()}
+		</button>
+		<button
+			type="button"
+			class="segment border-2 border-ink bg-ink text-paper"
+			data-testid="confirm-reset-all-settings"
+			onclick={confirmResetAll}
+		>
+			{m.reader_reset_confirm_action()}
+		</button>
+	</div>
+</dialog>
 
 <style>
 	/* A sheet over the foot of the screen on a phone; a sidebar down the right from 861px,
@@ -533,5 +584,31 @@ function remove(preset: Preset) {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--spacing-s-1);
+	}
+	.reset-btn {
+		justify-self: start;
+		margin-top: var(--spacing-s-1);
+		padding: 0.45rem 0.9rem;
+	}
+
+	.reset-dialog {
+		margin: auto;
+		max-width: min(26rem, calc(100vw - 2rem));
+		padding: var(--spacing-s-3);
+	}
+
+	.reset-dialog::backdrop {
+		background: color-mix(in srgb, var(--color-ink) 45%, transparent);
+	}
+
+	.reset-dialog-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--spacing-s-2);
+		margin-top: var(--spacing-s-3);
+	}
+
+	.reset-dialog-actions .segment {
+		padding: 0.45rem 0.95rem;
 	}
 </style>
