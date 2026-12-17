@@ -30,8 +30,8 @@ $effect(() => {
 	const current = engine;
 	if (!band || !strip || !probe) return;
 	const view = renderTicker(band, strip, () => current.timeline.frames);
-	// Reduced motion: the line steps from word to word instead of gliding.
-	const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+	// Step from word to word so the line stays crisp and readable at any speed.
+	const still = true;
 	const stop = followClock(
 		current,
 		untrack(() => clock),
