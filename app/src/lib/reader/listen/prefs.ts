@@ -21,9 +21,9 @@ export const LISTEN_PREFS_KEY = "speeedy.listen";
 
 export const DEFAULT_PREFS: ListenPrefs = { rate: 1, voices: {} };
 
-/** Browser voices take speeds well beyond these; up to 1.5 times keeps them clear. */
+/** Browser voices take speeds well beyond these; up to 2.5 times keeps them clear. */
 export const RATE_MIN = 0.5;
-export const RATE_MAX = 1.5;
+export const RATE_MAX = 2.5;
 export const RATE_STEP = 0.1;
 
 /** A speed in range, to a tenth. Not a number is normal speed. */
