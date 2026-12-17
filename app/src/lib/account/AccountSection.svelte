@@ -650,11 +650,28 @@ async function manageBilling() {
 	}
 
 	.head,
-	.part,
 	.steps {
 		display: grid;
 		gap: 0.5rem;
 		justify-items: start;
+	}
+
+	.part {
+		display: grid;
+		gap: 0.75rem;
+		justify-items: start;
+		width: 100%;
+		padding: 1.25rem;
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-control);
+		background: var(--color-surface);
+	}
+
+	.part:last-of-type {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 1rem;
 	}
 
 	.muted {
