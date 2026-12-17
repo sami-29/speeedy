@@ -766,7 +766,7 @@ const pauseView = $derived(
 	</div>
 	<!-- Go to and its undo sit here, not in the strip: four modes already fill a 320 px
 	     strip, and a second strip row takes the room Listen's settings need. -->
-	<div class="more">
+	<div class="more" data-held={running ? "" : undefined}>
 		<GoTo engine={reading.engine} {doc} {beforeSeek} words={place.words} />
 		{#if previous}
 			<button type="button" class="segment" onclick={undoJump}>{m.reader_undo_jump()}</button>
