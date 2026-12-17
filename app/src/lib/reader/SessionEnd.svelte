@@ -7,6 +7,7 @@ import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import type { Described } from "#lib/profile/catalog.ts";
 import Dial from "#lib/profile/Dial.svelte";
+import SupportReminder from "#lib/SupportReminder.svelte";
 
 let {
 	record,
@@ -98,6 +99,7 @@ onDestroy(() => {
 		<a class="profile" href={localizeHref("/account")}>{m.session_end_profile()}</a>
 	{/if}
 	</div>
+	<SupportReminder />
 </section>
 
 <style>

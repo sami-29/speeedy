@@ -85,6 +85,8 @@ const nav = $derived([
 	{ href: "/library", label: m.nav_library(), essential: true },
 	{ href: "/stats", label: m.nav_stats(), essential: false },
 	{ href: "/training", label: m.nav_training(), essential: false },
+	{ href: "/plus", label: m.nav_plus(), essential: false },
+	{ href: "/support", label: m.nav_support(), essential: false },
 ]);
 
 // The link to the page the reader is on is underlined. A page inside a section (a drill
@@ -220,7 +222,11 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 			{#if showForm}
 				<NewsletterForm page={newsletterPageFor(path)} />
 			{/if}
-			<FeedbackButton />
+			<div class="flex flex-wrap items-center gap-s-2">
+				<FeedbackButton />
+				<a class="underline" href={localizeHref("/plus")}>{m.nav_plus()}</a>
+				<a class="underline" href={localizeHref("/support")}>{m.nav_support()}</a>
+			</div>
 		</div>
 	</footer>
 {/if}

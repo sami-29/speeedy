@@ -45,17 +45,18 @@ async function expand() {
 }
 </script>
 
-<button
-	type="button"
-	class="segment border-2 border-ink"
-	bind:this={toggle}
-	aria-expanded={open}
-	onclick={expand}
->
-	{m.reader_go_to()}
-</button>
-{#if open}
-	<form onsubmit={submit}>
+<div class="goto-anchor">
+	<button
+		type="button"
+		class="segment border-2 border-ink"
+		bind:this={toggle}
+		aria-expanded={open}
+		onclick={expand}
+	>
+		{m.reader_go_to()}
+	</button>
+	{#if open}
+		<form onsubmit={submit}>
 		<select aria-label={m.reader_location_type()} bind:value={unit} onchange={() => { value = undefined; }}>
 			<option value="percent">{m.reader_percentage()}</option>
 			<option value="word">{m.reader_word_number()}</option>
@@ -76,15 +77,28 @@ async function expand() {
 		</button>
 	</form>
 {/if}
+</div>
 
 <style>
+	.goto-anchor {
+		position: relative;
+		display: inline-flex;
+	}
+
 	form {
+		position: absolute;
+		right: 0;
+		bottom: calc(100% + var(--spacing-s-1));
+		z-index: 20;
 		display: flex;
 		flex-wrap: wrap;
-		flex-basis: 100%;
 		align-items: center;
-		justify-content: center;
 		gap: var(--spacing-s-1);
+		padding: var(--spacing-s-1);
+		background: var(--color-paper);
+		border: 2px solid var(--color-ink);
+		border-radius: var(--radius-control);
+		max-width: min(92vw, 32rem);
 	}
 
 	input, select {

@@ -24,13 +24,30 @@ onMount(() => {
 	<p class="lead max-w-[34ch]">{m.support_lead()}</p>
 </section>
 
-{#if links.tip}
-	<SearchSection title={m.support_tip_title()}>
-		<p>{m.support_tip_text()}</p>
-		<p>
-			<a class="button-primary" href={KOFI_URL} rel="noopener">{m.support_tip_link()}</a>
-		</p>
-	</SearchSection>
+{#if links.tip || links.plus}
+	<section class="page-column pb-s-4">
+		<div class="grid gap-s-3 sm:grid-cols-2">
+			{#if links.tip}
+				<div class="rule-heavy pt-s-3 space-y-s-2">
+					<h2 class="title">{m.support_tip_title()}</h2>
+					<p>{m.support_tip_text()}</p>
+					<p>
+						<a class="button-primary" href={KOFI_URL} rel="noopener">{m.support_tip_link()}</a>
+					</p>
+				</div>
+			{/if}
+			{#if links.plus}
+				<div class="rule-heavy pt-s-3 space-y-s-2">
+					<h2 class="title">{m.support_plus_title()}</h2>
+					<p>{m.support_plus_text()}</p>
+					<p class="flex flex-wrap items-center gap-s-2">
+						<a class="button-primary" href={localizeHref("/account/checkout")}>{m.plus_get()}</a>
+						<a class="underline" href={localizeHref("/plus")}>{m.support_plus_link()}</a>
+					</p>
+				</div>
+			{/if}
+		</div>
+	</section>
 {/if}
 
 <SearchSection title={m.support_free_title()}>
@@ -49,13 +66,6 @@ onMount(() => {
 		</li>
 	</ul>
 </SearchSection>
-
-{#if links.plus}
-	<SearchSection title={m.support_plus_title()}>
-		<p>{m.support_plus_text()}</p>
-		<p><a class="underline" href={localizeHref("/plus")}>{m.support_plus_link()}</a></p>
-	</SearchSection>
-{/if}
 
 <section class="page-column pb-s-4">
 	<div class="rule-heavy pt-s-4">
