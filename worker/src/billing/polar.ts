@@ -340,7 +340,7 @@ export function polarProvider(env: Env): BillingProvider {
 					customer_email: account.email,
 					success_url: successUrl,
 					// Only the launch discount, pre-applied here: no code can be typed in.
-					allow_discount_codes: false,
+					allow_discount_codes: true,
 					...(launchDiscount
 						? { discount_id: prices.annualLaunch.discountId }
 						: {}),
