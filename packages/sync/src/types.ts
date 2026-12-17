@@ -44,10 +44,25 @@ export type DeviceDocument = SyncDocument & {
 	/** The Account signed in when it was imported or first synced here. */
 	owner?: string;
 	/**
+	 * When Undo last brought it back. Later than the delete, it beats that delete wherever it
+	 * has got to, as turning "Keep on this device only" off later does. Never sent.
+	 */
+	revivedAt?: number;
+	/**
 	 * A new import stays off Sync until then, so the reader can still keep it on this device
 	 * only. A pass the page sends as it goes away takes it anyway.
 	 */
 	holdUntil?: number;
+	/**
+	 * Listed here from the account, its text not downloaded yet (ticket 55). This device cannot
+	 * upload it: only the account can bring the text.
+	 */
+	awaitingText?: true;
+	/**
+	 * Set by Sync on a document `awaitingText` whose text the account no longer holds (its
+	 * server copy was wiped before the text arrived). Cleared if the account gets it back.
+	 */
+	textGone?: true;
 };
 
 /** A deleted document. On the server it is kept for the life of the Account. */
@@ -60,6 +75,11 @@ export type SyncTombstone = {
 	 * goes to that Account alone; one made signed out goes to whoever signs in.
 	 */
 	owner?: string;
+	/**
+	 * On a device only: until when the reader can undo it there. Every pass leaves it until
+	 * then, except the one the page sends as it goes away.
+	 */
+	undoUntil?: number;
 };
 
 export type SyncSession = {
@@ -175,6 +195,11 @@ export type LocalWrite =
 	| { kind: "remove-document"; id: string }
 	/** `by`: the Account that chose it, which becomes the document's `deviceOnlyBy`. */
 	| { kind: "set-device-only"; id: string; at: number; by?: string }
+	/**
+	 * A document whose text never reached this device: the account no longer holds it either
+	 * (`gone`), or holds it again. The device keeps the document and says so.
+	 */
+	| { kind: "text-gone"; id: string; gone: boolean }
 	/** The server has this delete, or never knew the document. */
 	| { kind: "drop-tombstone"; id: string }
 	| { kind: "put-session"; session: SyncSession }
@@ -217,7 +242,7 @@ export type SyncInput = {
 	 */
 	otherAccount?: string;
 	/**
-	 * The page is going away: new imports go up now, though their hold has not ended.
+	 * The page is going away: new imports and deletes the reader could still undo go up now.
 	 */
 	sendHeld?: boolean;
 	/** The setting keys that sync. Every other setting stays on the device. */
@@ -247,7 +272,7 @@ export type SyncResult =
 			push: Push;
 			/** Document IDs whose text to download, newest Position first. */
 			downloads: string[];
-			/** When the earliest import still held here may go up; null when none is held. */
+			/** When the earliest import or delete still held here may go up; null for none. */
 			holdEnds: number | null;
 	  };
 

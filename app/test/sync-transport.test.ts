@@ -144,11 +144,8 @@ describe("pulling the whole account", () => {
 		const old = recorder(() =>
 			Response.json({ error: "protocol_unsupported" }, { status: 426 }),
 		);
-		expect(await pullSync(old.fetcher, null)).toEqual({
-			kind: "error",
-			status: 426,
-			error: "protocol_unsupported",
-		});
+		// Only an update helps: "Update Speeedy to keep syncing" (ticket 56).
+		expect(await pullSync(old.fetcher, null)).toEqual({ kind: "update" });
 		const lapsed = recorder(() =>
 			Response.json({ error: "plus_inactive" }, { status: 403 }),
 		);
@@ -227,5 +224,69 @@ describe("the gate Sync starts behind", () => {
 			expect(reading.gate, JSON.stringify(body)).toBe(gate);
 			expect(reading.account, JSON.stringify(body)).toBe(account);
 		}
+	});
+});
+
+// Security review of ticket 55, M4: a history read in part must never look like all of it.
+describe("a history of more than one page", () => {
+	const doc = (id: string, at = 0) => ({ id, positionChangedAt: at });
+	const paged = (pages: Record<string, unknown>[]) => {
+		const queue = [...pages];
+		return recorder(() =>
+			Response.json({
+				generation: "g",
+				documents: [],
+				tombstones: [],
+				sessions: [],
+				settings: {},
+				dailyGoalChanges: [],
+				trainingResults: [],
+				reset: false,
+				usedBytes: 0,
+				account: "acct-a",
+				cursor: "g.1",
+				hasMore: queue.length > 1,
+				...(queue.length > 1 ? queue.shift() : queue[0]),
+			}),
+		);
+	};
+
+	it("is an error while the account still has more than was read", async () => {
+		const { fetcher } = paged([{ hasMore: true }]);
+		expect(await pullAll(fetcher, null, 3)).toMatchObject({
+			kind: "error",
+			error: "incomplete",
+		});
+	});
+
+	it("is read past the twentieth page", async () => {
+		const { fetcher, seen } = paged(
+			Array.from({ length: 30 }, (_, n) => ({ documents: [doc(`d${n}`)] })),
+		);
+		const state = await pullAll(fetcher, null);
+		expect(seen).toHaveLength(30);
+		expect(state).toMatchObject({ hasMore: false });
+	});
+
+	it("keeps the later copy of a record that changed while the pages were read", async () => {
+		const { fetcher } = paged([
+			{ documents: [doc("moved", 1), doc("deleted")] },
+			{ documents: [doc("moved", 2)], tombstones: [{ id: "deleted" }] },
+		]);
+		expect(await pullAll(fetcher, null)).toMatchObject({
+			documents: [doc("moved", 2)],
+			tombstones: [{ id: "deleted" }],
+		});
+	});
+
+	it("is an error when the server copy was wiped between two pages", async () => {
+		const { fetcher } = paged([
+			{ documents: [doc("old")] },
+			{ generation: "g-new", reset: true },
+		]);
+		expect(await pullAll(fetcher, null)).toMatchObject({
+			kind: "error",
+			error: "wiped",
+		});
 	});
 });

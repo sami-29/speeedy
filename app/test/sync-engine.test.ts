@@ -62,6 +62,8 @@ type Calls = {
 function fakeWorker(options: {
 	server?: ServerState;
 	pullStatus?: number;
+	/** Every page says the account has more. */
+	hasMore?: boolean;
 	/** The `error` the failed pull answers with, as worker/src/sync.ts names it. */
 	pullError?: string;
 	offline?: boolean;
@@ -104,7 +106,7 @@ function fakeWorker(options: {
 				...server,
 				cursor: `${server.generation}.9`,
 				reset: false,
-				hasMore: false,
+				hasMore: options.hasMore ?? false,
 				usedBytes: 0,
 				account: options.account ?? "acct-1",
 			});
@@ -150,6 +152,8 @@ function fakePort(
 	const texts = options.texts ?? {};
 	const port: SyncPort = {
 		readDevice: async (generation) => ({ ...device, generation }),
+		document: async (id) =>
+			device.documents.find((each) => each.id === id) ?? null,
 		applyWrites: async (applied) => {
 			writes.push(...applied);
 			// Kept on this device only: the next read of the device says so.
@@ -162,6 +166,7 @@ function fakePort(
 		textOf: async (id) => texts[id] ?? null,
 		receive: async (document) => {
 			received.push(document.id);
+			return "stored";
 		},
 		awaitingText: async () =>
 			writes.flatMap((write) =>
@@ -190,6 +195,7 @@ describe("one Sync pass", () => {
 			keptHere: [],
 			moved: [],
 			holdLeftMs: null,
+			server: serverState(),
 		});
 		expect(calls.pull).toHaveLength(1);
 		expect(calls.push).toEqual([
@@ -686,5 +692,176 @@ describe("one Sync pass", () => {
 			reason: "offline",
 			detail: undefined,
 		});
+	});
+});
+
+// Security reviews of ticket 55 (M4, M3) and 56 (M2).
+describe("a long history", () => {
+	const sessions = (count: number) =>
+		Array.from({ length: count }, (_, n) => ({
+			id: `s-${String(n).padStart(5, "0")}`,
+			documentId: null,
+			date: "2026-12-10",
+			startedAt: n,
+			activeMs: 1_000,
+			wordsRead: 5,
+			wpm: 300,
+			owner: "acct-1",
+		}));
+
+	it("merges nothing from a pull that is not the whole account", async () => {
+		const waiting = {
+			...DOC,
+			deviceOnly: false,
+			deviceOnlyChangedAt: 0,
+			owner: "acct-1",
+			awaitingText: true as const,
+		};
+		const { port, writes } = fakePort(
+			deviceState({
+				documents: [waiting],
+				tombstones: [
+					{ id: "later", contentHash: "h", deletedAt: 1, owner: "acct-1" },
+				],
+			}),
+		);
+		const { fetcher, calls } = fakeWorker({ hasMore: true });
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: "gen-1.1",
+			account: "acct-1",
+		});
+		// Not marked gone, and the delete still waits here.
+		expect(outcome).toMatchObject({ status: "unavailable", reason: "error" });
+		expect(writes).toEqual([]);
+		expect(calls.push).toEqual([]);
+	});
+
+	it("goes up in several pushes, deletes first and before any text", async () => {
+		const { fetcher, calls } = fakeWorker({
+			server: serverState({ documents: [{ ...DOC, id: "old" }] }),
+		});
+		const { port, writes } = fakePort(
+			deviceState({
+				documents: [
+					{
+						...DOC,
+						id: "new",
+						contentHash: "hash-new",
+						deviceOnly: false,
+						deviceOnlyChangedAt: 0,
+						owner: "acct-1",
+					},
+				],
+				tombstones: [
+					{
+						id: "old",
+						contentHash: DOC.contentHash,
+						deletedAt: 5,
+						owner: "acct-1",
+					},
+				],
+				sessions: sessions(400),
+			}),
+			{ texts: { new: "the text" } },
+		);
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: "gen-1.1",
+			account: "acct-1",
+		});
+		expect(outcome).toMatchObject({ status: "synced", uploaded: 1 });
+		const pushes = calls.push as {
+			tombstones: { id: string }[];
+			documents: unknown[];
+			sessions: { id: string }[];
+		}[];
+		expect(pushes[0]).toMatchObject({
+			tombstones: [{ id: "old" }],
+			documents: [],
+			sessions: [],
+		});
+		expect(calls.named.map((each) => each.path).slice(0, 2)).toEqual([
+			"/api/sync/push",
+			"/api/sync/announce",
+		]);
+		for (const push of pushes)
+			expect(
+				push.tombstones.length + push.documents.length + push.sessions.length,
+			).toBeLessThanOrEqual(150);
+		expect(pushes.flatMap((push) => push.sessions)).toHaveLength(400);
+		expect(writes).toContainEqual({ kind: "drop-tombstone", id: "old" });
+		// What the account holds now, for the sign-out's removal.
+		if (outcome.status !== "synced") return;
+		expect(outcome.server.sessions).toHaveLength(400);
+		expect(outcome.server.documents.map((doc) => doc.id)).toEqual(["new"]);
+		expect(outcome.server.tombstones.map((each) => each.id)).toEqual(["old"]);
+	});
+
+	it("makes one push when there are only deletes to send", async () => {
+		const { fetcher, calls } = fakeWorker({
+			server: serverState({ documents: [DOC] }),
+		});
+		const { port } = fakePort(
+			deviceState({
+				tombstones: [
+					{ id: DOC.id, contentHash: DOC.contentHash, deletedAt: 5 },
+				],
+			}),
+		);
+		expect(await runSync({ port, fetcher, cursor: "gen-1.1" })).toMatchObject({
+			status: "synced",
+			cursor: "gen-1.10",
+		});
+		expect(calls.push).toHaveLength(1);
+	});
+
+	it("keeps each push well under the Worker's 1 MB, however large its records", async () => {
+		const { fetcher, calls } = fakeWorker({});
+		const scores = Object.fromEntries(
+			Array.from({ length: 5_000 }, (_, n) => [`score-number-${n}`, n]),
+		);
+		const { port } = fakePort(
+			deviceState({
+				trainingResults: Array.from({ length: 20 }, (_, n) => ({
+					id: `r-${n}`,
+					kind: "orp",
+					completedAt: 1,
+					scores,
+					owner: "acct-1",
+				})),
+			}),
+		);
+		await runSync({ port, fetcher, cursor: "gen-1.1", account: "acct-1" });
+		const sizes = calls.push.map((push) => JSON.stringify(push).length);
+		expect(sizes.length).toBeGreaterThan(1);
+		expect(Math.max(...sizes)).toBeLessThan(900_000);
+	});
+
+	it("does not count a text the account never got as one it holds", async () => {
+		const { fetcher } = fakeWorker({});
+		const { port } = fakePort(
+			deviceState({
+				documents: [
+					{
+						...DOC,
+						deviceOnly: false,
+						deviceOnlyChangedAt: 0,
+						owner: "acct-1",
+					},
+				],
+			}),
+		);
+		// Its text cannot be read here, so it was never uploaded.
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: "gen-1.1",
+			account: "acct-1",
+		});
+		if (outcome.status !== "synced") throw new Error("not synced");
+		expect(outcome.server.documents).toEqual([]);
 	});
 });

@@ -1,17 +1,24 @@
 import type { Position } from "@speeedy/contracts";
 import {
+	applyPush,
+	type DeviceDocument,
 	type DeviceState,
 	type FirstSyncAnswer,
 	type LocalWrite,
+	type Push,
+	type ServerState,
 	SYNCED_SETTINGS,
 	type SyncDocument,
+	type SyncTombstone,
 	syncDevice,
 	syncFields,
 } from "@speeedy/sync";
+import { emptyPush, halvePush, isEmptyPush, splitPush } from "./split-push.ts";
 import {
 	announceDocument,
 	downloadText,
 	isSyncFailure,
+	type PlusEnded,
 	pullAll,
 	pushSync,
 	type SyncFailure,
@@ -33,15 +40,27 @@ export type SyncPort = {
 	 * generation this device last synced with, or null before its first sync.
 	 */
 	readDevice(generation: string | null): Promise<DeviceState>;
+	/** One document as this device holds it now, or null when it is gone. */
+	document(id: string): Promise<DeviceDocument | null>;
 	/** Applies the merge's writes, in order. */
 	applyWrites(writes: readonly LocalWrite[]): Promise<void>;
 	/** A document's text on this device, or null when it holds none. */
 	textOf(id: string): Promise<string | null>;
-	/** Documents from the account whose text has not arrived yet, newest Position first. */
-	awaitingText(): Promise<SyncDocument[]>;
-	/** Stores a document downloaded from the account, with its text. */
-	/** `owner`: the Account it was downloaded for, which owns it on this device. */
-	receive(document: SyncDocument, text: string, owner?: string): Promise<void>;
+	/**
+	 * `account`'s documents from the account whose text has not arrived yet and can still be
+	 * downloaded, newest Position first.
+	 */
+	awaitingText(account: string): Promise<SyncDocument[]>;
+	/**
+	 * Stores a document downloaded from the account, with its text. `owner`: the Account it
+	 * was downloaded for, which owns it on this device. `newer-format`: the text is in a format
+	 * this app cannot read, and the document says so until an update.
+	 */
+	receive(
+		document: SyncDocument,
+		text: string,
+		owner?: string,
+	): Promise<"stored" | "newer-format" | "refused">;
 	/** A fresh document ID, for a document that has to be uploaded again. */
 	newId(): string;
 	now(): number;
@@ -68,7 +87,7 @@ export type SyncOutcome =
 			cursor: string;
 			writes: number;
 			uploaded: number;
-			/** Documents the server would not take this pass; the next pass re-runs them. */
+			/** Records the server would not take this pass; the next pass tries them again. */
 			refused: number;
 			/** The bytes of text the account holds, as of this pass. */
 			usedBytes: number;
@@ -84,12 +103,18 @@ export type SyncOutcome =
 			 * none was held.
 			 */
 			holdLeftMs: number | null;
+			/**
+			 * Everything the account holds once this pass is done: the sign-out's removal takes
+			 * only what is in it, without reading the account again (ticket 56).
+			 */
+			server: ServerState;
 	  }
 	| {
 			status: "unavailable";
 			/**
 			 * `account-changed`: the session is now another Account's (a sign-in in another
-			 * tab, say). Nothing moved; Sync starts again for whoever is signed in.
+			 * tab, say). Nothing moved; Sync starts again for whoever is signed in. `update`:
+			 * the server no longer takes this app's protocol. Every change stays held here.
 			 */
 			reason:
 				| "offline"
@@ -97,8 +122,11 @@ export type SyncOutcome =
 				| "not-plus"
 				| "sync-off"
 				| "error"
-				| "account-changed";
+				| "account-changed"
+				| "update";
 			detail?: string;
+			/** With `not-plus`, when Plus ran and ended (ticket 56). */
+			plusEnded?: PlusEnded;
 	  };
 
 export type SyncPass = {
@@ -161,6 +189,14 @@ function keptHereReason(failure: SyncFailure): KeptHere["reason"] | null {
 	return null;
 }
 
+/**
+ * The server read the call and will never take it as it is: what it carried is at fault, not
+ * the moment. Busy, down, signed out and paused are none of these.
+ */
+const isRefused = (failure: SyncFailure): boolean =>
+	failure.kind === "error" &&
+	[400, 404, 409, 413, 415, 422].includes(failure.status);
+
 async function runPass({
 	port,
 	fetcher = fetch,
@@ -208,19 +244,115 @@ async function runPass({
 					records: merged.records,
 				};
 
+	// The pass read the Library once, and what follows takes a while: everything that goes up
+	// is checked against the Library again right before it does (security review of 55, M2).
+	const deviceDocs = new Map(
+		merged.device.documents.map((each) => [each.id, each]),
+	);
+	/** Where each document given a fresh ID by this merge still is, until the writes land. */
+	const stillAt = new Map(
+		merged.writes.flatMap((write) =>
+			write.kind === "rekey-document" ? [[write.to, write.from]] : [],
+		),
+	);
+	const here = (id: string) => stillAt.get(id) ?? id;
+	const syncs = (
+		record: Pick<DeviceDocument, "owner" | "deviceOnly"> | undefined | null,
+	) =>
+		!!record &&
+		!record.deviceOnly &&
+		(record.owner === undefined || record.owner === account);
+	/** Uploaded just before the reader kept them here: their delete follows at once. */
+	const takenBack: SyncTombstone[] = [];
+	/** Documents whose text has not gone up: the push leaves them, and what is about them, out. */
+	const missing = new Set(merged.push.uploads);
+
+	const stillGoing = async (part: Push): Promise<Push> => {
+		const current = await port.readDevice(device.generation);
+		const documents = new Map(current.documents.map((each) => [each.id, each]));
+		const sessions = new Map(current.sessions.map((each) => [each.id, each]));
+		const deletes = new Set(current.tombstones.map((each) => each.id));
+		const back = new Set(takenBack.map((each) => each.id));
+		const goes = (id: string) =>
+			!missing.has(id) && syncs(documents.get(here(id)));
+		const mine = (
+			record: { owner?: string; localOnly?: true } | undefined,
+		): boolean =>
+			record?.localOnly !== true &&
+			(record?.owner === undefined || record.owner === account);
+		return {
+			...part,
+			documents: part.documents.filter((each) => goes(each.id)),
+			uploads: part.uploads.filter(goes),
+			// A delete still stands unless the reader undid it, or lets the document sync again.
+			tombstones: part.tombstones.filter(
+				({ id }) =>
+					back.has(id) || deletes.has(id) || documents.get(id)?.deviceOnly,
+			),
+			sessions: part.sessions.filter(({ id, documentId }) => {
+				if (!mine(sessions.get(id))) return false;
+				if (documentId === null) return true;
+				const about = documents.get(here(documentId));
+				// One about a document deleted here is history, and goes.
+				return !missing.has(documentId) && (!about || syncs(about));
+			}),
+		};
+	};
+
+	// What the account holds, as far as this pass has got.
+	let inAccount: ServerState = server;
+	let cursorNow = "";
+	let refused = 0;
+	/** Deletes the server would not take: they wait here. */
+	const keptDeletes = new Set<string>();
+	const send = async (
+		push: Push,
+		parts = splitPush(push),
+	): Promise<SyncFailure | null> => {
+		for (const each of parts) {
+			const part = isEmptyPush(each) ? each : await stillGoing(each);
+			// One push is always made, for its cursor; an empty one after it says nothing.
+			if (cursorNow !== "" && isEmptyPush(part)) continue;
+			const pushed = await pushSync(fetcher, part, pinned);
+			if (isSyncFailure(pushed)) {
+				// The server refuses a push whole for one record it cannot take. That record is
+				// left out, and the rest goes (security review of ticket 55, M3).
+				if (!isRefused(pushed) || isEmptyPush(part)) return pushed;
+				const halves = halvePush(part);
+				if (halves === null) {
+					refused++;
+					for (const { id } of part.tombstones) keptDeletes.add(id);
+					continue;
+				}
+				const failure = await send(part, halves);
+				if (failure) return failure;
+				continue;
+			}
+			cursorNow = pushed.cursor;
+			refused += pushed.refused.length;
+			inAccount = applyPush(inAccount, part).server;
+		}
+		return null;
+	};
+
+	// Deletes go first, so nothing that stops the pass later keeps a document the reader
+	// deleted in the account (security review of ticket 55, M3).
+	const { tombstones, ...records } = merged.push;
+	if (tombstones.length > 0) {
+		const failure = await send({ ...emptyPush(), tombstones });
+		if (failure) return unavailable(failure);
+	}
+
 	// Texts go up before the records that name them: the server refuses a document whose text
 	// it does not hold yet, and accepts the push only once the hashes line up.
 	let uploaded = 0;
 	let usedBytes = server.usedBytes;
 	const keptHere: KeptHere[] = [];
-	const deviceDocs = new Map(
-		merged.device.documents.map((each) => [each.id, each]),
-	);
 	for (const id of merged.push.uploads) {
-		const text = await port.textOf(id);
-		if (text === null) continue;
 		const document = deviceDocs.get(id);
-		if (!document) continue;
+		if (!document || !syncs(await port.document(here(id)))) continue;
+		const text = await port.textOf(here(id));
+		if (text === null) continue;
 		const bytes = new TextEncoder().encode(text).length;
 		// Only what the account keeps: who owns it here, and who chose what, stay here.
 		const announced = await announceDocument(
@@ -231,43 +363,110 @@ async function runPass({
 		);
 		if (isSyncFailure(announced)) {
 			const reason = keptHereReason(announced);
-			if (reason === null) return unavailable(announced);
-			keptHere.push({ id, reason });
+			if (reason !== null) keptHere.push({ id: here(id), reason });
+			else if (isRefused(announced)) refused++;
+			else return unavailable(announced);
 			continue;
 		}
 		if (announced.status !== "upload") continue;
+		if (!syncs(await port.document(here(id)))) continue;
 		const put = await uploadText(fetcher, id, text, pinned);
 		if (put !== true) {
 			const reason = keptHereReason(put);
-			if (reason === null) return unavailable(put);
-			keptHere.push({ id, reason });
+			if (reason !== null) keptHere.push({ id: here(id), reason });
+			else if (isRefused(put)) refused++;
+			else return unavailable(put);
 			continue;
 		}
 		uploaded++;
 		usedBytes += bytes;
+		missing.delete(id);
+		inAccount = {
+			...inAccount,
+			documents: [...inAccount.documents, syncFields(document)],
+		};
+		// Gone from here, its own delete says so; still here, only this can.
+		const now = await port.document(here(id));
+		if (now !== null && !syncs(now))
+			takenBack.push({
+				id,
+				contentHash: document.contentHash,
+				deletedAt: now.deviceOnly ? now.deviceOnlyChangedAt : port.now(),
+			});
+	}
+	// What went up and may not stay is deleted before anything else is sent or given up on.
+	if (takenBack.length > 0) {
+		const failure = await send({ ...emptyPush(), tombstones: takenBack });
+		if (failure) return unavailable(failure);
 	}
 	// Run again without them: the push would name documents whose text the account refused.
 	if (keptHere.length > 0) return { status: "kept-here", keptHere };
 
-	const pushed = await pushSync(fetcher, merged.push, pinned);
-	if (isSyncFailure(pushed)) return unavailable(pushed);
+	const failure = await send({ ...records, tombstones: [] });
+	if (failure) return unavailable(failure);
 
-	await port.applyWrites(merged.writes);
+	// Every record the push held was refused: one with none still gives the cursor.
+	if (cursorNow === "") {
+		const last = await send(emptyPush());
+		if (last) return unavailable(last);
+	}
+
+	await port.applyWrites(
+		merged.writes
+			.filter(
+				(write) =>
+					write.kind !== "drop-tombstone" || !keptDeletes.has(write.id),
+			)
+			.map((write) =>
+				write.kind === "own" ? onlyHeld(write, inAccount) : write,
+			),
+	);
 	const moved = positionMoves(device, merged.writes);
 
 	// Texts are not downloaded here: the documents are listed now, and `downloadTexts` brings
 	// their texts afterwards, in the background (ticket 55).
 	return {
 		status: "synced",
-		cursor: pushed.cursor,
+		cursor: cursorNow,
 		writes: merged.writes.length,
 		uploaded,
-		refused: pushed.refused.length,
+		refused,
 		usedBytes,
 		keptHere,
 		moved,
 		holdLeftMs:
 			merged.holdEnds === null ? null : Math.max(0, merged.holdEnds - now),
+		server: {
+			generation: inAccount.generation,
+			documents: inAccount.documents,
+			tombstones: inAccount.tombstones,
+			sessions: inAccount.sessions,
+			settings: inAccount.settings,
+			dailyGoalChanges: inAccount.dailyGoalChanges,
+			trainingResults: inAccount.trainingResults,
+		},
+	};
+}
+
+/** Only what reached the account becomes the Account's own: some may have stayed here. */
+function onlyHeld(
+	write: Extract<LocalWrite, { kind: "own" }>,
+	server: ServerState,
+): LocalWrite {
+	const among = (records: readonly { id: string }[]) => {
+		const ids = new Set(records.map((each) => each.id));
+		return (id: string) => ids.has(id);
+	};
+	return {
+		...write,
+		documents: write.documents.filter(among(server.documents)),
+		sessions: write.sessions.filter(among(server.sessions)),
+		dailyGoalChanges: write.dailyGoalChanges.filter(
+			among(server.dailyGoalChanges),
+		),
+		trainingResults: write.trainingResults.filter(
+			among(server.trainingResults),
+		),
 	};
 }
 
@@ -281,6 +480,8 @@ export type DownloadPass = {
 	/** Only this document: the reader is opening it. */
 	only?: string;
 	onProgress?: (progress: DownloadProgress) => void;
+	/** Stops the run, with whatever text is in flight left unstored. */
+	signal?: AbortSignal;
 };
 
 /**
@@ -294,24 +495,31 @@ export async function downloadTexts({
 	account,
 	only,
 	onProgress,
+	signal,
 }: DownloadPass): Promise<{
 	downloaded: number;
 	left: number;
 	stopped: boolean;
 }> {
-	const waiting = (await port.awaitingText()).filter(
+	const waiting = (await port.awaitingText(account)).filter(
 		(document) => only === undefined || document.id === only,
 	);
 	const total = waiting.length;
 	let done = 0;
 	onProgress?.({ done, total });
 	for (const document of waiting) {
-		const text = await downloadText(fetcher, document.id, account);
+		const text = signal?.aborted
+			? null
+			: await downloadText(fetcher, document.id, account, signal);
+		if (text === null || signal?.aborted)
+			return { downloaded: done, left: total - done, stopped: true };
 		if (isSyncFailure(text)) {
-			if (text.kind === "error") continue;
+			// Only "not found" means this text is gone; anything else (busy, down, signed out)
+			// stops the run, and the next one starts from here (security review of 55, L4).
+			if (text.kind === "error" && text.status === 404) continue;
 			return { downloaded: done, left: total - done, stopped: true };
 		}
-		await port.receive(document, text, account);
+		if ((await port.receive(document, text, account)) !== "stored") continue;
 		done++;
 		onProgress?.({ done, total });
 	}
@@ -356,20 +564,18 @@ export function generationOf(cursor: string | null): string | null {
 	return dot > 0 ? cursor.slice(0, dot) : null;
 }
 
-function unavailable(failure: {
-	kind:
-		| "offline"
-		| "signed-out"
-		| "not-plus"
-		| "sync-off"
-		| "account-changed"
-		| "error";
-	status?: number;
-	error?: string;
-}): SyncOutcome {
-	const detail =
-		failure.kind === "error"
-			? `${failure.status ?? "?"} ${failure.error ?? ""}`.trim()
-			: undefined;
-	return { status: "unavailable", reason: failure.kind, detail };
+function unavailable(failure: SyncFailure): SyncOutcome {
+	if (failure.kind === "error")
+		return {
+			status: "unavailable",
+			reason: "error",
+			detail: `${failure.status} ${failure.error}`.trim(),
+		};
+	if (failure.kind === "not-plus" && failure.plusEnded)
+		return {
+			status: "unavailable",
+			reason: "not-plus",
+			plusEnded: failure.plusEnded,
+		};
+	return { status: "unavailable", reason: failure.kind };
 }

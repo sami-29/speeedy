@@ -1,5 +1,6 @@
-import { validateDocument } from "@speeedy/contracts";
+import { DOCUMENT_FORMAT_VERSION, validateDocument } from "@speeedy/contracts";
 import {
+	capTitle,
 	type DeviceDocument,
 	type DeviceState,
 	type SyncSession,
@@ -27,15 +28,25 @@ export type LibraryPortOptions = {
 export function createLibraryPort(
 	store: Pick<
 		LibraryStore,
-		"syncRecords" | "applySync" | "receiveDocument" | "load" | "list"
+		| "syncRecords"
+		| "applySync"
+		| "receiveDocument"
+		| "markNewerFormat"
+		| "load"
+		| "list"
+		| "get"
 	>,
 	options: LibraryPortOptions = {},
 ): SyncPort {
 	const now = options.now ?? Date.now;
 	const newId = options.newId ?? (() => crypto.randomUUID());
+	/** Which Library the pass last read: one removed on sign-out since takes no writes. */
+	let removals: number | undefined;
 	return {
 		async readDevice(generation): Promise<DeviceState> {
 			const records = await store.syncRecords();
+			// The first read is the one the pass's merge is made from.
+			removals ??= records.removals;
 			return {
 				generation,
 				documents: records.documents.map(deviceDocument),
@@ -64,11 +75,26 @@ export function createLibraryPort(
 				),
 			};
 		},
-		applyWrites: (writes) => store.applySync(writes),
-		async awaitingText() {
+		async document(id) {
+			const meta = await store.get(id);
+			return meta && deviceDocument(meta);
+		},
+		applyWrites: (writes) => store.applySync(writes, removals),
+		async awaitingText(account) {
 			const listed = await store.list();
 			return listed
-				.filter((meta) => meta.awaitingText === true)
+				.filter(
+					(meta) =>
+						meta.awaitingText === true &&
+						meta.textGone !== true &&
+						!(
+							meta.newerFormat !== undefined &&
+							meta.newerFormat > DOCUMENT_FORMAT_VERSION
+						) &&
+						// Another Account's document is never asked for under this one's session
+						// (security review of ticket 55, L4).
+						(meta.owner === undefined || meta.owner === account),
+				)
 				.sort(
 					(a, b) =>
 						b.positionChangedAt - a.positionChangedAt ||
@@ -85,15 +111,33 @@ export function createLibraryPort(
 			try {
 				parsed = JSON.parse(text);
 			} catch {
-				return;
+				return "refused";
+			}
+			const version = newerVersion(parsed);
+			if (version !== null) {
+				await store.markNewerFormat(document.id, version);
+				return "newer-format";
 			}
 			const checked = validateDocument(parsed);
-			if (!checked.ok) return;
-			await store.receiveDocument(document, checked.document, owner);
+			if (!checked.ok) return "refused";
+			return (await store.receiveDocument(document, checked.document, owner))
+				? "stored"
+				: "refused";
 		},
 		newId,
 		now,
 	};
+}
+
+/** The format version of a text newer than this app reads, or null. */
+function newerVersion(parsed: unknown): number | null {
+	if (typeof parsed !== "object" || parsed === null) return null;
+	const { version } = parsed as { version?: unknown };
+	return typeof version === "number" &&
+		Number.isSafeInteger(version) &&
+		version > DOCUMENT_FORMAT_VERSION
+		? version
+		: null;
 }
 
 function deviceDocument(meta: DocumentMeta): DeviceDocument {
@@ -101,7 +145,8 @@ function deviceDocument(meta: DocumentMeta): DeviceDocument {
 		id: meta.id,
 		contentHash: meta.contentHash,
 		language: meta.language,
-		title: meta.title,
+		// One from before titles were cut here would have the server refuse the document.
+		title: capTitle(meta.title),
 		titleChangedAt: meta.titleChangedAt,
 		languageOverride: meta.languageOverride,
 		languageOverrideChangedAt: meta.languageOverrideChangedAt,
@@ -113,7 +158,10 @@ function deviceDocument(meta: DocumentMeta): DeviceDocument {
 	};
 	if (meta.deviceOnlyBy !== undefined) doc.deviceOnlyBy = meta.deviceOnlyBy;
 	if (meta.owner !== undefined) doc.owner = meta.owner;
+	if (meta.revivedAt !== undefined) doc.revivedAt = meta.revivedAt;
 	if (meta.holdUntil !== undefined) doc.holdUntil = meta.holdUntil;
+	if (meta.awaitingText === true) doc.awaitingText = true;
+	if (meta.textGone === true) doc.textGone = true;
 	return doc;
 }
 
@@ -122,12 +170,14 @@ function tombstone({
 	contentHash,
 	deletedAt,
 	owner,
+	undoUntil,
 }: Tombstone): SyncTombstone {
 	return {
 		id,
 		contentHash,
 		deletedAt,
 		...ownedBy(owner),
+		...(undoUntil === undefined ? {} : { undoUntil }),
 	};
 }
 

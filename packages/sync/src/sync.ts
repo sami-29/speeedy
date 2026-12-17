@@ -58,8 +58,16 @@ type Plan =
 	| { kind: "rekey"; to: SyncDocument }
 	/** New to the account. `again` when the account holds its ID for a delete or another text. */
 	| { kind: "unmatched"; again: boolean }
-	/** The account holds its text under an ID another document here has: left as it is. */
-	| { kind: "duplicate" };
+	/**
+	 * The account holds its text under an ID another document here has, or one whose delete
+	 * here can still be undone: left as it is.
+	 */
+	| { kind: "duplicate" }
+	/**
+	 * Its text never reached this device and the account no longer holds it: it cannot go up,
+	 * and it stays here, marked gone (ticket 56).
+	 */
+	| { kind: "text-gone" };
 
 /**
  * One sync of one device with the server: the device's records and the server's in, the
@@ -91,9 +99,27 @@ export function syncDevice(input: SyncInput): SyncResult {
 	// another Account was signed in waits here for that Account. One made signed out on a
 	// device another Account used goes only once the reader adds it.
 	const deletes = new Map<string, SyncTombstone>();
+	/** Deletes the reader can still undo: they wait here, and their documents stay off. */
+	const undoable = new Set<string>();
+	let holdEnds: number | null = null;
+	const holdTo = (until: number) => {
+		holdEnds = holdEnds === null ? until : Math.min(holdEnds, until);
+	};
 	let unownedDeletes = 0;
 	for (const stored of byId(device.tombstones)) {
-		if (ownedElsewhere(stored) || !known(stored.id)) continue;
+		if (ownedElsewhere(stored)) continue;
+		// One dated after now was made before the clock was put back: its deadline means nothing.
+		if (
+			input.sendHeld !== true &&
+			stored.undoUntil !== undefined &&
+			stored.undoUntil > now &&
+			stored.deletedAt <= now
+		) {
+			undoable.add(stored.id);
+			holdTo(stored.undoUntil);
+			continue;
+		}
+		if (!known(stored.id)) continue;
 		if (
 			stored.owner === undefined &&
 			otherAccount !== undefined &&
@@ -102,7 +128,7 @@ export function syncDevice(input: SyncInput): SyncResult {
 			unownedDeletes++;
 			continue;
 		}
-		const local = withoutOwner(stored);
+		const { undoUntil: _undo, ...local } = withoutOwner(stored);
 		const held = serverDead.get(local.id);
 		if (held === undefined || !same(mergeTombstone(held, local), held)) {
 			deletes.set(local.id, local);
@@ -128,11 +154,20 @@ export function syncDevice(input: SyncInput): SyncResult {
 			});
 		}
 	}
-	const live = byId(server.documents).filter((doc) => !deletes.has(doc.id));
+	const live = byId(server.documents).filter(
+		(doc) => !deletes.has(doc.id) && !undoable.has(doc.id),
+	);
 	const twinOf = new Map<string, SyncDocument>();
 	for (const doc of live) {
 		if (!twinOf.has(doc.contentHash)) twinOf.set(doc.contentHash, doc);
 	}
+
+	/** Texts the account holds only until their delete here goes up. */
+	const leavingTexts = new Set(
+		server.documents
+			.filter((doc) => undoable.has(doc.id))
+			.map((doc) => doc.contentHash),
+	);
 
 	const localIds = new Set(localDocs.map((doc) => doc.id));
 	const claimed = new Set<string>();
@@ -140,7 +175,10 @@ export function syncDevice(input: SyncInput): SyncResult {
 	/** Re-key onto the account's copy of this text, unless another document here has its ID. */
 	const matchByHash = (doc: DeviceDocument, again: boolean): Plan => {
 		const twin = twinOf.get(doc.contentHash);
-		if (twin === undefined) return { kind: "unmatched", again };
+		if (twin === undefined)
+			return leavingTexts.has(doc.contentHash)
+				? { kind: "duplicate" }
+				: { kind: "unmatched", again };
 		if (claimed.has(twin.id) || localIds.has(twin.id))
 			return { kind: "duplicate" };
 		claimed.add(twin.id);
@@ -157,8 +195,11 @@ export function syncDevice(input: SyncInput): SyncResult {
 		}
 		const dead = serverDead.get(doc.id);
 		if (dead !== undefined) {
-			// A delete beats the document, unless "Keep on this device only" was turned off later.
-			if (doc.deviceOnlyChangedAt <= dead.deletedAt) {
+			// A delete beats the document, unless "Keep on this device only" was turned off, or
+			// the delete undone, later.
+			if (
+				Math.max(doc.deviceOnlyChangedAt, doc.revivedAt ?? 0) <= dead.deletedAt
+			) {
 				plans.set(doc.id, { kind: "removed" });
 				continue;
 			}
@@ -175,6 +216,11 @@ export function syncDevice(input: SyncInput): SyncResult {
 		plans.set(doc.id, matchByHash(doc, held !== undefined));
 	}
 
+	// A text this device never had cannot be uploaded: only the account could bring it back.
+	for (const doc of localDocs) {
+		if (doc.awaitingText === true && plans.get(doc.id)?.kind === "unmatched")
+			plans.set(doc.id, { kind: "text-gone" });
+	}
 	const unmatched = localDocs.filter(
 		(doc) => plans.get(doc.id)?.kind === "unmatched",
 	);
@@ -263,7 +309,8 @@ export function syncDevice(input: SyncInput): SyncResult {
 	const deviceOnlyAfter = new Set<string>();
 	const textsHere = new Set<string>();
 	const uploadedTexts = new Set<string>();
-	let holdEnds: number | null = null;
+	/** Documents whose text is gone: their Sessions are history, and still go up. */
+	const goneHere = new Set<string>();
 	/** Kept on this device only by the reader's answer, stamped with who answered. */
 	const keepHere = (id: string) => {
 		writes.push({
@@ -296,6 +343,16 @@ export function syncDevice(input: SyncInput): SyncResult {
 		const plan = plans.get(doc.id) as Plan;
 		const fields = syncFields(doc);
 		const mine = doc.owner !== undefined;
+		const gone = plan.kind === "text-gone";
+		// Only Sync's own verdict on this pass changes the mark: a document kept here, held, or
+		// another Account's keeps whatever it had.
+		const settled = gone || plan.kind === "merge" || plan.kind === "rekey";
+		if (
+			doc.awaitingText === true &&
+			settled &&
+			(doc.textGone === true) !== gone
+		)
+			writes.push({ kind: "text-gone", id: doc.id, gone });
 		switch (plan.kind) {
 			case "device-only":
 			case "held":
@@ -308,10 +365,7 @@ export function syncDevice(input: SyncInput): SyncResult {
 					break;
 				}
 				deviceOnlyAfter.add(doc.id);
-				if (plan.kind === "held") {
-					const until = doc.holdUntil as number;
-					holdEnds = holdEnds === null ? until : Math.min(holdEnds, until);
-				}
+				if (plan.kind === "held") holdTo(doc.holdUntil as number);
 				break;
 			case "removed":
 				writes.push({ kind: "remove-document", id: doc.id });
@@ -328,6 +382,12 @@ export function syncDevice(input: SyncInput): SyncResult {
 				break;
 			case "duplicate":
 				textsHere.add(doc.contentHash);
+				break;
+			case "text-gone":
+				// Nothing about it goes up, but the account's copy of the text, should another
+				// device upload it, is downloaded onto this record rather than beside it.
+				textsHere.add(doc.contentHash);
+				goneHere.add(doc.id);
 				break;
 			case "unmatched":
 				textsHere.add(doc.contentHash);
@@ -378,6 +438,8 @@ export function syncDevice(input: SyncInput): SyncResult {
 		...pushed.keys(),
 		...serverDead.keys(),
 		...deletes.keys(),
+		...[...undoable].filter(known),
+		...goneHere,
 	]);
 	const shareable = (session: SyncSession) =>
 		session.documentId === null ||
@@ -526,9 +588,10 @@ export function syncDevice(input: SyncInput): SyncResult {
 		}),
 	);
 
-	// A delete waiting for another Account stays until that Account's pass can send it.
+	// A delete waiting for another Account stays until that Account's pass can send it, and one
+	// the reader can still undo until a pass after that.
 	for (const local of byId(device.tombstones)) {
-		if (!ownedElsewhere(local))
+		if (!ownedElsewhere(local) && !undoable.has(local.id))
 			writes.push({ kind: "drop-tombstone", id: local.id });
 	}
 
@@ -628,7 +691,10 @@ function applyWrites(
 				edit(write.document.id, (doc) => ({ ...doc, ...write.document }));
 				break;
 			case "rekey-document":
-				edit(write.from, (doc) => ({ ...doc, id: write.to }));
+				edit(write.from, ({ revivedAt: _revived, ...doc }) => ({
+					...doc,
+					id: write.to,
+				}));
 				break;
 			case "remove-document":
 				documents = documents.filter((doc) => doc.id !== write.id);
@@ -640,6 +706,11 @@ function applyWrites(
 					deviceOnlyChangedAt: write.at,
 					...(write.by === undefined ? {} : { deviceOnlyBy: write.by }),
 				}));
+				break;
+			case "text-gone":
+				edit(write.id, ({ textGone: _gone, ...doc }) =>
+					write.gone ? { ...doc, textGone: true } : doc,
+				);
 				break;
 			case "drop-tombstone":
 				tombstones = tombstones.filter((each) => each.id !== write.id);

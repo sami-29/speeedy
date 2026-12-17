@@ -21,5 +21,7 @@ export {
 	SYNCED_SETTINGS,
 	type SyncedSetting,
 } from "./settings.ts";
+export { type SyncedCopies, syncedCopies } from "./sign-out.ts";
 export { applyPush, syncDevice, syncFields } from "./sync.ts";
+export { capTitle, MAX_TITLE_LENGTH } from "./title.ts";
 export type * from "./types.ts";

@@ -2,6 +2,7 @@ import type { FirstSyncAnswer } from "@speeedy/sync";
 import { deviceStorage, readJson, writeJson } from "../device-storage.ts";
 import { library } from "../library/instance.ts";
 import { createLibraryPort } from "../library/port.ts";
+import { takeSyncedListen } from "../reader/listen/synced-listen.ts";
 import { takeSyncedSettings } from "../reader/synced-settings.ts";
 import { connectLibrary } from "./changes.ts";
 import {
@@ -14,6 +15,7 @@ import {
 } from "./controller.ts";
 import { downloadTexts, runSync, type SyncOutcome } from "./engine.ts";
 import { emitSync as emit } from "./events.ts";
+import { type RemovedLibrary, removeSyncedLibrary } from "./sign-out.ts";
 import { readConsent } from "./transport.ts";
 
 // The page's one Sync. The (app) layout starts it; it reads the plan and the Account's consent
@@ -68,7 +70,9 @@ const browserPage: PageEvents = {
 let controller: SyncController | undefined;
 let disconnect: (() => void) | undefined;
 /** The texts downloading after a pass, and the Account they are for. */
-let downloading: { account: string; run: Promise<void> } | undefined;
+let downloading:
+	| { account: string; run: Promise<void>; cancel: AbortController }
+	| undefined;
 
 /**
  * After a pass, the texts of documents the account listed here download one at a time,
@@ -77,9 +81,11 @@ let downloading: { account: string; run: Promise<void> } | undefined;
  */
 function downloadInBackground(account: string): void {
 	if (downloading) return;
+	const cancel = new AbortController();
 	const run = downloadTexts({
 		port: createLibraryPort(library()),
 		account,
+		signal: cancel.signal,
 		onProgress: (progress) => emit({ kind: "download", progress }),
 	})
 		.then(() => undefined)
@@ -89,7 +95,7 @@ function downloadInBackground(account: string): void {
 			// Drop the line: what is left waits for the next pass.
 			emit({ kind: "download", progress: { done: 0, total: 0 } });
 		});
-	downloading = { account, run };
+	downloading = { account, run, cancel };
 }
 
 /** The Account Sync runs for on this page, once its gate reads `on`; null otherwise. */
@@ -132,8 +138,10 @@ function create(): SyncController {
 			});
 			if (outcome.status === "synced" && input.account !== undefined) {
 				// Reading preferences changed on another device apply from the next text opened.
-				if (outcome.writes > 0)
+				if (outcome.writes > 0) {
 					await takeSyncedSettings(storage, library()).catch(() => false);
+					await takeSyncedListen(storage, library()).catch(() => false);
+				}
 				downloadInBackground(input.account);
 			}
 			return outcome;
@@ -201,6 +209,36 @@ export function answerFirstSync(
 export function restartSync(): Promise<SyncGate> {
 	accountChannel()?.postMessage("changed");
 	return startOver();
+}
+
+/**
+ * Sign-out's "Also remove my synced Library from this device": a last pass, then this page's
+ * Sync and its downloads stop, and only once both are still does the Library go. Follow it
+ * with the sign-out, or with `resumeSync` when that does not happen. `unreachable`: nothing
+ * was removed, and Sync runs on.
+ */
+export async function removeLibraryHere(
+	account: string,
+): Promise<RemovedLibrary | "unreachable"> {
+	const last = await controller?.finish();
+	downloading?.cancel.abort();
+	await downloading?.run;
+	const removed =
+		last?.status === "unavailable"
+			? "unreachable"
+			: await removeSyncedLibrary({
+					store: library(),
+					account,
+					...(last?.status === "synced" ? { server: last.server } : {}),
+				}).catch(() => "unreachable" as const);
+	if (removed === "unreachable") void startOver();
+	return removed;
+}
+
+/** The sign-out did not happen: Sync runs on, and brings back what was removed. */
+export async function resumeSync(): Promise<SyncGate> {
+	await library().endSignOut();
+	return restartSync();
 }
 
 function startOver(): Promise<SyncGate> {

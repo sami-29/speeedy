@@ -1,5 +1,9 @@
 <script lang="ts">
-import type { Document, Position } from "@speeedy/contracts";
+import {
+	DOCUMENT_FORMAT_VERSION,
+	type Document,
+	type Position,
+} from "@speeedy/contracts";
 import { onDestroy, onMount, tick } from "svelte";
 import { deviceStorage } from "#lib/device-storage.ts";
 import { startLegacyImport } from "#lib/legacy-import/start.ts";
@@ -11,7 +15,11 @@ import {
 } from "#lib/library/position-saver.ts";
 import { progressTracker } from "#lib/library/progress.ts";
 import type { Sample } from "#lib/library/samples.ts";
-import { type DocumentSource, effectiveLanguage } from "#lib/library/store.ts";
+import {
+	type DocumentMeta,
+	type DocumentSource,
+	effectiveLanguage,
+} from "#lib/library/store.ts";
 import { documentTitle } from "#lib/library/title.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
@@ -60,7 +68,20 @@ let failed = $state(false);
  * The current document came from the account and its text has not arrived (ticket 55): it is
  * being fetched, or the device could not fetch it.
  */
-let awaiting = $state<"getting" | "missing">();
+/**
+ * A document from the account whose text is not here: on its way, not downloaded yet
+ * (offline), gone from the account before it arrived, or in a format this app cannot read.
+ */
+let awaiting = $state<"getting" | "missing" | "gone" | "newer">();
+
+/** Why an awaited text cannot be fetched, or undefined when it can be. */
+const unreachableText = (meta: DocumentMeta | null) =>
+	meta?.textGone
+		? ("gone" as const)
+		: meta?.newerFormat !== undefined &&
+				meta.newerFormat > DOCUMENT_FORMAT_VERSION
+			? ("newer" as const)
+			: undefined;
 let session = $state.raw<{
 	reading: Reading;
 	document: Document;
@@ -264,13 +285,19 @@ async function restore() {
 		const id = await store.currentId();
 		if (!id || session) return;
 		let loaded = await store.load(id);
-		if (!loaded && (await store.get(id))?.awaitingText) {
+		const held = loaded ? null : await store.get(id);
+		if (!loaded && held?.awaitingText) {
+			// Gone from the account, or too new to read: say so, and fetch nothing.
+			awaiting = unreachableText(held);
+			if (awaiting) return;
 			// Not downloaded yet: fetch it first, or say it will come once online.
 			awaiting = "getting";
 			// The background download may bring it first: read the Library either way.
 			await fetchDocument(id);
 			loaded = await store.load(id);
-			awaiting = loaded ? undefined : "missing";
+			awaiting = loaded
+				? undefined
+				: (unreachableText(await store.get(id)) ?? "missing");
 		}
 		if (!loaded || session) return;
 		const { meta, document } = loaded;
@@ -377,6 +404,16 @@ async function leave() {
 {:else if awaiting === "getting"}
 	<section class="page-column pt-s-4" data-testid="reader-getting">
 		<p class="label text-ink-2" role="status">{m.reader_getting_document()}</p>
+	</section>
+{:else if awaiting === "newer"}
+	<section class="page-column pt-s-4 grid gap-s-2" data-testid="reader-newer-format">
+		<p class="label text-ink-2" role="status">{m.reader_update_to_open()}</p>
+		<a class="label underline" href={localizeHref("/library")}>{m.nav_library()}</a>
+	</section>
+{:else if awaiting === "gone"}
+	<section class="page-column pt-s-4 grid gap-s-2" data-testid="reader-text-gone">
+		<p class="label text-ink-2" role="status">{m.reader_text_gone()}</p>
+		<a class="label underline" href={localizeHref("/library")}>{m.nav_library()}</a>
 	</section>
 {:else if awaiting === "missing"}
 	<section class="page-column pt-s-4 grid gap-s-2" data-testid="reader-not-downloaded">

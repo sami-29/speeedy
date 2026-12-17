@@ -5,6 +5,7 @@ import {
 	type QueueTimers,
 	retryDelay,
 } from "../src/lib/sync/queue.ts";
+import { emptyServer } from "./fake-account.ts";
 
 // The ladder is the part that is expensive to get wrong in production: too eager and a dead
 // network drains the battery, too lazy and a pause never reaches the account. A fake clock
@@ -57,6 +58,7 @@ const synced: SyncOutcome = {
 	refused: 0,
 	moved: [],
 	holdLeftMs: null,
+	server: emptyServer(),
 };
 const offline: SyncOutcome = {
 	status: "unavailable",

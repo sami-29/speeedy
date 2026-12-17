@@ -3,12 +3,18 @@ import { isRecord, readJson, writeJson } from "../../device-storage.ts";
 
 /**
  * What Listen remembers on this device: the voice speed, and one voice per language. Only
- * ids and a number, never text; it is never sent anywhere.
+ * ids and a number, never text. Sync carries the speed and a Server Voice (ticket 49, through
+ * `synced-listen.ts`); a Device or browser voice is never sent anywhere.
  */
 export type ListenPrefs = {
 	rate: number;
 	/** The voice the reader chose, by `voiceURI`, for each primary language. */
 	voices: Record<string, string>;
+	/**
+	 * When the English voice was last chosen, here or by a synced Server Voice: a Server Voice
+	 * chosen on another device replaces it only if chosen later.
+	 */
+	englishChosenAt?: number;
 };
 
 export const LISTEN_PREFS_KEY = "speeedy.listen";
@@ -39,16 +45,23 @@ export const withRate = (prefs: ListenPrefs, rate: number): ListenPrefs => ({
 const languageKey = (language: string | undefined): string =>
 	baseLanguage(language) ?? "und";
 
-/** The voice for a document's language, or no choice (the browser picks) when `uri` is undefined. */
+/**
+ * The voice for a document's language, or no choice (the browser picks) when `uri` is
+ * undefined. `at`: when the reader chose it, kept for English, whose Server Voice syncs.
+ */
 export function withVoice(
 	prefs: ListenPrefs,
 	language: string | undefined,
 	uri: string | undefined,
+	at?: number,
 ): ListenPrefs {
+	const key = languageKey(language);
 	const voices = { ...prefs.voices };
-	if (uri === undefined) delete voices[languageKey(language)];
-	else voices[languageKey(language)] = uri;
-	return { ...prefs, voices };
+	if (uri === undefined) delete voices[key];
+	else voices[key] = uri;
+	return key === "en" && at !== undefined
+		? { ...prefs, voices, englishChosenAt: at }
+		: { ...prefs, voices };
 }
 
 /** The saved preferences, or the defaults for anything missing, damaged or out of reach. */
@@ -63,9 +76,13 @@ export function loadPrefs(
 			if (typeof uri === "string") voices[language] = uri;
 		}
 	}
+	const chosenAt = parsed.englishChosenAt;
 	return {
 		rate: typeof parsed.rate === "number" ? clampRate(parsed.rate) : 1,
 		voices,
+		...(typeof chosenAt === "number" && Number.isFinite(chosenAt)
+			? { englishChosenAt: chosenAt }
+			: {}),
 	};
 }
 
@@ -77,5 +94,8 @@ export function savePrefs(
 	writeJson(storage, LISTEN_PREFS_KEY, {
 		rate: prefs.rate,
 		voices: prefs.voices,
+		...(prefs.englishChosenAt === undefined
+			? {}
+			: { englishChosenAt: prefs.englishChosenAt }),
 	});
 }

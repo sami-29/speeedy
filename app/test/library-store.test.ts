@@ -569,6 +569,7 @@ describe("delete and undo", () => {
 				kind: "document",
 				contentHash: meta.contentHash,
 				deletedAt: 7_000,
+				undoUntil: 12_000,
 			},
 		]);
 		await expect(store.deleteDocument(meta.id)).rejects.toMatchObject({
@@ -582,7 +583,11 @@ describe("delete and undo", () => {
 		const before = await store.get(meta.id);
 		const removed = await store.deleteDocument(meta.id);
 		await store.restoreDocument(removed);
-		expect(await store.get(meta.id)).toEqual(before);
+		// As it was, and later than the delete it undid.
+		expect(await store.get(meta.id)).toEqual({
+			...before,
+			revivedAt: removed.deletedAt + 1,
+		});
 		expect((await store.load(meta.id))?.document).toEqual(
 			doc("to be restored"),
 		);

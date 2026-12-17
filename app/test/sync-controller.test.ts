@@ -8,6 +8,7 @@ import {
 } from "../src/lib/sync/controller.ts";
 import type { SyncOutcome } from "../src/lib/sync/engine.ts";
 import type { QueueTimers } from "../src/lib/sync/queue.ts";
+import { emptyServer } from "./fake-account.ts";
 
 // The controller decides when a pass runs: only for a signed-in Account with Plus and Sync
 // consent, on the events ticket 54 names, and never twice for one change. Passes, the gate,
@@ -23,6 +24,7 @@ const synced = (cursor = "gen-1.1"): SyncOutcome => ({
 	refused: 0,
 	moved: [],
 	holdLeftMs: null,
+	server: emptyServer(),
 });
 const offline: SyncOutcome = { status: "unavailable", reason: "offline" };
 
@@ -416,6 +418,7 @@ describe("a new import's hold (security review of issue 110, H2, M3)", () => {
 		refused: 0,
 		moved: [],
 		holdLeftMs,
+		server: emptyServer(),
 	});
 
 	it("asks only the pass the page sends as it goes away to send held imports", async () => {
@@ -698,5 +701,58 @@ describe("a page that comes back after a while (issue 113, L1)", () => {
 		await settle();
 		expect(sync.signedIn).toEqual(["acct-1", null]);
 		expect(sync.passes).toEqual([]);
+	});
+});
+
+// Security review of ticket 56, H1: the sign-out's removal starts only once Sync is still.
+describe("a last pass before signing out", () => {
+	it("runs one, waits for a pass already queued behind it, and stops", async () => {
+		const waiting: (() => void)[] = [];
+		let finished = 0;
+		const controller = createSyncController({
+			gate: async () => ({ gate: "on", account: "acct-1" }),
+			device: noAccounts,
+			pass: () =>
+				new Promise((done) => {
+					waiting.push(() => {
+						finished++;
+						done({ ...synced(), writes: finished } as SyncOutcome);
+					});
+				}),
+			cursor: { read: () => null, write: () => undefined },
+			timers: fakeTimers().timers,
+			page: fakePage().page,
+		});
+		await controller.start();
+		await settle();
+		// The opening pass is in flight, and this change has it run again.
+		controller.changed("rename");
+		const last = controller.finish();
+		let done = false;
+		void last.then(() => {
+			done = true;
+		});
+		waiting.shift()?.();
+		await settle();
+		expect(done).toBe(false);
+		expect(waiting).toHaveLength(1);
+		waiting.shift()?.();
+		expect(await last).toMatchObject({ status: "synced", writes: 2 });
+		controller.changed("rename");
+		await settle();
+		expect(waiting).toEqual([]);
+	});
+
+	it("runs while a delete can still be undone, and is null before Sync is on", async () => {
+		const { controller, passes } = setup();
+		await controller.start();
+		await settle();
+		controller.hold();
+		expect(await controller.finish()).toMatchObject({ status: "synced" });
+		expect(passes).toHaveLength(2);
+
+		const off = setup({ gate: "off" });
+		await off.controller.start();
+		expect(await off.controller.finish()).toBeNull();
 	});
 });

@@ -97,7 +97,7 @@
 			"namespace_id": "1006",
 			"simple": { "limit": 500, "period": 60 }
 		},
-		// Sync requests, per Account: 10 a minute (~600 an hour, ticket 53).
+		// Sync pushes and consent answers, per Account: 10 a minute (~600 an hour, ticket 53).
 		{
 			"name": "SYNC_LIMITER",
 			"namespace_id": "1007",
@@ -110,6 +110,13 @@
 			"name": "SYNC_TEXT_LIMITER",
 			"namespace_id": "1008",
 			"simple": { "limit": 120, "period": 60 }
+		},
+		// Sync pulls, per Account: every pass reads the whole account, in pages of up to 1,000
+		// records of each kind.
+		{
+			"name": "SYNC_PULL_LIMITER",
+			"namespace_id": "1009",
+			"simple": { "limit": 60, "period": 60 }
 		}
 	],
 	// One EU D1 for every module; each owns its prefixed tables.

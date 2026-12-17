@@ -27,6 +27,8 @@ export type SyncQueue = {
 	markDirty(reason: DirtyReason): void;
 	/** Runs a pass now, or joins the one already running. */
 	flush(): Promise<SyncOutcome | null>;
+	/** Settles with the outcome of the pass in flight, or null when none is. */
+	idle(): Promise<SyncOutcome | null>;
 	/** Whether a pass is in flight or a retry is waiting. */
 	readonly busy: boolean;
 	/** Cancels any pending retry. The queue can be marked dirty again afterwards. */
@@ -126,6 +128,7 @@ export function createSyncQueue({
 			void flush();
 		},
 		flush,
+		idle: async () => running,
 		get busy() {
 			return running !== null || retry !== null;
 		},

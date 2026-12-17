@@ -13,6 +13,7 @@ import {
 import { onDestroy, onMount, untrack } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
 import { gainFor } from "#lib/audio/system.ts";
+import { library } from "#lib/library/instance.ts";
 import { languageName } from "#lib/library/languages.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { trackEvent } from "#lib/telemetry.ts";
@@ -67,6 +68,7 @@ import {
 	type SleepTimer,
 } from "./listen/sleep.ts";
 import { routeSpeaker, type Speaker } from "./listen/speaker.ts";
+import { recordListenPrefs } from "./listen/synced-listen.ts";
 import { pickVoice, type VoiceLike } from "./listen/voices.ts";
 import type { ModeProps } from "./modes.ts";
 import PacerView from "./PacerView.svelte";
@@ -484,8 +486,17 @@ function chooseVoice(uri: string | undefined) {
 	}
 	sampleChoice = null;
 	if (uri === KOKORO_VOICE.voiceURI) gaveWay = null;
-	prefs = withVoice(prefs, language, uri);
+	keepPrefs(withVoice(prefs, language, uri, Date.now()));
+}
+
+/** Keeps Listen's preferences here, and a synced one in the Library too, which Sync sends. */
+function keepPrefs(next: ListenPrefs) {
+	const before = prefs;
+	prefs = next;
 	savePrefs(storage, prefs);
+	void Promise.resolve()
+		.then(() => recordListenPrefs(library(), before, next))
+		.catch(() => undefined);
 }
 
 function answerConsent(allow: boolean) {
@@ -504,8 +515,7 @@ async function downloadVoice() {
 }
 
 function changeRate(direction: 1 | -1) {
-	prefs = withRate(prefs, stepRate(prefs.rate, direction));
-	savePrefs(storage, prefs);
+	keepPrefs(withRate(prefs, stepRate(prefs.rate, direction)));
 }
 </script>
 

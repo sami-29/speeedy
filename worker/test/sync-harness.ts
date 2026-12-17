@@ -85,6 +85,7 @@ export async function call(path: string, init: CallInit = {}) {
 export const UNLIMITED = {
 	SYNC_LIMITER: { limit: async () => ({ success: true }) },
 	SYNC_TEXT_LIMITER: { limit: async () => ({ success: true }) },
+	SYNC_PULL_LIMITER: { limit: async () => ({ success: true }) },
 };
 
 /**

@@ -16,6 +16,7 @@ import {
 } from "../../app/src/lib/sync/engine.ts";
 import {
 	browserFetch,
+	call,
 	NOW,
 	signIn,
 	UNLIMITED,
@@ -47,6 +48,8 @@ function device(
 	const documents = new Map<string, Held>();
 	/** Listed by the account, with the text still to download (ticket 55). */
 	const awaiting = new Map<string, SyncDocument>();
+	/** Awaited, and the account no longer has the text either (ticket 56). */
+	const gone = new Set<string>();
 	const library: Omit<DeviceState, "generation" | "documents"> = {
 		tombstones: [],
 		sessions: [],
@@ -69,6 +72,12 @@ function device(
 				break;
 			}
 			case "rekey-document": {
+				const listed = awaiting.get(write.from);
+				if (listed && !awaiting.has(write.to)) {
+					awaiting.delete(write.from);
+					awaiting.set(write.to, { ...listed, id: write.to });
+					if (gone.delete(write.from)) gone.add(write.to);
+				}
 				const held = documents.get(write.from);
 				if (!held || documents.has(write.to)) break;
 				documents.delete(write.from);
@@ -82,6 +91,8 @@ function device(
 			}
 			case "remove-document":
 				documents.delete(write.id);
+				awaiting.delete(write.id);
+				gone.delete(write.id);
 				break;
 			case "set-device-only": {
 				const held = documents.get(write.id);
@@ -93,6 +104,11 @@ function device(
 					};
 				break;
 			}
+			case "text-gone":
+				if (!awaiting.has(write.id)) break;
+				if (write.gone) gone.add(write.id);
+				else gone.delete(write.id);
+				break;
 			case "drop-tombstone":
 				library.tombstones = library.tombstones.filter(
 					(each) => each.id !== write.id,
@@ -118,11 +134,27 @@ function device(
 
 	const port: SyncPort = {
 		async readDevice(generation) {
+			// The Library lists a document whose text is still on its way, as the app's does.
+			const listed = [...awaiting.values()].map(
+				(record): DeviceDocument => ({
+					...record,
+					deviceOnly: false,
+					deviceOnlyChangedAt: 0,
+					awaitingText: true,
+					...(gone.has(record.id) ? { textGone: true as const } : {}),
+				}),
+			);
 			return {
 				generation,
-				documents: [...documents.values()].map((held) => ({ ...held.meta })),
+				documents: [
+					...[...documents.values()].map((held) => ({ ...held.meta })),
+					...listed,
+				],
 				...structuredClone(library),
 			};
+		},
+		async document(id) {
+			return documents.get(id)?.meta ?? null;
 		},
 		async applyWrites(writes) {
 			for (const write of writes) apply(write);
@@ -132,25 +164,29 @@ function device(
 			return held ? JSON.stringify(held.text) : null;
 		},
 		async awaitingText() {
-			return [...awaiting.values()].sort(
-				(a, b) => b.positionChangedAt - a.positionChangedAt,
-			);
+			return [...awaiting.values()]
+				.filter((record) => !gone.has(record.id))
+				.sort((a, b) => b.positionChangedAt - a.positionChangedAt);
 		},
 		async receive(record: SyncDocument, text: string) {
 			const parsed = JSON.parse(text) as Document;
-			if ((await hashDocument(parsed)) !== record.contentHash) return;
+			if ((await hashDocument(parsed)) !== record.contentHash) return "refused";
 			awaiting.delete(record.id);
 			documents.set(record.id, {
 				meta: { ...record, deviceOnly: false, deviceOnlyChangedAt: 0 },
 				text: parsed,
 			});
+			return "stored";
 		},
 		newId: () => `${name}-again-${++ids}`,
 		now: () => clock,
 	};
 
 	return {
+		port,
 		documents,
+		awaiting,
+		gone,
 		library,
 		get cursor() {
 			return cursor;
@@ -259,6 +295,37 @@ describe("the Worker's limits on a First sync", () => {
 		for (let n = 0; n < 30; n++) await laptop.add(doc(`Book number ${n}.`));
 		const outcome = await laptop.sync();
 		expect(outcome).toMatchObject({ status: "synced", uploaded: 30 });
+	});
+});
+
+describe("the Worker's limits on a long history (security review of 55, M4)", () => {
+	it("pulls thousands of Sessions and sends a delete within one minute's limits", async () => {
+		const { cookie, accountId } = await signIn("long-history@example.com");
+		const laptop = device(cookie, "laptop");
+		const id = await laptop.add(doc("Deleted after years of reading."));
+		await laptop.sync();
+		await env.DB.batch([
+			env.DB.prepare(
+				`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2500)
+				 INSERT INTO sync_sessions (account_id, id, document_id, date, started_at, active_ms, words_read, wpm, finished, seq)
+				 SELECT ?1, 'old-' || i, NULL, '2026-01-01', i, 1000, 5, 300, 0, 100 + i FROM n`,
+			).bind(accountId),
+			env.DB.prepare(
+				"UPDATE sync_accounts SET counter = 5000 WHERE account_id = ?1",
+			).bind(accountId),
+		]);
+		const bindings = {
+			SYNC_LIMITER: perMinute(10),
+			SYNC_TEXT_LIMITER: perMinute(120),
+			SYNC_PULL_LIMITER: perMinute(60),
+		};
+		const phone = device(cookie, "phone", bindings);
+		expect(await phone.sync()).toMatchObject({ status: "synced" });
+		expect(phone.library.sessions).toHaveLength(2500);
+		expect([...phone.awaiting.keys()]).toEqual([id]);
+		// Every pass reads it all again, and still fits beside the others of that minute.
+		for (let n = 0; n < 6; n++)
+			expect(await phone.sync()).toMatchObject({ status: "synced" });
 	});
 });
 
@@ -412,5 +479,60 @@ describe("two devices of one Account, through the real Worker", () => {
 
 		await laptop.sync();
 		expect(laptop.documents.size).toBe(1);
+	});
+});
+
+describe("a text that never downloaded when the server copy is wiped (ticket 56)", () => {
+	const answer = (cookie: string, consent: "on" | "off") =>
+		call("/api/sync/consent", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ consent }),
+		});
+
+	it("is marked gone on the device that never had it, every pass succeeds, and it comes back once uploaded", async () => {
+		const { cookie: laptopCookie, accountId } =
+			await signIn("wiped@example.com");
+		const phoneSignIn = await signIn("wiped@example.com", {
+			plus: false,
+			consent: null,
+		});
+		const laptop = device(laptopCookie, "laptop", UNLIMITED, accountId);
+		// The phone lists the account's documents but has not downloaded their texts yet.
+		const phone = device(phoneSignIn.cookie, "phone");
+		const text = doc("Read on the laptop, listed on the phone.");
+		const id = await laptop.add(text, "Listed only");
+		expect(await laptop.sync()).toMatchObject({
+			status: "synced",
+			uploaded: 1,
+		});
+		expect(await phone.sync()).toMatchObject({ status: "synced" });
+		expect([...phone.awaiting.keys()]).toEqual([id]);
+
+		// Sync turned off and on again: the server copy is gone, texts included.
+		expect((await answer(laptopCookie, "off")).status).toBe(200);
+		expect((await answer(laptopCookie, "on")).status).toBe(200);
+
+		const first = await phone.sync();
+		expect(first).toMatchObject({ status: "synced", uploaded: 0 });
+		expect(phone.gone.has(id)).toBe(true);
+		// The next pass has nothing to do: no pass retries it forever.
+		expect(await phone.sync()).toMatchObject({ status: "synced", writes: 0 });
+
+		// The laptop, which has the text, runs its First sync and uploads it again.
+		expect(await laptop.sync()).toMatchObject({
+			status: "synced",
+			uploaded: 1,
+		});
+		expect(await phone.sync()).toMatchObject({ status: "synced" });
+		expect(phone.gone.has(id)).toBe(false);
+		const downloaded = await downloadTexts({
+			port: phone.port,
+			fetcher: browserFetch(phoneSignIn.cookie, UNLIMITED),
+			account: phoneSignIn.accountId,
+		});
+		expect(downloaded).toMatchObject({ downloaded: 1 });
+		expect(phone.documents.get(id)?.text).toEqual(text);
 	});
 });

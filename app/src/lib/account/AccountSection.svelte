@@ -1,11 +1,24 @@
 <script lang="ts">
 import { PLANS, type Surface } from "@speeedy/contracts";
-import { onMount } from "svelte";
+import { onMount, tick } from "svelte";
 import { PLUS_ON_SALE } from "#lib/legal/status.ts";
+import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { plusOffer } from "#lib/support.ts";
-import { onSync, type SyncSummary, syncSummary } from "#lib/sync/events.ts";
-import { readConsent, saveConsent } from "#lib/sync/transport.ts";
+import {
+	forgetSyncStatus,
+	onSync,
+	type SyncProblem,
+	type SyncSummary,
+	savedStatus,
+	syncSummary,
+} from "#lib/sync/events.ts";
+import SyncConsent from "#lib/sync/SyncConsent.svelte";
+import {
+	type PlusEnded,
+	readConsent,
+	saveConsent,
+} from "#lib/sync/transport.ts";
 import { visitContext } from "#lib/visit.ts";
 import VoiceHours from "#lib/voice/VoiceHours.svelte";
 import {
@@ -52,10 +65,70 @@ let syncAccount: string | undefined;
 /** Room used, the last document kept here and the texts downloading (ticket 55). */
 let summary = $state.raw<SyncSummary>(syncSummary());
 onMount(() =>
-	onSync(() => {
+	onSync((event) => {
 		summary = syncSummary();
+		// Signed out from elsewhere, or the Account is gone: this page is signed out now.
+		if (
+			event.kind === "outcome" &&
+			event.outcome.status === "unavailable" &&
+			event.outcome.reason === "signed-out" &&
+			account?.kind === "signed_in"
+		) {
+			account = { kind: "signed_out" };
+			sync = null;
+		}
 	}),
 );
+/** Plus ended: Sync is paused, and the synced copy is kept until then (ticket 56). */
+let paused = $state.raw<PlusEnded | null>(null);
+/** When this device last synced for the Account shown, from an earlier visit. */
+let saved = $state.raw(savedStatus());
+/** The clock "Last synced …" is counted from, moved on every minute. */
+let now = $state(Date.now());
+onMount(() => {
+	const timer = window.setInterval(() => {
+		now = Date.now();
+	}, 60_000);
+	return () => window.clearInterval(timer);
+});
+/** The one status line's state: the last pass's, or Plus ended as the consent read says. */
+const syncState = $derived<SyncProblem | null>(
+	summary.problem ?? (paused ? { kind: "plus-ended", ...paused } : null),
+);
+const lastSynced = $derived(
+	summary.lastSyncedAt ??
+		(saved !== null && saved.account === syncAccount
+			? saved.lastSyncedAt
+			: null),
+);
+const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
+/** "4 minutes ago", "3 hours ago", "2 days ago": never less than a minute. */
+function ago(at: number): string {
+	const minutes = Math.max(1, Math.round((now - at) / 60_000));
+	if (minutes < 60) return relative.format(-minutes, "minute");
+	const hours = Math.round(minutes / 60);
+	if (hours < 24) return relative.format(-hours, "hour");
+	return relative.format(-Math.round(hours / 24), "day");
+}
+const shortDay = new Intl.DateTimeFormat(undefined, {
+	day: "numeric",
+	month: "short",
+});
+let syncing = $state(false);
+/** Sync now: a pass, or the one already running. */
+async function syncNow() {
+	syncing = true;
+	await import("#lib/sync/instance.ts")
+		.then((sync) => sync.pullSync())
+		.catch(() => null);
+	syncing = false;
+}
+/** Turning Sync off asks once; turning it on again shows the consent screen. */
+let offDialog = $state<HTMLDialogElement>();
+let offCancel = $state<HTMLButtonElement>();
+let consentOpen = $state(false);
+/** Sign-out's "Also remove my synced Library from this device", unchecked. */
+let removeLibrary = $state(false);
 
 const { syncBytes, syncDocumentBytes } = PLANS.plus.limits;
 const limitLabel = `${syncBytes / 1_000_000_000} GB`;
@@ -81,27 +154,55 @@ onMount(async () => {
 	if (typeof status === "string") return;
 	// The settings shown are this Account's: a change to them names it.
 	syncAccount = status.account;
+	saved = savedStatus();
 	if (status.sync && status.consent === "on") sync = "on";
+	// Plus ended with Sync on: paused, not off. The server copy is kept for now.
+	if (!status.sync && status.consent === "on" && status.plusEnded) {
+		sync = "on";
+		paused = status.plusEnded;
+	}
 });
 
 /** Sync reads the gate again: it stops when the Account is signed out or turned Sync off. */
 const restartSync = () =>
 	void import("#lib/sync/instance.ts").then((sync) => sync.restartSync());
 
-/** Turning Sync off deletes the server copy (the Worker wipes it); on starts it again. */
-async function setSync(consent: "on" | "off") {
+/**
+ * Turning Sync off deletes the server copy at once (the Worker wipes it, texts included) and
+ * leaves this device as it is; on again starts a fresh First sync.
+ */
+async function setSync(consent: "on" | "off"): Promise<boolean> {
 	busy = true;
 	syncProblem = "";
-	const saved =
+	const done =
 		syncAccount !== undefined &&
 		(await saveConsent(fetch, consent, syncAccount));
 	busy = false;
-	if (!saved) {
+	if (!done) {
 		syncProblem = m.account_sync_failed();
-		return;
+		return false;
 	}
 	sync = consent;
+	paused = null;
 	restartSync();
+	return true;
+}
+
+async function askTurnOff() {
+	offDialog?.showModal();
+	await tick();
+	offCancel?.focus();
+}
+
+async function answerTurnOff(off: boolean) {
+	offDialog?.close();
+	if (off) await setSync("off");
+}
+
+/** The consent screen's answer when Sync is turned back on: "Not now" leaves it off. */
+async function answerConsent(given: "on" | "off"): Promise<boolean> {
+	if (given === "off") return true;
+	return setSync("on");
 }
 
 const SURFACE_NAMES: Record<Surface, () => string> = {
@@ -113,31 +214,88 @@ const SURFACE_NAMES: Record<Surface, () => string> = {
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
-function signedOut() {
+function signedOut(removal: Removal = { removed: false, extra: "" }) {
 	account = { kind: "signed_out" };
-	note = m.account_signed_out();
+	const lead = removal.removed
+		? m.account_signed_out_removed()
+		: m.account_signed_out();
+	note = removal.extra ? `${lead} ${removal.extra}` : lead;
 	sync = null;
-	restartSync();
+	// Signed out here on purpose: no "You were signed out on this device" line follows.
+	forgetSyncStatus();
+	saved = null;
+	// What is made here from now on is nobody's, whatever the gate can be read as.
+	void library()
+		.setSignedIn(null)
+		.catch(() => undefined)
+		.then(restartSync);
+}
+
+/**
+ * With the box ticked, before the session ends: a last pass, then this Account's synced
+ * Library leaves this device, except what the account has not got yet. Says what stayed.
+ */
+type Removal = { removed: boolean; extra: string };
+
+async function removeSyncedHere(): Promise<Removal | "unreachable"> {
+	if (!removeLibrary || syncAccount === undefined || sync !== "on" || paused)
+		return { removed: false, extra: "" };
+	const forAccount = syncAccount;
+	const removed = await import("#lib/sync/instance.ts")
+		.then((sync) => sync.removeLibraryHere(forAccount))
+		.catch(() => "unreachable" as const);
+	if (removed === "unreachable") return removed;
+	return {
+		removed: removed.removed > 0,
+		extra: removed.unsynced > 0 ? m.account_sign_out_kept_unsynced() : "",
+	};
+}
+
+type SignOut = () => ReturnType<typeof signOut>;
+/**
+ * The sign-out waiting for the reader's choice, because the Library could not be removed
+ * first: signed out, they could not try again on what may be a shared device.
+ */
+let waitingSignOut = $state.raw<SignOut | null>(null);
+let retryButton = $state<HTMLButtonElement>();
+
+/** Ends this device's session with `request`. `anyway`: the synced Library may stay here. */
+async function leave(request: SignOut, anyway = false) {
+	busy = true;
+	problem = "";
+	waitingSignOut = null;
+	const removal = anyway
+		? { removed: false, extra: m.account_sign_out_remove_unreachable() }
+		: await removeSyncedHere();
+	if (removal === "unreachable") {
+		busy = false;
+		waitingSignOut = request;
+		await tick();
+		retryButton?.focus();
+		return;
+	}
+	const result = await request();
+	busy = false;
+	if (result !== "failed") return signedOut(removal);
+	problem = m.account_sign_in_failed();
+	// Sync goes on, and brings back what was removed for the sign-out.
+	if (removeLibrary)
+		await import("#lib/sync/instance.ts")
+			.then((sync) => sync.resumeSync())
+			.catch(() => undefined);
 }
 
 async function end(item: SignInItem) {
+	if (item.current) return leave(() => signOut(undefined));
 	busy = true;
 	problem = "";
-	const result = await signOut(item.current ? undefined : item.id);
+	const result = await signOut(item.id);
 	busy = false;
 	if (result === "failed") problem = m.account_sign_in_failed();
-	else if (item.current) signedOut();
 	else account = await readAccount();
 }
 
-async function endEverywhere() {
-	busy = true;
-	problem = "";
-	const result = await signOutEverywhere();
-	busy = false;
-	if (result === "failed") problem = m.account_sign_in_failed();
-	else signedOut();
-}
+const endEverywhere = () => leave(() => signOutEverywhere());
 
 const EMAIL_PROBLEMS: Record<
 	Exclude<
@@ -230,9 +388,39 @@ async function manageBilling() {
 					</li>
 				{/each}
 			</ul>
+			<!-- Only while Sync runs: what is safe to remove is read from the account. -->
+			{#if sync === "on" && paused === null}
+				<label class="check">
+					<input type="checkbox" bind:checked={removeLibrary} disabled={busy} />
+					<span>{m.account_sign_out_remove()}</span>
+				</label>
+			{/if}
 			<button class="text-button" type="button" disabled={busy} onclick={endEverywhere}
 				>{m.account_sign_out_everywhere()}</button
 			>
+			<div aria-live="assertive">
+				{#if waitingSignOut && removeLibrary}
+					{@const request = waitingSignOut}
+					<div class="choice" data-testid="account-remove-failed">
+						<p class="problem" role="alert">{m.account_sign_out_remove_failed()}</p>
+						<div class="flex flex-wrap items-center gap-s-2">
+							<button
+								type="button"
+								class="button-primary"
+								bind:this={retryButton}
+								disabled={busy}
+								onclick={() => leave(request)}>{m.account_sign_out_retry()}</button
+							>
+							<button
+								type="button"
+								class="segment border-2 border-ink"
+								disabled={busy}
+								onclick={() => leave(request, true)}>{m.account_sign_out_anyway()}</button
+							>
+						</div>
+					</div>
+				{/if}
+			</div>
 		</div>
 
 		<details class="part">
@@ -280,10 +468,41 @@ async function manageBilling() {
 		{#if sync}
 			<div class="part" data-testid="account-sync">
 				<h3>{m.account_sync_title()}</h3>
-				<div aria-live="polite">
-					<p class="muted" role="status">
-						{sync === "on" ? m.account_sync_on() : m.account_sync_off()}
-					</p>
+				<!-- One status line: every state replaces it rather than stacking (ticket 56). -->
+				<div aria-live="polite" data-testid="account-sync-status">
+					{#if sync === "off"}
+						<p class="muted" role="status">{m.account_sync_off()}</p>
+					{:else if syncState?.kind === "plus-ended"}
+						<p class="muted" role="status">
+							{m.account_sync_plus_ended({
+								ended: shortDay.format(syncState.endedAt),
+								kept: shortDay.format(syncState.keptUntil),
+							})}
+							{#if billing}
+								<a class="link" href="/plus">{m.account_sync_resubscribe()}</a>
+							{/if}
+						</p>
+					{:else if syncState?.kind === "update"}
+						<p class="problem" role="alert">{m.account_sync_update()}</p>
+					{:else if syncState?.kind === "unreachable"}
+						<p class="muted" role="status">
+							{lastSynced === null
+								? m.account_sync_unreachable_never()
+								: m.account_sync_unreachable({ ago: ago(lastSynced) })}
+						</p>
+					{:else if lastSynced !== null}
+						<p class="muted" role="status">
+							{m.account_sync_last({ ago: ago(lastSynced) })} ·
+							<button
+								class="text-button"
+								type="button"
+								disabled={busy || syncing}
+								onclick={syncNow}>{m.account_sync_now()}</button
+							>
+						</p>
+					{:else}
+						<p class="muted" role="status">{m.account_sync_on()}</p>
+					{/if}
 				</div>
 				{#if sync === "on" && summary.download}
 					{@const { done, total } = summary.download}
@@ -331,12 +550,15 @@ async function manageBilling() {
 					</div>
 				{/if}
 				{#if sync === "on"}
-					<button class="text-button" type="button" disabled={busy} onclick={() => setSync("off")}
+					<button class="text-button" type="button" disabled={busy} onclick={askTurnOff}
 						>{m.account_sync_turn_off()}</button
 					>
 				{:else}
-					<button class="text-button" type="button" disabled={busy} onclick={() => setSync("on")}
-						>{m.account_sync_turn_on()}</button
+					<button
+						class="text-button"
+						type="button"
+						disabled={busy}
+						onclick={() => (consentOpen = true)}>{m.account_sync_turn_on()}</button
 					>
 				{/if}
 				{#if syncProblem}
@@ -369,11 +591,43 @@ async function manageBilling() {
 			{/if}
 		</div>
 	</section>
+{:else if account?.kind === "signed_out" && saved !== null}
+	<!-- This device was syncing when its session ended elsewhere: its changes are held. -->
+	<p class="problem signed-out" role="alert" data-testid="account-sync-signed-out">
+		{m.account_sync_signed_out()}
+		<a class="link" href="/account/sign-in?next=/account">{m.plus_sign_in()}</a>
+	</p>
 {:else if account?.kind === "signed_out" && PLUS_ON_SALE}
 	<p class="muted signed-out">
 		{m.plus_have_it()}
 		<a class="link" href="/account/sign-in?next=/account">{m.plus_sign_in()}</a>
 	</p>
+{/if}
+
+<dialog
+	bind:this={offDialog}
+	onkeydown={(event) => event.stopPropagation()}
+	aria-labelledby="sync-off-confirm"
+	data-testid="sync-off-confirm"
+>
+	<div class="page-column py-s-5 grid content-start gap-s-4">
+		<h2 class="headline max-w-[24ch]" id="sync-off-confirm">{m.account_sync_off_confirm()}</h2>
+		<div class="flex flex-wrap items-center gap-s-2">
+			<button type="button" class="button-primary" onclick={() => answerTurnOff(true)}
+				>{m.account_sync_turn_off()}</button
+			>
+			<button
+				type="button"
+				class="segment border-2 border-ink"
+				bind:this={offCancel}
+				onclick={() => answerTurnOff(false)}>{m.library_cancel()}</button
+			>
+		</div>
+	</div>
+</dialog>
+
+{#if consentOpen}
+	<SyncConsent onanswer={answerConsent} onclose={() => (consentOpen = false)} />
 {/if}
 
 <style>
@@ -384,7 +638,7 @@ async function manageBilling() {
 		border-top: 1px solid var(--color-rule);
 	}
 
-	h2 {
+	.account h2 {
 		font-size: 1.125rem;
 		font-weight: 700;
 		letter-spacing: -0.015em;
@@ -512,6 +766,12 @@ async function manageBilling() {
 		font-weight: 600;
 	}
 
+	.choice {
+		display: grid;
+		gap: 0.75rem;
+		padding-block: 0.5rem;
+	}
+
 	.meter-row {
 		display: grid;
 		gap: 0.375rem;
@@ -536,6 +796,36 @@ async function manageBilling() {
 		.fill {
 			transition: none;
 		}
+	}
+
+	dialog {
+		width: 100%;
+		max-width: 100%;
+		height: 100dvh;
+		max-height: 100dvh;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		background: var(--color-paper);
+		color: var(--color-ink);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 0.625rem;
+		min-height: 44px;
+		cursor: pointer;
+	}
+
+	.check input {
+		flex: none;
+		width: 24px;
+		height: 24px;
+		margin: 0;
+		accent-color: var(--color-ink);
 	}
 
 	.note,

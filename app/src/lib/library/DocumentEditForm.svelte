@@ -1,4 +1,5 @@
 <script lang="ts">
+import { MAX_TITLE_LENGTH } from "@speeedy/sync";
 import { tick, untrack } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { syncIsOn } from "#lib/sync/events.ts";
@@ -92,6 +93,7 @@ const choices = $derived<string[]>(
 			id="title-{doc.id}"
 			type="text"
 			class="mt-s-1 block w-full border-2 border-ink bg-paper p-s-1 text-ink"
+			maxlength={MAX_TITLE_LENGTH}
 			bind:value={title}
 		/>
 	</div>

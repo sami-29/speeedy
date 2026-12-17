@@ -53,8 +53,12 @@ const withdrawnMidRequest = (
 			return { success: true };
 		},
 	};
-	// Texts count against their own limiter: either one is the gate's last step.
-	return { SYNC_LIMITER: limiter, SYNC_TEXT_LIMITER: limiter };
+	// Pulls and texts count against their own limiters: whichever it is, it is the last step.
+	return {
+		SYNC_LIMITER: limiter,
+		SYNC_TEXT_LIMITER: limiter,
+		SYNC_PULL_LIMITER: limiter,
+	};
 };
 
 /** The consent read, without the Account ID it always carries (asserted on its own). */

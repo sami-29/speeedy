@@ -1,15 +1,13 @@
 import { type AccountEnv, accountR2Prefix, purgeR2Prefix } from "./account";
 import { sweepAuth } from "./auth";
 import { eraseAccountProviders } from "./billing";
-import { PERIOD_GRACE_MS } from "./billing/entitlement";
+import { ENDED_PLUS_GRACE_MS, PERIOD_GRACE_MS } from "./billing/entitlement";
 import { ProviderError } from "./billing/provider";
 import { sendMail } from "./mail";
 
 export const DAILY_CRON = "0 3 * * *";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** How long an ended Plus Account and its server copy stay before deletion (privacy policy). */
-export const ENDED_PLUS_GRACE_MS = 30 * DAY_MS;
 /** Warning email sent this long before the 30-day deletion (and before forced-switch end). */
 export const FINAL_WARNING_BEFORE_MS = 7 * DAY_MS;
 /** Announced-but-never-uploaded sync documents are cleared after this long. */

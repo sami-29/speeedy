@@ -331,11 +331,16 @@ test.describe("Turn Sync off on the account page (review M2)", () => {
 
 		const part = page.getByTestId("account-sync");
 		await expect(part.getByRole("heading", { name: "Sync" })).toBeVisible();
-		await expect(part.getByRole("status")).toHaveText(/Sync is on/);
+		await expect(part.getByRole("status")).toHaveText(/Sync is on|Last synced/);
 		const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
 		expect(results.violations).toEqual([]);
 
+		// It asks once first (ticket 56).
 		await part.getByRole("button", { name: "Turn Sync off" }).click();
+		await page
+			.getByTestId("sync-off-confirm")
+			.getByRole("button", { name: "Turn Sync off" })
+			.click();
 		await expect(part.getByRole("status")).toHaveText(
 			"Sync is off, and the server copy is deleted. Your Library stays on this device.",
 		);
@@ -348,8 +353,13 @@ test.describe("Turn Sync off on the account page (review M2)", () => {
 		expect(pulls).not.toContain("off");
 		const pullsWhileOff = pulls.length;
 
+		// On again goes through the consent screen (ticket 56).
 		await part.getByRole("button", { name: "Turn Sync back on" }).click();
-		await expect(part.getByRole("status")).toHaveText(/Sync is on/);
+		await page
+			.getByTestId("sync-consent")
+			.getByRole("button", { name: "Turn on Sync" })
+			.click();
+		await expect(part.getByRole("status")).toHaveText(/Sync is on|Last synced/);
 		expect(posted).toEqual([{ consent: "off" }, { consent: "on" }]);
 		// Started again: it pulls.
 		await expect.poll(() => pulls.length).toBeGreaterThan(pullsWhileOff);

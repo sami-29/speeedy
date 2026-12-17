@@ -104,6 +104,11 @@ export type SyncController = {
 	/** The reader's answer to First sync's question: runs the pass with it. */
 	answer(answer: FirstSyncAnswer): Promise<SyncOutcome | null>;
 	stop(): void;
+	/**
+	 * One last pass, then stops and waits until nothing runs. The outcome of the last pass
+	 * that ran; null when Sync is not on, or still waits for First sync's answer.
+	 */
+	finish(): Promise<SyncOutcome | null>;
 };
 
 /** How long a gate reading holds while the page is away. */
@@ -315,6 +320,13 @@ export function createSyncController(
 			firstSyncAnswer = answer;
 			asking = false;
 			return queue.flush();
+		},
+		async finish() {
+			// A delete that can still be undone holds no last pass: the merge leaves it out.
+			const last = live() && !asking ? await queue.flush() : null;
+			controller.stop();
+			// A change during that pass has it run again at once: that one is the last.
+			return (await queue.idle()) ?? last;
 		},
 		stop() {
 			stopped = true;

@@ -7,6 +7,7 @@ import {
 import {
 	type DailyGoalChange,
 	isSettingValue,
+	MAX_TITLE_LENGTH,
 	mergeDocument,
 	mergeInsertOnce,
 	mergeSession,
@@ -27,7 +28,7 @@ import {
 	purgeR2Prefix,
 } from "./account";
 import { clock, requireSession } from "./auth";
-import { entitlementOf } from "./billing/entitlement";
+import { entitlementOf, plusEnded } from "./billing/entitlement";
 import { readJson } from "./body";
 import { json, notFound } from "./respond";
 import { refuseCrossSite } from "./same-site";
@@ -51,8 +52,8 @@ export const MAX_PENDING_ANNOUNCES = 100;
 
 /** An announce older than this no longer counts against the cap; the daily sweep removes it. */
 const PENDING_WINDOW_MS = 60 * 60_000;
-const PULL_PAGE_DEFAULT = 100;
-const PULL_PAGE_MAX = 200;
+/** Records of each kind in one page of a pull: a long history takes a few, not dozens. */
+const PULL_PAGE_MAX = 1000;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const SAFE_HASH = /^[0-9a-f]{64}$/;
 const ALLOWED_SETTINGS = new Set(SYNCED_SETTINGS);
@@ -132,9 +133,10 @@ interface SyncGateOk {
  * their own, higher one: a First sync sends one announce and one upload per document. The
  * storage quota does not bound these requests by itself: a pending announce costs no quota.
  * What bounds them is `MAX_PENDING_ANNOUNCES`, the quota check before an upload reads its
- * body, and dropping an announce whose upload could not go live.
+ * body, and dropping an announce whose upload could not go live. Pulls have their own too: a
+ * long history takes several pages a pass, which would leave no room to push its deletes.
  */
-type SyncLimit = "records" | "texts";
+type SyncLimit = "records" | "texts" | "pulls";
 
 /**
  * The Account a call is for (`x-sync-account`): the one the pass's pull answered for. A call
@@ -175,13 +177,22 @@ async function gateSync(
 	const entitlement = await entitlementOf(env, signedIn.account.id, now);
 	const account = entitlement ? { entitlement } : null;
 	if (!hasFeature(account, "sync")) {
-		return { ok: false, response: json(403, { error: "plus_inactive" }) };
+		// A paused Account learns when Plus ended and how long its synced copy is kept.
+		const ended = await plusEnded(env, signedIn.account.id, now);
+		return {
+			ok: false,
+			response: json(403, { error: "plus_inactive", ...ended }),
+		};
 	}
 	if (needsConsent && (await consentOf(env, signedIn.account.id)) !== "on") {
 		// Nothing is stored or served until the Account has agreed on the consent screen.
 		return { ok: false, response: json(403, { error: "sync_off" }) };
 	}
-	const limiter = counts === "texts" ? env.SYNC_TEXT_LIMITER : env.SYNC_LIMITER;
+	const limiter = {
+		records: env.SYNC_LIMITER,
+		texts: env.SYNC_TEXT_LIMITER,
+		pulls: env.SYNC_PULL_LIMITER,
+	}[counts];
 	const limited = await limiter.limit({ key: `sync:${signedIn.account.id}` });
 	if (!limited.success) {
 		return { ok: false, response: json(429, { error: "rate_limited" }) };
@@ -210,6 +221,9 @@ interface SyncAccountRow {
 	used_bytes: number;
 }
 
+const READ_SYNC_ACCOUNT =
+	"SELECT generation, counter, used_bytes FROM sync_accounts WHERE account_id = ?1";
+
 async function ensureSyncAccount(
 	env: Env,
 	accountId: string,
@@ -219,9 +233,7 @@ async function ensureSyncAccount(
 	)
 		.bind(accountId, crypto.randomUUID())
 		.run();
-	const row = await env.DB.prepare(
-		"SELECT generation, counter, used_bytes FROM sync_accounts WHERE account_id = ?1",
-	)
+	const row = await env.DB.prepare(READ_SYNC_ACCOUNT)
 		.bind(accountId)
 		.first<SyncAccountRow>();
 	if (!row) throw new Error("sync_accounts row missing");
@@ -316,7 +328,7 @@ function validSyncDoc(doc: unknown): doc is SyncDocument {
 		SAFE_HASH.test(d.contentHash) &&
 		typeof d.title === "string" &&
 		d.title.trim().length > 0 &&
-		d.title.length <= 1000 &&
+		d.title.length <= MAX_TITLE_LENGTH &&
 		typeof d.language === "string" &&
 		d.language.length > 0 &&
 		d.language.length <= 35 &&
@@ -410,81 +422,71 @@ function validTrainingResult(t: unknown): t is TrainingResult {
 
 /** `GET /api/sync/pull?cursor=<gen>.<seq>&limit=<n>` */
 async function pull(request: Request, env: AccountEnv): Promise<Response> {
-	const gate = await gateSync(request, env, false);
+	const gate = await gateSync(request, env, false, true, "pulls");
 	if (!gate.ok) return gate.response;
 	const { accountId, cookie } = gate;
-	const state = await ensureSyncAccount(env, accountId);
 	const url = new URL(request.url);
 	const parsed = parseCursor(url.searchParams.get("cursor"));
-	const reset = !parsed || parsed.generation !== state.generation;
-	const afterSeq = reset ? 0 : parsed.counter;
 	const rawLimit = Number(url.searchParams.get("limit"));
 	const pageLimit =
 		Number.isSafeInteger(rawLimit) && rawLimit > 0
 			? Math.min(rawLimit, PULL_PAGE_MAX)
-			: PULL_PAGE_DEFAULT;
+			: PULL_PAGE_MAX;
 
-	const [docs, tombs, sess, sets, goals, train] = await Promise.all([
+	const { generation } = await ensureSyncAccount(env, accountId);
+	const reset = parsed?.generation !== generation;
+	const afterSeq = reset || !parsed ? 0 : parsed.counter;
+	const page = (columns: string, table: string, live = "") =>
 		env.DB.prepare(
-			`SELECT * FROM sync_documents
-			 WHERE account_id = ?1 AND status = 'live' AND seq > ?2
-			 ORDER BY seq ASC LIMIT ?3`,
-		)
-			.bind(accountId, afterSeq, pageLimit + 1)
-			.all<DocRow>(),
-		env.DB.prepare(
-			`SELECT id, content_hash, deleted_at, seq FROM sync_tombstones
-			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
-		)
-			.bind(accountId, afterSeq, pageLimit + 1)
-			.all<{
-				id: string;
-				content_hash: string;
-				deleted_at: number;
-				seq: number;
-			}>(),
-		env.DB.prepare(
-			`SELECT * FROM sync_sessions
-			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
-		)
-			.bind(accountId, afterSeq, pageLimit + 1)
-			.all<SessionRow & { seq: number }>(),
-		env.DB.prepare(
-			`SELECT key, value_json, changed_at, seq FROM sync_settings
-			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
-		)
-			.bind(accountId, afterSeq, pageLimit + 1)
-			.all<{
-				key: string;
-				value_json: string;
-				changed_at: number;
-				seq: number;
-			}>(),
-		env.DB.prepare(
-			`SELECT id, minutes, effective_date, changed_at, seq FROM sync_daily_goals
-			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
-		)
-			.bind(accountId, afterSeq, pageLimit + 1)
-			.all<{
-				id: string;
-				minutes: number;
-				effective_date: string;
-				changed_at: number;
-				seq: number;
-			}>(),
-		env.DB.prepare(
-			`SELECT id, kind, completed_at, scores_json, seq FROM sync_training_results
-			 WHERE account_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
-		)
-			.bind(accountId, afterSeq, pageLimit + 1)
-			.all<{
-				id: string;
-				kind: string;
-				completed_at: number;
-				scores_json: string;
-				seq: number;
-			}>(),
+			`SELECT ${columns} FROM ${table}
+			 WHERE account_id = ?1 ${live} AND seq > ?2 ORDER BY seq ASC LIMIT ?3`,
+		).bind(accountId, afterSeq, pageLimit + 1);
+	// The counter and the rows are one moment: a row saved between two reads would be numbered
+	// past the counter and left out, as if the account no longer held it (security review of
+	// ticket 56, M1).
+	const [account, ...read] = await env.DB.batch([
+		env.DB.prepare(READ_SYNC_ACCOUNT).bind(accountId),
+		page("*", "sync_documents", "AND status = 'live'"),
+		page("id, content_hash, deleted_at, seq", "sync_tombstones"),
+		page("*", "sync_sessions"),
+		page("key, value_json, changed_at, seq", "sync_settings"),
+		page("id, minutes, effective_date, changed_at, seq", "sync_daily_goals"),
+		page("id, kind, completed_at, scores_json, seq", "sync_training_results"),
 	]);
+	const state = (account as D1Result<SyncAccountRow>).results[0];
+	// Wiped since the cursor was read against it: the next pull starts from the new copy.
+	if (!state || state.generation !== generation)
+		return json(503, { error: "sync_busy" }, { "set-cookie": cookie });
+	const [docs, tombs, sess, sets, goals, train] = read as [
+		D1Result<DocRow>,
+		D1Result<{
+			id: string;
+			content_hash: string;
+			deleted_at: number;
+			seq: number;
+		}>,
+		D1Result<SessionRow & { seq: number }>,
+		D1Result<{
+			key: string;
+			value_json: string;
+			changed_at: number;
+			seq: number;
+		}>,
+		D1Result<{
+			id: string;
+			minutes: number;
+			effective_date: string;
+			changed_at: number;
+			seq: number;
+		}>,
+		D1Result<{
+			id: string;
+			kind: string;
+			completed_at: number;
+			scores_json: string;
+			seq: number;
+		}>,
+	];
 
 	// When any table is truncated, cap the page at the minimum last-included seq across all
 	// truncated tables so no table's remaining rows are ever skipped by a higher seq in another.
@@ -1336,15 +1338,21 @@ async function consent(
 
 	// A read on every app open, like /api/plan: it does not spend the Sync requests a pass needs.
 	if (request.method === "GET") {
-		const entitlement = await entitlementOf(env, accountId, clock.now());
+		const now = clock.now();
+		const entitlement = await entitlementOf(env, accountId, now);
+		const sync = hasFeature(entitlement ? { entitlement } : null, "sync");
+		const ended = sync ? null : await plusEnded(env, accountId, now);
 		return json(
 			200,
 			{
-				sync: hasFeature(entitlement ? { entitlement } : null, "sync"),
+				sync,
 				consent: await consentOf(env, accountId),
 				// Which Account this is, so a shared device keeps one Account's Sync apart
 				// from another's (review M3).
 				account: accountId,
+				// Plus ended: Sync is paused, and the account page says until when the synced
+				// copy is kept (ticket 56).
+				...(ended ? { plusEnded: ended } : {}),
 			},
 			cookie,
 		);

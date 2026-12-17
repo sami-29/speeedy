@@ -431,6 +431,11 @@ const localOp = fc.oneof(
 		at,
 	}),
 	fc.record({
+		kind: fc.constant("undo" as const),
+		device: deviceIndex,
+		at,
+	}),
+	fc.record({
 		kind: fc.constant("flip" as const),
 		device: deviceIndex,
 		doc: pick,
@@ -504,6 +509,8 @@ class World {
 		device({ generation: null }),
 	);
 	server: ServerState = server();
+	/** What each device deleted last, for its Undo. */
+	private removed: ({ doc: DeviceDocument; at: number } | undefined)[] = [];
 	private count = 0;
 	private next = (prefix: string) => `${prefix}${++this.count}`;
 	newId = () => this.next("again-");
@@ -568,8 +575,28 @@ class World {
 					deviceOnly: !doc.deviceOnly,
 					deviceOnlyChangedAt: op.at,
 				}));
+			case "undo": {
+				// Pressed whenever: the delete may have reached the account long before.
+				const last = this.removed[op.device];
+				this.removed[op.device] = undefined;
+				if (last === undefined) return;
+				if (docs.some((doc) => doc.contentHash === last.doc.contentHash))
+					return;
+				this.devices[op.device] = {
+					...local,
+					documents: [
+						...local.documents,
+						{ ...last.doc, revivedAt: Math.max(op.at, last.at + 1) },
+					],
+					tombstones: local.tombstones.filter(
+						(each) => each.id !== last.doc.id,
+					),
+				};
+				return;
+			}
 			case "delete":
 				if (target === undefined) return;
+				this.removed[op.device] = { doc: target, at: op.at };
 				this.devices[op.device] = {
 					...local,
 					// As the Library does: its Sessions keep the language it is read in now.
@@ -589,6 +616,7 @@ class World {
 							id: target.id,
 							contentHash: target.contentHash,
 							deletedAt: op.at,
+							undoUntil: op.at + 5,
 						},
 					],
 				};
@@ -679,7 +707,7 @@ class World {
 		});
 		if (result.status !== "synced") throw new Error("asked after answering");
 		expect(applyPushRefusals(account, result)).toEqual([]);
-		holdsAfterSync(before, account, result);
+		holdsAfterSync(before, account, result, now);
 		this.devices[index] = result.device;
 		this.server = result.server;
 
@@ -707,6 +735,7 @@ function holdsAfterSync(
 	before: DeviceState,
 	account: ServerState,
 	result: Synced,
+	now: number,
 ) {
 	const after = result.device;
 	const next = result.server;
@@ -753,7 +782,14 @@ function holdsAfterSync(
 	// One copy of each text, on the server and on the device.
 	expect(distinct(next.documents.map((doc) => doc.contentHash))).toBe(true);
 	expect(distinct(after.documents.map((doc) => doc.contentHash))).toBe(true);
-	expect(after.tombstones).toEqual([]);
+	// Only a delete the reader can still undo waits here, and the account has not heard of it.
+	for (const each of after.tombstones) {
+		expect(each.undoUntil).toBeGreaterThan(now);
+		expect(result.push.tombstones).not.toContainEqual(
+			expect.objectContaining({ id: each.id }),
+		);
+		expect(docIn(after, each.id)).toBeUndefined();
+	}
 
 	// Nothing about a device-only document the account never had leaves the device.
 	const known = new Set([

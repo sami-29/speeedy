@@ -75,7 +75,7 @@ describe("a document from the account, before its text", () => {
 		});
 		expect(await store.load("a")).toBeNull();
 		expect(
-			(await createLibraryPort(store).awaitingText()).map((d) => d.id),
+			(await createLibraryPort(store).awaitingText("acct-1")).map((d) => d.id),
 		).toEqual(["a"]);
 	});
 
@@ -127,7 +127,94 @@ describe("a document from the account, before its text", () => {
 	});
 });
 
+// Security review of ticket 55, M1: a text arriving late must not bring back what was deleted.
+describe("a text that arrives after its document changed here", () => {
+	const listed = async (owner?: string) => {
+		const waiting = await record("a", "the account's text");
+		await store.applySync([
+			{ kind: "add-document", document: waiting },
+			...(owner === undefined
+				? []
+				: [
+						{
+							kind: "own" as const,
+							account: owner,
+							documents: ["a"],
+							sessions: [],
+							dailyGoalChanges: [],
+							trainingResults: [],
+						},
+					]),
+		]);
+		return waiting;
+	};
+
+	it("does not bring back a document deleted meanwhile, and Undo still works", async () => {
+		const waiting = await listed("acct-1");
+		const port = createLibraryPort(store);
+		const removed = await store.deleteDocument("a");
+		expect(
+			await port.receive(
+				waiting,
+				JSON.stringify(doc("the account's text")),
+				"acct-1",
+			),
+		).toBe("refused");
+		expect(await store.list()).toEqual([]);
+		expect(await store.restoreDocument(removed)).toBe(true);
+		expect(await store.tombstones()).toEqual([]);
+		expect((await store.get("a"))?.awaitingText).toBe(true);
+	});
+
+	it("does not bring back one a pass removed meanwhile", async () => {
+		const waiting = await listed("acct-1");
+		await store.applySync([{ kind: "remove-document", id: "a" }]);
+		expect(
+			await store.receiveDocument(waiting, doc("the account's text"), "acct-1"),
+		).toBe(false);
+		expect(await store.list()).toEqual([]);
+	});
+
+	it("gives another Account's document no text", async () => {
+		const waiting = await listed("acct-other");
+		expect(
+			await store.receiveDocument(waiting, doc("the account's text"), "acct-1"),
+		).toBe(false);
+		expect(await store.load("a")).toBeNull();
+	});
+
+	it("lists no document whose delete is still waiting here", async () => {
+		const waiting = await listed("acct-1");
+		await store.deleteDocument("a");
+		// Another tab's pass, which read the Library before the document was first listed.
+		await store.applySync([{ kind: "add-document", document: waiting }]);
+		expect(await store.list()).toEqual([]);
+	});
+});
+
 describe("downloadTexts", () => {
+	it("stops at once when it is cancelled, even with a text in flight", async () => {
+		await store.applySync([
+			{ kind: "add-document", document: await record("a", "first", 900) },
+			{ kind: "add-document", document: await record("b", "second", 100) },
+		]);
+		const { fetcher, asked } = textServer({ a: "first", b: "second" });
+		const cancel = new AbortController();
+		const result = await downloadTexts({
+			port: createLibraryPort(store),
+			fetcher: (async (input: RequestInfo | URL) => {
+				const answer = await fetcher(input);
+				cancel.abort();
+				return answer;
+			}) as typeof fetch,
+			account: "acct-1",
+			signal: cancel.signal,
+		});
+		expect(asked).toEqual(["a"]);
+		expect(result).toEqual({ downloaded: 0, left: 2, stopped: true });
+		expect(await store.load("a")).toBeNull();
+	});
+
 	it("downloads every waiting text, newest Position first, and counts as it goes", async () => {
 		await store.applySync([
 			{ kind: "add-document", document: await record("old", "old text", 100) },
@@ -149,7 +236,7 @@ describe("downloadTexts", () => {
 		expect(asked).toEqual(["new", "old", "never"]);
 		expect(progress).toEqual(["0/3", "1/3", "2/3", "3/3"]);
 		expect(result).toEqual({ downloaded: 3, left: 0, stopped: false });
-		expect(await createLibraryPort(store).awaitingText()).toEqual([]);
+		expect(await createLibraryPort(store).awaitingText("acct-1")).toEqual([]);
 		expect((await store.load("old"))?.document).toEqual(doc("old text"));
 	});
 
@@ -166,7 +253,7 @@ describe("downloadTexts", () => {
 		});
 		expect(result).toEqual({ downloaded: 1, left: 1, stopped: true });
 		expect(
-			(await createLibraryPort(store).awaitingText()).map((d) => d.id),
+			(await createLibraryPort(store).awaitingText("acct-1")).map((d) => d.id),
 		).toEqual(["b"]);
 	});
 

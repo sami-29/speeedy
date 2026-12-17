@@ -11,6 +11,7 @@ import SignInForm from "#lib/account/SignInForm.svelte";
 import { PLUS_ON_SALE } from "#lib/legal/status.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { plusOffer } from "#lib/support.ts";
+import { forgetSyncStatus } from "#lib/sync/events.ts";
 import { visitContext } from "#lib/visit.ts";
 
 // Ticket 50: /account/delete (also Play's web deletion link). Signed in: one confirmation.
@@ -52,6 +53,8 @@ async function confirmDelete() {
 	if (result === "deleted") {
 		deleted = true;
 		account = { kind: "signed_out" };
+		// Deleted here on purpose: the account page says nothing of being signed out.
+		forgetSyncStatus();
 	} else if (result === "signed_out") {
 		account = { kind: "signed_out" };
 	} else if (result === "rate_limited") {

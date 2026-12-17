@@ -1445,3 +1445,72 @@ describe("settings belong to the Account that changed them (issue 110)", () => {
 		});
 	});
 });
+
+describe("Undo after the delete reached the account (security review of 55, H1)", () => {
+	const dead = { id: "a", contentHash: "hash-a", deletedAt: 1_000 };
+
+	it("uploads the document again under a fresh ID when it was undone after the delete", () => {
+		const result = synced({
+			device: device({ documents: [deviceDoc("a", { revivedAt: 1_001 })] }),
+			server: server({ tombstones: [dead] }),
+			newId: () => "fresh",
+		});
+		expect(result.push.uploads).toEqual(["fresh"]);
+		expect(docIn(result.device, "fresh")).toMatchObject({
+			contentHash: "hash-a",
+		});
+		// Its new ID was never deleted, so nothing is left of the Undo.
+		expect(docIn(result.device, "fresh")).not.toHaveProperty("revivedAt");
+	});
+
+	it("removes it when it was deleted elsewhere after the Undo", () => {
+		const result = synced({
+			device: device({ documents: [deviceDoc("a", { revivedAt: 1_000 })] }),
+			server: server({ tombstones: [dead] }),
+		});
+		expect(writesOf(result, "remove-document")).toEqual([
+			{ kind: "remove-document", id: "a" },
+		]);
+	});
+
+	it("leaves a delete alone until its Undo runs out, and says when that is", () => {
+		const input = {
+			device: device({ tombstones: [{ ...dead, undoUntil: NOW + 10 }] }),
+			server: server({ documents: [serverDoc("a")] }),
+		};
+		const held = synced({ ...input, now: NOW });
+		expect(held.push.tombstones).toEqual([]);
+		expect(held.writes).toEqual([]);
+		expect(held.holdEnds).toBe(NOW + 10);
+
+		for (const sent of [
+			synced({ ...input, now: NOW + 10 }),
+			synced({ ...input, now: NOW, sendHeld: true }),
+			// The clock was put back since: the deadline means nothing.
+			synced({ ...input, now: 999 }),
+		]) {
+			expect(sent.push.tombstones).toEqual([dead]);
+			expect(sent.holdEnds).toBeNull();
+		}
+	});
+
+	it("keeps a new import of a text whose delete is waiting, and uploads it after the delete", () => {
+		const input = {
+			device: device({
+				documents: [deviceDoc("b", { contentHash: "hash-a" })],
+				tombstones: [{ ...dead, undoUntil: NOW + 10 }],
+			}),
+			server: server({ documents: [serverDoc("a")] }),
+		};
+		const held = synced({ ...input, now: NOW });
+		expect(writesOf(held, "rekey-document")).toEqual([]);
+		expect(held.push.uploads).toEqual([]);
+		const after = synced({
+			device: held.device,
+			server: held.server,
+			now: NOW + 10,
+		});
+		expect(after.push.uploads).toEqual(["b"]);
+		expect(docIn(after.device, "b")).toBeDefined();
+	});
+});

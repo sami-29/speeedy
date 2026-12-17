@@ -19,7 +19,16 @@ import {
 	validateDocument,
 } from "@speeedy/contracts";
 import type { SessionRecord } from "@speeedy/engine";
-import { type LocalWrite, pickLatest, type SyncDocument } from "@speeedy/sync";
+import {
+	canonicalJson,
+	capTitle,
+	type LocalWrite,
+	mergeDocument,
+	pickLatest,
+	type SyncDocument,
+	type SyncSession,
+	syncFields,
+} from "@speeedy/sync";
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 import { ownedBy } from "./owner.ts";
 
@@ -33,6 +42,15 @@ export const LIBRARY_DB_NAME = "speeedy-library";
  * The page going away sends it sooner.
  */
 export const IMPORT_HOLD_MS = 30_000;
+
+/** How long the reader can undo a delete. Sync leaves it alone until then. */
+export const UNDO_MS = 5_000;
+
+/**
+ * How long a sign-out that removed the synced Library keeps Sync's writes out, when neither
+ * its end nor the next sign-in is heard of: the page went away in the middle.
+ */
+const SIGN_OUT_MS = 10 * 60_000;
 
 /** Where a document came from. Session analytics report it as an enum. */
 export type DocumentSource = "own" | "demo" | "share";
@@ -78,6 +96,8 @@ export type DocumentMeta = {
 	deviceOnlyBy?: string;
 	/** The Account signed in when it was made, or that it first synced to; none signed out. */
 	owner?: string;
+	/** When Undo last brought it back, so the delete it undid never removes it. */
+	revivedAt?: number;
 	/** A new import stays off Sync until then (`IMPORT_HOLD_MS`). */
 	holdUntil?: number;
 	/**
@@ -85,6 +105,16 @@ export type DocumentMeta = {
 	 * until `receiveDocument` brings the text.
 	 */
 	awaitingText?: true;
+	/**
+	 * Awaited, and the account no longer holds its text either: the server copy was wiped
+	 * before it downloaded here (ticket 56). Importing the same file again brings it back.
+	 */
+	textGone?: true;
+	/**
+	 * Awaited, and the account's text is in this document format, newer than this app reads:
+	 * "Update Speeedy to open this document" (ticket 56). Downloaded again once it can be read.
+	 */
+	newerFormat?: number;
 	sync: { pending: boolean; remoteId: string | null };
 };
 
@@ -95,6 +125,8 @@ export type Tombstone = {
 	deletedAt: number;
 	/** The Account signed in when it was deleted, which alone is sent it; none signed out. */
 	owner?: string;
+	/** Until when it can be undone (`UNDO_MS`). Every tab's Sync leaves it until then. */
+	undoUntil?: number;
 };
 
 export type SettingEntry = {
@@ -166,6 +198,8 @@ export type SyncRecords = {
 	settings: Record<string, SettingEntry>;
 	dailyGoalChanges: DailyGoalChange[];
 	trainingResults: TrainingResult[];
+	/** How many sign-outs had removed the synced Library by then (see `applySync`). */
+	removals: number;
 };
 
 /** What a restore sees of the Library, read inside its transaction. */
@@ -195,6 +229,7 @@ export type RestorePlan = {
 export type RemovedDocument = {
 	meta: DocumentMeta;
 	content: ContentRecord | undefined;
+	deletedAt: number;
 };
 
 export type LibraryErrorCode =
@@ -203,6 +238,8 @@ export type LibraryErrorCode =
 	| "invalid-argument"
 	| "not-found"
 	| "newer-schema"
+	/** The synced Library was removed on sign-out: Sync puts nothing back. */
+	| "signing-out"
 	| "unavailable";
 
 export class LibraryError extends Error {
@@ -254,11 +291,25 @@ const CURRENT_KEY = "currentDocument";
 const SIGNED_IN_KEY = "signedIn";
 /** Every Account ever signed in on this device. */
 const ACCOUNTS_KEY = "accountsSeen";
+/** When a sign-out that removes the synced Library began; gone once it ended. */
+const SIGN_OUT_KEY = "signOutBegan";
+/** How many times a sign-out removed the synced Library. */
+const REMOVALS_KEY = "syncedLibraryRemovals";
 /** The owner field for a record made now, from the `meta` store of the write's transaction. */
 const signedInStamp = async (meta: {
 	get(key: string): Promise<MetaRecord | undefined>;
 }): Promise<{ owner?: string }> =>
 	ownedBy((await meta.get(SIGNED_IN_KEY))?.value);
+type MetaReader = { get(key: string): Promise<MetaRecord | undefined> };
+const removalsIn = async (meta: MetaReader): Promise<number> => {
+	const held = (await meta.get(REMOVALS_KEY))?.value;
+	return isNumber(held) ? held : 0;
+};
+/** Whether a sign-out is removing the synced Library now, in this tab or another. */
+const signingOut = async (meta: MetaReader, now: number): Promise<boolean> => {
+	const began = (await meta.get(SIGN_OUT_KEY))?.value;
+	return isNumber(began) && began <= now && now - began < SIGN_OUT_MS;
+};
 /** A setting as the device keeps it: its value, when, whose, and whether it stays here. */
 const settingEntry = (entry: SettingEntry): SettingEntry => ({
 	value: entry.value,
@@ -324,8 +375,15 @@ export type LibraryStore = {
 		id: string,
 		remote: Pick<DocumentMeta, "position" | "progress" | "positionChangedAt">,
 	): Promise<boolean>;
+	/**
+	 * Deletes it everywhere it synced to. One whose text is gone (`textGone`) leaves this
+	 * device only, and is listed again when the account holds it.
+	 */
 	deleteDocument(id: string): Promise<RemovedDocument>;
-	/** Undo a delete. False when the same text has been added again since. */
+	/**
+	 * Undo a delete. False when the same text has been added again since. Listed again by Sync
+	 * under its own ID, it gets its text back there.
+	 */
 	restoreDocument(removed: RemovedDocument): Promise<boolean>;
 	tombstones(): Promise<Tombstone[]>;
 
@@ -365,19 +423,42 @@ export type LibraryStore = {
 	/**
 	 * Apply the writes a Sync merge made, in order and in one transaction. `add-document` lists
 	 * the document with its text still awaited, which `receiveDocument` brings later; a write
-	 * naming a document this Library no longer holds is skipped.
+	 * naming a document this Library no longer holds is skipped. `removals`: the count
+	 * `syncRecords` gave the merge. Throws `signing-out`, and writes nothing, while a sign-out
+	 * removes the synced Library or when one has since.
 	 */
-	applySync(writes: readonly LocalWrite[]): Promise<void>;
+	applySync(writes: readonly LocalWrite[], removals?: number): Promise<void>;
 	/**
-	 * Keep a document downloaded from the account, under the account's ID, or the text of one
-	 * listed while it was awaited. False when its text does not hash to the record's, or when
-	 * this Library already holds that ID or text.
+	 * The text of a document listed from the account while it was awaited. It fills that record
+	 * only: false when the text does not hash to it, or when this Library no longer lists it,
+	 * awaits it, or holds it for `owner` (security review of ticket 55, M1).
 	 */
 	receiveDocument(
 		record: SyncDocument,
 		document: Document,
 		owner?: string,
 	): Promise<boolean>;
+	/**
+	 * The account's text for this awaited document is in a newer format than this app reads:
+	 * it stays listed, and says so, until an update can open it.
+	 */
+	markNewerFormat(id: string, version: number): Promise<void>;
+	/**
+	 * Sign-out's "Also remove my synced Library from this device" (ticket 56): removes
+	 * `account`'s documents (text, Position, the current-document pointer) and Sessions that
+	 * are still exactly as `expected` was read, and nothing of anyone else's. A record changed
+	 * since stays. Returns how many documents went.
+	 *
+	 * Between `beginSignOut` and `endSignOut`, or the next sign-in, Sync writes nothing here,
+	 * whichever tab it runs in, so nothing removed is listed again (security review of 56, H1).
+	 */
+	beginSignOut(): Promise<void>;
+	/** The sign-out did not happen: Sync may write again. */
+	endSignOut(): Promise<void>;
+	removeSynced(
+		account: string,
+		expected: { documents: SyncDocument[]; sessions: SyncSession[] },
+	): Promise<number>;
 
 	/** Everything the backup file carries, read at one moment. */
 	backupSnapshot(): Promise<LibrarySnapshot>;
@@ -448,8 +529,11 @@ function isMeta(value: unknown): value is DocumentMeta {
 		(value.deviceOnlyBy === undefined ||
 			typeof value.deviceOnlyBy === "string") &&
 		(value.owner === undefined || typeof value.owner === "string") &&
+		(value.revivedAt === undefined || isNumber(value.revivedAt)) &&
 		(value.holdUntil === undefined || isNumber(value.holdUntil)) &&
 		(value.awaitingText === undefined || value.awaitingText === true) &&
+		(value.textGone === undefined || value.textGone === true) &&
+		(value.newerFormat === undefined || isNumber(value.newerFormat)) &&
 		isRecord(value.sync)
 	);
 }
@@ -622,7 +706,7 @@ export function createLibraryStore(
 			if (!checked.ok) {
 				throw new LibraryError("invalid-document", checked.error);
 			}
-			const title = input.title.trim();
+			const title = capTitle(input.title.trim());
 			if (title === "") {
 				throw new LibraryError("invalid-title", "A document needs a title.");
 			}
@@ -638,7 +722,12 @@ export function createLibraryStore(
 				.get(contentHash);
 			if (isMeta(existing) && existing.awaitingText === true) {
 				// The account's copy, still awaited here: this import is its text.
-				const { awaitingText: _awaited, ...meta } = existing;
+				const {
+					awaitingText: _awaited,
+					textGone: _gone,
+					newerFormat: _newer,
+					...meta
+				} = existing;
 				await tx.objectStore("documents").put(meta);
 				await tx
 					.objectStore("contents")
@@ -728,7 +817,7 @@ export function createLibraryStore(
 		},
 
 		async rename(id, title) {
-			const trimmed = title.trim();
+			const trimmed = capTitle(title.trim());
 			if (trimmed === "") {
 				throw new LibraryError("invalid-title", "A document needs a title.");
 			}
@@ -907,18 +996,24 @@ export function createLibraryStore(
 			await tx.objectStore("documents").delete(id);
 			await tx.objectStore("contents").delete(id);
 			const stamp = await signedInStamp(tx.objectStore("meta"));
-			await tx.objectStore("tombstones").put({
-				id,
-				kind: "document",
-				contentHash: meta.contentHash,
-				deletedAt: now(),
-				...stamp,
-			});
+			const deletedAt = now();
+			// An entry whose text is gone leaves this device only: by now another device may have
+			// put the document back in the account, which this delete is not about (security
+			// review of ticket 56, M1).
+			if (meta.textGone !== true)
+				await tx.objectStore("tombstones").put({
+					id,
+					kind: "document",
+					contentHash: meta.contentHash,
+					deletedAt,
+					undoUntil: deletedAt + UNDO_MS,
+					...stamp,
+				});
 			const current = await tx.objectStore("meta").get(CURRENT_KEY);
 			if (current?.value === id)
 				await tx.objectStore("meta").delete(CURRENT_KEY);
 			await tx.done;
-			return { meta, content };
+			return { meta, content, deletedAt };
 		},
 
 		async restoreDocument(removed) {
@@ -931,12 +1026,24 @@ export function createLibraryStore(
 				.objectStore("documents")
 				.index("byHash")
 				.get(removed.meta.contentHash);
-			if (isMeta(twin)) {
+			if (isMeta(twin) && twin.id !== removed.meta.id) {
 				await tx.done;
 				return false;
 			}
-			await tx.objectStore("documents").put(removed.meta);
-			if (removed.content)
+			const textHere = isMeta(twin) && twin.awaitingText !== true;
+			// The delete may be in the account already, whose copy of it nothing takes back: this
+			// time, later than the delete, is what keeps the document (security review of 55, H1).
+			await tx.objectStore("documents").put({
+				// Listed again from the account meanwhile: what changed last on either copy stays.
+				...(isMeta(twin) && (textHere || !removed.content)
+					? twin
+					: removed.meta),
+				...(isMeta(twin)
+					? mergeDocument(syncFields(twin), syncFields(removed.meta))
+					: {}),
+				revivedAt: Math.max(now(), removed.deletedAt + 1),
+			});
+			if (removed.content && !textHere)
 				await tx.objectStore("contents").put(removed.content);
 			await tx.objectStore("tombstones").delete(removed.meta.id);
 			await tx.done;
@@ -1078,11 +1185,16 @@ export function createLibraryStore(
 			const db = await database();
 			const tx = db.transaction("meta", "readwrite");
 			const store = tx.objectStore("meta");
-			const heldAt = (await store.get(SIGNED_IN_KEY))?.at;
+			const held = await store.get(SIGNED_IN_KEY);
+			const heldAt = held?.at;
 			// A reading older than the one held (a slow answer, another tab's) changes nothing. One
 			// held from the future is stale: the clock was put back since.
-			if (!isNumber(heldAt) || heldAt <= at || heldAt > now())
+			if (!isNumber(heldAt) || heldAt <= at || heldAt > now()) {
 				await store.put({ key: SIGNED_IN_KEY, value: account, at });
+				// A new sign-in. The same Account read again may only be a tab that has not heard.
+				if (account !== null && held?.value !== account)
+					await store.delete(SIGN_OUT_KEY);
+			}
 			if (account !== null) {
 				const seen = await store.get(ACCOUNTS_KEY);
 				const accounts = Array.isArray(seen?.value)
@@ -1114,20 +1226,30 @@ export function createLibraryStore(
 					"settings",
 					"dailyGoalChanges",
 					"trainingResults",
+					"meta",
 				],
 				"readonly",
 			);
-			const [documents, tombstones, sessions, settings, goals, training] =
-				await Promise.all([
-					tx.objectStore("documents").getAll(),
-					tx.objectStore("tombstones").getAll(),
-					tx.objectStore("sessions").getAll(),
-					tx.objectStore("settings").getAll(),
-					tx.objectStore("dailyGoalChanges").getAll(),
-					tx.objectStore("trainingResults").getAll(),
-				]);
+			const [
+				documents,
+				tombstones,
+				sessions,
+				settings,
+				goals,
+				training,
+				removals,
+			] = await Promise.all([
+				tx.objectStore("documents").getAll(),
+				tx.objectStore("tombstones").getAll(),
+				tx.objectStore("sessions").getAll(),
+				tx.objectStore("settings").getAll(),
+				tx.objectStore("dailyGoalChanges").getAll(),
+				tx.objectStore("trainingResults").getAll(),
+				removalsIn(tx.objectStore("meta")),
+			]);
 			await tx.done;
 			return {
+				removals,
 				documents: documents.filter(isMeta),
 				tombstones,
 				sessions: sessions.filter(isSession),
@@ -1139,7 +1261,7 @@ export function createLibraryStore(
 			};
 		},
 
-		async applySync(writes) {
+		async applySync(writes, removals) {
 			if (writes.length === 0) return;
 			const db = await database();
 			const tx = db.transaction(
@@ -1159,6 +1281,19 @@ export function createLibraryStore(
 			const contents = tx.objectStore("contents");
 			const sessions = tx.objectStore("sessions");
 			const meta = tx.objectStore("meta");
+
+			if (
+				(await signingOut(meta, now())) ||
+				(removals !== undefined && removals !== (await removalsIn(meta)))
+			) {
+				tx.abort();
+				await tx.done.catch(() => undefined);
+				throw new LibraryError(
+					"signing-out",
+					"The synced Library was removed from this device.",
+				);
+			}
+			const account = (await meta.get(SIGNED_IN_KEY))?.value;
 
 			/** Rewrites every Session of document `from` through `change`. */
 			const moveSessions = async (
@@ -1180,7 +1315,11 @@ export function createLibraryStore(
 				switch (write.kind) {
 					case "add-document": {
 						const theirs = write.document;
+						// Listed and deleted by another tab since this merge read the Library.
+						const deleted = await tx.objectStore("tombstones").get(theirs.id);
 						const taken =
+							(deleted !== undefined &&
+								(deleted.owner === undefined || deleted.owner === account)) ||
 							(await documents.get(theirs.id)) !== undefined ||
 							(await documents.index("byHash").get(theirs.contentHash)) !==
 								undefined;
@@ -1217,7 +1356,9 @@ export function createLibraryStore(
 						if (isMeta(await documents.get(write.to))) break;
 						const content = await contents.get(write.from);
 						await documents.delete(write.from);
-						await documents.put({ ...held, id: write.to });
+						// Its new ID was never deleted.
+						const { revivedAt: _revived, ...rest } = held;
+						await documents.put({ ...rest, id: write.to });
 						if (content) {
 							await contents.delete(write.from);
 							await contents.put({ ...content, id: write.to });
@@ -1234,7 +1375,8 @@ export function createLibraryStore(
 					}
 					case "remove-document": {
 						const held = await documents.get(write.id);
-						if (!isMeta(held)) break;
+						// Kept on this device only since the merge read it: it stays.
+						if (!isMeta(held) || held.deviceOnly) break;
 						// As a delete here: its Sessions keep the language it was read in.
 						const language = languageReadIn(held);
 						const rewrittenAt = now();
@@ -1263,6 +1405,15 @@ export function createLibraryStore(
 							deviceOnlyChangedAt: write.at,
 							...(write.by === undefined ? {} : { deviceOnlyBy: write.by }),
 						});
+						break;
+					}
+					case "text-gone": {
+						const held = await documents.get(write.id);
+						if (!isMeta(held) || held.awaitingText !== true) break;
+						const { textGone: _before, ...rest } = held;
+						await documents.put(
+							write.gone ? { ...rest, textGone: true } : rest,
+						);
 						break;
 					}
 					case "drop-tombstone":
@@ -1317,33 +1468,112 @@ export function createLibraryStore(
 			if ((await hashDocument(checked.document)) !== record.contentHash)
 				return false;
 			const db = await database();
-			const tx = db.transaction(["documents", "contents"], "readwrite");
+			const tx = db.transaction(["documents", "contents", "meta"], "readwrite");
 			const documents = tx.objectStore("documents");
 			const held = await documents.get(record.id);
-			let meta: DocumentMeta;
 			if (
-				isMeta(held) &&
-				held.awaitingText === true &&
-				held.contentHash === record.contentHash
-			) {
-				// Listed while its text was on its way: whatever changed since stays.
-				const { awaitingText: _awaited, ...rest } = held;
-				meta = rest;
-			} else if (
-				held !== undefined ||
-				(await documents.index("byHash").get(record.contentHash)) !== undefined
+				!isMeta(held) ||
+				held.awaitingText !== true ||
+				held.contentHash !== record.contentHash ||
+				(held.owner !== undefined && held.owner !== owner) ||
+				(await signingOut(tx.objectStore("meta"), now()))
 			) {
 				await tx.done;
 				return false;
-			} else {
-				meta = { ...fromAccount(record, now()), ...ownedBy(owner) };
 			}
-			await documents.put(meta);
+			// Whatever changed on the record while its text was on its way stays.
+			const {
+				awaitingText: _awaited,
+				textGone: _gone,
+				newerFormat: _newer,
+				...meta
+			} = held;
+			await documents.put({ ...meta, ...ownedBy(held.owner ?? owner) });
 			await tx
 				.objectStore("contents")
 				.put({ id: meta.id, document: checked.document });
 			await tx.done;
 			return true;
+		},
+
+		async beginSignOut() {
+			const db = await database();
+			await db.put("meta", { key: SIGN_OUT_KEY, value: now() });
+		},
+
+		async endSignOut() {
+			const db = await database();
+			await db.delete("meta", SIGN_OUT_KEY);
+		},
+
+		async removeSynced(account, expected) {
+			const db = await database();
+			const tx = db.transaction(
+				["documents", "contents", "sessions", "meta"],
+				"readwrite",
+			);
+			const documents = tx.objectStore("documents");
+			const sessions = tx.objectStore("sessions");
+			const meta = tx.objectStore("meta");
+			// A pass that read the Library before this one's removal applies nothing after it.
+			await meta.put({
+				key: REMOVALS_KEY,
+				value: (await removalsIn(meta)) + 1,
+			});
+			const current = (await meta.get(CURRENT_KEY))?.value;
+			let removed = 0;
+			for (const wanted of expected.documents) {
+				const held = await documents.get(wanted.id);
+				if (
+					!isMeta(held) ||
+					held.owner !== account ||
+					held.deviceOnly ||
+					// As it was read for Sync, its title cut to what the account takes.
+					canonicalJson({
+						...syncFields(held),
+						title: capTitle(held.title),
+					}) !== canonicalJson(syncFields(wanted))
+				)
+					continue;
+				await documents.delete(held.id);
+				await tx.objectStore("contents").delete(held.id);
+				if (current === held.id) await meta.delete(CURRENT_KEY);
+				removed++;
+			}
+			const sessionFields = (each: SyncSession | StoredSession) =>
+				canonicalJson({
+					id: each.id,
+					documentId: each.documentId,
+					startedAt: each.startedAt,
+					activeMs: each.activeMs,
+					wordsRead: each.wordsRead,
+					wpm: each.wpm,
+					finished: each.finished === true,
+				});
+			for (const wanted of expected.sessions) {
+				const held = await sessions.get(wanted.id);
+				if (
+					!isSession(held) ||
+					held.owner !== account ||
+					held.localOnly === true ||
+					sessionFields(held) !== sessionFields(wanted)
+				)
+					continue;
+				await sessions.delete(held.id);
+			}
+			await tx.done;
+			return removed;
+		},
+
+		async markNewerFormat(id, version) {
+			const db = await database();
+			const tx = db.transaction("documents", "readwrite");
+			const held = await tx.objectStore("documents").get(id);
+			if (isMeta(held) && held.awaitingText === true)
+				await tx
+					.objectStore("documents")
+					.put({ ...held, newerFormat: version });
+			await tx.done;
 		},
 
 		async backupSnapshot() {

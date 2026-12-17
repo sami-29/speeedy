@@ -10,6 +10,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * provider once the period has passed).
  */
 export const PERIOD_GRACE_MS = 3 * DAY_MS;
+/** How long an ended Plus Account and its server copy stay before deletion (privacy policy). */
+export const ENDED_PLUS_GRACE_MS = 30 * DAY_MS;
 
 /**
  * The Account's Plus entitlement, or null if it never had one. This row is the only billing
@@ -33,6 +35,38 @@ export async function entitlementOf(
 	const lapsed =
 		row.period_end !== null && row.period_end + PERIOD_GRACE_MS <= now;
 	return { plan: row.plan, status: lapsed ? "ended" : row.status };
+}
+
+/**
+ * When a paid Plus ended, and until when the Account and its synced copy are kept (ticket 56):
+ * null while Plus runs, and for an Account that never paid. A period that lapsed before the
+ * daily Cron marked it ended counts from the end of its grace, as `entitlementOf` does.
+ */
+export async function plusEnded(
+	env: Env,
+	accountId: string,
+	now = clock.now(),
+): Promise<{ endedAt: number; keptUntil: number } | null> {
+	const row = await env.DB.prepare(
+		`SELECT status, period_end, ended_at, as_of, first_active_at
+		 FROM billing_entitlements WHERE account_id = ?1`,
+	)
+		.bind(accountId)
+		.first<{
+			status: Entitlement["status"];
+			period_end: number | null;
+			ended_at: number | null;
+			as_of: number;
+			first_active_at: number | null;
+		}>();
+	if (!row || row.first_active_at === null) return null;
+	const lapsedAt =
+		row.period_end === null ? null : row.period_end + PERIOD_GRACE_MS;
+	let endedAt: number;
+	if (row.status === "ended") endedAt = row.ended_at ?? row.as_of;
+	else if (lapsedAt !== null && lapsedAt <= now) endedAt = lapsedAt;
+	else return null;
+	return { endedAt, keptUntil: endedAt + ENDED_PLUS_GRACE_MS };
 }
 
 /** The provider that holds the Account's subscription, or null if none ever has. */

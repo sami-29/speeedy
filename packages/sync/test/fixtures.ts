@@ -139,9 +139,11 @@ export function applyWrites(
 				break;
 			case "rekey-document":
 				docs((all) =>
-					all.map((doc) =>
-						doc.id === write.from ? { ...doc, id: write.to } : doc,
-					),
+					all.map((doc) => {
+						if (doc.id !== write.from) return doc;
+						const { revivedAt: _revived, ...rest } = doc;
+						return { ...rest, id: write.to };
+					}),
 				);
 				break;
 			case "remove-document":
@@ -158,6 +160,15 @@ export function applyWrites(
 							deviceOnlyChangedAt: write.at,
 							...(write.by === undefined ? {} : { deviceOnlyBy: write.by }),
 						};
+					}),
+				);
+				break;
+			case "text-gone":
+				docs((all) =>
+					all.map((doc) => {
+						if (doc.id !== write.id) return doc;
+						const { textGone: _gone, ...rest } = doc;
+						return write.gone ? { ...rest, textGone: true } : rest;
 					}),
 				);
 				break;

@@ -15,11 +15,17 @@ export type PullPage = ServerState & {
 	account: string;
 };
 
+/** When Plus ended, and until when the account's synced copy is kept (ticket 56). */
+export type PlusEnded = { endedAt: number; keptUntil: number };
+
 /** Why a call did not succeed, in the engine's terms rather than HTTP's. */
 export type SyncFailure =
 	| { kind: "offline" }
 	| { kind: "signed-out" }
-	| { kind: "not-plus" }
+	/** `plusEnded` when Plus ran and ended, rather than never having run. */
+	| { kind: "not-plus"; plusEnded?: PlusEnded }
+	/** The server no longer takes this app's protocol: "Update Speeedy to keep syncing". */
+	| { kind: "update" }
 	/** The Account has not agreed to Sync, or has turned it off. */
 	| { kind: "sync-off" }
 	/** The session is now another Account's than the one the pass runs for. */
@@ -67,16 +73,36 @@ async function call(
 	}
 }
 
+/** The dates a `plus_inactive` answer carries, or undefined when they are missing or odd. */
+export function plusEndedOf(body: {
+	endedAt?: unknown;
+	keptUntil?: unknown;
+}): PlusEnded | undefined {
+	const { endedAt, keptUntil } = body;
+	return typeof endedAt === "number" &&
+		Number.isFinite(endedAt) &&
+		typeof keptUntil === "number" &&
+		Number.isFinite(keptUntil)
+		? { endedAt, keptUntil }
+		: undefined;
+}
+
 async function failureOf(response: Response): Promise<SyncFailure> {
 	if (response.status === 401) return { kind: "signed-out" };
+	if (response.status === 426) return { kind: "update" };
 	let error = "unknown";
+	let body: { error?: unknown; endedAt?: unknown; keptUntil?: unknown } = {};
 	try {
-		const body = (await response.json()) as { error?: unknown };
+		body = (await response.json()) as typeof body;
 		if (typeof body.error === "string") error = body.error;
 	} catch {
 		// A non-JSON body still means the call failed; the status is the useful part.
 	}
 	const forbidden = response.status === 403 ? FORBIDDEN[error] : undefined;
+	if (forbidden === "not-plus") {
+		const plusEnded = plusEndedOf(body);
+		return plusEnded ? { kind: forbidden, plusEnded } : { kind: forbidden };
+	}
 	if (forbidden) return { kind: forbidden };
 	if (response.status === 409 && error === "account_changed")
 		return { kind: "account-changed" };
@@ -93,6 +119,9 @@ export function isFailure(
 export function isSyncFailure(value: unknown): value is SyncFailure {
 	return typeof value === "object" && value !== null && "kind" in value;
 }
+
+/** The Worker's own limit on pulls is 60 a minute, of up to 1,000 records of each kind. */
+const MAX_PULL_PAGES = 60;
 
 /**
  * `GET /api/sync/pull`: one page. A page that names no Account comes from a server older than
@@ -117,14 +146,20 @@ export async function pullSync(
 	return page;
 }
 
+/** The copy of each record read last: one that changed while the pages were read comes twice. */
+const latest = <T extends { id: string }>(earlier: T[], later: T[]): T[] => [
+	...new Map([...earlier, ...later].map((each) => [each.id, each])).values(),
+];
+
 /**
- * Every page of the account's state, oldest first, until the server says there is no more.
- * Every page is the first one's Account's, or the pull fails.
+ * Every page of the account's state, oldest first. The merge takes what it is given for the
+ * whole account, so anything less is a failure: pages left unread, a page of another
+ * Account's, or one of another server copy (Sync was turned off and on meanwhile).
  */
 export async function pullAll(
 	fetcher: typeof fetch,
 	cursor: string | null,
-	pages = 20,
+	pages = MAX_PULL_PAGES,
 ): Promise<PullPage | SyncFailure> {
 	const first = await pullSync(fetcher, cursor);
 	if (isSyncFailure(first)) return first;
@@ -138,19 +173,26 @@ export async function pullAll(
 		);
 		if (isSyncFailure(next)) return next;
 		if (next.account !== first.account) return { kind: "account-changed" };
-		state.documents = [...state.documents, ...next.documents];
-		state.tombstones = [...state.tombstones, ...next.tombstones];
-		state.sessions = [...state.sessions, ...next.sessions];
+		if (next.generation !== first.generation)
+			return { kind: "error", status: 200, error: "wiped" };
+		const deleted = new Set(next.tombstones.map((each) => each.id));
+		state.documents = latest(
+			state.documents.filter((each) => !deleted.has(each.id)),
+			next.documents,
+		);
+		state.tombstones = latest(state.tombstones, next.tombstones);
+		state.sessions = latest(state.sessions, next.sessions);
 		state.settings = { ...state.settings, ...next.settings };
-		state.dailyGoalChanges = [
-			...state.dailyGoalChanges,
-			...next.dailyGoalChanges,
-		];
-		state.trainingResults = [...state.trainingResults, ...next.trainingResults];
+		state.dailyGoalChanges = latest(
+			state.dailyGoalChanges,
+			next.dailyGoalChanges,
+		);
+		state.trainingResults = latest(state.trainingResults, next.trainingResults);
 		state.cursor = next.cursor;
 		state.hasMore = next.hasMore;
 		state.usedBytes = next.usedBytes;
 	}
+	if (state.hasMore) return { kind: "error", status: 200, error: "incomplete" };
 	return state;
 }
 
@@ -218,11 +260,12 @@ export async function downloadText(
 	fetcher: typeof fetch,
 	id: string,
 	account: string,
+	signal?: AbortSignal,
 ): Promise<string | SyncFailure> {
 	const answer = await call(
 		fetcher,
 		`/api/sync/documents/${encodeURIComponent(id)}`,
-		{ method: "GET" },
+		{ method: "GET", ...(signal ? { signal } : {}) },
 		account,
 	);
 	if (isFailure(answer)) return answer;
@@ -241,7 +284,13 @@ export type Consent = "on" | "off" | null;
  * Whether Sync may run for the signed-in Account: its plan includes Sync, its answer, and
  * which Account it is.
  */
-export type SyncStatus = { sync: boolean; consent: Consent; account: string };
+export type SyncStatus = {
+	sync: boolean;
+	consent: Consent;
+	account: string;
+	/** Plus ran and ended: Sync is paused, and the synced copy is kept until then. */
+	plusEnded?: PlusEnded;
+};
 
 /** `GET /api/sync/consent`: one request tells the app whether to start Sync or to ask. */
 export async function readConsent(
@@ -252,16 +301,23 @@ export async function readConsent(
 	if (answer.status === 401) return "signed-out";
 	if (answer.status !== 200) return "failed";
 	try {
-		const { consent, sync, account } = (await answer.json()) as {
+		const { consent, sync, account, plusEnded } = (await answer.json()) as {
 			consent?: unknown;
 			sync?: unknown;
 			account?: unknown;
+			plusEnded?: unknown;
 		};
 		if (typeof sync !== "boolean" || typeof account !== "string" || !account)
 			return "failed";
-		return consent === "on" || consent === "off" || consent === null
-			? { sync, consent, account }
-			: "failed";
+		if (consent !== "on" && consent !== "off" && consent !== null)
+			return "failed";
+		const ended =
+			typeof plusEnded === "object" && plusEnded !== null
+				? plusEndedOf(plusEnded)
+				: undefined;
+		return ended
+			? { sync, consent, account, plusEnded: ended }
+			: { sync, consent, account };
 	} catch {
 		return "failed";
 	}

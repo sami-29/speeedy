@@ -1,4 +1,5 @@
 <script lang="ts">
+import { DOCUMENT_FORMAT_VERSION } from "@speeedy/contracts";
 import Icon from "#lib/Icon.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import DocumentEditForm from "./DocumentEditForm.svelte";
@@ -56,7 +57,12 @@ function actionLabel(progress: number): string {
 					{#if doc.source === "demo"}<span>{m.library_card_sample()}</span>{/if}
 				</p>
 			</div>
-			{#if doc.awaitingText}
+			{#if doc.textGone}
+				<!-- The account lost its text before it arrived here (ticket 56). -->
+				<p class="recent-meta">{m.library_text_gone()}</p>
+			{:else if doc.newerFormat !== undefined && doc.newerFormat > DOCUMENT_FORMAT_VERSION}
+				<p class="recent-meta">{m.reader_update_to_open()}</p>
+			{:else if doc.awaitingText}
 				<!-- Its text is still on its way from the account (ticket 55). -->
 				<p class="recent-meta">{m.library_not_downloaded()}</p>
 			{:else}

@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { LauncherPage } from "@speeedy/contracts";
+import { DOCUMENT_FORMAT_VERSION, type LauncherPage } from "@speeedy/contracts";
 import { onDestroy, onMount, tick } from "svelte";
 import { deviceStorage } from "#lib/device-storage.ts";
 import Icon from "#lib/Icon.svelte";
@@ -22,10 +22,11 @@ import {
 import RecentCards from "#lib/library/RecentCards.svelte";
 import { wordCount } from "#lib/library/recent.ts";
 import SampleCards from "#lib/library/SampleCards.svelte";
-import type {
-	AddDocumentInput,
-	DocumentMeta,
-	RemovedDocument,
+import {
+	type AddDocumentInput,
+	type DocumentMeta,
+	type RemovedDocument,
+	UNDO_MS,
 } from "#lib/library/store.ts";
 import { documentTitle } from "#lib/library/title.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -41,9 +42,6 @@ import SurveyCard from "#lib/surveys/SurveyCard.svelte";
 import { holdSync } from "#lib/sync/changes.ts";
 import { onSync } from "#lib/sync/events.ts";
 import { goto } from "$app/navigation";
-
-/** How long a delete can be undone. */
-const UNDO_MS = 5000;
 
 const loader = createReaderLoader();
 const storage = deviceStorage();
@@ -429,7 +427,11 @@ async function undo() {
 						<tr class="border-b-2 border-rule align-top hover:bg-paper-2" data-doc={doc.id}>
 							<td class="py-s-2 pr-s-2 [overflow-wrap:anywhere]">{doc.title}</td>
 							<td class="py-s-2 pr-s-2 whitespace-nowrap">
-								{#if doc.awaitingText}
+								{#if doc.textGone}
+									<span class="text-ink-2">{m.library_text_gone()}</span>
+								{:else if doc.newerFormat !== undefined && doc.newerFormat > DOCUMENT_FORMAT_VERSION}
+									<span class="text-ink-2">{m.reader_update_to_open()}</span>
+								{:else if doc.awaitingText}
 									<span class="text-ink-2">{m.library_not_downloaded()}</span>
 								{:else}
 									{Math.round(doc.progress * 100)}%

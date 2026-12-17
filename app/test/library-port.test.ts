@@ -111,7 +111,12 @@ describe("reading the device", () => {
 
 		const device = await port().readDevice(null);
 		expect(device.tombstones).toEqual([
-			{ id: meta.id, contentHash: meta.contentHash, deletedAt: 1_000 },
+			{
+				id: meta.id,
+				contentHash: meta.contentHash,
+				deletedAt: 1_000,
+				undoUntil: 6_000,
+			},
 		]);
 		expect(device.sessions).toHaveLength(1);
 		expect(device.sessions[0]).toMatchObject({ documentId: meta.id, wpm: 300 });
@@ -144,6 +149,7 @@ describe("texts", () => {
 			progress: 0.4,
 			positionChangedAt: 900,
 		});
+		await port().applyWrites([{ kind: "add-document", document }]);
 		await port().receive(document, JSON.stringify(doc("from elsewhere")));
 		const loaded = await store.load("from-account");
 		expect(loaded?.meta).toMatchObject({
@@ -160,14 +166,16 @@ describe("texts", () => {
 
 	it("refuses a downloaded text whose hash is not the document's", async () => {
 		const document = await synced("what the record says");
+		await port().applyWrites([{ kind: "add-document", document }]);
 		await port().receive(document, JSON.stringify(doc("something else")));
-		expect(await store.get("from-account")).toBeNull();
+		expect(await store.load("from-account")).toBeNull();
 	});
 
 	it("refuses a downloaded text that is not a document", async () => {
 		const document = await synced("anything");
+		await port().applyWrites([{ kind: "add-document", document }]);
 		await port().receive(document, "not json at all");
-		expect(await store.get("from-account")).toBeNull();
+		expect(await store.load("from-account")).toBeNull();
 	});
 });
 
@@ -241,6 +249,7 @@ describe("applying the merge's writes", () => {
 			{ kind: "rekey-document", from: opened.id, to: "fresh-id" },
 		]);
 		const theirs = { ...(await synced("the account's text")), id: opened.id };
+		await port().applyWrites([{ kind: "add-document", document: theirs }]);
 		expect(await store.receiveDocument(theirs, doc("the account's text"))).toBe(
 			true,
 		);
@@ -518,6 +527,7 @@ describe("the Account that owns each record (issue 112)", () => {
 
 	it("gives a document from the account to the Account it was downloaded for", async () => {
 		const record = await synced("From B's account");
+		await port().applyWrites([{ kind: "add-document", document: record }]);
 		await port().receive(
 			record,
 			JSON.stringify(doc("From B's account")),
