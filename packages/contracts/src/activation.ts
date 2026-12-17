@@ -21,6 +21,7 @@ export type Surface = (typeof SURFACES)[number];
  */
 const ALLOWED_REFS = [
 	"hn",
+	"x",
 	"reddit-speedreading",
 	"reddit-opensource",
 	"reddit-sideproject",

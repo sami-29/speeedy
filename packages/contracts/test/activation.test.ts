@@ -23,6 +23,7 @@ import {
 /** The channels the ticket allows: `hn`, the four Reddit subs, `ph`, `alternativeto`, the four stores, and the rest. */
 const ALLOWED_REFS = [
 	"hn",
+	"x",
 	"reddit-speedreading",
 	"reddit-opensource",
 	"reddit-sideproject",
