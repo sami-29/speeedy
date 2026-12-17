@@ -172,6 +172,8 @@ const playRows = edition.playRows.map((id) => ({
 		]}
 		rows={processorRows}
 	/>
+	<p>{m.privacy_legal_bases()}</p>
+	<p>{m.privacy_transfers()}</p>
 </LegalSection>
 
 <LegalSection id="keep" title={m.privacy_keep_title()}>

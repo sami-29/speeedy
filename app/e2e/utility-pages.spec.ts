@@ -144,7 +144,7 @@ test.describe("/plus", () => {
 		expect(pays).toBeGreaterThan(voices);
 	});
 
-	test("takes its price and limits from the plan data, and says checkout opens soon", async ({
+	test("takes its price and limits from the plan data, and links to checkout", async ({
 		page,
 	}) => {
 		await page.goto("/plus");
@@ -159,10 +159,7 @@ test.describe("/plus", () => {
 		await expect(main).toContainText(
 			`$${prices.monthly.usdCents / 100} a month`,
 		);
-		await expect(main).toContainText("Checkout opens soon.");
-		await expect(
-			main.getByRole("link", { name: /checkout|buy|subscribe/i }),
-		).toHaveCount(0);
+		await expect(main.locator('a[href="/account/checkout"]')).toBeVisible();
 	});
 
 	test("lists what stays free and names no competitor", async ({ page }) => {

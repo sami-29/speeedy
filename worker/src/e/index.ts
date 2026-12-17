@@ -12,6 +12,7 @@ const MAX_BODY_BYTES = 65_536;
 function toPostHog(token: string, visit: string, events: CleanEvent[]): string {
 	return JSON.stringify({
 		api_key: token,
+		disable_geoip: true,
 		batch: events.map((e) => ({
 			event: e.event,
 			properties: {

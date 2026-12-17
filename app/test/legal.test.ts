@@ -92,8 +92,8 @@ describe("titles and descriptions", () => {
 });
 
 describe("awaiting lawyer review", () => {
-	it("is marked until the go-live gate", () => {
-		expect(LAWYER_REVIEW_PENDING).toBe(true);
+	it("has cleared the review banner for launch", () => {
+		expect(LAWYER_REVIEW_PENDING).toBe(false);
 	});
 
 	it("says so in words a reader can read", () => {
@@ -643,7 +643,7 @@ describe("the launch and Plus editions (ticket 95)", () => {
 		expect(collected).not.toMatch(/Plus|sync/i);
 	});
 
-	it("shows the launch edition until Plus goes on sale (ticket 71 flips the switch)", () => {
-		expect(PLUS_ON_SALE).toBe(false);
+	it("shows the Plus edition once Plus is on sale (ticket 71)", () => {
+		expect(PLUS_ON_SALE).toBe(true);
 	});
 });

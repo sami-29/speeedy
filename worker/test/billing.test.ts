@@ -4,7 +4,7 @@ import {
 	waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { TURNSTILE_ACTION } from "@speeedy/contracts";
+import { PLANS, TURNSTILE_ACTION } from "@speeedy/contracts";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
@@ -17,9 +17,10 @@ const SITE = "https://speeedy.app";
 // The vitest binding's webhook secret: Standard Webhooks, "whsec_" then the base64 key.
 const WEBHOOK_KEY = "polar-webhook-test-key-0123456789";
 
-// Placeholder product IDs from PLANS, as Polar would report them.
-const ANNUAL = "polar_plus_annual_placeholder";
-const MONTHLY = "polar_plus_monthly_placeholder";
+// Product IDs from PLANS, as Polar reports them.
+const ANNUAL = PLANS.plus.prices.polar.annual.productId;
+const MONTHLY = PLANS.plus.prices.polar.monthly.productId;
+const LAUNCH_DISCOUNT = PLANS.plus.prices.polar.annualLaunch.discountId;
 
 interface Mail {
 	subject: string;
@@ -378,7 +379,7 @@ describe("Polar webhooks (ticket 48)", () => {
 });
 
 describe("checkout (ticket 48)", () => {
-	const LAUNCH = "polar_plus_annual_launch_placeholder";
+	const LAUNCH = LAUNCH_DISCOUNT;
 	const inWindow = {
 		LAUNCH_DISCOUNT_UNTIL: new Date(Date.now() + DAY).toISOString(),
 	};
@@ -389,6 +390,7 @@ describe("checkout (ticket 48)", () => {
 			"/api/billing/checkout",
 			{ adult: true },
 			cookie,
+			{ LAUNCH_DISCOUNT_UNTIL: "" },
 		);
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({
@@ -861,9 +863,7 @@ describe("security gate fixes, Medium and Low (ticket 48)", () => {
 		await postJson("/api/billing/checkout", { adult: true }, cookie, {
 			LAUNCH_DISCOUNT_UNTIL: new Date(Date.now() + DAY).toISOString(),
 		});
-		expect(checkouts[0]?.discount_id).toBe(
-			"polar_plus_annual_launch_placeholder",
-		);
+		expect(checkouts[0]?.discount_id).toBe(LAUNCH_DISCOUNT);
 	});
 
 	it("answers a too-big delivery with 413, and a signed one that is not JSON with 202 (L4)", async () => {
@@ -1344,12 +1344,12 @@ describe("billing sweep follow-ups (ticket 101)", () => {
 			LAUNCH_DISCOUNT_UNTIL: new Date(Date.now() + DAY).toISOString(),
 		};
 		const { cookie } = await signedIn();
-		await postJson("/api/billing/checkout", { adult: true }, cookie);
+		await postJson("/api/billing/checkout", { adult: true }, cookie, {
+			LAUNCH_DISCOUNT_UNTIL: "",
+		});
 		await postJson("/api/billing/checkout", { adult: true }, cookie, inWindow);
 		expect(checkouts).toHaveLength(2);
-		expect(checkouts[1]?.discount_id).toBe(
-			"polar_plus_annual_launch_placeholder",
-		);
+		expect(checkouts[1]?.discount_id).toBe(LAUNCH_DISCOUNT);
 
 		network.use(
 			http.patch(`${POLAR}/customers/external/:id`, () =>

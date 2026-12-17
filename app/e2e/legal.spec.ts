@@ -69,16 +69,12 @@ for (const page of PAGES) {
 			expect(bodyText(html)).toContain(page.h1);
 		});
 
-		test("is marked as awaiting lawyer review only where it is legal text", async ({
+		test("does not show awaiting lawyer review once cleared", async ({
 			request,
 		}) => {
 			const html = await (await request.get(page.path)).text();
-			if (page.marked) {
-				expect(html).toContain('data-status="awaiting-lawyer-review"');
-				expect(bodyText(html)).toMatch(/awaiting lawyer review/i);
-			} else {
-				expect(html).not.toContain("awaiting-lawyer-review");
-			}
+			expect(html).not.toContain('data-status="awaiting-lawyer-review"');
+			expect(bodyText(html)).not.toMatch(/awaiting lawyer review/i);
 		});
 
 		test("never promises a speed multiplier or the best", async ({
@@ -160,10 +156,8 @@ test.describe("the launch edition (ticket 95)", () => {
 				for (const nav of copy.querySelectorAll("nav")) nav.remove();
 				return copy.textContent ?? "";
 			});
-			// Sign-in runs from launch, so its codes may be described (issue 102).
-			expect(outside).not.toMatch(
-				/Modal|Polar|Stripe|\bSync\b|Download my data|refund/i,
-			);
+			// Plus is on sale: both legal pages describe Plus, Sync, Modal, Polar and refunds.
+			expect(outside).toMatch(/Polar|Sync/i);
 		});
 	}
 });
@@ -172,11 +166,11 @@ test.describe("/privacy", () => {
 	test("starts with the short version, word for word", async ({ request }) => {
 		const body = bodyText(await (await request.get("/privacy")).text());
 		expect(body).toContain(
-			"Speeedy reads your documents on your device. Nothing you read leaves it unless you share it yourself. No ad trackers, no sale of your data, no account to read.",
+			"Speeedy reads your documents on your device. Nothing you read leaves it unless you turn on a Plus feature that needs our servers, and we ask first. No ad trackers, no sale of your data, no account to read.",
 		);
 	});
 
-	test("has one processor table with a row for each company the free app uses", async ({
+	test("has one processor table with a row for each company Speeedy uses", async ({
 		page,
 	}) => {
 		await page.goto("/privacy");
@@ -185,29 +179,38 @@ test.describe("/privacy", () => {
 		const names = await table
 			.locator("tbody tr th")
 			.evaluateAll((nodes) => nodes.map((n) => n.textContent?.trim()));
-		expect(names).toEqual(["Cloudflare", "PostHog", "Buttondown"]);
-		await expect(page.locator("table#processors tbody tr")).toHaveCount(3);
+		expect(names).toEqual([
+			"Cloudflare",
+			"Modal",
+			"PostHog",
+			"Buttondown",
+			"Polar",
+		]);
+		await expect(page.locator("table#processors tbody tr")).toHaveCount(5);
 	});
 
-	test("declares only what the free Android app collects", async ({ page }) => {
+	test("declares what the Android app collects for Plus", async ({ page }) => {
 		await page.goto("/privacy#play");
 		const categories = await page
 			.locator("#play tbody tr th")
 			.evaluateAll((nodes) => nodes.map((n) => n.textContent?.trim()));
 		expect(categories).toEqual([
+			"Email address",
+			"User content (synced document text)",
 			"App activity (routes, events, Sessions)",
 			"Crash logs and diagnostics",
 			"Location, contacts, files, photos, financial info",
 		]);
 	});
 
-	test("names Sync and server voices as coming", async ({ page }) => {
-		await page.goto("/privacy#plus");
-		const plus = page.locator("section#plus");
-		await expect(plus.getByRole("heading", { level: 2 })).toBeVisible();
-		for (const feature of [/Sync/, /server voices/]) {
-			await expect(plus).toContainText(feature);
-		}
+	test("has Sync and server voices sections", async ({ page }) => {
+		await page.goto("/privacy#sync");
+		await expect(
+			page.locator("section#sync").getByRole("heading", { level: 2 }),
+		).toBeVisible();
+		await expect(
+			page.locator("section#voices").getByRole("heading", { level: 2 }),
+		).toBeVisible();
 	});
 
 	test("describes sign-in and its Turnstile challenge from launch (issue 102)", async ({
@@ -310,7 +313,7 @@ test.describe("/terms", () => {
 		);
 	});
 
-	test("marks Plus as coming, with its price from the plan data", async ({
+	test("lists Plus pricing, Polar MoR, and 14-day refund rules from plan data", async ({
 		page,
 	}) => {
 		await page.goto("/terms");
@@ -323,16 +326,16 @@ test.describe("/terms", () => {
 		await expect(plus).toContainText(
 			`${dollars(prices.monthly.usdCents)} a month`,
 		);
-		await expect(plus).toContainText("Checkout opens soon.");
-		await expect(plus).toContainText(/18 or over/);
+		await expect(plus).toContainText(/Polar Software, Inc\./);
+		await expect(plus).toContainText(/14 days/);
 	});
 
-	test("has no sections for Accounts, our servers or ending Plus", async ({
+	test("has sections for Accounts, our servers and ending Plus", async ({
 		page,
 	}) => {
 		await page.goto("/terms");
 		for (const id of ["accounts", "servers", "ending"]) {
-			await expect(page.locator(`section#${id}`), id).toHaveCount(0);
+			await expect(page.locator(`section#${id}`), id).toHaveCount(1);
 		}
 		await expect(page.locator("section#law")).toContainText(/Delaware/);
 	});

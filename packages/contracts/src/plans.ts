@@ -68,10 +68,16 @@ export const PLANS = {
 		// dashboards (a human step) and are not secrets.
 		prices: {
 			polar: {
-				monthly: { productId: "polar_plus_monthly_placeholder", usdCents: 600 },
-				annual: { productId: "polar_plus_annual_placeholder", usdCents: 6000 },
+				monthly: {
+					productId: "81fcf9b8-150c-4a76-9e3c-c96afef6e668",
+					usdCents: 600,
+				},
+				annual: {
+					productId: "3a7864dc-57f3-4763-a253-335aaebbd3ed",
+					usdCents: 6000,
+				},
 				annualLaunch: {
-					discountId: "polar_plus_annual_launch_placeholder",
+					discountId: "f2852a06-8a91-4211-8111-e2ce6a20e21b",
 					usdCents: 4000,
 				},
 			},
