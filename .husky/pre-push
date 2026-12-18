@@ -1,0 +1,2 @@
+# Run the app unit tests before pushing so stale test regressions never land on 2.0 or main.
+pnpm --filter @speeedy/app test:unit
