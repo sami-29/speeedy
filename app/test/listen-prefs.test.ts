@@ -58,10 +58,10 @@ describe("Listen preferences", () => {
 		});
 	});
 
-	it("hold the speed between slower than normal and 1.5 times", () => {
+	it("hold the speed between slower than normal and 2.5 times", () => {
 		expect(RATE_MIN).toBeLessThan(1);
-		expect(RATE_MAX).toBe(1.5);
-		expect(clampRate(3)).toBe(1.5);
+		expect(RATE_MAX).toBe(2.5);
+		expect(clampRate(3)).toBe(2.5);
 		expect(clampRate(0.1)).toBe(RATE_MIN);
 		expect(clampRate(Number.NaN)).toBe(1);
 		expect(clampRate(1.23456)).toBe(1.2);
@@ -71,9 +71,9 @@ describe("Listen preferences", () => {
 		let rate = 1;
 		for (let i = 0; i < 3; i++) rate = stepRate(rate, 1);
 		expect(rate).toBe(1.3);
-		for (let i = 0; i < 10; i++) rate = stepRate(rate, 1);
+		for (let i = 0; i < 20; i++) rate = stepRate(rate, 1);
 		expect(rate).toBe(RATE_MAX);
-		for (let i = 0; i < 20; i++) rate = stepRate(rate, -1);
+		for (let i = 0; i < 25; i++) rate = stepRate(rate, -1);
 		expect(rate).toBe(RATE_MIN);
 	});
 

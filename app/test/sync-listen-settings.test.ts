@@ -59,7 +59,7 @@ describe("what Listen takes from another device", () => {
 			withSyncedListen(prefs(), {
 				voiceRate: { value: 40, changedAt: 5 },
 			}).rate,
-		).toBe(1.5);
+		).toBe(2.5);
 	});
 
 	it("takes a Server Voice chosen there after this device last chose an English voice", () => {

@@ -33,6 +33,33 @@ const rows = [
 		title: m.plus_voices_title(),
 		text: m.plus_voices_text({ hours: figures.hours }),
 	},
+	{
+		id: "kokoro",
+		figure: "Offline",
+		title: "On-device Kokoro neural voice",
+		text: "Unlimited local neural speech that runs directly in your browser with no hourly cap.",
+	},
+	{
+		id: "priority",
+		figure: "First",
+		title: "Priority feedback & roadmap",
+		text: "Bug reports and feature requests from Plus readers jump to the front of the queue and directly shape what ships next.",
+	},
+];
+
+const upcoming = [
+	{
+		title: "Speed-Reading Course (Ch. 3–6)",
+		text: "Structured drills and comprehension techniques built into Training.",
+	},
+	{
+		title: "Custom Themes",
+		text: "Build, tune, and save your own reading palettes beyond the three built-in themes.",
+	},
+	{
+		title: "AI Recaps & Comprehension Quizzes",
+		text: "Catch up on previous chapters and test retention on your own uploaded PDFs and EPUBs.",
+	},
 ];
 
 const free = [
@@ -64,12 +91,19 @@ const free = [
 		{/each}
 		{#if offer.price}
 			<li class="row paid" id="price">
-				<p class="figure numeral">
-					{figures.annual}<span class="unit label">{m.plus_price_unit()}</span>
-				</p>
+				<div>
+					<p class="figure numeral">
+						<span class="strike">{figures.annual}</span>
+						{figures.launch}<span class="unit label">first year · launch offer</span>
+					</p>
+					<p class="promo-pill mt-s-2">Save $20 · Until Jan 16, 2027</p>
+				</div>
 				<div class="space-y-s-1">
 					<h2 class="title max-w-[22ch]">{m.plus_pays()}</h2>
-					<p>{m.plus_monthly({ monthly: figures.monthly })}</p>
+					<p>
+						Then {figures.annual}/yr, or {figures.monthly} a month. Discount applies automatically at
+						checkout for your first year.
+					</p>
 				</div>
 			</li>
 		{/if}
@@ -92,6 +126,15 @@ const free = [
 			<p class="text-ink-2">{m.plus_soon_text()}</p>
 		</div>
 	{/if}
+</section>
+
+<section class="page-column pb-s-4" id="upcoming">
+	<h2 class="title rule-heavy pt-s-4">Included in Plus as they ship.</h2>
+	<ul class="free max-w-[52ch]">
+		{#each upcoming as item (item.title)}
+			<li><strong>{item.title}:</strong> {item.text}</li>
+		{/each}
+	</ul>
 </section>
 
 <section class="page-column pb-s-4" id="free">
@@ -135,6 +178,22 @@ const free = [
 	.row h2 {
 		line-height: 1.1;
 		text-wrap: balance;
+	}
+	.strike {
+		font-size: 0.52em;
+		color: var(--color-ink-3);
+		text-decoration: line-through;
+		text-decoration-thickness: 3px;
+		text-decoration-color: var(--color-red);
+		margin-right: 0.2em;
+	}
+	.promo-pill {
+		display: inline-block;
+		background: var(--color-red);
+		color: var(--color-on-red);
+		padding: 6px 10px;
+		font-size: 0.8125rem;
+		font-weight: 800;
 	}
 	.unit {
 		display: block;

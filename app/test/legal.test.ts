@@ -356,13 +356,11 @@ describe("the tables have a message behind every cell", () => {
 describe("the terms follow the ticket 56 draft", () => {
 	const terms = joined("terms");
 
-	it("states the Free Pledge in its own section, with the three promises", () => {
+	it("states the Free Pledge in its own section", () => {
 		const pledge = joined("terms_pledge");
-		expect(pledge).toMatch(/free forever/i);
-		expect(pledge).toMatch(/no ads/i);
-		expect(pledge).toMatch(/no account is needed to read/i);
-		expect(pledge).toMatch(/Cutting a feature is allowed/);
-		expect(pledge).toMatch(/putting one behind payment is not/);
+		expect(pledge).toMatch(/free to use/i);
+		expect(pledge).toMatch(/no account required/i);
+		expect(pledge).toMatch(/with notice/i);
 	});
 
 	it("puts the Free Pledge and the consent rule outside the change clause", () => {

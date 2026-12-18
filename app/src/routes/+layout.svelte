@@ -70,14 +70,15 @@ const path = $derived(
 // Not on a reading surface, and not where the page carries the full block itself.
 const showForm = $derived(showsFooterForm(path));
 
-// Every page, public or in the app, follows the saved Theme and, unless the reader chose, the
-// system's light or dark. Switching only changes two attributes on the root, so nothing
-// reloads and the reader keeps its place.
+// Inside the app, follow the reader's saved Theme and appearance. Public marketing pages
+// stay locked to the single Editorial Poster light theme for consistent brand presentation.
 $effect(() => {
-	applyTheme(document.documentElement, theme.family, theme.scheme);
+	const family: ThemeFamily = inApp ? theme.family : "editorial";
+	const scheme = inApp ? theme.scheme : "light";
+	applyTheme(document.documentElement, family, scheme);
 	document
 		.querySelector('meta[name="theme-color"]')
-		?.setAttribute("content", THEME_COLORS[theme.family][theme.scheme]);
+		?.setAttribute("content", THEME_COLORS[family][scheme]);
 });
 
 const nav = $derived([
