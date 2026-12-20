@@ -4,9 +4,11 @@ import type { BackUnit } from "@speeedy/engine";
 import { onDestroy, onMount, tick, untrack } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
 import { attachReadingSound } from "#lib/audio/reading-sound.ts";
+import { readerBridge } from "#lib/command/bridge.svelte.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import Icon from "#lib/Icon.svelte";
 import { library } from "#lib/library/instance.ts";
+import { progressSeeker } from "#lib/library/progress.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { profile } from "#lib/profile/state.svelte.ts";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
@@ -434,11 +436,54 @@ function stopForFeedback() {
 	reading.engine.pause();
 }
 
+/** The settings a live preview replaced, kept until the preview is confirmed or cancelled. */
+let previewBase: ReaderSettings | undefined;
+
+function settingsDiff(
+	from: ReaderSettings,
+	to: ReaderSettings,
+): Partial<ReaderSettings> {
+	const change: Partial<ReaderSettings> = {};
+	for (const key of Object.keys(to) as (keyof ReaderSettings)[]) {
+		if (!Object.is(from[key], to[key])) {
+			(change as Record<string, unknown>)[key] = to[key];
+		}
+	}
+	return change;
+}
+
+/** Undo a preview without saving anything: the palette's Esc puts the reader back. */
+function cancelPreview() {
+	if (!previewBase) return;
+	const base = previewBase;
+	previewBase = undefined;
+	const current = settings;
+	if (current === base) return;
+	settings = base;
+	const revert = settingsDiff(current, base);
+	if (Object.keys(revert).length > 0) {
+		reading.live.change(enginePatch(revert, base));
+	}
+	pomodoro.follow();
+}
+
+/** Show a change on the reading surface without keeping it, for palette hover previews. */
+function previewSettings(change: Partial<ReaderSettings>) {
+	previewBase ??= settings;
+	const next = { ...settings, ...change };
+	const applied = settingsDiff(settings, next);
+	if (Object.keys(applied).length === 0) return;
+	settings = next;
+	reading.live.change(enginePatch(applied, next));
+	pomodoro.follow();
+}
+
 /**
  * A change the reader made: it applies at once and is kept on this device. The reading
  * preferences among it are kept in the Library too, which Sync sends (ticket 55).
  */
 function setSettings(change: Partial<ReaderSettings>) {
+	if (previewBase) cancelPreview();
 	const before = settings;
 	const next = editVisit(
 		{ saved, active: settings, overridden, mode: modeHint },
@@ -515,6 +560,39 @@ function selectMode(id: ModeId) {
 	reading.useClock(next.clock);
 	modeId = id;
 }
+
+function jumpToChapter(index: number) {
+	const chapter = chapters[index];
+	if (!chapter) return;
+	beforeSeek();
+	reading.engine.seek(chapter.position);
+}
+
+function jumpToPercent(percent: number) {
+	const seek = progressSeeker(doc);
+	beforeSeek();
+	reading.engine.seek(seek(percent / 100));
+}
+
+const bridgeToken = Symbol("reader-palette-bridge");
+$effect(() => {
+	readerBridge.set(bridgeToken, {
+		settings,
+		modeId,
+		modes,
+		chapters,
+		usesWpm,
+		applyPreset,
+		setSettings,
+		previewSettings,
+		cancelPreview,
+		setWpm,
+		selectMode,
+		jumpToChapter,
+		jumpToPercent,
+	});
+});
+onDestroy(() => readerBridge.clear(bridgeToken));
 
 function togglePlay() {
 	const engine = reading.engine;

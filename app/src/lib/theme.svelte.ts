@@ -13,9 +13,22 @@ import {
 // The reader's theme and appearance, kept in localStorage (no cookie), and the system's
 // light or dark setting, followed live. The root layout applies it to every page.
 class ThemeState {
-	family = $state<ThemeFamily>(DEFAULT_FAMILY);
-	appearance = $state<Appearance>("system");
+	chosenFamily = $state<ThemeFamily>(DEFAULT_FAMILY);
+	chosenAppearance = $state<Appearance>("system");
+	previewFamilyChoice = $state<ThemeFamily>();
+	previewAppearanceChoice = $state<Appearance>();
 	systemDark = $state(false);
+
+	/** The family on screen: a palette preview, else the saved choice. */
+	get family(): ThemeFamily {
+		return this.previewFamilyChoice ?? this.chosenFamily;
+	}
+
+	/** The appearance on screen: a palette preview, else the saved choice. */
+	get appearance(): Appearance {
+		return this.previewAppearanceChoice ?? this.chosenAppearance;
+	}
+
 	scheme = $derived(resolveScheme(this.appearance, this.systemDark));
 
 	constructor() {
@@ -25,8 +38,8 @@ class ThemeState {
 				localStorage.getItem(THEME_STORAGE_KEY),
 				localStorage.getItem(APPEARANCE_STORAGE_KEY),
 			);
-			this.family = choice.family;
-			this.appearance = choice.appearance;
+			this.chosenFamily = choice.family;
+			this.chosenAppearance = choice.appearance;
 		} catch {
 			// Storage can be blocked; the defaults stand.
 		}
@@ -38,20 +51,38 @@ class ThemeState {
 	}
 
 	setFamily(family: ThemeFamily) {
-		this.family = family;
+		this.previewFamilyChoice = undefined;
+		this.chosenFamily = family;
 		this.save();
 	}
 
 	setAppearance(appearance: Appearance) {
-		this.appearance = appearance;
+		this.previewAppearanceChoice = undefined;
+		this.chosenAppearance = appearance;
 		this.save();
+	}
+
+	/** Show a family while the palette highlights it; nothing is saved. */
+	previewFamily(family: ThemeFamily) {
+		this.previewFamilyChoice = family;
+	}
+
+	/** Show an appearance while the palette highlights it; nothing is saved. */
+	previewAppearance(appearance: Appearance) {
+		this.previewAppearanceChoice = appearance;
+	}
+
+	/** Drop any live preview and show the saved choice again. */
+	clearPreview() {
+		this.previewFamilyChoice = undefined;
+		this.previewAppearanceChoice = undefined;
 	}
 
 	// Both keys are written together, so an old "night" value never outlives a new choice.
 	private save() {
 		try {
-			localStorage.setItem(THEME_STORAGE_KEY, this.family);
-			localStorage.setItem(APPEARANCE_STORAGE_KEY, this.appearance);
+			localStorage.setItem(THEME_STORAGE_KEY, this.chosenFamily);
+			localStorage.setItem(APPEARANCE_STORAGE_KEY, this.chosenAppearance);
 		} catch {
 			// The choice still applies for this page.
 		}

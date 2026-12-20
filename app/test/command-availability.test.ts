@@ -1,0 +1,188 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_AUDIO_PREFS } from "../src/lib/audio/prefs.ts";
+import { buildCommands } from "../src/lib/command/commands.ts";
+import { filterCommands } from "../src/lib/command/filter.ts";
+import { STEADY_PRESET } from "../src/lib/reader/presets.ts";
+import { DEFAULT_READER_SETTINGS } from "../src/lib/reader/settings.ts";
+
+const base = {
+	family: "speeedy" as const,
+	appearance: "light" as const,
+	soundSet: DEFAULT_AUDIO_PREFS.soundSet,
+	beds: [],
+	muted: false,
+	tick: true,
+	presets: [
+		{
+			name: "Night",
+			settings: { ...DEFAULT_READER_SETTINGS, wpm: 320 },
+			sound: DEFAULT_AUDIO_PREFS,
+			mode: "pacer",
+		},
+	],
+	documents: [{ id: "doc-1", title: "The Long Article" }],
+	settings: DEFAULT_READER_SETTINGS,
+};
+
+const ids = (commands: ReturnType<typeof buildCommands>) =>
+	commands.map((command) => command.id);
+
+describe("global commands", () => {
+	it("exposes themes, appearance, sound sets, beds, presets, documents and routes", () => {
+		const commands = buildCommands(base);
+		const commandIds = ids(commands);
+		for (const id of [
+			"theme-speeedy",
+			"theme-editorial",
+			"theme-cozy",
+			"appearance-light",
+			"appearance-dark",
+			"sound-set-speeedy",
+			"sound-set-glass",
+			"bed-rain",
+			"preset-steady",
+			"preset-saved-Night",
+			"document-doc-1",
+			"route-library",
+			"route-reader",
+			"route-stats",
+			"route-training",
+			"route-account",
+			"route-changelog",
+		]) {
+			expect(commandIds).toContain(id);
+		}
+	});
+
+	it("keeps the built-in Steady preset and the saved presets applying through preset actions", () => {
+		const commands = buildCommands(base);
+		const steady = commands.find((command) => command.id === "preset-steady");
+		expect(steady?.action).toEqual({
+			kind: "preset",
+			preset: STEADY_PRESET,
+		});
+		const saved = commands.find(
+			(command) => command.id === "preset-saved-Night",
+		);
+		expect(saved?.action).toMatchObject({
+			kind: "preset",
+			preset: { name: "Night", mode: "pacer" },
+		});
+	});
+
+	it("includes sticky toggles with active state from settings, sound prefs and mute", () => {
+		const commands = buildCommands({
+			...base,
+			beds: ["rain"],
+			muted: true,
+			tick: false,
+			settings: {
+				...DEFAULT_READER_SETTINGS,
+				punctuationPauses: false,
+				bionic: true,
+			},
+		});
+		const sticky = Object.fromEntries(
+			commands
+				.filter((command) => command.sticky)
+				.map((command) => [command.id, command.active]),
+		);
+		expect(sticky).toEqual({
+			"toggle-punctuation": false,
+			"toggle-word-tick": false,
+			"toggle-bionic": true,
+			"toggle-mute": true,
+		});
+		expect(commands.find((command) => command.id === "bed-rain")?.active).toBe(
+			true,
+		);
+	});
+
+	it("has no reader-scoped commands until a document is open", () => {
+		const commandIds = ids(buildCommands(base));
+		expect(commandIds).not.toContain("zone-study");
+		expect(commandIds).not.toContain("mode-rsvp");
+		expect(commandIds).not.toContain("chapter-0");
+		expect(commandIds).not.toContain("set-wpm");
+		expect(commandIds).not.toContain("jump-percent");
+	});
+
+	it("filters by word prefix across labels and aliases", () => {
+		const commands = buildCommands(base);
+		expect(
+			filterCommands(commands, "edit").map((command) => command.id),
+		).toContain("theme-editorial");
+		expect(
+			filterCommands(commands, "steady").map((command) => command.id),
+		).toContain("preset-steady");
+		expect(
+			filterCommands(commands, "long article").map((command) => command.id),
+		).toContain("document-doc-1");
+	});
+});
+
+describe("reader-scoped commands", () => {
+	const reader = {
+		modeId: "pacer",
+		modes: [{ id: "rsvp" }, { id: "pacer" }, { id: "ticker" }],
+		chapters: [{ title: "Opening" }, { title: "Middle" }],
+		usesWpm: true,
+	};
+
+	it("exposes Speed Zones, Reading Modes, Chapters, Set WPM and Jump to % when a document is open", () => {
+		const commands = buildCommands({
+			...base,
+			settings: { ...DEFAULT_READER_SETTINGS, wpm: 280 },
+			reader,
+		});
+		const commandIds = ids(commands);
+		for (const id of [
+			"zone-study",
+			"zone-read",
+			"zone-skim",
+			"mode-rsvp",
+			"mode-pacer",
+			"mode-ticker",
+			"chapter-0",
+			"chapter-1",
+			"set-wpm",
+			"jump-percent",
+		]) {
+			expect(commandIds).toContain(id);
+		}
+		expect(commands.find((command) => command.id === "zone-read")?.active).toBe(
+			true,
+		);
+		expect(
+			commands.find((command) => command.id === "mode-pacer")?.active,
+		).toBe(true);
+		const wpm = commands.find((command) => command.id === "set-wpm");
+		expect(wpm?.input).toMatchObject({ kind: "wpm", initial: "280" });
+		expect(
+			commands.find((command) => command.id === "zone-skim")?.action,
+		).toEqual({ kind: "wpm", wpm: 400 });
+	});
+
+	it("leaves Speed Zones and Set WPM out in a mode that has no reading speed", () => {
+		const commandIds = ids(
+			buildCommands({
+				...base,
+				reader: { ...reader, usesWpm: false, modeId: "listen" },
+			}),
+		);
+		expect(commandIds).not.toContain("zone-study");
+		expect(commandIds).not.toContain("set-wpm");
+		expect(commandIds).toContain("jump-percent");
+		expect(commandIds).toContain("mode-pacer");
+	});
+
+	it("omits chapter commands when the document has no chapters", () => {
+		const commandIds = ids(
+			buildCommands({
+				...base,
+				reader: { ...reader, chapters: [] },
+			}),
+		);
+		expect(commandIds.some((id) => id.startsWith("chapter-"))).toBe(false);
+	});
+});
