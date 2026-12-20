@@ -34,7 +34,7 @@ import { followPomodoro } from "./pomodoro/follow.ts";
 import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
 import PomodoroTimer from "./pomodoro/PomodoroTimer.svelte";
 import { createWallClock, type PomodoroState } from "./pomodoro/timer.ts";
-import { saveReaderSettings } from "./prefs.ts";
+import { loadReaderMode, saveReaderMode, saveReaderSettings } from "./prefs.ts";
 import { type PresetSource, presetChanges } from "./presets.ts";
 import type { Reading } from "./reading.ts";
 import { type Remaining, remaining } from "./remaining.ts";
@@ -55,6 +55,8 @@ import {
 import { recordReaderSettings } from "./synced-settings.ts";
 import { positionAt } from "./tap.ts";
 import { applyTint } from "./tint/apply.ts";
+import { type UrlHintKey, type UrlHints, urlHintKeys } from "./url-hints.ts";
+import { editVisit, resetVisit } from "./visit-settings.ts";
 import WpmSlider from "./WpmSlider.svelte";
 import { clampWpm } from "./wpm.ts";
 
@@ -66,6 +68,8 @@ let {
 	source,
 	language,
 	settings = $bindable(),
+	savedSettings,
+	hints,
 	failed = false,
 	onNewText,
 	moved,
@@ -81,6 +85,10 @@ let {
 	/** BCP 47 tag of the text, `und` when it is not known. */
 	language: string;
 	settings: ReaderSettings;
+	/** The reader's persisted baseline, separate from Visit-only URL hints. */
+	savedSettings: ReaderSettings;
+	/** Visit-only URL hints applied to this reading. */
+	hints?: UrlHints;
 	failed?: boolean;
 	onNewText: () => void;
 	/** Sync moved this text's Position: the reader can go back to where they were. */
@@ -88,8 +96,39 @@ let {
 } = $props();
 
 const modes = readerModes.modes();
-let modeId = $state(modes[0]?.id ?? DEFAULT_MODE_ID);
+const initialHints = untrack(() => hints);
+const initialSaved = untrack(() => savedSettings);
+const loadedMode = loadReaderMode(deviceStorage());
+const baselineMode = modes.some((entry) => entry.id === loadedMode)
+	? loadedMode
+	: (modes[0]?.id ?? DEFAULT_MODE_ID);
+const hintedMode =
+	initialHints?.mode && modes.some((entry) => entry.id === initialHints.mode)
+		? initialHints.mode
+		: undefined;
+let savedModeId = $state<ModeId>(baselineMode);
+let modeHint = $state<ModeId | undefined>(hintedMode);
+let modeId = $state<ModeId>(hintedMode ?? baselineMode);
 const mode = $derived(readerModes.get(modeId));
+
+// The saved baseline is what the reader keeps across visits; URL overrides apply to this
+// Visit only until the reader edits an overridden setting or resets to their own.
+let saved = $state<ReaderSettings>({ ...initialSaved });
+let overridden = $state<UrlHintKey[]>(urlHintKeys(initialHints));
+const urlHintsActive = $derived(
+	overridden.length > 0 || modeHint !== undefined,
+);
+const hintSummary = $derived.by(() => {
+	const parts: string[] = [];
+	if (overridden.includes("wpm")) {
+		parts.push(`${settings.wpm} ${m.reader_wpm_unit()}`);
+	}
+	if (modeHint !== undefined) parts.push(modeName(modeHint));
+	if (overridden.includes("punctuationPauses")) {
+		parts.push(m.preset_steady());
+	}
+	return parts.join(" · ");
+});
 // A mode that is paced by a voice has no reading speed: the controls for it are left out.
 const usesWpm = $derived(mode?.settingsUsed.includes("wpm") ?? true);
 
@@ -401,13 +440,38 @@ function stopForFeedback() {
  */
 function setSettings(change: Partial<ReaderSettings>) {
 	const before = settings;
-	settings = { ...settings, ...change };
+	const next = editVisit(
+		{ saved, active: settings, overridden, mode: modeHint },
+		change,
+	);
+	saved = next.saved;
+	settings = next.active;
+	overridden = next.overridden;
 	reading.live.change(enginePatch(change, settings));
-	saveReaderSettings(deviceStorage(), settings);
+	saveReaderSettings(deviceStorage(), saved);
 	pomodoro.follow();
 	void Promise.resolve()
 		.then(() => recordReaderSettings(library(), before, change))
 		.catch(() => undefined);
+}
+
+/** Restore the reader's saved baseline and drop every Visit-only URL hint. */
+function resetUrlHints() {
+	const hadModeHint = modeHint !== undefined;
+	const next = resetVisit({
+		saved,
+		active: settings,
+		overridden,
+		mode: modeHint,
+	});
+	settings = next.active;
+	overridden = next.overridden;
+	modeHint = next.mode;
+	if (Object.keys(next.restore).length > 0) {
+		reading.live.change(enginePatch(next.restore, settings));
+		pomodoro.follow();
+	}
+	if (hadModeHint && modeId !== savedModeId) selectMode(savedModeId);
 }
 
 function closeSettings() {
@@ -429,9 +493,19 @@ function setWpm(wpm: number) {
 }
 
 function selectMode(id: ModeId) {
-	if (id === modeId) return;
+	if (id === modeId) {
+		if (modeHint !== undefined) {
+			modeHint = undefined;
+			savedModeId = id;
+			saveReaderMode(deviceStorage(), id);
+		}
+		return;
+	}
 	const next = readerModes.get(id);
 	if (!next) return;
+	modeHint = undefined;
+	savedModeId = id;
+	saveReaderMode(deviceStorage(), id);
 	// Never auto-start audio when switching into Listen; let the reader press Play.
 	autoplay = id === "listen" ? false : reading.engine.playing;
 	countdown.cancel();
@@ -652,6 +726,18 @@ const pauseView = $derived(
 			<button type="button" class="segment" onclick={moved.onback}>{m.sync_moved_back()}</button>
 		</p>
 	{/if}
+	{#if urlHintsActive}
+		<p class="caption hints text-ink-2" data-testid="url-hints-cue">
+			<span role="status">{m.reader_link_hints({ hints: hintSummary })}</span>
+			<span aria-hidden="true">·</span>
+			<button
+				type="button"
+				class="segment"
+				data-testid="reset-url-hints"
+				onclick={resetUrlHints}>{m.reader_reset_to_yours()}</button
+			>
+		</p>
+	{/if}
 </div>
 
 {#if settings.showProgress}
@@ -861,11 +947,17 @@ const pauseView = $derived(
 		margin: 0;
 	}
 
-	.moved {
+	.moved,
+	.hints {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0 0.5rem;
+	}
+
+	.hints {
+		flex-basis: 100%;
+		margin: 0;
 	}
 
 	/* A square button with one of Speeedy's icons, named for the screen reader. */

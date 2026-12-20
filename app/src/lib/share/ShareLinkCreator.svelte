@@ -1,12 +1,44 @@
 <script lang="ts">
+import { onMount } from "svelte";
+import { deviceStorage } from "#lib/device-storage.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { modeName } from "#lib/reader/copy.ts";
+import { DEFAULT_MODE_ID, type ModeId } from "#lib/reader/modes.ts";
+import { loadReaderMode, loadReaderSettings } from "#lib/reader/prefs.ts";
+import { DEFAULT_READER_SETTINGS } from "#lib/reader/settings.ts";
 import { type CreateResult, createSharePayload } from "./codec.ts";
+import {
+	SHARE_LINK_WARN_LENGTH,
+	shareLinkIsLong,
+	shareLinkUrl,
+} from "./link.ts";
 
 let text = $state("");
 let measured = $state.raw<CreateResult>();
-let link = $state("");
+let payload = $state("");
 let error = $state("");
 let copied = $state(false);
+let includeMode = $state(false);
+let includeWpm = $state(false);
+let includeSteady = $state(false);
+let currentWpm = $state(DEFAULT_READER_SETTINGS.wpm);
+let currentMode = $state<ModeId>(DEFAULT_MODE_ID);
+
+onMount(() => {
+	currentWpm = loadReaderSettings(deviceStorage()).wpm;
+	currentMode = loadReaderMode(deviceStorage());
+});
+
+const link = $derived(
+	payload
+		? shareLinkUrl(window.location.origin, payload, {
+				wpm: includeWpm ? currentWpm : undefined,
+				mode: includeMode ? currentMode : undefined,
+				steady: includeSteady,
+			})
+		: "",
+);
+const longLink = $derived(link !== "" && shareLinkIsLong(link));
 
 const percent = (used: number) => Math.max(1, Math.ceil(used * 100));
 
@@ -14,7 +46,7 @@ const percent = (used: number) => Math.max(1, Math.ceil(used * 100));
 $effect(() => {
 	const current = text;
 	let stale = false;
-	link = "";
+	payload = "";
 	error = "";
 	copied = false;
 	if (current.trim() === "") {
@@ -33,7 +65,7 @@ async function onSubmit(event: SubmitEvent) {
 	event.preventDefault();
 	const result = await createSharePayload(text);
 	if (!result.ok) {
-		link = "";
+		payload = "";
 		error =
 			result.reason === "empty"
 				? m.share_empty()
@@ -41,7 +73,7 @@ async function onSubmit(event: SubmitEvent) {
 		return;
 	}
 	error = "";
-	link = `${window.location.origin}/s#${result.payload}`;
+	payload = result.payload;
 }
 
 async function onCopy() {
@@ -65,6 +97,21 @@ async function onCopy() {
 	<p class="caption mt-s-1 text-ink-2" aria-live="polite">
 		{measured && measured.ok ? m.share_used({ percent: String(percent(measured.used)) }) : m.share_cap()}
 	</p>
+	<fieldset class="hints mt-s-2">
+		<legend class="label">{m.share_options_label()}</legend>
+		<label class="check label">
+			<input type="checkbox" bind:checked={includeMode} />
+			{m.share_include_mode({ mode: modeName(currentMode) })}
+		</label>
+		<label class="check label">
+			<input type="checkbox" bind:checked={includeWpm} />
+			{m.share_include_wpm({ wpm: String(currentWpm) })}
+		</label>
+		<label class="check label">
+			<input type="checkbox" bind:checked={includeSteady} />
+			{m.share_include_steady()}
+		</label>
+	</fieldset>
 	{#if error}
 		<p role="alert" class="label mt-s-2 text-red-ink">{error}</p>
 	{/if}
@@ -87,5 +134,40 @@ async function onCopy() {
 			<button type="button" class="segment border-2 border-ink" onclick={onCopy}>{m.share_copy()}</button>
 		</div>
 		<p class="caption mt-s-1 text-ink-2" aria-live="polite">{copied ? m.share_copied() : ""}</p>
+		{#if longLink}
+			<p
+				class="caption mt-s-1 text-ink-2"
+				role="status"
+				data-testid="share-length-warning"
+			>
+				{m.share_length_warning({
+					length: String(link.length),
+					limit: String(SHARE_LINK_WARN_LENGTH),
+				})}
+			</p>
+		{/if}
 	</div>
 {/if}
+
+<style>
+	.hints {
+		border: 0;
+		padding: 0;
+		margin-inline: 0;
+		display: grid;
+		gap: var(--spacing-s-1);
+	}
+
+	.hints legend {
+		padding: 0;
+		margin-bottom: var(--spacing-s-1);
+	}
+
+	.check {
+		display: flex;
+		align-items: center;
+		gap: var(--spacing-s-1);
+		min-height: 44px;
+		cursor: pointer;
+	}
+</style>

@@ -1,6 +1,7 @@
 import type { Sample } from "#lib/library/samples.ts";
 import type { DocumentSource } from "#lib/library/store.ts";
 import type { ReaderPreset } from "./settings.ts";
+import type { UrlHints } from "./url-hints.ts";
 
 /**
  * What one route leaves for /reader: pasted or shared text, a file, or a document that ships
@@ -8,11 +9,12 @@ import type { ReaderPreset } from "./settings.ts";
  * it and waits for Play); the front door's paste or drop sets `source: "own"`. A search page
  * may also ask for a preset: the ADHD page opens the reader at a steady 220 WPM.
  */
-export type Handoff = { source: DocumentSource; preset?: ReaderPreset } & (
-	| { text: string }
-	| { file: File }
-	| { sample: Sample }
-);
+export type Handoff = {
+	source: DocumentSource;
+	preset?: ReaderPreset;
+	/** Visit-only URL hints carried from a Share Link's query. */
+	hints?: UrlHints;
+} & ({ text: string } | { file: File } | { sample: Sample });
 
 // Held in memory only, for one client-side navigation into /reader. It is never written to
 // history state or the URL, so the text cannot leave the device; /reader keeps it in the

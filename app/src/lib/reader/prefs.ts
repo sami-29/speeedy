@@ -1,5 +1,6 @@
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
 import { displaySettingsFrom } from "./display/settings.ts";
+import { DEFAULT_MODE_ID, type ModeId } from "./modes.ts";
 import {
 	POMODORO_BREAK_RANGE,
 	POMODORO_FOCUS_RANGE,
@@ -27,6 +28,11 @@ import { clampWpm } from "./wpm.ts";
  * not a synced setting, so they never leave the device.
  */
 export const READER_PREFS_KEY = "speeedy.reader";
+
+/** The last Reading Mode the reader chose on this device. */
+export const READER_MODE_KEY = "speeedy.reader.mode";
+
+const MODE_IDS = ["rsvp", "pacer", "ticker", "listen"] as const;
 
 const SWITCHES = [
 	"smartSpeed",
@@ -100,4 +106,23 @@ export function saveReaderSettings(
 	settings: ReaderSettings,
 ): void {
 	writeJson(storage, READER_PREFS_KEY, settings);
+}
+
+/** The last Reading Mode chosen here, or RSVP when none is stored or it is damaged. */
+export function loadReaderMode(
+	storage: Pick<Storage, "getItem"> | undefined,
+): ModeId {
+	const stored = readJson(storage, READER_MODE_KEY);
+	return typeof stored === "string" &&
+		(MODE_IDS as readonly string[]).includes(stored)
+		? stored
+		: DEFAULT_MODE_ID;
+}
+
+/** Remember the Reading Mode the reader chose. */
+export function saveReaderMode(
+	storage: Pick<Storage, "setItem"> | undefined,
+	mode: ModeId,
+): void {
+	writeJson(storage, READER_MODE_KEY, mode);
 }
