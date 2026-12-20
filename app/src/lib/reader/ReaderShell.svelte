@@ -11,6 +11,7 @@ import { library } from "#lib/library/instance.ts";
 import { progressSeeker } from "#lib/library/progress.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { profile } from "#lib/profile/state.svelte.ts";
+import Tooltip from "#lib/Tooltip.svelte";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
 import ChapterList from "./ChapterList.svelte";
 import {
@@ -764,33 +765,36 @@ const pauseView = $derived(
 	<div class="tools">
 		<button
 			type="button"
-			class="tool"
+			class="tool tooltip-trigger"
 			aria-label={m.reader_mute()}
 			aria-pressed={muted}
 			aria-keyshortcuts="Shift+S"
-			title={m.reader_mute()}
 			data-sound="none"
-			onclick={toggleMute}><Icon name={muted ? "muted" : "sound"} /></button
+			onclick={toggleMute}
+			><Icon name={muted ? "muted" : "sound"} /><Tooltip text={m.reader_mute()} side="bottom" /></button
 		>
 		<button
 			type="button"
-			class="tool"
+			class="tool tooltip-trigger"
 			aria-label={m.reader_focus()}
 			aria-keyshortcuts="F"
-			title={m.reader_focus()}
-			onclick={enterFocus}><Icon name="focus" /></button
+			onclick={enterFocus}
+			><Icon name="focus" /><Tooltip text={m.reader_focus()} side="bottom" /></button
 		>
 		<Shortcuts bind:open={helpOpen} />
 		<button
 			type="button"
-			class="tool"
+			class="tool tooltip-trigger"
 			aria-label={m.reader_settings_open()}
-			title={m.reader_settings_open()}
 			aria-expanded={settingsOpen}
 			aria-controls="reader-settings"
 			bind:this={settingsButton}
 			onclick={() => (settingsOpen ? closeSettings() : (settingsOpen = true))}
-			><Icon name="settings" /></button
+			><Icon name="settings" /><Tooltip
+				text={m.reader_settings_open()}
+				side="bottom"
+				align="end"
+			/></button
 		>
 	</div>
 	{#if source === "share"}
@@ -940,7 +944,7 @@ const pauseView = $derived(
 		{#if failed}
 			<p role="status" class="caption text-red-ink">{m.reader_rebuild_failed()}</p>
 		{/if}
-		<FeedbackButton onopen={stopForFeedback} />
+		<FeedbackButton onopen={stopForFeedback} icon />
 	</div>
 </section>
 
@@ -1099,10 +1103,18 @@ const pauseView = $derived(
 		grid-template-areas:
 			"transport transport"
 			"speed place"
-			"zones more";
+			"zones zones"
+			"more more";
 		align-items: center;
 		gap: var(--spacing-s-1) var(--spacing-s-2);
 		padding-block: var(--spacing-s-2) max(var(--spacing-s-2), env(safe-area-inset-bottom));
+	}
+
+	@container reader (max-width: 860px) {
+		.speed:empty,
+		.zones:empty {
+			display: none;
+		}
 	}
 
 	@container reader (min-width: 861px) {
@@ -1138,6 +1150,7 @@ const pauseView = $derived(
 	}
 
 	.more {
+		position: relative;
 		grid-area: more;
 		display: flex;
 		align-items: center;

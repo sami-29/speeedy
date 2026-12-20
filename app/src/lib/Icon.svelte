@@ -43,6 +43,14 @@ const ICONS = {
 	trash: { stroke: ["M4 7h16", "M10 7V4h4v3", "M6 7l1 13h10l1-13"] },
 	minus: { stroke: ["M6 12h12"] },
 	plus: { stroke: ["M6 12h12", "M12 6v12"] },
+	goto: { stroke: ["M14 5l5 5-5 5", "M19 10H9a5 5 0 0 0-5 5v4"] },
+	feedback: {
+		stroke: [
+			"M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4V5z",
+			"M8 8h8",
+			"M8 12h5",
+		],
+	},
 } as const satisfies Record<
 	string,
 	{

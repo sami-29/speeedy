@@ -1,6 +1,7 @@
 <script lang="ts">
 import Icon from "#lib/Icon.svelte";
 import { m } from "#lib/paraglide/messages.js";
+import Tooltip from "#lib/Tooltip.svelte";
 import { shortcutName } from "./copy.ts";
 import { SHORTCUTS } from "./shortcuts.ts";
 
@@ -9,14 +10,14 @@ let { open = $bindable(false) }: { open?: boolean } = $props();
 
 <button
 	type="button"
-	class="tool"
+	class="tool tooltip-trigger"
 	aria-label={m.reader_shortcuts()}
-	title={m.reader_shortcuts()}
 	aria-expanded={open}
 	aria-controls="shortcut-list"
 	onclick={() => (open = !open)}
 >
 	<Icon name="help" />
+	<Tooltip text={m.reader_shortcuts()} side="bottom" align="end" />
 </button>
 
 <!-- It scrolls on a short screen, so the keyboard has to reach it (axe: scrollable-region-focusable). -->
