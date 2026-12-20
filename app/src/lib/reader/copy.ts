@@ -1,5 +1,6 @@
 import type { BackUnit } from "@speeedy/engine";
 import { m } from "#lib/paraglide/messages.js";
+import type { BuiltinPresetId } from "./presets.ts";
 import type { ShortcutId } from "./shortcuts.ts";
 import { WPM_MAX } from "./wpm.ts";
 import type { SpeedZone, SpeedZoneId } from "./zones.ts";
@@ -44,6 +45,14 @@ const MODE_NAMES: Record<string, () => string> = {
 };
 
 export const modeName = (id: string): string => MODE_NAMES[id]?.() ?? id;
+
+const BUILTIN_PRESET_NAMES: Record<BuiltinPresetId, () => string> = {
+	steady: m.preset_steady,
+};
+
+/** The name of a built-in Preset. */
+export const builtinPresetName = (id: BuiltinPresetId): string =>
+	BUILTIN_PRESET_NAMES[id]();
 
 /** The short word on a rewind button; the full "Back one ..." wording is its accessible name. */
 export const rewindName = (unit: BackUnit): string =>

@@ -94,6 +94,44 @@ describe("named presets", () => {
 		expect(loadPresets(storage)).toEqual(list);
 	});
 
+	it("keep the setting groups a preset was saved with", () => {
+		const storage = memory();
+		const pacingOnly = {
+			...fast,
+			groups: ["pacing" as const],
+		};
+		const list = saved([], "Pacing only", pacingOnly);
+		savePresets(storage, list);
+		expect(loadPresets(storage)).toEqual(list);
+		expect(loadPresets(storage)[0]?.groups).toEqual(["pacing"]);
+	});
+
+	it("fall back to every group when the stored groups are missing or damaged", () => {
+		const storage = memory();
+		storage.data.set(
+			PRESETS_KEY,
+			JSON.stringify([
+				{ name: "Legacy", settings: {} },
+				{ name: "Odd", settings: {}, groups: ["nonsense"] },
+				{ name: "Mixed", settings: {}, groups: ["pacing", "nonsense"] },
+				{ name: "Text", settings: {}, groups: "pacing" },
+			]),
+		);
+		const loaded = loadPresets(storage);
+		expect(
+			loaded.find((preset) => preset.name === "Legacy")?.groups,
+		).toBeUndefined();
+		expect(
+			loaded.find((preset) => preset.name === "Odd")?.groups,
+		).toBeUndefined();
+		expect(loaded.find((preset) => preset.name === "Mixed")?.groups).toEqual([
+			"pacing",
+		]);
+		expect(
+			loaded.find((preset) => preset.name === "Text")?.groups,
+		).toBeUndefined();
+	});
+
 	it("drop a damaged preset and repair the settings of a sound one", () => {
 		const storage = memory();
 		storage.data.set(

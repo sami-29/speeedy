@@ -35,7 +35,7 @@ import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
 import PomodoroTimer from "./pomodoro/PomodoroTimer.svelte";
 import { createWallClock, type PomodoroState } from "./pomodoro/timer.ts";
 import { saveReaderSettings } from "./prefs.ts";
-import type { Preset } from "./presets.ts";
+import { type PresetSource, presetChanges } from "./presets.ts";
 import type { Reading } from "./reading.ts";
 import { type Remaining, remaining } from "./remaining.ts";
 import SeekBar from "./SeekBar.svelte";
@@ -415,10 +415,11 @@ function closeSettings() {
 	settingsButton?.focus();
 }
 
-function applyPreset(preset: Preset) {
-	setSettings(preset.settings);
-	audio().setPrefs(preset.sound);
-	selectMode(preset.mode);
+function applyPreset(preset: PresetSource) {
+	const changes = presetChanges(preset);
+	if (Object.keys(changes.settings).length > 0) setSettings(changes.settings);
+	if (changes.sound) audio().setPrefs(changes.sound);
+	if (changes.mode) selectMode(changes.mode);
 }
 
 function setWpm(wpm: number) {

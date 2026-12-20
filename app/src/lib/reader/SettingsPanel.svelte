@@ -2,7 +2,7 @@
 import SoundSettings from "#lib/audio/SoundSettings.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { deviceStorage } from "../device-storage.ts";
-import { modeName } from "./copy.ts";
+import { builtinPresetName, modeName } from "./copy.ts";
 import DisplaySettings from "./display/DisplaySettings.svelte";
 import { DISPLAY_SETTING_IDS, TEXT_SETTING_IDS } from "./display/settings.ts";
 import WordSettings from "./display/WordSettings.svelte";
@@ -11,10 +11,14 @@ import { POMODORO_SETTING_IDS } from "./pomodoro/settings.ts";
 import {
 	deletePreset,
 	loadPresets,
+	PRESET_GROUPS,
 	type Preset,
+	type PresetGroup,
 	type PresetResult,
 	type PresetSnapshot,
+	type PresetSource,
 	renamePreset,
+	STEADY_PRESET,
 	savePreset,
 	savePresets,
 } from "./presets.ts";
@@ -58,7 +62,7 @@ let {
 	onfocusonplay: (on: boolean) => void;
 	/** Everything a preset keeps, as it is now. */
 	snapshot: () => PresetSnapshot;
-	onapply: (preset: Preset) => void;
+	onapply: (preset: PresetSource) => void;
 } = $props();
 
 let close: HTMLButtonElement | undefined = $state();
@@ -130,10 +134,25 @@ const pacing = $derived(used.filter((id) => PACING_IDS.includes(id)));
 // Presets are kept on this device; every change is saved at once.
 let presets = $state.raw<Preset[]>(loadPresets(deviceStorage()));
 let name = $state("");
+let groups = $state<PresetGroup[]>([...PRESET_GROUPS]);
 let problem = $state("");
 let status = $state("");
 let renaming = $state<string | null>(null);
 let newName = $state("");
+
+const groupName = (group: PresetGroup) =>
+	({
+		pacing: m.preset_group_pacing,
+		display: m.preset_group_display,
+		sound: m.preset_group_sound,
+		mode: m.preset_group_mode,
+	})[group]();
+
+function toggleGroup(group: PresetGroup, on: boolean) {
+	groups = on
+		? PRESET_GROUPS.filter((entry) => entry === group || groups.includes(entry))
+		: groups.filter((entry) => entry !== group);
+}
 
 const problemFor = (reason: "blank" | "taken" | "missing") =>
 	reason === "taken" ? m.preset_taken() : m.preset_blank();
@@ -151,7 +170,14 @@ function keep(result: PresetResult): boolean {
 
 function save(event: SubmitEvent) {
 	event.preventDefault();
-	const result = savePreset(presets, name, snapshot());
+	if (groups.length === 0) {
+		problem = m.preset_groups_none();
+		return;
+	}
+	const result = savePreset(presets, name, {
+		...snapshot(),
+		groups: [...groups],
+	});
 	if (keep(result)) {
 		status = m.preset_saved({ name: name.trim() });
 		name = "";
@@ -161,6 +187,11 @@ function save(event: SubmitEvent) {
 function apply(preset: Preset) {
 	onapply(preset);
 	status = m.preset_applied({ name: preset.name });
+}
+
+function applySteady() {
+	onapply(STEADY_PRESET);
+	status = m.preset_applied({ name: builtinPresetName(STEADY_PRESET.id) });
 }
 
 function startRename(preset: Preset) {
@@ -219,6 +250,17 @@ function remove(preset: Preset) {
 			<h3 id="group-pacing" class="group label">{m.reader_group_pacing()}</h3>
 			{#if usesWpm}
 				<SpeedZones wpm={settings.wpm} onpick={onwpm} />
+			{/if}
+			{#if pacing.includes("punctuationPauses")}
+				<div class="steady">
+					<button
+						type="button"
+						class="segment border-2 border-ink"
+						aria-pressed={!settings.punctuationPauses}
+						onclick={applySteady}>{builtinPresetName(STEADY_PRESET.id)}</button
+					>
+					<p class="caption text-ink-2">{m.preset_steady_note()}</p>
+				</div>
 			{/if}
 			<ReadingSettings
 				{settings}
@@ -331,6 +373,20 @@ function remove(preset: Preset) {
 				autocomplete="off"
 				bind:value={name}
 			/>
+			<fieldset class="preset-groups">
+				<legend class="label">{m.preset_groups_label()}</legend>
+				{#each PRESET_GROUPS as group (group)}
+					<label class="check label">
+						<input
+							type="checkbox"
+							checked={groups.includes(group)}
+							onchange={(event) =>
+								toggleGroup(group, event.currentTarget.checked)}
+						/>
+						{groupName(group)}
+					</label>
+				{/each}
+			</fieldset>
 			<button type="submit" class="segment border-2 border-ink">{m.preset_save()}</button>
 		</form>
 		{#if problem}
@@ -540,6 +596,28 @@ function remove(preset: Preset) {
 
 	.save > label {
 		width: 100%;
+	}
+
+	.preset-groups {
+		display: flex;
+		flex-wrap: wrap;
+		flex-basis: 100%;
+		gap: 0 var(--spacing-s-2);
+		min-width: 0;
+		margin: 0;
+		padding: 0;
+		border: 0;
+	}
+
+	.preset-groups > legend {
+		width: 100%;
+		padding: 0;
+	}
+
+	.steady {
+		display: grid;
+		justify-items: start;
+		gap: var(--spacing-s-1);
 	}
 
 	.field {
