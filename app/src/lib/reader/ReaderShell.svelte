@@ -53,6 +53,7 @@ import {
 	nextMode,
 	REWINDS,
 	type ReaderCommand,
+	SKIPS,
 	WORD_REWIND,
 } from "./shortcuts.ts";
 import { recordReaderSettings } from "./synced-settings.ts";
@@ -626,6 +627,12 @@ function rewind(unit: BackUnit) {
 	reading.engine.back(unit);
 }
 
+/** Skip forward. Without chapters, chapter skip does nothing. */
+function skip(unit: BackUnit) {
+	if (unit === "chapter" && chapters.length === 0) return;
+	reading.engine.skip(unit);
+}
+
 /** Rewind by the reader's own number of words. */
 function rewindWords() {
 	reading.engine.backWords(settings.rewindStep);
@@ -638,6 +645,9 @@ function run(command: ReaderCommand) {
 			break;
 		case "back":
 			rewind(command.unit);
+			break;
+		case "skip":
+			skip(command.unit);
 			break;
 		case "back-words":
 			rewindWords();
@@ -908,16 +918,50 @@ const pauseView = $derived(
 				{rewindWordsName(settings.rewindStep)}
 			</button>
 			{#each REWINDS as entry (entry.unit)}
+				{#if entry.unit === "sentence"}
+					<button
+						type="button"
+						class="segment border-2 border-ink"
+						aria-label={shortcutName(entry.shortcut)}
+						aria-keyshortcuts={entry.keyshortcuts}
+						onclick={() => rewind(entry.unit)}
+					>
+						<span aria-hidden="true">←</span>
+						{rewindName(entry.unit)}
+					</button>
+				{:else}
+					<button
+						type="button"
+						class="segment border-2 border-ink icon-skip tooltip-trigger"
+						aria-label={shortcutName(entry.shortcut)}
+						aria-keyshortcuts={entry.keyshortcuts}
+						disabled={entry.unit === "chapter" && chapters.length === 0}
+						onclick={() => rewind(entry.unit)}
+					>
+						<Icon
+							name={entry.unit === "paragraph" ? "paragraph_back" : "chapter_back"}
+							size={20}
+						/>
+						<Tooltip text={shortcutName(entry.shortcut)} side="top" align="center" />
+					</button>
+				{/if}
+			{/each}
+		</div>
+		<div role="group" aria-label={m.reader_skip_label()} class="skips">
+			{#each SKIPS as entry (entry.unit)}
 				<button
 					type="button"
-					class="segment border-2 border-ink"
+					class="segment border-2 border-ink icon-skip tooltip-trigger"
 					aria-label={shortcutName(entry.shortcut)}
 					aria-keyshortcuts={entry.keyshortcuts}
 					disabled={entry.unit === "chapter" && chapters.length === 0}
-					onclick={() => rewind(entry.unit)}
+					onclick={() => skip(entry.unit)}
 				>
-					<span aria-hidden="true">←</span>
-					{rewindName(entry.unit)}
+					<Icon
+						name={entry.unit === "paragraph" ? "paragraph_forward" : "chapter_forward"}
+						size={20}
+					/>
+					<Tooltip text={shortcutName(entry.shortcut)} side="top" align="end" />
 				</button>
 			{/each}
 		</div>
@@ -1164,17 +1208,17 @@ const pauseView = $derived(
 		visibility: hidden;
 	}
 
-	/* Play in the middle, two rewinds either side of it: in one row where there is room,
-	   and stacked in two on a narrower screen. The rewinds are one group for the screen
-	   reader; a subgrid lets its buttons sit on both sides of Play. */
+	/* Play in the middle, two rewinds on the left, compact paragraph & chapter pairs on the
+	   right on mobile (splitting left=back, right=forward on wide viewports). Subgrids let
+	   both ARIA groups share the grid around Play. */
 	.transport {
 		grid-area: transport;
 		display: grid;
-		grid-template-columns: auto 3.5rem auto;
+		grid-template-columns: auto 3.5rem auto auto;
 		grid-template-rows: auto auto;
 		justify-content: center;
 		align-items: center;
-		gap: var(--spacing-s-1) var(--spacing-s-2);
+		gap: var(--spacing-s-1) var(--spacing-s-1);
 	}
 
 	.play {
@@ -1184,6 +1228,7 @@ const pauseView = $derived(
 		place-items: center;
 		width: 3.5rem;
 		height: 3.5rem;
+		margin-inline: var(--spacing-s-1);
 		border-radius: 50%;
 		background: var(--color-accent);
 		color: var(--color-on-accent);
@@ -1195,7 +1240,8 @@ const pauseView = $derived(
 		background: var(--color-accent-hover);
 	}
 
-	.rewinds {
+	.rewinds,
+	.skips {
 		grid-column: 1 / -1;
 		grid-row: 1 / -1;
 		display: grid;
@@ -1204,7 +1250,8 @@ const pauseView = $derived(
 		pointer-events: none;
 	}
 
-	.rewinds > button {
+	.rewinds > button,
+	.skips > button {
 		pointer-events: auto;
 		min-height: 2.25rem;
 		padding: 0 var(--spacing-s-2);
@@ -1212,13 +1259,33 @@ const pauseView = $derived(
 		white-space: nowrap;
 	}
 
-	/* The narrowest phones: the two columns of rewinds and Play fit 320px. */
+	.rewinds > button:disabled,
+	.skips > button:disabled {
+		border-color: var(--color-ink-3);
+		color: var(--color-ink-3);
+		cursor: default;
+	}
+
+	.rewinds > button:disabled:hover,
+	.skips > button:disabled:hover {
+		background: transparent;
+	}
+
+	.rewinds > .icon-skip,
+	.skips > .icon-skip {
+		display: inline-grid;
+		place-items: center;
+		min-width: 2.75rem;
+		padding: 0;
+	}
+
+	/* The narrowest phones: the two columns of rewinds, Play, and skip pairs fit 320px. */
 	@media (max-width: 359px) {
-		.transport {
-			column-gap: var(--spacing-s-1);
+		.play {
+			margin-inline: 0;
 		}
 
-		.rewinds > button {
+		.rewinds > button:not(.icon-skip) {
 			padding-inline: var(--spacing-s-1);
 		}
 	}
@@ -1239,14 +1306,22 @@ const pauseView = $derived(
 		grid-area: 2 / 3;
 	}
 
+	.skips > :nth-child(1) {
+		grid-area: 1 / 4;
+	}
+
+	.skips > :nth-child(2) {
+		grid-area: 2 / 4;
+	}
+
 	@container reader (min-width: 1200px) {
 		.transport {
-			grid-template-columns: auto auto 3.5rem auto auto;
+			grid-template-columns: auto auto auto auto 3.5rem auto auto;
 			grid-template-rows: auto;
 		}
 
 		.play {
-			grid-column: 3;
+			grid-column: 5;
 			grid-row: 1;
 		}
 
@@ -1259,11 +1334,19 @@ const pauseView = $derived(
 		}
 
 		.rewinds > :nth-child(3) {
-			grid-area: 1 / 4;
+			grid-area: 1 / 3;
 		}
 
 		.rewinds > :nth-child(4) {
-			grid-area: 1 / 5;
+			grid-area: 1 / 4;
+		}
+
+		.skips > :nth-child(1) {
+			grid-area: 1 / 6;
+		}
+
+		.skips > :nth-child(2) {
+			grid-area: 1 / 7;
 		}
 	}
 

@@ -26,8 +26,11 @@ export const shortcutName = (id: ShortcutId): string =>
 	({
 		toggle: m.shortcut_toggle,
 		back: m.shortcut_back,
+		skip: m.shortcut_skip,
 		back_paragraph: m.shortcut_back_paragraph,
+		skip_paragraph: m.shortcut_skip_paragraph,
 		back_chapter: m.shortcut_back_chapter,
+		skip_chapter: m.shortcut_skip_chapter,
 		back_words: m.shortcut_back_words,
 		speed: m.shortcut_speed,
 		speed_big: m.shortcut_speed_big,

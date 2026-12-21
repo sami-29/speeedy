@@ -5,6 +5,7 @@ import { WPM_BIG_STEP, WPM_STEP } from "./wpm.ts";
 export type ReaderCommand =
 	| { kind: "toggle" }
 	| { kind: "back"; unit: BackUnit }
+	| { kind: "skip"; unit: BackUnit }
 	| { kind: "back-words" }
 	| { kind: "speed"; delta: number }
 	| { kind: "mode"; step: 1 | -1 }
@@ -37,7 +38,8 @@ const ARROWS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
  * The reader command for a key press, or undefined when the key is not ours: held with
  * Ctrl, Meta or Alt; typed into a field; Space on a focused button or link, which presses
  * it; the arrows on a focused slider, which moves it. The left arrow goes back a sentence,
- * with Shift a paragraph, and C a chapter.
+ * with Shift a paragraph, and C a chapter; the right arrow skips ahead a sentence, with
+ * Shift a paragraph, and ] a chapter.
  */
 export function commandForKey(event: KeyInput): ReaderCommand | undefined {
 	if (event.ctrlKey || event.metaKey || event.altKey) return undefined;
@@ -53,6 +55,7 @@ export function commandForKey(event: KeyInput): ReaderCommand | undefined {
 		return { kind: "mode", step: shiftKey ? -1 : 1 };
 	}
 	if (key === "c" || key === "C") return { kind: "back", unit: "chapter" };
+	if (key === "]") return { kind: "skip", unit: "chapter" };
 	if (key === "j" || key === "J") return { kind: "back-words" };
 	if (key === "f" || key === "F") return { kind: "focus" };
 	if (key === "?") return { kind: "help" };
@@ -62,6 +65,8 @@ export function commandForKey(event: KeyInput): ReaderCommand | undefined {
 	switch (key) {
 		case "ArrowLeft":
 			return { kind: "back", unit: shiftKey ? "paragraph" : "sentence" };
+		case "ArrowRight":
+			return { kind: "skip", unit: shiftKey ? "paragraph" : "sentence" };
 		case "ArrowUp":
 			return { kind: "speed", delta: shiftKey ? WPM_BIG_STEP : WPM_STEP };
 		case "ArrowDown":
@@ -74,8 +79,11 @@ export function commandForKey(event: KeyInput): ReaderCommand | undefined {
 export type ShortcutId =
 	| "toggle"
 	| "back"
+	| "skip"
 	| "back_paragraph"
+	| "skip_paragraph"
 	| "back_chapter"
+	| "skip_chapter"
 	| "back_words"
 	| "speed"
 	| "speed_big"
@@ -88,8 +96,11 @@ export type ShortcutId =
 export const SHORTCUTS: readonly { id: ShortcutId; keys: string[] }[] = [
 	{ id: "toggle", keys: ["Space", "K"] },
 	{ id: "back", keys: ["←"] },
+	{ id: "skip", keys: ["→"] },
 	{ id: "back_paragraph", keys: ["Shift", "←"] },
+	{ id: "skip_paragraph", keys: ["Shift", "→"] },
 	{ id: "back_chapter", keys: ["C"] },
+	{ id: "skip_chapter", keys: ["]"] },
 	{ id: "back_words", keys: ["J"] },
 	{ id: "speed", keys: ["↑", "↓"] },
 	{ id: "speed_big", keys: ["Shift", "↑", "↓"] },
@@ -115,6 +126,20 @@ export const REWINDS: readonly {
 		keyshortcuts: "Shift+ArrowLeft",
 	},
 	{ unit: "chapter", shortcut: "back_chapter", keyshortcuts: "C" },
+];
+
+/** The forward skip buttons shown in the transport bar. */
+export const SKIPS: readonly {
+	unit: Exclude<BackUnit, "sentence">;
+	shortcut: ShortcutId;
+	keyshortcuts: string;
+}[] = [
+	{
+		unit: "paragraph",
+		shortcut: "skip_paragraph",
+		keyshortcuts: "Shift+ArrowRight",
+	},
+	{ unit: "chapter", shortcut: "skip_chapter", keyshortcuts: "]" },
 ];
 
 /** The rewind by the reader's own number of words: a button and a key beside the units. */
