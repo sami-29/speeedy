@@ -74,7 +74,7 @@ describe("Activity Calendar aggregation", () => {
 		expect(day).toMatchObject({
 			minutes: 5,
 			words: 150,
-			level: 3,
+			level: 2,
 			goalMet: false,
 			future: false,
 		});
@@ -103,27 +103,39 @@ describe("Activity Calendar aggregation", () => {
 		const days = flat(calendar);
 		expect(days.find((each) => each.date === "2026-11-02")).toMatchObject({
 			minutes: 10,
-			level: 4,
+			level: 2,
 			goalMet: true,
 		});
 		expect(days.find((each) => each.date === "2026-11-03")).toMatchObject({
 			minutes: 10,
-			level: 3,
+			level: 2,
 			goalMet: false,
 		});
 	});
 
-	it("buckets a day into the four ink steps by its share of the goal", () => {
+	it("buckets a day into four ink steps by reading time alone", () => {
 		const minute = 60_000;
-		expect(activityLevel(0, 10)).toBe(0);
-		expect(activityLevel(1, 10)).toBe(1);
-		expect(activityLevel(2.5 * minute - 1, 10)).toBe(1);
-		expect(activityLevel(2.5 * minute, 10)).toBe(2);
-		expect(activityLevel(5 * minute - 1, 10)).toBe(2);
-		expect(activityLevel(5 * minute, 10)).toBe(3);
-		expect(activityLevel(10 * minute - 1, 10)).toBe(3);
-		expect(activityLevel(10 * minute, 10)).toBe(4);
-		expect(activityLevel(25 * minute, 10)).toBe(4);
+		expect(activityLevel(0)).toBe(0);
+		expect(activityLevel(1)).toBe(1);
+		expect(activityLevel(5 * minute - 1)).toBe(1);
+		expect(activityLevel(5 * minute)).toBe(2);
+		expect(activityLevel(15 * minute - 1)).toBe(2);
+		expect(activityLevel(15 * minute)).toBe(3);
+		expect(activityLevel(30 * minute - 1)).toBe(3);
+		expect(activityLevel(30 * minute)).toBe(4);
+		expect(activityLevel(90 * minute)).toBe(4);
+		// The goal that applied on the day does not change the ink step.
+		expect(activityLevel(10 * minute, 10)).toBe(activityLevel(10 * minute, 60));
+	});
+
+	it("can reach the darkest ink step without meeting the Daily Goal", () => {
+		const calendar = buildActivityCalendar({
+			sessions: [stored("2026-11-02", 30 * 60, 7500)],
+			goalChanges: [{ minutes: 60, effectiveDate: "2026-01-01", changedAt: 1 }],
+			today,
+		});
+		const day = flat(calendar).find((each) => each.date === "2026-11-02");
+		expect(day).toMatchObject({ level: 4, goalMet: false });
 	});
 
 	it("is part of the stats view", () => {
@@ -138,12 +150,12 @@ describe("Activity Calendar aggregation", () => {
 		).toMatchObject({
 			minutes: 10,
 			words: 2500,
-			level: 4,
+			level: 2,
 			goalMet: true,
 		});
 	});
 
-	it("keeps goal-met days in level 4 and empty future days at zero", () => {
+	it("keeps goal-met days marked and empty future days at zero", () => {
 		const calendar = buildActivityCalendar({
 			sessions: [stored("2026-11-03", 900, 3000)],
 			goalChanges: [],
@@ -153,7 +165,7 @@ describe("Activity Calendar aggregation", () => {
 		expect(days.find((each) => each.date === today)).toMatchObject({
 			minutes: 15,
 			words: 3000,
-			level: 4,
+			level: 3,
 			goalMet: true,
 		});
 		expect(days.find((each) => each.date === "2026-11-04")).toMatchObject({

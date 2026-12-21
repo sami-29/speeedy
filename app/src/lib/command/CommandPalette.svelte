@@ -15,7 +15,12 @@ import { deviceStorage } from "#lib/device-storage.ts";
 import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
-import { loadReaderSettings, saveReaderSettings } from "#lib/reader/prefs.ts";
+import { requestOpenDocument } from "#lib/reader/open-request.ts";
+import {
+	loadReaderSettings,
+	saveReaderMode,
+	saveReaderSettings,
+} from "#lib/reader/prefs.ts";
 import {
 	loadPresets,
 	type Preset,
@@ -25,7 +30,7 @@ import {
 import type { ReaderSettings } from "#lib/reader/settings.ts";
 import { recordReaderSettings } from "#lib/reader/synced-settings.ts";
 import { theme } from "#lib/theme.svelte.ts";
-import { goto } from "$app/navigation";
+import { afterNavigate, goto } from "$app/navigation";
 
 const system = audio();
 let prefs = $state(system.prefs);
@@ -97,6 +102,11 @@ function clearPreview(): void {
 	readerBridge.current?.cancelPreview();
 	system.stopPreview();
 }
+
+// A navigation while the palette is open must not leave a live preview behind.
+afterNavigate(() => {
+	clearPreview();
+});
 
 function applyPreview(action: PreviewAction): void {
 	switch (action.kind) {
@@ -270,6 +280,8 @@ function enterInput(command: CommandItem): void {
 async function openDocument(id: string): Promise<void> {
 	try {
 		await library().setCurrent(id);
+		// On /reader the page stays mounted, so ask it to open the new document instead.
+		if (requestOpenDocument()) return;
 		await goto(localizeHref("/reader"));
 	} catch {
 		// The Library is out of reach; nothing to open.
@@ -312,6 +324,7 @@ function applyPreset(preset: PresetSource): void {
 	saveReaderSettings(deviceStorage(), next);
 	savedSettings = next;
 	if (changes.sound) system.setPrefs(changes.sound);
+	if (changes.mode) saveReaderMode(deviceStorage(), changes.mode);
 	if (Object.keys(changes.settings).length > 0) {
 		void Promise.resolve()
 			.then(() => recordReaderSettings(library(), before, changes.settings))
@@ -500,7 +513,7 @@ onMount(() => {
 	return () => {
 		stopAudio();
 		window.removeEventListener("keydown", onKey, { capture: true });
-		system.stopPreview();
+		clearPreview();
 	};
 });
 </script>

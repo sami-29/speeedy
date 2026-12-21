@@ -21,6 +21,7 @@ import {
 	STEADY_PRESET,
 	savePreset,
 	savePresets,
+	scopePresetSnapshot,
 } from "./presets.ts";
 import ReadingSettings from "./ReadingSettings.svelte";
 import SpeedZones from "./SpeedZones.svelte";
@@ -175,7 +176,7 @@ function save(event: SubmitEvent) {
 		return;
 	}
 	const result = savePreset(presets, name, {
-		...snapshot(),
+		...scopePresetSnapshot(snapshot(), groups),
 		groups: [...groups],
 	});
 	if (keep(result)) {

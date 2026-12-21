@@ -17,7 +17,7 @@ let text = $state("");
 let measured = $state.raw<CreateResult>();
 let payload = $state("");
 let error = $state("");
-let copied = $state(false);
+let copiedLink = $state("");
 let includeMode = $state(false);
 let includeWpm = $state(false);
 let includeSteady = $state(false);
@@ -39,6 +39,7 @@ const link = $derived(
 		: "",
 );
 const longLink = $derived(link !== "" && shareLinkIsLong(link));
+const copied = $derived(copiedLink !== "" && copiedLink === link);
 
 const percent = (used: number) => Math.max(1, Math.ceil(used * 100));
 
@@ -48,7 +49,6 @@ $effect(() => {
 	let stale = false;
 	payload = "";
 	error = "";
-	copied = false;
 	if (current.trim() === "") {
 		measured = undefined;
 		return;
@@ -79,9 +79,9 @@ async function onSubmit(event: SubmitEvent) {
 async function onCopy() {
 	try {
 		await navigator.clipboard.writeText(link);
-		copied = true;
+		copiedLink = link;
 	} catch {
-		copied = false;
+		copiedLink = "";
 	}
 }
 </script>

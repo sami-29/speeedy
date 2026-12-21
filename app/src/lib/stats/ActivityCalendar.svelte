@@ -88,8 +88,14 @@ const label = (day: ActivityDay) =>
 		background: color-mix(in srgb, var(--color-ink) 88%, var(--color-paper));
 	}
 
-	.cell.goal {
-		background: var(--color-accent);
+	/* Goal met is a separate accent overlay, so the ink step for reading time still shows. */
+	.cell.goal::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		box-shadow: inset 0 0 0 2px var(--color-accent);
+		pointer-events: none;
 	}
 
 	.cell.future {

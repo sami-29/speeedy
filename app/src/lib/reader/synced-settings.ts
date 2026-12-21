@@ -44,14 +44,21 @@ export function withSyncedSettings(
 	return readerSettingsFrom(values);
 }
 
+/** Keeps synced setting changes in the Library, so Sync sends them. */
+export async function recordSyncedChanges(
+	store: Pick<LibraryStore, "setSetting">,
+	changes: readonly [string, unknown][],
+): Promise<void> {
+	for (const [key, value] of changes) await store.setSetting(key, value);
+}
+
 /** Keeps the reader's change to a synced setting in the Library, so Sync sends it. */
 export async function recordReaderSettings(
 	store: Pick<LibraryStore, "setSetting">,
 	before: ReaderSettings,
 	change: Partial<ReaderSettings>,
 ): Promise<void> {
-	for (const [key, value] of syncedChanges(before, change))
-		await store.setSetting(key, value);
+	await recordSyncedChanges(store, syncedChanges(before, change));
 }
 
 /**

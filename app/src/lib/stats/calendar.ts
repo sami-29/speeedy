@@ -19,7 +19,7 @@ export type ActivityDay = {
 	/** Whole minutes of active reading on the day. */
 	minutes: number;
 	words: number;
-	/** Four ink steps above an empty day: 0 is no reading, 4 reaches the Daily Goal. */
+	/** Four ink steps above an empty day, by reading time alone: 0 is no reading. */
 	level: ActivityLevel;
 	/** Whether the day's active reading met the Daily Goal that applied to it. */
 	goalMet: boolean;
@@ -41,19 +41,18 @@ export function weekStart(date: string): string {
 }
 
 /**
- * How dark a day's cell is: 0 for no reading, then four steps up to the Daily Goal.
- * The goal that applied on that day anchors the steps, so a busy day still fills its cell.
+ * How dark a day's cell is: 0 for no reading, then four steps by reading time alone.
+ * The Daily Goal is shown as its own accent overlay, never as the top ink step.
  */
 export function activityLevel(
 	activeMs: number,
-	goalMinutes: number,
+	_goalMinutes?: number,
 ): ActivityLevel {
 	if (activeMs <= 0) return 0;
-	const goalMs = Math.max(goalMinutes, 1) * 60_000;
-	const share = activeMs / goalMs;
-	if (share < 0.25) return 1;
-	if (share < 0.5) return 2;
-	if (share < 1) return 3;
+	const minutes = activeMs / 60_000;
+	if (minutes < 5) return 1;
+	if (minutes < 15) return 2;
+	if (minutes < 30) return 3;
 	return 4;
 }
 
@@ -62,7 +61,7 @@ function activityDay(summary: DaySummary, today: string): ActivityDay {
 		date: summary.date,
 		minutes: summary.minutes,
 		words: summary.wordsRead,
-		level: activityLevel(summary.activeMs, summary.goalMinutes),
+		level: activityLevel(summary.activeMs),
 		goalMet: summary.goalMet,
 		future: summary.date > today,
 	};

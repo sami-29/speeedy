@@ -172,9 +172,11 @@ test("Go to and Feedback use 2px-stroke icons with accessible labels and token-s
 	await expect(focusBtn).toBeFocused();
 	await expect(focusBtn.getByTestId("tooltip")).toBeVisible();
 
-	// Playing hides tooltips when data-reading="playing" is active, even if a tool button stays hovered.
+	// Playing hides tooltips at once, while the chrome is awake, and keeps them hidden.
 	await page.getByRole("button", { name: "Play", exact: true }).click();
 	await mute.hover();
+	await expect(page.locator("html")).toHaveAttribute("data-playing", "");
+	await expect(muteTip).toBeHidden();
 	await expect(page.locator("html")).toHaveAttribute(
 		"data-reading",
 		"playing",

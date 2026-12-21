@@ -33,6 +33,7 @@ import {
 	createReaderLoader,
 	type ReaderSource,
 } from "#lib/reader/open.ts";
+import { listenForOpenDocument } from "#lib/reader/open-request.ts";
 import { loadReaderSettings } from "#lib/reader/prefs.ts";
 import ReaderShell from "#lib/reader/ReaderShell.svelte";
 import { type Reading, startReading } from "#lib/reader/reading.ts";
@@ -134,6 +135,16 @@ function showMove() {
 onMount(() =>
 	onSync((event) => {
 		if (event.kind === "outcome") showMove();
+	}),
+);
+
+// The Command Palette can open another Library document while /reader stays mounted.
+onMount(() =>
+	listenForOpenDocument(() => {
+		if (gone || opening) return;
+		stopReading();
+		awaiting = undefined;
+		void restore().finally(() => toLibrary());
 	}),
 );
 

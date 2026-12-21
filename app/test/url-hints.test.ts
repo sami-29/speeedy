@@ -163,6 +163,13 @@ describe("Visit-only (nosave) URL hints", () => {
 		expect(reset.mode).toBeUndefined();
 	});
 
+	it("reports the Sync patch against the saved baseline when a URL hint was accepted", () => {
+		const state = beginVisit(saved, parseUrlHints("?steady=1"));
+		const next = editVisit(state, { punctuationPauses: false });
+		expect(next.sync).toEqual([["punctuationPauses", false]]);
+		expect(next.saved.punctuationPauses).toBe(false);
+	});
+
 	it("remembers the last Reading Mode separately from Visit hints", () => {
 		const storage = memory();
 		expect(loadReaderMode(storage)).toBe("rsvp");

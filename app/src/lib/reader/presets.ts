@@ -1,8 +1,12 @@
-import { type AudioPrefs, audioPrefsFrom } from "../audio/prefs.ts";
+import {
+	type AudioPrefs,
+	audioPrefsFrom,
+	DEFAULT_AUDIO_PREFS,
+} from "../audio/prefs.ts";
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
 import { DEFAULT_MODE_ID, type ModeId } from "./modes.ts";
 import { readerSettingsFrom } from "./prefs.ts";
-import type { ReaderSettings } from "./settings.ts";
+import { DEFAULT_READER_SETTINGS, type ReaderSettings } from "./settings.ts";
 
 /**
  * A setting group a Preset can cover. A Preset with no `groups` covers every group, so one
@@ -87,7 +91,11 @@ export type BuiltinPreset = {
 /** Steady (no pauses): every word at the same speed, with only the pacing group touched. */
 export const STEADY_PRESET: BuiltinPreset = {
 	id: "steady",
-	settings: { punctuationPauses: false },
+	settings: {
+		punctuationPauses: false,
+		smartSpeed: false,
+		speedRamp: false,
+	},
 	groups: ["pacing"],
 };
 
@@ -128,6 +136,27 @@ export function presetChanges(preset: PresetSource): PresetChanges {
 		changes.mode = preset.mode;
 	}
 	return changes;
+}
+
+/**
+ * A snapshot limited to the chosen groups: settings outside them are the defaults, and sound
+ * and Reading Mode are defaults unless their group is chosen, so a partial preset never
+ * stores a Visit-only URL hint or a setting it will not apply.
+ */
+export function scopePresetSnapshot(
+	snapshot: PresetSnapshot,
+	groups: readonly PresetGroup[],
+): PresetSnapshot {
+	const settings = { ...DEFAULT_READER_SETTINGS };
+	for (const key of Object.keys(SETTING_GROUPS) as (keyof ReaderSettings)[]) {
+		if (!groups.includes(SETTING_GROUPS[key])) continue;
+		(settings as Record<string, unknown>)[key] = snapshot.settings[key];
+	}
+	return {
+		settings,
+		sound: groups.includes("sound") ? snapshot.sound : DEFAULT_AUDIO_PREFS,
+		mode: groups.includes("mode") ? snapshot.mode : DEFAULT_MODE_ID,
+	};
 }
 
 export type PresetResult =

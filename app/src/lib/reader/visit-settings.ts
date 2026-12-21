@@ -1,5 +1,6 @@
 import type { ModeId } from "./modes.ts";
 import type { ReaderSettings } from "./settings.ts";
+import { syncedChanges } from "./synced-settings.ts";
 import {
 	applyUrlHints,
 	type UrlHintKey,
@@ -36,10 +37,15 @@ export function beginVisit(
  * An explicit edit the reader makes. Only the edited keys reach the saved baseline; any
  * other URL overrides stay active, and an edited override key is promoted to saved.
  */
+export type VisitEdit = VisitState & {
+	/** The synced settings the edit moved from the saved baseline, for Sync. */
+	sync: [string, unknown][];
+};
+
 export function editVisit(
 	state: VisitState,
 	change: Partial<ReaderSettings>,
-): VisitState {
+): VisitEdit {
 	const edited = Object.keys(change).filter(
 		(key) => (change as Record<string, unknown>)[key] !== undefined,
 	) as (keyof ReaderSettings)[];
@@ -55,6 +61,7 @@ export function editVisit(
 		active,
 		overridden,
 		mode: state.mode,
+		sync: syncedChanges(state.saved, change),
 	};
 }
 

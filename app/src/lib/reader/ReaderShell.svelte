@@ -38,7 +38,7 @@ import { followPomodoro } from "./pomodoro/follow.ts";
 import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
 import PomodoroTimer from "./pomodoro/PomodoroTimer.svelte";
 import { createWallClock, type PomodoroState } from "./pomodoro/timer.ts";
-import { saveReaderMode, saveReaderSettings } from "./prefs.ts";
+import { loadReaderMode, saveReaderMode, saveReaderSettings } from "./prefs.ts";
 import { type PresetSource, presetChanges } from "./presets.ts";
 import type { Reading } from "./reading.ts";
 import { type Remaining, remaining } from "./remaining.ts";
@@ -57,7 +57,7 @@ import {
 	SKIPS,
 	WORD_REWIND,
 } from "./shortcuts.ts";
-import { recordReaderSettings } from "./synced-settings.ts";
+import { recordSyncedChanges } from "./synced-settings.ts";
 import { positionAt } from "./tap.ts";
 import { applyTint } from "./tint/apply.ts";
 import { type UrlHintKey, type UrlHints, urlHintKeys } from "./url-hints.ts";
@@ -106,11 +106,14 @@ const initialSaved = untrack(() => savedSettings);
 // A new visit opens in the first Reading Mode, as it always has. The mode the reader picks
 // is still stored, so a Share Link can carry it, but it does not choose the opening mode.
 const baselineMode: ModeId = modes[0]?.id ?? DEFAULT_MODE_ID;
+const loadedMode = untrack(() => loadReaderMode(deviceStorage()));
 const hintedMode =
 	initialHints?.mode && modes.some((entry) => entry.id === initialHints.mode)
 		? initialHints.mode
 		: undefined;
-let savedModeId = $state<ModeId>(baselineMode);
+let savedModeId = $state<ModeId>(
+	modes.some((entry) => entry.id === loadedMode) ? loadedMode : baselineMode,
+);
 let modeHint = $state<ModeId | undefined>(hintedMode);
 let modeId = $state<ModeId>(hintedMode ?? baselineMode);
 const mode = $derived(readerModes.get(modeId));
@@ -339,6 +342,9 @@ const wordCount = $derived(
 
 onMount(() => {
 	const engine = reading.engine;
+	// A URL hint can open a mode on another Clock (Listen): put the Engine on it before Play.
+	const startMode = untrack(() => mode);
+	if (startMode) reading.useClock(startMode.clock);
 	playing = engine.playing;
 	focusOnPlay = loadFocusOnPlay(deviceStorage());
 	// A mode view plays the Engine from its own effect, which runs these handlers inside it;
@@ -408,6 +414,17 @@ $effect(() => {
 	else delete root.dataset.reading;
 	return () => {
 		delete root.dataset.reading;
+	};
+});
+
+// The root also carries `data-playing` whenever the Engine runs, awake or quiet, so
+// tooltips stay out of the way even while the chrome has woken.
+$effect(() => {
+	const root = document.documentElement;
+	if (running) root.dataset.playing = "";
+	else delete root.dataset.playing;
+	return () => {
+		delete root.dataset.playing;
 	};
 });
 
@@ -496,7 +513,6 @@ function previewSettings(change: Partial<ReaderSettings>) {
  */
 function setSettings(change: Partial<ReaderSettings>) {
 	if (previewBase) cancelPreview();
-	const before = settings;
 	const next = editVisit(
 		{ saved, active: settings, overridden, mode: modeHint },
 		change,
@@ -508,7 +524,7 @@ function setSettings(change: Partial<ReaderSettings>) {
 	saveReaderSettings(deviceStorage(), saved);
 	pomodoro.follow();
 	void Promise.resolve()
-		.then(() => recordReaderSettings(library(), before, change))
+		.then(() => recordSyncedChanges(library(), next.sync))
 		.catch(() => undefined);
 }
 
@@ -528,7 +544,7 @@ function resetUrlHints() {
 		reading.live.change(enginePatch(next.restore, settings));
 		pomodoro.follow();
 	}
-	if (hadModeHint && modeId !== savedModeId) selectMode(savedModeId);
+	if (hadModeHint && modeId !== savedModeId) useMode(savedModeId);
 }
 
 function closeSettings() {
@@ -549,20 +565,11 @@ function setWpm(wpm: number) {
 	if (next !== settings.wpm) setSettings({ wpm: next });
 }
 
-function selectMode(id: ModeId) {
-	if (id === modeId) {
-		if (modeHint !== undefined) {
-			modeHint = undefined;
-			savedModeId = id;
-			saveReaderMode(deviceStorage(), id);
-		}
-		return;
-	}
+/** Show a Reading Mode without saving it, for a reset that leaves the stored mode alone. */
+function useMode(id: ModeId) {
+	if (id === modeId) return;
 	const next = readerModes.get(id);
 	if (!next) return;
-	modeHint = undefined;
-	savedModeId = id;
-	saveReaderMode(deviceStorage(), id);
 	// Never auto-start audio when switching into Listen; let the reader press Play.
 	autoplay = id === "listen" ? false : reading.engine.playing;
 	countdown.cancel();
@@ -571,6 +578,14 @@ function selectMode(id: ModeId) {
 	reading.engine.pause();
 	reading.useClock(next.clock);
 	modeId = id;
+}
+
+function selectMode(id: ModeId) {
+	if (!readerModes.get(id)) return;
+	modeHint = undefined;
+	savedModeId = id;
+	saveReaderMode(deviceStorage(), id);
+	useMode(id);
 }
 
 function jumpToChapter(index: number) {
@@ -1048,7 +1063,7 @@ const pauseView = $derived(
 		silent={mode?.clock === "timer"}
 		{focusOnPlay}
 		onfocusonplay={setFocusOnPlay}
-		snapshot={() => ({ settings, sound: audio().prefs, mode: modeId })}
+		snapshot={() => ({ settings: saved, sound: audio().prefs, mode: savedModeId })}
 		onapply={applyPreset}
 	/>
 </div>

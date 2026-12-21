@@ -713,6 +713,7 @@ header,
 }
 
 [data-held] .tooltip,
+:root[data-playing] .tooltip,
 :root[data-reading="playing"] .tooltip {
 	display: none;
 }
