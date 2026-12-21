@@ -1063,7 +1063,12 @@ const pauseView = $derived(
 		silent={mode?.clock === "timer"}
 		{focusOnPlay}
 		onfocusonplay={setFocusOnPlay}
-		snapshot={() => ({ settings: saved, sound: audio().prefs, mode: savedModeId })}
+		snapshot={() => ({
+			settings: saved,
+			sound: audio().prefs,
+			// The mode on screen, unless a URL hint put it there for this Visit only.
+			mode: modeHint === undefined ? modeId : savedModeId,
+		})}
 		onapply={applyPreset}
 	/>
 </div>
