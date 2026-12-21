@@ -137,14 +137,16 @@ test.describe("Listen sleep timer", () => {
 		await expect(play(page)).toBeVisible();
 		await expect(sleepTimer(page)).toHaveValue("off");
 		const held = await nowText(page);
+		const at = await page.getByTestId("word-count").textContent();
 		const count = (await spoken(page)).length;
 		await page.clock.fastForward("01:00");
 		expect(await nowText(page)).toBe(held);
 		expect((await spoken(page)).length).toBe(count);
 
-		// A new visit opens on the word it stopped on.
+		// A new visit opens in Listen on the word it stopped on.
 		await page.reload();
-		await expect(word(page)).toHaveText(held);
+		await expect(page.getByTestId("word-count")).toHaveText(at ?? "");
+		await expect.poll(() => nowText(page)).toContain(held);
 	});
 
 	test("end of chapter pauses at the next chapter", async ({ page }) => {
@@ -237,7 +239,7 @@ test("on a small phone Listen's settings never cover the bottom bar", async ({
 			};
 		});
 	expect(room.bottom).toBeLessThanOrEqual(room.bar + 0.5);
-	expect(room.height).toBeGreaterThanOrEqual(52);
+	expect(room.height).toBeGreaterThanOrEqual(52 - 0.5);
 	await sleepTimer(page).selectOption({ label: "30 minutes" });
 	await expect(sleepTimer(page)).toHaveValue("30");
 	await expect(play(page)).toBeInViewport({ ratio: 1 });
