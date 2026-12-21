@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
 import { clock, requireSession } from "../src/auth";
 import { network } from "./network";
+import { acceptAll, POSTHOG_CAPTURE_URL, readCapture } from "./posthog-capture";
 
 const SITE = "https://speeedy.app";
 const MODAL = "https://modal.test/speak";
@@ -98,15 +99,9 @@ beforeEach(async () => {
 		env.DB.prepare("DELETE FROM voice_global_budget"),
 	]);
 	network.use(
-		http.post("https://posthog.test/batch/", async ({ request }) => {
-			const gzipped = request.headers.get("content-encoding") === "gzip";
-			const text = await new Response(
-				gzipped && request.body
-					? request.body.pipeThrough(new DecompressionStream("gzip"))
-					: request.body,
-			).text();
-			events.push(...(JSON.parse(text) as { batch: typeof events }).batch);
-			return HttpResponse.json({ status: 1 });
+		http.post(POSTHOG_CAPTURE_URL, async ({ request }) => {
+			events.push(...((await readCapture(request)).batch as typeof events));
+			return acceptAll();
 		}),
 		http.post("https://challenges.cloudflare.com/turnstile/v0/siteverify", () =>
 			HttpResponse.json({
