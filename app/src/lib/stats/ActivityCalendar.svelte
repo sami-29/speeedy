@@ -32,8 +32,10 @@ const label = (day: ActivityDay) =>
 >
 	{#each weeks as week, weekIndex (weekIndex)}
 		{#each week as day (day.date)}
-			<button
-				type="button"
+			<!-- A labelled picture of the day, not a control: 52 weeks of cells cannot each be a
+			     24px touch target on a phone, and a cell does nothing when pressed. -->
+			<span
+				role="img"
 				class="cell level-{day.level}"
 				class:goal={day.goalMet}
 				class:future={day.future}
@@ -41,11 +43,11 @@ const label = (day: ActivityDay) =>
 				data-date={day.date}
 				data-level={day.level}
 				data-goal={day.goalMet ? "true" : "false"}
-				aria-label={label(day)}
-				tabindex={day.future ? -1 : day.level > 0 ? 0 : -1}
+				aria-label={day.future ? undefined : label(day)}
+				aria-hidden={day.future ? "true" : undefined}
 			>
 				<span class="tip" aria-hidden="true">{label(day)}</span>
-			</button>
+			</span>
 		{/each}
 	{/each}
 </div>
@@ -65,11 +67,9 @@ const label = (day: ActivityDay) =>
 		aspect-ratio: 1;
 		width: 100%;
 		min-width: 0;
-		padding: 0;
-		border: 0;
 		border-radius: min(var(--radius-control), 2px);
 		background: color-mix(in srgb, var(--color-ink) 7%, var(--color-paper));
-		cursor: default;
+		display: block;
 	}
 
 	.cell.level-1 {
@@ -94,12 +94,6 @@ const label = (day: ActivityDay) =>
 
 	.cell.future {
 		visibility: hidden;
-	}
-
-	.cell:focus-visible {
-		outline: 2px solid var(--color-ink);
-		outline-offset: 1px;
-		z-index: 3;
 	}
 
 	.tip {
@@ -133,8 +127,7 @@ const label = (day: ActivityDay) =>
 		transform: none;
 	}
 
-	.cell:hover .tip,
-	.cell:focus-visible .tip {
+	.cell:hover .tip {
 		display: block;
 	}
 </style>

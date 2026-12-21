@@ -38,7 +38,7 @@ import { followPomodoro } from "./pomodoro/follow.ts";
 import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
 import PomodoroTimer from "./pomodoro/PomodoroTimer.svelte";
 import { createWallClock, type PomodoroState } from "./pomodoro/timer.ts";
-import { loadReaderMode, saveReaderMode, saveReaderSettings } from "./prefs.ts";
+import { saveReaderMode, saveReaderSettings } from "./prefs.ts";
 import { type PresetSource, presetChanges } from "./presets.ts";
 import type { Reading } from "./reading.ts";
 import { type Remaining, remaining } from "./remaining.ts";
@@ -103,10 +103,9 @@ let {
 const modes = readerModes.modes();
 const initialHints = untrack(() => hints);
 const initialSaved = untrack(() => savedSettings);
-const loadedMode = loadReaderMode(deviceStorage());
-const baselineMode = modes.some((entry) => entry.id === loadedMode)
-	? loadedMode
-	: (modes[0]?.id ?? DEFAULT_MODE_ID);
+// A new visit opens in the first Reading Mode, as it always has. The mode the reader picks
+// is still stored, so a Share Link can carry it, but it does not choose the opening mode.
+const baselineMode: ModeId = modes[0]?.id ?? DEFAULT_MODE_ID;
 const hintedMode =
 	initialHints?.mode && modes.some((entry) => entry.id === initialHints.mode)
 		? initialHints.mode
@@ -1222,6 +1221,15 @@ const pauseView = $derived(
 		.speed:empty,
 		.zones:empty {
 			display: none;
+		}
+
+		/* No Speed Zones (Listen): drop their row, so its gap does not take room from the
+		   text above on a small phone. */
+		.controls:has(> .zones:empty) {
+			grid-template-areas:
+				"transport transport"
+				"speed place"
+				"more more";
 		}
 	}
 
