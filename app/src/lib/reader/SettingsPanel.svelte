@@ -324,6 +324,16 @@ function remove(preset: Preset) {
 			<label class="check label">
 				<input
 					type="checkbox"
+					checked={settings.showKeytips}
+					aria-describedby="keytips-note"
+					onchange={(event) => onchange({ showKeytips: event.currentTarget.checked })}
+				/>
+				{m.reader_show_keytips()}
+			</label>
+			<p id="keytips-note" class="caption text-ink-2">{m.reader_show_keytips_note()}</p>
+			<label class="check label">
+				<input
+					type="checkbox"
 					checked={focusOnPlay}
 					onchange={(event) => onfocusonplay(event.currentTarget.checked)}
 				/>

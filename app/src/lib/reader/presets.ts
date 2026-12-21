@@ -53,6 +53,7 @@ const SETTING_GROUPS = {
 	countdown: "pacing",
 	pauseView: "display",
 	showProgress: "display",
+	showKeytips: "display",
 	removeCitations: "display",
 	tint: "display",
 	tintIntensity: "display",

@@ -207,4 +207,48 @@ describe("pauseWhenHidden", () => {
 		pauseWhenHidden(engine, tab);
 		expect(engine.playing).toBe(false);
 	});
+
+	it("calls the callback when hiding the tab auto-pauses a playing Engine", () => {
+		const clock = createManualClock();
+		const engine = createEngine({ clock, document: DOCUMENT });
+		const tab = page();
+		let paused = 0;
+		pauseWhenHidden(engine, tab, () => {
+			paused += 1;
+		});
+		engine.play();
+		tab.hide();
+		expect(engine.playing).toBe(false);
+		expect(paused).toBe(1);
+		tab.show();
+		expect(paused).toBe(1);
+	});
+
+	it("does not call the callback when the tab hides while already paused", () => {
+		const clock = createManualClock();
+		const engine = createEngine({ clock, document: DOCUMENT });
+		const tab = page();
+		let paused = 0;
+		pauseWhenHidden(engine, tab, () => {
+			paused += 1;
+		});
+		tab.hide();
+		expect(paused).toBe(0);
+		tab.show();
+		expect(paused).toBe(0);
+	});
+
+	it("calls the callback once when attached to an already hidden tab that is playing", () => {
+		const clock = createManualClock();
+		const engine = createEngine({ clock, document: DOCUMENT });
+		const tab = page();
+		tab.document.visibilityState = "hidden";
+		engine.play();
+		let paused = 0;
+		pauseWhenHidden(engine, tab, () => {
+			paused += 1;
+		});
+		expect(engine.playing).toBe(false);
+		expect(paused).toBe(1);
+	});
 });

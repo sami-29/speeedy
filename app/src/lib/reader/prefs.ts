@@ -42,6 +42,7 @@ const SWITCHES = [
 	"speedRamp",
 	"countdown",
 	"showProgress",
+	"showKeytips",
 	"removeCitations",
 	"pomodoro",
 	"pomodoroShowTimer",

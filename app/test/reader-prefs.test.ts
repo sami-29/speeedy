@@ -33,6 +33,7 @@ describe("reader settings on this device", () => {
 			countdown: true,
 			pauseView: "context" as const,
 			showProgress: false,
+			showKeytips: false,
 			removeCitations: true,
 			tint: "mint" as const,
 			tintIntensity: 80,
@@ -113,6 +114,7 @@ describe("reader settings on this device", () => {
 				rewindStep: Number.NaN,
 				commaPause: 1,
 				countdown: "on",
+				showKeytips: "off",
 			}),
 		);
 		expect(loadReaderSettings(storage)).toEqual(DEFAULT_READER_SETTINGS);

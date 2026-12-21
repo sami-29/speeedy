@@ -33,6 +33,7 @@ import {
 } from "./modes.ts";
 import type { Chapter } from "./navigation.ts";
 import { pauseWhenHidden } from "./pacer/hidden.ts";
+import { pointerWakes } from "./pointer-wake.ts";
 import { followPomodoro } from "./pomodoro/follow.ts";
 import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
 import PomodoroTimer from "./pomodoro/PomodoroTimer.svelte";
@@ -175,6 +176,7 @@ let helpOpen = $state(false);
 let settingsOpen = $state(false);
 let settingsButton: HTMLButtonElement | undefined = $state();
 let awake = $state(false);
+let tabPaused = $state(false);
 let toggle: HTMLButtonElement | undefined;
 
 // The speaker button mirrors the sound's mute, which the settings can change too. The
@@ -258,13 +260,18 @@ function wake() {
 	}, WAKE_MS);
 }
 
-// A video player's rule: any pointer movement brings the whole chrome back at once, and it
-// steps out again a moment after the pointer stops. The per-element `:hover` in app.css
+// A video player's rule: any real pointer movement brings the whole chrome back at once, and
+// it steps out again a moment after the pointer stops. The per-element `:hover` in app.css
 // revealed one control at a time while the words played, which is disorienting to read over.
-// Keys and taps already wake it; this adds the pointer.
+// Keys and taps already wake it; this adds the pointer, once it moves more than 3px so a
+// resting pointer on a vibrating desk cannot flash the controls.
 onMount(() => {
-	const wakeOnPointer = () => {
-		if (running) wake();
+	let lastPointer: { x: number; y: number } | undefined;
+	const wakeOnPointer = (event: PointerEvent) => {
+		const next = { x: event.clientX, y: event.clientY };
+		const wakes = pointerWakes(lastPointer, next);
+		lastPointer = next;
+		if (wakes && running) wake();
 	};
 	window.addEventListener("pointermove", wakeOnPointer, { passive: true });
 	return () => window.removeEventListener("pointermove", wakeOnPointer);
@@ -341,6 +348,7 @@ onMount(() => {
 		engine.on("play", () =>
 			untrack(() => {
 				playing = true;
+				tabPaused = false;
 				sessionFinish.close();
 				countdown.cancel();
 				if (focusOnPlay) void enterFocus();
@@ -427,9 +435,12 @@ $effect(() => {
 $effect(() => applyTint(document.documentElement, settings));
 
 // A visual mode pauses on a hidden tab, so the reader does not lose text they never saw.
+// The reader is told why when they come back, until they read on.
 $effect(() => {
 	if (!mode || !pausesWhenHidden(mode)) return;
-	return pauseWhenHidden(reading.engine, { document });
+	return pauseWhenHidden(reading.engine, { document }, () => {
+		tabPaused = true;
+	});
 });
 
 /** Nothing is read behind the feedback form. */
@@ -854,6 +865,29 @@ const pauseView = $derived(
 	{/if}
 </div>
 
+{#if settings.showKeytips}
+	<!-- Paused only, on wide screens: the keys stay out of the way while the words play. -->
+	<p
+		class="keytips caption text-ink-2"
+		data-chrome
+		data-testid="reader-keytips"
+		data-held={running ? "" : undefined}
+	>
+		{m.reader_keytips()}
+	</p>
+{/if}
+
+{#if tabPaused}
+	<p
+		class="tab-cue caption text-ink-2"
+		role="status"
+		data-chrome
+		data-testid="tab-pause-cue"
+	>
+		{m.reader_tab_paused()}
+	</p>
+{/if}
+
 {#if timer?.phase === "focus" && settings.pomodoroShowTimer}
 	<PomodoroTimer remainingMs={timer.remainingMs} />
 {/if}
@@ -1124,6 +1158,36 @@ const pauseView = $derived(
 		justify-content: center;
 		gap: var(--spacing-s-1) var(--spacing-s-2);
 		padding-block: var(--spacing-s-1);
+	}
+
+	/* Desktop only, paused only: a quiet line of the keys, holding its place so the text does
+	   not move when the words start. It fades out with the rest of the chrome while playing. */
+	.keytips {
+		display: none;
+		margin: 0;
+		padding-block: 0 var(--spacing-s-1);
+		text-align: center;
+	}
+
+	.keytips[data-held] {
+		opacity: 0;
+		visibility: hidden;
+		transition:
+			opacity var(--motion-quick) var(--motion-ease),
+			visibility 0s linear var(--motion-quick);
+	}
+
+	@container reader (min-width: 861px) {
+		.keytips {
+			display: block;
+		}
+	}
+
+	/* The tab-switch cue: flat text, no blur or shadow, cleared the moment reading resumes. */
+	.tab-cue {
+		margin: 0;
+		padding-block: 0 var(--spacing-s-1);
+		text-align: center;
 	}
 
 	.strip > :global(.list) {
