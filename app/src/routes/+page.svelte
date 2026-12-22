@@ -249,23 +249,28 @@ onDestroy(() => {
 		</div>
 
 		<!-- Live Interactive RSVP Stage -->
-		<div class="rsvp-stage" aria-label="Interactive RSVP speed demonstration">
+		<div class="rsvp-stage" role="group" aria-label="Interactive RSVP speed demonstration" data-testid="live-demo">
 			<div class="rsvp-progress-track">
 				<div class="rsvp-progress-fill" style="width: {heroProgress.toFixed(1)}%"></div>
 			</div>
 
-			<button
-				type="button"
-				class="rsvp-window"
-				onclick={togglePlay}
-				aria-label={playing ? "Pause speed demonstration" : "Resume speed demonstration"}
-			>
+			<div class="rsvp-window" data-testid="demo-stage">
 				<span class="orp-tick-top" aria-hidden="true"></span>
 				<span class="orp-tick-bottom" aria-hidden="true"></span>
-				<span class="rsvp-word" aria-hidden="true">
-					<span class="rsvp-left">{currentWord.left}</span><span class="rsvp-pivot">{currentWord.pivot}</span><span class="rsvp-right">{currentWord.right}</span>
+				<span class="rsvp-word" aria-hidden="true" data-testid="demo-word">
+					<span class="rsvp-left">{currentWord.left}</span><span class="rsvp-pivot" data-part="pivot">{currentWord.pivot}</span><span class="rsvp-right">{currentWord.right}</span>
 				</span>
-			</button>
+				<!-- Over the word, not around it: a button's name has to include the text inside it,
+				     and this text changes several times a second. -->
+				{#if !reducedMotion}
+					<button
+						type="button"
+						class="rsvp-toggle"
+						onclick={togglePlay}
+						aria-label={playing ? "Pause speed demonstration" : "Resume speed demonstration"}
+					></button>
+				{/if}
+			</div>
 
 			<div class="rsvp-controls">
 				<div class="speed-group" role="group" aria-label="Reading speed in words per minute">
@@ -286,9 +291,11 @@ onDestroy(() => {
 						<span class="zone-swatch" aria-hidden="true"></span>
 						<span>{wpm} WPM · {zoneLabel}</span>
 					</span>
-					<button type="button" class="play-btn" onclick={togglePlay}>
-						{playing ? "Pause" : "Resume"}
-					</button>
+					{#if !reducedMotion}
+						<button type="button" class="play-btn" onclick={togglePlay}>
+							{playing ? "Pause" : "Resume"}
+						</button>
+					{/if}
 				</div>
 			</div>
 		</div>
@@ -606,14 +613,18 @@ onDestroy(() => {
 		justify-content: center;
 		width: 100%;
 		height: 164px;
-		background: transparent;
-		border: none;
-		padding: 0;
-		cursor: pointer;
 		overflow: hidden;
 	}
 
-	.rsvp-window:focus-visible {
+	.rsvp-toggle {
+		position: absolute;
+		inset: 0;
+		background: transparent;
+		border: none;
+		cursor: pointer;
+	}
+
+	.rsvp-toggle:focus-visible {
 		outline: 3px solid #ff5a3c;
 		outline-offset: -3px;
 	}

@@ -151,8 +151,8 @@ test.describe("the feedback form", () => {
 			.fill("word ".repeat(300));
 		await page.getByRole("button", { name: "Start" }).click();
 		await page.getByRole("button", { name: "Play", exact: true }).click();
-		await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
-		// Opening the form stops the reading.
+		// The row that holds "Send feedback" is hidden while the words run.
+		await page.getByRole("button", { name: "Pause" }).click();
 		const dialog = await openFeedback(page);
 		// "k" on a button would start the reading if the page behind heard it.
 		await dialog.getByRole("button", { name: "Close" }).focus();

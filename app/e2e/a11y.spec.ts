@@ -1,12 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { openHydrated } from "./hydrated.ts";
 import { settled } from "./motion.ts";
-import { chooseTheme, type Family, saveTheme } from "./theme.ts";
+import { chooseTheme, saveTheme } from "./theme.ts";
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
-// The front door, the search pages, /learn, the legal and the utility pages wear the reader's Theme, so
-// each passes in every Theme, light and dark, on a phone and a wide screen.
+// The public pages stay in Editorial light whatever the reader saved, so each is scanned once
+// at each width, with another Theme and dark saved to show that neither leaks in.
 const publicRoutes = [
 	"/",
 	"/pdf-speed-reader",
@@ -26,34 +27,25 @@ const publicRoutes = [
 	"/share-link",
 	"/changelog",
 ];
-const families: Family[] = ["speeedy", "editorial", "cozy"];
 
 for (const route of publicRoutes) {
-	for (const family of families) {
-		for (const scheme of ["light", "dark"] as const) {
-			test(`axe passes on ${route} in ${family} ${scheme} at 390px and 1440px`, async ({
-				page,
-			}) => {
-				await saveTheme(page, family, scheme);
-				for (const [width, height] of [
-					[390, 844],
-					[1440, 900],
-				] as const) {
-					await page.setViewportSize({ width, height });
-					await page.goto(route);
-					await page.evaluate(() => document.fonts.ready);
-					await settled(page);
-					expect(
-						await page.evaluate(() => document.documentElement.dataset.theme),
-					).toBe(family);
-					const results = await new AxeBuilder({ page })
-						.withTags(TAGS)
-						.analyze();
-					expect(results.violations, `${width}px`).toEqual([]);
-				}
-			});
+	test(`axe passes on ${route} at 390px and 1440px`, async ({ page }) => {
+		await saveTheme(page, "cozy", "dark");
+		for (const [width, height] of [
+			[390, 844],
+			[1440, 900],
+		] as const) {
+			await page.setViewportSize({ width, height });
+			await openHydrated(page, route);
+			await page.evaluate(() => document.fonts.ready);
+			await settled(page);
+			expect(
+				await page.evaluate(() => ({ ...document.documentElement.dataset })),
+			).toMatchObject({ theme: "editorial", scheme: "light" });
+			const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+			expect(results.violations, `${width}px`).toEqual([]);
 		}
-	}
+	});
 }
 
 // The rest, in the default Theme, as a first visit sees it.

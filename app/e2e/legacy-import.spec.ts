@@ -205,14 +205,14 @@ test.describe("a returning 1.x reader", () => {
 });
 
 test.describe("the 2.0 notice", () => {
-	test("says what 2.0 keeps, repeats the Free Pledge and the privacy line, and links to /classic", async ({
+	test("says what 2.0 keeps and what stays free, repeats the privacy line, and links to /classic", async ({
 		page,
 	}) => {
 		await seed1x(page);
 		await page.goto("/");
 		const notice = noticeOf(page);
 		await expect(notice).toBeVisible();
-		await expect(notice).toContainText("Free Pledge is unchanged");
+		await expect(notice).toContainText("free with no account required");
 		await expect(notice).toContainText(
 			"Your documents stay on your device. Speeedy never sees them.",
 		);

@@ -5,7 +5,7 @@ export type Saved = "system" | "light" | "dark";
 
 /**
  * Saves a Theme and appearance before the page's own scripts run, as a reader's earlier
- * choice would be. Public pages have no Theme menu; they follow what is saved.
+ * choice would be. Public pages ignore it: they stay in Editorial light.
  */
 export async function saveTheme(
 	page: Page,

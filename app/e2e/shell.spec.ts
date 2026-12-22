@@ -16,7 +16,7 @@ test.describe("landing /", () => {
 		request,
 	}) => {
 		const html = await (await request.get("/")).text();
-		expect(html).toMatch(/<h1[^>]*>[^<]*speed reader/i);
+		expect(html).toMatch(/<h1[^>]*>\s*Read anything/i);
 		expect(html).toContain('lang="en"');
 		expect(html).not.toMatch(/name="robots"[^>]*noindex/);
 	});
@@ -24,7 +24,6 @@ test.describe("landing /", () => {
 	test("carries the Swiss Reading Poster tokens in Editorial", async ({
 		page,
 	}) => {
-		await saveTheme(page, "editorial", "light");
 		await page.goto("/");
 		// Tailwind minifies hex values (#111111 becomes #111), so resolve each token to rgb.
 		const tokens = await page.evaluate(() => {
@@ -54,7 +53,6 @@ test.describe("landing /", () => {
 	test("has no radii and no shadows on any element in Editorial", async ({
 		page,
 	}) => {
-		await saveTheme(page, "editorial", "light");
 		await page.goto("/");
 		const offenders = await page.evaluate(() =>
 			[...document.querySelectorAll("body *")]
@@ -72,8 +70,8 @@ test.describe("landing /", () => {
 	}) => {
 		const requests: string[] = [];
 		page.on("request", (r) => requests.push(r.url()));
-		await saveTheme(page, "editorial", "light");
-		await page.goto("/");
+		// /plus sets both: a headline and figures.
+		await page.goto("/plus");
 		await page.evaluate(() => document.fonts.ready);
 		expect(await page.evaluate(() => document.fonts.check("1em Archivo"))).toBe(
 			true,
@@ -110,8 +108,7 @@ test.describe("landing /", () => {
 		expect(still).toBe("none");
 	});
 
-	// Story 6: each Theme follows the system's light or dark until the reader picks one, and
-	// the front door wears the reader's Theme like every other page.
+	// Public pages keep one look; the reader's Theme and light or dark belong to the app.
 	const ground = (page: Page) =>
 		page.evaluate(() => ({
 			theme: document.documentElement.dataset.theme,
@@ -122,37 +119,36 @@ test.describe("landing /", () => {
 				?.getAttribute("content"),
 		}));
 
-	test("is Speeedy by default, in the system's light or dark", async ({
+	test("stays in Editorial light whatever the system or the reader chose", async ({
 		page,
 	}) => {
+		const editorial = {
+			theme: "editorial",
+			scheme: "light",
+			ground: "rgb(239, 241, 241)",
+			bar: "#eff1f1",
+		};
 		await page.emulateMedia({ colorScheme: "dark" });
 		await openHydrated(page, "/");
 		await expect(page.locator("main h1")).toBeVisible();
-		expect(await ground(page)).toEqual({
-			theme: "speeedy",
-			scheme: "dark",
-			ground: "rgb(26, 32, 39)",
-			bar: "#1a2027",
-		});
-		await page.emulateMedia({ colorScheme: "light" });
-		await expect.poll(async () => (await ground(page)).scheme).toBe("light");
-		expect((await ground(page)).ground).toBe("rgb(243, 243, 248)");
-	});
+		expect(await ground(page)).toEqual(editorial);
 
-	test("follows the Theme and appearance the reader saved", async ({
-		page,
-	}) => {
-		await page.emulateMedia({ colorScheme: "light" });
 		await saveTheme(page, "cozy", "dark");
-		// The theme-color bar is set once the page hydrates, not by the inline script.
 		await openHydrated(page, "/");
 		await expect(page.locator("main h1")).toBeVisible();
-		expect(await ground(page)).toEqual({
-			theme: "cozy",
-			scheme: "dark",
-			ground: "rgb(28, 23, 20)",
-			bar: "#1c1714",
-		});
+		expect(await ground(page)).toEqual(editorial);
+
+		// The saved choice is still there for the app, without a reload.
+		await page.getByRole("link", { name: "Library", exact: true }).click();
+		await expect(page).toHaveURL(/\/library$/);
+		await expect
+			.poll(() => ground(page))
+			.toEqual({
+				theme: "cozy",
+				scheme: "dark",
+				ground: "rgb(28, 23, 20)",
+				bar: "#1c1714",
+			});
 	});
 
 	test("fits at 390px with no horizontal scroll", async ({ page }) => {
