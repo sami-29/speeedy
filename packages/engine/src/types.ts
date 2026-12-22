@@ -12,6 +12,8 @@ export type Orp = {
 export type FrameContext = {
 	/** First Frame of a block, other than the first block that has any. */
 	paragraphStart: boolean;
+	/** First Frame of a list-item block. False or absent on other Frames. */
+	listItemStart?: boolean;
 	inQuotes: boolean;
 	inParens: boolean;
 	inBrackets: boolean;

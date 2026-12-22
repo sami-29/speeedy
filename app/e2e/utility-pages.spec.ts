@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { PLANS } from "@speeedy/contracts";
 import { NEWSLETTER_OPEN } from "#lib/newsletter.ts";
+import { openHydrated } from "./hydrated.ts";
 import { settled } from "./motion.ts";
 
 // Ticket 65: /plus, /support, /share-link and /changelog. Which links the Android app hides
@@ -12,7 +13,7 @@ const PAGES = [
 	{
 		path: "/plus",
 		h1: "Plus.",
-		title: "Speeedy Plus: Sync and Server Voices (Waitlist)",
+		title: "Speeedy Plus: Sync and Server Voices",
 		copy: true,
 	},
 	{
@@ -137,7 +138,7 @@ test.describe("/plus", () => {
 		);
 		const voices = body.indexOf("Server Voices");
 		const pays = body.indexOf(
-			"Plus pays for the servers; everything on your device stays free forever.",
+			"Plus funds ongoing development, sync servers, and neural voices; the core reader stays free with no account.",
 		);
 		expect(sync).toBeGreaterThan(-1);
 		expect(voices).toBeGreaterThan(sync);
@@ -165,7 +166,7 @@ test.describe("/plus", () => {
 	test("lists what stays free and names no competitor", async ({ page }) => {
 		await page.goto("/plus");
 		const main = page.locator("main");
-		await expect(main).toContainText(/free forever/i);
+		await expect(main).toContainText("Free core reader, no account needed.");
 		await expect(main).not.toContainText(
 			/Spreeder|Speechify|Swiftread|Outread|Readwise|Blinkist/i,
 		);
@@ -218,7 +219,7 @@ test.describe("/share-link", () => {
 	test("makes a Share Link that opens the text in the reader", async ({
 		page,
 	}) => {
-		await page.goto("/share-link");
+		await openHydrated(page, "/share-link");
 		await page
 			.getByRole("textbox", { name: "Text to share" })
 			.fill("A short note for my readers.");

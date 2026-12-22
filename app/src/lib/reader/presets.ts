@@ -1,8 +1,67 @@
-import { type AudioPrefs, audioPrefsFrom } from "../audio/prefs.ts";
+import {
+	type AudioPrefs,
+	audioPrefsFrom,
+	DEFAULT_AUDIO_PREFS,
+} from "../audio/prefs.ts";
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
 import { DEFAULT_MODE_ID, type ModeId } from "./modes.ts";
 import { readerSettingsFrom } from "./prefs.ts";
-import type { ReaderSettings } from "./settings.ts";
+import { DEFAULT_READER_SETTINGS, type ReaderSettings } from "./settings.ts";
+
+/**
+ * A setting group a Preset can cover. A Preset with no `groups` covers every group, so one
+ * saved before groups existed still applies in full.
+ */
+export const PRESET_GROUPS = ["pacing", "display", "sound", "mode"] as const;
+export type PresetGroup = (typeof PRESET_GROUPS)[number];
+
+/** The group each reader setting belongs to. Sound and Reading Mode are applied apart. */
+type SettingGroup = Exclude<PresetGroup, "sound">;
+const SETTING_GROUPS = {
+	fontFamily: "display",
+	dyslexiaFont: "display",
+	textSize: "display",
+	fontWeight: "display",
+	letterSpacing: "display",
+	pivotOffset: "display",
+	orpMark: "display",
+	orpColour: "display",
+	orpGuides: "display",
+	hidePunctuation: "display",
+	bionic: "display",
+	focusPosition: "display",
+	peripheral: "display",
+	peripheralCount: "display",
+	colourQuotes: "display",
+	quoteColour: "display",
+	colourAsides: "display",
+	asideColour: "display",
+	pomodoro: "pacing",
+	pomodoroShowTimer: "pacing",
+	pomodoroFocusMinutes: "pacing",
+	pomodoroBreakMinutes: "pacing",
+	pomodoroLongBreakMinutes: "pacing",
+	pomodoroRounds: "pacing",
+	wpm: "mode",
+	chunkSize: "display",
+	smartSpeed: "pacing",
+	punctuationPauses: "pacing",
+	sentencePause: "pacing",
+	paragraphPause: "pacing",
+	commaPause: "pacing",
+	asidePause: "pacing",
+	speedRamp: "pacing",
+	rampTarget: "pacing",
+	rampLength: "pacing",
+	rewindStep: "pacing",
+	countdown: "pacing",
+	pauseView: "display",
+	showProgress: "display",
+	showKeytips: "display",
+	removeCitations: "display",
+	tint: "display",
+	tintIntensity: "display",
+} satisfies Record<keyof ReaderSettings, SettingGroup>;
 
 /**
  * A reader's own named set of settings: the reader settings, the sound and the Reading Mode.
@@ -14,9 +73,91 @@ export type Preset = {
 	settings: ReaderSettings;
 	sound: AudioPrefs;
 	mode: ModeId;
+	/** The groups applying the preset overwrites. Absent covers every group. */
+	groups?: PresetGroup[];
 };
 
 export type PresetSnapshot = Omit<Preset, "name">;
+
+export type BuiltinPresetId = "steady";
+
+/** A built-in Preset the reader cannot change or delete. It carries only what it sets. */
+export type BuiltinPreset = {
+	id: BuiltinPresetId;
+	settings: Partial<ReaderSettings>;
+	groups: readonly PresetGroup[];
+};
+
+/** Steady (no pauses): every word at the same speed, with only the pacing group touched. */
+export const STEADY_PRESET: BuiltinPreset = {
+	id: "steady",
+	settings: {
+		punctuationPauses: false,
+		smartSpeed: false,
+		speedRamp: false,
+	},
+	groups: ["pacing"],
+};
+
+/** The built-in presets, in the order the reader sees them. */
+export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [STEADY_PRESET];
+
+/** What a Preset can carry, whether saved by the reader or built in. */
+export type PresetSource = {
+	settings: Partial<ReaderSettings>;
+	sound?: AudioPrefs;
+	mode?: ModeId;
+	groups?: readonly PresetGroup[];
+};
+
+/** The changes applying a preset makes. A group left out keeps what the reader has. */
+export type PresetChanges = {
+	settings: Partial<ReaderSettings>;
+	sound?: AudioPrefs;
+	mode?: ModeId;
+};
+
+/** What applying a preset changes: only the groups it covers, and only the keys it carries. */
+export function presetChanges(preset: PresetSource): PresetChanges {
+	const groups = preset.groups ?? PRESET_GROUPS;
+	const settings: Partial<ReaderSettings> = {};
+	for (const key of Object.keys(preset.settings) as (keyof ReaderSettings)[]) {
+		if (!groups.includes(SETTING_GROUPS[key])) continue;
+		const value = preset.settings[key];
+		if (value !== undefined) {
+			(settings as Record<string, unknown>)[key] = value;
+		}
+	}
+	const changes: PresetChanges = { settings };
+	if (groups.includes("sound") && preset.sound !== undefined) {
+		changes.sound = preset.sound;
+	}
+	if (groups.includes("mode") && preset.mode !== undefined) {
+		changes.mode = preset.mode;
+	}
+	return changes;
+}
+
+/**
+ * A snapshot limited to the chosen groups: settings outside them are the defaults, and sound
+ * and Reading Mode are defaults unless their group is chosen, so a partial preset never
+ * stores a Visit-only URL hint or a setting it will not apply.
+ */
+export function scopePresetSnapshot(
+	snapshot: PresetSnapshot,
+	groups: readonly PresetGroup[],
+): PresetSnapshot {
+	const settings = { ...DEFAULT_READER_SETTINGS };
+	for (const key of Object.keys(SETTING_GROUPS) as (keyof ReaderSettings)[]) {
+		if (!groups.includes(SETTING_GROUPS[key])) continue;
+		(settings as Record<string, unknown>)[key] = snapshot.settings[key];
+	}
+	return {
+		settings,
+		sound: groups.includes("sound") ? snapshot.sound : DEFAULT_AUDIO_PREFS,
+		mode: groups.includes("mode") ? snapshot.mode : DEFAULT_MODE_ID,
+	};
+}
 
 export type PresetResult =
 	| { ok: true; presets: Preset[] }
@@ -68,6 +209,13 @@ export const deletePreset = (
 	name: string,
 ): Preset[] => presets.filter((entry) => !sameName(entry.name, name));
 
+/** The stored groups that are real, in the canonical order; none or damaged is every group. */
+function presetGroupsFrom(value: unknown): PresetGroup[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const groups = PRESET_GROUPS.filter((group) => value.includes(group));
+	return groups.length > 0 ? groups : undefined;
+}
+
 /** The saved presets. A damaged one is dropped; a sound one has its settings repaired. */
 export function loadPresets(
 	storage: Pick<Storage, "getItem"> | undefined,
@@ -80,12 +228,15 @@ export function loadPresets(
 		const name = cleanName(entry.name);
 		if (!name || presets.some((preset) => sameName(preset.name, name)))
 			continue;
-		presets.push({
+		const groups = presetGroupsFrom(entry.groups);
+		const preset: Preset = {
 			name,
 			settings: readerSettingsFrom(entry.settings),
 			sound: audioPrefsFrom(entry.sound),
 			mode: typeof entry.mode === "string" ? entry.mode : DEFAULT_MODE_ID,
-		});
+		};
+		if (groups) preset.groups = groups;
+		presets.push(preset);
 	}
 	return presets;
 }

@@ -5,6 +5,7 @@ import {
 	nextMode,
 	REWINDS,
 	SHORTCUTS,
+	SKIPS,
 	WORD_REWIND,
 } from "../src/lib/reader/shortcuts.ts";
 
@@ -79,6 +80,25 @@ describe("reader keys", () => {
 			unit: "chapter",
 		});
 		expect(commandForKey(press("c", { ctrlKey: true }))).toBeUndefined();
+	});
+
+	it("ArrowRight skips a sentence, Shift+ArrowRight a paragraph, and ] a chapter", () => {
+		expect(commandForKey(press("ArrowRight"))).toEqual({
+			kind: "skip",
+			unit: "sentence",
+		});
+		expect(commandForKey(press("ArrowRight", { shiftKey: true }))).toEqual({
+			kind: "skip",
+			unit: "paragraph",
+		});
+		expect(commandForKey(press("]"))).toEqual({
+			kind: "skip",
+			unit: "chapter",
+		});
+		expect(commandForKey(press("]", { ctrlKey: true }))).toBeUndefined();
+		expect(
+			commandForKey(press("]", { target: { tagName: "INPUT" } })),
+		).toBeUndefined();
 	});
 
 	it("ArrowUp and ArrowDown change the speed by 10, by 50 with Shift", () => {
@@ -169,6 +189,12 @@ describe("reader keys", () => {
 		expect(
 			commandForKey(press("ArrowLeft", { target: slider })),
 		).toBeUndefined();
+		expect(
+			commandForKey(press("ArrowRight", { target: slider })),
+		).toBeUndefined();
+		expect(
+			commandForKey(press("ArrowRight", { shiftKey: true, target: slider })),
+		).toBeUndefined();
 		expect(commandForKey(press("k", { target: slider }))).toEqual({
 			kind: "toggle",
 		});
@@ -178,7 +204,7 @@ describe("reader keys", () => {
 describe("shortcut list", () => {
 	it("names every key the reader answers to", () => {
 		const keys = SHORTCUTS.flatMap((shortcut) => shortcut.keys);
-		for (const key of ["Space", "←", "↑", "↓", "M", "?"]) {
+		for (const key of ["Space", "←", "→", "]", "↑", "↓", "M", "?"]) {
 			expect(keys).toContain(key);
 		}
 	});
@@ -217,6 +243,23 @@ describe("rewinds", () => {
 		expect(SHORTCUTS.map((shortcut) => shortcut.id)).toContain(
 			WORD_REWIND.shortcut,
 		);
+	});
+});
+
+describe("skips", () => {
+	it("cover paragraph and chapter with shortcuts listed in SHORTCUTS", () => {
+		expect(SKIPS.map((entry) => entry.unit)).toEqual(["paragraph", "chapter"]);
+		expect(SKIPS.map((entry) => entry.keyshortcuts)).toEqual([
+			"Shift+ArrowRight",
+			"]",
+		]);
+		const ids = SHORTCUTS.map((shortcut) => shortcut.id);
+		for (const entry of SKIPS) expect(ids).toContain(entry.shortcut);
+		const shortcut = (id: string) =>
+			SHORTCUTS.find((item) => item.id === id)?.keys;
+		expect(shortcut("skip")).toEqual(["→"]);
+		expect(shortcut("skip_paragraph")).toEqual(["Shift", "→"]);
+		expect(shortcut("skip_chapter")).toEqual(["]"]);
 	});
 });
 

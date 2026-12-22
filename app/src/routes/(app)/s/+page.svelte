@@ -2,6 +2,11 @@
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { handOff } from "#lib/reader/handoff.ts";
+import {
+	hasUrlHints,
+	parseUrlHints,
+	type UrlHints,
+} from "#lib/reader/url-hints.ts";
 import { decodeShareHash, isShareHash } from "#lib/share/codec.ts";
 import ShareLinkCreator from "#lib/share/ShareLinkCreator.svelte";
 import { goto, replaceState } from "$app/navigation";
@@ -14,13 +19,19 @@ let status = $state<"idle" | "opening" | "malformed" | "too-long">("idle");
 // The 2.0 form a 1.x link was rewritten to, so it is not opened a second time.
 let rewritten = "";
 
-function read(text: string) {
-	handOff({ text, source: "share" });
+function read(text: string, hints: UrlHints) {
+	handOff(
+		hasUrlHints(hints)
+			? { text, source: "share", hints }
+			: { text, source: "share" },
+	);
 	void goto(localizeHref("/reader"), { replaceState: true });
 }
 
 $effect(() => {
 	const hash = page.url.hash;
+	const search = page.url.search;
+	const hints = parseUrlHints(search);
 	let stale = false;
 	if (rewritten !== "" && hash === rewritten) return;
 	// Only #1. and #/read/ are Share Links; the #main skip link must not touch the creator.
@@ -36,15 +47,15 @@ $effect(() => {
 				status = "idle";
 				break;
 			case "text":
-				read(result.text);
+				read(result.text, hints);
 				break;
 			case "legacy":
 				// A 1.x link is replaced with its 2.0 form (when that fits the cap), then read.
 				if (result.payload) {
 					rewritten = `#${result.payload}`;
-					replaceState(`/s${rewritten}`, {});
+					replaceState(`/s${search}${rewritten}`, {});
 				}
-				read(result.text);
+				read(result.text, hints);
 				break;
 			case "error":
 				status = result.reason;

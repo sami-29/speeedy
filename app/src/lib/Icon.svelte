@@ -43,6 +43,38 @@ const ICONS = {
 	trash: { stroke: ["M4 7h16", "M10 7V4h4v3", "M6 7l1 13h10l1-13"] },
 	minus: { stroke: ["M6 12h12"] },
 	plus: { stroke: ["M6 12h12", "M12 6v12"] },
+	goto: { stroke: ["M14 5l5 5-5 5", "M19 10H9a5 5 0 0 0-5 5v4"] },
+	paragraph_back: {
+		stroke: [
+			"M4 12h6",
+			"M7 9l-3 3 3 3",
+			"M17 6v12",
+			"M20 6v12",
+			"M20 6h-3a3 3 0 0 0 0 6",
+		],
+	},
+	paragraph_forward: {
+		stroke: [
+			"M7 6v12",
+			"M10 6v12",
+			"M10 6H7a3 3 0 0 0 0 6",
+			"M14 12h6",
+			"M17 9l3 3-3 3",
+		],
+	},
+	chapter_back: {
+		stroke: ["M4 12h6", "M7 9l-3 3 3 3", "M14 5h6v14l-3-2.5L14 19z"],
+	},
+	chapter_forward: {
+		stroke: ["M4 5h6v14l-3-2.5L4 19z", "M14 12h6", "M17 9l3 3-3 3"],
+	},
+	feedback: {
+		stroke: [
+			"M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4V5z",
+			"M8 8h8",
+			"M8 12h5",
+		],
+	},
 } as const satisfies Record<
 	string,
 	{

@@ -127,39 +127,26 @@ test.describe("the sitemap", () => {
 	});
 });
 
-// Until Plus goes on sale (ticket 71) the site builds the launch edition: the free app only,
-// with Plus marked as coming. Which parts the Plus edition adds is unit-tested on `edition.ts`.
-const LEGAL = ["/privacy", "/terms"] as const;
-
-test.describe("the launch edition (ticket 95)", () => {
-	for (const path of LEGAL) {
-		test(`${path} links no Plus-only page`, async ({ page }) => {
-			await page.goto(path);
-			const hrefs = await page
-				.locator("main a[href]")
-				.evaluateAll((nodes) => nodes.map((n) => n.getAttribute("href") ?? ""));
-			expect(
-				hrefs.filter((href) => /^\/(account|plus\/checkout)/.test(href)),
-			).toEqual([]);
-		});
-
-		test(`${path} describes Plus only in its "coming soon" section`, async ({
+// Plus is on sale, so the site builds the Plus edition. What it adds to the launch edition is
+// unit-tested on `edition.ts`.
+test.describe("the Plus edition", () => {
+	for (const path of ["/privacy", "/terms"]) {
+		test(`${path} describes Plus as sold, never as coming`, async ({
 			page,
 		}) => {
 			await page.goto(path);
-			await expect(page.locator("section#plus")).toContainText(/coming soon/i);
-			const outside = await page.evaluate(() => {
-				const main = document.querySelector("main");
-				if (!main) return "";
-				const copy = main.cloneNode(true) as HTMLElement;
-				copy.querySelector("section#plus")?.remove();
-				for (const nav of copy.querySelectorAll("nav")) nav.remove();
-				return copy.textContent ?? "";
-			});
-			// Plus is on sale: both legal pages describe Plus, Sync, Modal, Polar and refunds.
-			expect(outside).toMatch(/Polar|Sync/i);
+			const main = page.locator("main");
+			await expect(main).toContainText("Polar");
+			await expect(main).not.toContainText(/coming soon/i);
 		});
 	}
+
+	test("/privacy links the page that deletes an Account", async ({ page }) => {
+		await page.goto("/privacy");
+		await expect(
+			page.locator('main a[href="/account/delete"]').first(),
+		).toBeVisible();
+	});
 });
 
 test.describe("/privacy", () => {

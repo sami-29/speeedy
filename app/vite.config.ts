@@ -4,6 +4,7 @@ import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
+import { changelogStamp } from "./scripts/changelog-stamp.ts";
 import { trustedOriginsDefine } from "./scripts/extension-origins.ts";
 import { sourcemapPlan } from "./scripts/sourcemaps-plan.ts";
 import { staticHeaders } from "./scripts/static-headers.ts";
@@ -14,6 +15,10 @@ import { handlePrerenderError } from "./src/lib/seo/planned.ts";
 const { version } = JSON.parse(
 	readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ) as { version: string };
+// The changelog's top entry, stamped at build time for the app shell's "new" mark.
+const changelog = changelogStamp(
+	readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8"),
+);
 
 // Which extension origins may send a page to the Library is fixed per build (see
 // scripts/extension-origins.ts): a production build trusts none unless SPEEEDY_EXTENSION_ORIGINS
@@ -21,6 +26,7 @@ const { version } = JSON.parse(
 export default defineConfig(({ command }) => ({
 	define: {
 		__SPEEEDY_VERSION__: JSON.stringify(version),
+		__SPEEEDY_CHANGELOG_STAMP__: JSON.stringify(changelog),
 		__SPEEEDY_EXTENSION_ORIGINS__: JSON.stringify(
 			trustedOriginsDefine(command, process.env),
 		),

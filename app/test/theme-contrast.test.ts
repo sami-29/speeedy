@@ -10,6 +10,7 @@ import { SCHEMES, THEMES, tokensFor } from "./theme-tokens.ts";
 // [foreground, background, minimum]
 const pairs: [string, string, number][] = [
 	["ink", "paper", 4.5],
+	["paper", "ink", 4.5],
 	["ink-2", "paper", 4.5],
 	["ink-3", "paper", 4.5],
 	["ink", "paper-2", 4.5],

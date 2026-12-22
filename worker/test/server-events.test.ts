@@ -4,10 +4,11 @@ import {
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { EVENTS, serverEvents, validExamples } from "@speeedy/contracts";
-import { HttpResponse, http } from "msw";
+import { http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createServerEvents } from "../src/server-events";
 import { network } from "./network";
+import { acceptAll, POSTHOG_CAPTURE_URL, readCapture } from "./posthog-capture";
 
 // biome-ignore lint/suspicious/noExplicitAny: the fake endpoint stores whatever arrives
 let captured: any[];
@@ -17,26 +18,13 @@ beforeEach(() => {
 	captured = [];
 	headers = {};
 	network.use(
-		http.post("https://posthog.test/batch/", async ({ request }) => {
+		http.post(POSTHOG_CAPTURE_URL, async ({ request }) => {
 			headers = Object.fromEntries(request.headers);
-			captured.push(await readJson(request));
-			return HttpResponse.json({ status: 1 });
+			captured.push(await readCapture(request));
+			return acceptAll();
 		}),
 	);
 });
-
-/** posthog-node gzips its requests, so read the body through a decompressor. */
-async function readJson(request: {
-	headers: Headers;
-	body: ReadableStream<Uint8Array> | null;
-}) {
-	const gzipped = request.headers.get("content-encoding") === "gzip";
-	const body =
-		gzipped && request.body
-			? request.body.pipeThrough(new DecompressionStream("gzip"))
-			: request.body;
-	return new Response(body).json();
-}
 
 const example = validExamples(EVENTS).find((e) => e.origin === "server");
 

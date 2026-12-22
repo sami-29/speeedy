@@ -204,6 +204,13 @@ async function startPasted(page: Page, text: string = SENTENCES) {
 	await page.getByRole("button", { name: "Play", exact: true }).click();
 }
 
+/** From a playing RSVP to a playing Listen: the switch itself stays quiet until Play. */
+async function playListen(page: Page) {
+	await modeButton(page, "Listen").click();
+	await expect(pane(page)).toBeVisible();
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+}
+
 /** Pasted text, played and paused at once, then in Listen and paused: the reader before any speech. */
 async function openListen(page: Page, text: string = SENTENCES) {
 	await startPasted(page, text);
@@ -223,13 +230,32 @@ test.describe("Listen with browser voices", () => {
 		).toHaveText(["RSVP", "Pacer", "Ticker", "Listen"]);
 	});
 
+	test("a ?mode=listen link opens on the speech Clock", async ({ page }) => {
+		await stubSpeech(page, { msPerWord: 1000 });
+		await page.goto("/reader");
+		await page.getByRole("textbox", { name: "Text to read" }).fill(SENTENCES);
+		await page.getByRole("button", { name: "Start" }).click();
+		await expect(word(page)).toHaveText(/\S/);
+		await page.goto("/reader?mode=listen&wpm=1000");
+		await expect(pane(page)).toBeVisible();
+		await page.getByRole("button", { name: "Play", exact: true }).click();
+		await expect
+			.poll(async () => (await spoken(page)).length)
+			.toBeGreaterThan(0);
+		// One word per second from the voice; the timer would race ahead at 1000 WPM.
+		await page.waitForTimeout(1200);
+		await page.getByRole("button", { name: "Pause", exact: true }).click();
+		const count = await page.getByTestId("word-count").textContent();
+		const place = Number(count?.match(/^(\d+)/)?.[1] ?? 0);
+		expect(place).toBeLessThanOrEqual(4);
+	});
+
 	test("speaks one sentence at a time and highlights the word being spoken", async ({
 		page,
 	}) => {
 		await stubSpeech(page);
 		await startPasted(page);
-		await modeButton(page, "Listen").click();
-		await expect(pane(page)).toBeVisible();
+		await playListen(page);
 		await expect
 			.poll(async () => (await spoken(page)).length)
 			.toBeGreaterThan(0);
@@ -251,6 +277,21 @@ test.describe("Listen with browser voices", () => {
 		for (const entry of await spoken(page)) {
 			expect(entry.text.match(/\./g)?.length).toBe(1);
 		}
+	});
+
+	test("switching to Listen from a playing mode waits for Play", async ({
+		page,
+	}) => {
+		await stubSpeech(page);
+		await startPasted(page);
+		await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+		await modeButton(page, "Listen").click();
+		await expect(pane(page)).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Play", exact: true }),
+		).toBeVisible();
+		await page.waitForTimeout(500);
+		expect(await spoken(page)).toEqual([]);
 	});
 
 	test("the highlighted word is the one the voice is on", async ({ page }) => {
@@ -345,7 +386,7 @@ test.describe("Listen with browser voices", () => {
 	test("keeps playing when the tab is hidden", async ({ page }) => {
 		await stubSpeech(page, { msPerWord: 150 });
 		await startPasted(page);
-		await modeButton(page, "Listen").click();
+		await playListen(page);
 		await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
 		const hide = () =>
 			page.evaluate(() => {
@@ -416,7 +457,7 @@ test.describe("Listen with browser voices", () => {
 	}) => {
 		await stubSpeech(page, { msPerWord: 200 });
 		await startPasted(page);
-		await modeButton(page, "Listen").click();
+		await playListen(page);
 		await expect
 			.poll(async () => (await spoken(page)).length)
 			.toBeGreaterThan(0);
@@ -585,7 +626,7 @@ test.describe("Listen start", () => {
 			await route.fulfill({ status: 204 });
 		});
 		await startPasted(page, ENGLISH);
-		await modeButton(page, "Listen").click();
+		await playListen(page);
 		await expect
 			.poll(() => events.filter((e) => e.event === "listen_start").length, {
 				timeout: 10_000,

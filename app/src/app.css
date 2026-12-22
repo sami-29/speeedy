@@ -665,6 +665,71 @@ header,
 	opacity: 0;
 }
 
+/* Shared token-styled tooltip for icon buttons: flat, instant on hover and keyboard focus,
+   suppressed after mouse clicks, and hidden while reading plays or on touch devices. */
+.tooltip-trigger {
+	position: relative;
+}
+
+.tooltip {
+	position: absolute;
+	z-index: 30;
+	pointer-events: none;
+	visibility: hidden;
+	opacity: 0;
+	width: max-content;
+	max-width: min(16rem, calc(100vw - 2 * var(--spacing-gutter)));
+	padding: 0.375rem 0.625rem;
+	background: var(--color-ink);
+	color: var(--color-paper);
+	border-radius: var(--radius-control);
+	font-family: var(--font-sans);
+	font-size: 0.8125rem;
+	font-weight: 600;
+	line-height: 1.25;
+	text-align: center;
+	text-decoration: none;
+	white-space: nowrap;
+	box-shadow: none;
+	backdrop-filter: none;
+	transition: opacity var(--motion-quick) var(--motion-ease);
+}
+
+.tooltip[data-side="top"] {
+	bottom: calc(100% + var(--spacing-s-1));
+}
+
+.tooltip[data-side="bottom"] {
+	top: calc(100% + var(--spacing-s-1));
+}
+
+.tooltip[data-align="center"] {
+	left: 50%;
+	transform: translateX(-50%);
+}
+
+.tooltip[data-align="end"] {
+	right: 0;
+}
+
+[data-held] .tooltip,
+:root[data-playing] .tooltip,
+:root[data-reading="playing"] .tooltip {
+	display: none;
+}
+
+.tooltip-trigger:is(:hover, :focus-visible):not([aria-expanded="true"])
+	> .tooltip {
+	visibility: visible;
+	opacity: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+	.tooltip {
+		display: none;
+	}
+}
+
 /* The reader fits the screen: the header and the bars keep their size and the reading area
    between them takes the rest, playing, paused or in the focus state. Nothing scrolls the
    page. The reader sets `data-reader` on the root (ReaderShell). */

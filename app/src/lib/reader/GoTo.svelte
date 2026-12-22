@@ -2,8 +2,10 @@
 import type { Document, Position } from "@speeedy/contracts";
 import type { Engine } from "@speeedy/engine";
 import { tick } from "svelte";
+import Icon from "#lib/Icon.svelte";
 import { progressSeeker } from "#lib/library/progress.ts";
 import { m } from "#lib/paraglide/messages.js";
+import Tooltip from "#lib/Tooltip.svelte";
 
 let {
 	engine,
@@ -48,12 +50,14 @@ async function expand() {
 <div class="goto-anchor">
 	<button
 		type="button"
-		class="segment border-2 border-ink"
+		class="segment border-2 border-ink icon-button tooltip-trigger"
 		bind:this={toggle}
+		aria-label={m.reader_go_to()}
 		aria-expanded={open}
 		onclick={expand}
 	>
-		{m.reader_go_to()}
+		<Icon name="goto" />
+		<Tooltip text={m.reader_go_to()} side="top" align="center" />
 	</button>
 	{#if open}
 		<form onsubmit={submit}>
@@ -83,6 +87,24 @@ async function expand() {
 	.goto-anchor {
 		position: relative;
 		display: inline-flex;
+	}
+
+	.icon-button {
+		display: inline-grid;
+		place-items: center;
+		width: 44px;
+		min-width: 44px;
+		padding: 0;
+	}
+
+	@container reader (max-width: 860px) {
+		.goto-anchor {
+			position: static;
+		}
+
+		form {
+			max-width: 100%;
+		}
 	}
 
 	form {

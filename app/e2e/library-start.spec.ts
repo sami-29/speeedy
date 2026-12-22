@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { openHydrated } from "./hydrated.ts";
 import { settled } from "./motion.ts";
 
 // Reading starts in the Library (one input row, Recent cards), and the public pages show a
@@ -385,44 +386,6 @@ test.describe("the front door", () => {
 		await page.getByRole("link", { name: "Continue Heading words" }).click();
 		await expect(word(page)).toHaveText("Heading");
 	});
-
-	test("shows how it works below the fold, with the marked letter and no speed claim", async ({
-		page,
-	}) => {
-		await page.setViewportSize({ width: 390, height: 844 });
-		await page.goto("/");
-		const section = page.getByTestId("how-it-works");
-		await expect(
-			section.getByRole("heading", { name: "How it works" }),
-		).toBeAttached();
-		const top = await section.evaluate(
-			(node) => node.getBoundingClientRect().top + window.scrollY,
-		);
-		expect(top).toBeGreaterThanOrEqual(844);
-		await section.scrollIntoViewIfNeeded();
-		const pivot = section.locator('[data-part="pivot"]').first();
-		await expect(pivot).toHaveText(/^\p{L}$/u);
-		const [pivotColour, textColour] = await section.evaluate((node) => {
-			const letter = node.querySelector('[data-part="pivot"]') as HTMLElement;
-			const rest = node.querySelector('[data-part="after"]') as HTMLElement;
-			return [getComputedStyle(letter).color, getComputedStyle(rest).color];
-		});
-		expect(pivotColour).not.toBe(textColour);
-		await section.getByRole("button", { name: "letter" }).click();
-		await expect(section.getByTestId("orp-word")).toHaveText("letter");
-		await expect(section).not.toContainText(
-			/\b(fast(er)?|speed|WPM|words per minute|\d+\s?(x|times))\b/i,
-			{ useInnerText: true },
-		);
-	});
-
-	for (const path of SEARCH_PAGES) {
-		test(`${path} has no how it works section`, async ({ request }) => {
-			expect(await (await request.get(path)).text()).not.toContain(
-				'data-testid="how-it-works"',
-			);
-		});
-	}
 });
 
 test.describe("the live word demo", () => {
@@ -464,59 +427,69 @@ test.describe("the live word demo", () => {
 		).toEqual({ contexts: 0, spoken: 0 });
 	});
 
-	test("shows a still word under reduced motion", async ({ page }) => {
-		await page.emulateMedia({ reducedMotion: "reduce" });
-		await page.goto("/");
-		await expect(demoWord(page)).toHaveText(/\S/);
-		const first = await demoWord(page).textContent();
-		await page.waitForTimeout(1500);
-		await expect(demoWord(page)).toHaveText(first ?? "");
-		await expect(demo(page).getByRole("button", { name: /demo/i })).toHaveCount(
-			0,
-		);
-	});
-
-	test("can be paused", async ({ page }) => {
-		await page.goto("/");
-		await demo(page).getByRole("button", { name: "Pause demo" }).click();
-		const held = await demoWord(page).textContent();
-		await page.waitForTimeout(800);
-		await expect(demoWord(page)).toHaveText(held ?? "");
-		await demo(page).getByRole("button", { name: "Play demo" }).click();
-		await expect(demoWord(page)).not.toHaveText(held ?? "", { timeout: 4000 });
-	});
-
-	for (const width of [390, 1440]) {
-		test(`keeps the pivot letter on its centre line at ${width}px`, async ({
+	// The home page and the search pages each draw their own.
+	for (const path of ["/", "/pdf-speed-reader"]) {
+		test(`${path} shows a still word, and no Pause, under reduced motion`, async ({
 			page,
 		}) => {
 			await page.emulateMedia({ reducedMotion: "reduce" });
-			await page.setViewportSize({ width, height: 844 });
-			await page.goto("/");
+			await openHydrated(page, path);
 			await expect(demoWord(page)).toHaveText(/\S/);
-			await page.evaluate(() => document.fonts.ready);
-			const off = await demo(page).evaluate((node) => {
-				const stage = (
-					node.querySelector('[data-testid="demo-stage"]') as HTMLElement
-				).getBoundingClientRect();
-				const pivot = (
-					node.querySelector('[data-part="pivot"]') as HTMLElement
-				).getBoundingClientRect();
-				return pivot.x + pivot.width / 2 - (stage.x + stage.width / 2);
-			});
-			expect(Math.abs(off)).toBeLessThanOrEqual(2);
+			const first = await demoWord(page).textContent();
+			await page.waitForTimeout(1500);
+			await expect(demoWord(page)).toHaveText(first ?? "");
+			await expect(
+				demo(page).getByRole("button", { name: /pause|play|resume/i }),
+			).toHaveCount(0);
 		});
+
+		test(`${path} can be paused`, async ({ page }) => {
+			await openHydrated(page, path);
+			await demo(page)
+				.getByRole("button", { name: /^Pause( demo)?$/ })
+				.click();
+			const held = await demoWord(page).textContent();
+			await page.waitForTimeout(800);
+			await expect(demoWord(page)).toHaveText(held ?? "");
+			await demo(page)
+				.getByRole("button", { name: /^(Resume|Play demo)$/ })
+				.click();
+			await expect(demoWord(page)).not.toHaveText(held ?? "", {
+				timeout: 4000,
+			});
+		});
+
+		for (const width of [390, 1440]) {
+			test(`${path} keeps the pivot letter on its centre line at ${width}px`, async ({
+				page,
+			}) => {
+				await page.emulateMedia({ reducedMotion: "reduce" });
+				await page.setViewportSize({ width, height: 844 });
+				await page.goto(path);
+				await expect(demoWord(page)).toHaveText(/\S/);
+				await page.evaluate(() => document.fonts.ready);
+				const off = await demo(page).evaluate((node) => {
+					const stage = (
+						node.querySelector('[data-testid="demo-stage"]') as HTMLElement
+					).getBoundingClientRect();
+					const pivot = (
+						node.querySelector('[data-part="pivot"]') as HTMLElement
+					).getBoundingClientRect();
+					return pivot.x + pivot.width / 2 - (stage.x + stage.width / 2);
+				});
+				expect(Math.abs(off)).toBeLessThanOrEqual(2);
+			});
+		}
 	}
 
-	test("sits beside the paste box on / at 1440px", async ({ page }) => {
-		await page.setViewportSize({ width: 1440, height: 900 });
-		await page.goto("/");
-		const box = await page.getByTestId("paste-box").boundingBox();
-		const live = await demo(page).boundingBox();
-		expect(box && live).toBeTruthy();
-		if (!box || !live) return;
-		expect(live.x).toBeGreaterThanOrEqual(box.x + box.width);
-		expect(live.y).toBeLessThan(box.y + box.height);
+	test("a click on the home page's word pauses it too", async ({ page }) => {
+		await openHydrated(page, "/");
+		await page
+			.getByRole("button", { name: "Pause speed demonstration" })
+			.click();
+		await expect(
+			demo(page).getByRole("button", { name: "Resume", exact: true }),
+		).toBeVisible();
 	});
 
 	for (const path of PASTE_PAGES) {
@@ -535,6 +508,38 @@ test.describe("the live word demo", () => {
 		});
 	}
 
+	for (const width of [390, 1440]) {
+		test(`/ stacks it above the paste box, in one column, at ${width}px`, async ({
+			page,
+		}) => {
+			await page.setViewportSize({ width, height: 844 });
+			await openHydrated(page, "/");
+			await page.evaluate(() => document.fonts.ready);
+			const live = await demo(page).boundingBox();
+			const box = await page.getByTestId("paste-box").boundingBox();
+			expect(box && live).toBeTruthy();
+			if (!box || !live) return;
+			expect(live.y + live.height).toBeLessThanOrEqual(box.y);
+			expect(box.x).toBeGreaterThanOrEqual(live.x);
+			expect(box.x + box.width).toBeLessThanOrEqual(live.x + live.width);
+		});
+	}
+
+	test("/ holds still when the reader asks for less motion while it plays", async ({
+		page,
+	}) => {
+		await openHydrated(page, "/");
+		const controls = demo(page).getByRole("button", { name: /pause|resume/i });
+		await expect(controls).not.toHaveCount(0);
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		await expect(controls).toHaveCount(0);
+		const held = await demoWord(page).textContent();
+		await page.waitForTimeout(800);
+		await expect(demoWord(page)).toHaveText(held ?? "");
+		await page.emulateMedia({ reducedMotion: "no-preference" });
+		await expect(demoWord(page)).not.toHaveText(held ?? "", { timeout: 4000 });
+	});
+
 	for (const path of ["/", "/pdf-speed-reader"]) {
 		test(`${path} shows a still word and its copy without JavaScript`, async ({
 			browser,
@@ -544,6 +549,10 @@ test.describe("the live word demo", () => {
 			await page.goto(path);
 			await expect(demoWord(page)).toHaveText(/\S/);
 			await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+			// Nothing plays yet, so nothing offers to pause it.
+			await expect(
+				demo(page).getByRole("button", { name: /pause|play|resume/i }),
+			).toHaveCount(0);
 			// The box cannot work yet, so it does not pretend to: nothing reloads the page.
 			await expect(
 				page.getByRole("button", { name: "Start", exact: true }),

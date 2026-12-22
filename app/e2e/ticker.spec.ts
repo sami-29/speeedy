@@ -161,8 +161,10 @@ test.describe("Ticker", () => {
 				s.reach + 1,
 			);
 		}
-		// It moved within a word, not only from word to word.
-		expect(samples.filter((s) => s.passed > 4).length).toBeGreaterThan(3);
+		// It steps from word to word, so each word lands at its start under the line.
+		for (const s of samples) {
+			expect(s.passed, `${s.text} reached ${s.passed}`).toBeLessThanOrEqual(1);
+		}
 		const stopped = await stripAt(page);
 		expect(stopped).toBeLessThan(from);
 		await page.waitForTimeout(300);

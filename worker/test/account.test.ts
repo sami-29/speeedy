@@ -20,6 +20,7 @@ import {
 } from "../src/account";
 import { clock, requireSession } from "../src/auth";
 import { network } from "./network";
+import { acceptAll, POSTHOG_CAPTURE_URL } from "./posthog-capture";
 
 const SITE = "https://speeedy.app";
 const POLAR = "https://polar.test/v1";
@@ -116,9 +117,7 @@ async function signIn(email: string) {
 beforeEach(() => {
 	mail = [];
 	network.use(
-		http.post("https://posthog.test/batch/", () =>
-			HttpResponse.json({ status: 1 }),
-		),
+		http.post(POSTHOG_CAPTURE_URL, acceptAll),
 		http.post("https://challenges.cloudflare.com/turnstile/v0/siteverify", () =>
 			HttpResponse.json({
 				success: true,

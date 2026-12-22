@@ -8,6 +8,7 @@ import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
 import { network } from "./network";
+import { acceptAll, POSTHOG_CAPTURE_URL, readCapture } from "./posthog-capture";
 
 const EMAIL = "reader@example.com";
 const BUTTONDOWN = "https://buttondown.test/v1/subscribers";
@@ -39,14 +40,9 @@ beforeEach(() => {
 			});
 			return buttondownReply();
 		}),
-		http.post("https://posthog.test/batch/", async ({ request }) => {
-			const gzipped = request.headers.get("content-encoding") === "gzip";
-			const body =
-				gzipped && request.body
-					? request.body.pipeThrough(new DecompressionStream("gzip"))
-					: request.body;
-			posthog.push(await new Response(body).json());
-			return HttpResponse.json({ status: 1 });
+		http.post(POSTHOG_CAPTURE_URL, async ({ request }) => {
+			posthog.push(await readCapture(request));
+			return acceptAll();
 		}),
 	);
 });

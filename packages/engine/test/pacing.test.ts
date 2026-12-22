@@ -1,3 +1,4 @@
+import type { Document } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import {
 	buildTimeline,
@@ -19,6 +20,7 @@ const durations = (text: string, settings: Partial<EngineSettings> = {}) =>
 
 const plainContext = {
 	paragraphStart: false,
+	listItemStart: false,
 	inQuotes: false,
 	inParens: false,
 	inBrackets: false,
@@ -125,11 +127,35 @@ describe("punctuation rule", () => {
 		expect(punctuationRule(frame("what?)"), context())).toBe(3);
 	});
 
-	it("stretches commas less, or like a sentence with commaAsPause", () => {
+	it("stretches mid-sentence punctuation less, or more with commaAsPause", () => {
 		expect(punctuationRule(frame("so,"), context())).toBeCloseTo(1.8, 6);
 		expect(punctuationRule(frame("so,"), context({ commaAsPause: true }))).toBe(
-			3,
+			4,
 		);
+		expect(punctuationRule(frame("so;"), context())).toBeCloseTo(1.8, 6);
+		expect(punctuationRule(frame("so;"), context({ commaAsPause: true }))).toBe(
+			4,
+		);
+		expect(punctuationRule(frame("so:"), context())).toBeCloseTo(1.8, 6);
+		expect(punctuationRule(frame("so:"), context({ commaAsPause: true }))).toBe(
+			4,
+		);
+	});
+
+	it("pauses on em and en dashes, unlike a hyphen", () => {
+		expect(punctuationRule(frame("wait—"), context())).toBeCloseTo(1.8, 6);
+		expect(punctuationRule(frame("wait–"), context())).toBeCloseTo(1.8, 6);
+		expect(
+			punctuationRule(frame("wait—"), context({ commaAsPause: true })),
+		).toBe(4);
+		expect(
+			punctuationRule(frame("wait–"), context({ commaAsPause: true })),
+		).toBe(4);
+		expect(punctuationRule(frame("wait—”"), context())).toBeCloseTo(1.8, 6);
+		expect(punctuationRule(frame("well-"), context())).toBe(1);
+		expect(
+			punctuationRule(frame("well-"), context({ commaAsPause: true })),
+		).toBe(1);
 	});
 
 	it("adds the paragraph pause on a paragraph start", () => {
@@ -140,6 +166,20 @@ describe("punctuation rule", () => {
 		expect(
 			punctuationRule(start, context({ paragraphPauseMultiplier: 1 })),
 		).toBe(1);
+	});
+
+	it("adds the paragraph pause on a list-item start, once", () => {
+		const item = frame("Word", {
+			context: { ...plainContext, listItemStart: true },
+		});
+		expect(punctuationRule(item, context())).toBeCloseTo(1.8, 6);
+		expect(
+			punctuationRule(item, context({ paragraphPauseMultiplier: 1 })),
+		).toBe(1);
+		const both = frame("Word", {
+			context: { ...plainContext, paragraphStart: true, listItemStart: true },
+		});
+		expect(punctuationRule(both, context())).toBeCloseTo(1.8, 6);
 	});
 
 	it("adds a short pause when a Frame closes an aside, if enabled", () => {
@@ -155,6 +195,40 @@ describe("punctuation rule", () => {
 	it("looks at the last word of a chunk", () => {
 		expect(punctuationRule(frame("one two."), context())).toBe(3);
 		expect(punctuationRule(frame("one. two"), context())).toBe(1);
+	});
+
+	it("returns 1 for every frame when every punctuation pause is off", () => {
+		const off = {
+			sentencePauseMultiplier: 0,
+			paragraphPauseMultiplier: 1,
+			commaAsPause: false,
+			contextPauseOnClose: false,
+		};
+		for (const text of [
+			"end.",
+			"so,",
+			"so;",
+			"so:",
+			"wait—",
+			"wait–",
+			'stop."',
+			"what?)",
+		]) {
+			expect(punctuationRule(frame(text), context(off))).toBe(1);
+		}
+		for (const extra of [
+			{ paragraphStart: true },
+			{ listItemStart: true },
+			{ paragraphStart: true, listItemStart: true },
+			{ closesAside: true },
+		]) {
+			expect(
+				punctuationRule(
+					frame("wait—", { context: { ...plainContext, ...extra } }),
+					context(off),
+				),
+			).toBe(1);
+		}
 	});
 });
 
@@ -467,5 +541,31 @@ describe("pause settings in a Timeline", () => {
 		const off = durations("one (two) three", { contextPauseOnClose: false });
 		expect((on[1] ?? 0) / (off[1] ?? 1)).toBeCloseTo(1.15, 3);
 		expect(on[0]).toBeCloseTo(off[0] ?? 0, 3);
+	});
+
+	it("leaves every Frame at base time when every punctuation pause is off", () => {
+		const document: Document = {
+			version: 1,
+			blocks: [
+				{
+					kind: "list-item",
+					depth: 0,
+					ordered: true,
+					text: "First item—",
+					spans: [],
+				},
+				{ kind: "paragraph", text: "Wait–what: end.", spans: [] },
+			],
+		};
+		const { frames } = buildTimeline(document, {
+			wpm: 300,
+			sentencePauseMultiplier: 0,
+			paragraphPauseMultiplier: 1,
+			commaAsPause: false,
+			contextPauseOnClose: false,
+		});
+		expect(frames.map((frame) => frame.durationMs)).toEqual(
+			frames.map(() => 200),
+		);
 	});
 });

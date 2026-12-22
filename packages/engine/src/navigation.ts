@@ -6,7 +6,7 @@ import {
 import { isSentenceEnd } from "./sentence";
 import type { Frame } from "./types";
 
-/** How far back a rewind goes. */
+/** How far a rewind or a forward skip goes. */
 export type BackUnit = "sentence" | "paragraph" | "chapter";
 
 /** Headings at these levels or shallower start a chapter. */
@@ -112,6 +112,21 @@ export function backTarget(starts: readonly number[], index: number): number {
 		before = start;
 	}
 	return before;
+}
+
+/**
+ * The Frame to land on when skipping ahead from `index`: the next start after the Cursor,
+ * or the last Frame when there is none. Never past the end of the Timeline.
+ */
+export function skipTarget(
+	starts: readonly number[],
+	index: number,
+	frameCount: number,
+): number {
+	for (const start of starts) {
+		if (start > index) return start;
+	}
+	return Math.max(frameCount - 1, 0);
 }
 
 /**

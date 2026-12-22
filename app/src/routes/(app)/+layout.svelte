@@ -2,6 +2,7 @@
 import { onMount } from "svelte";
 import { attachInterfaceSounds } from "#lib/audio/interface-sounds.ts";
 import type { AudioSystem } from "#lib/audio/system.ts";
+import CommandPalette from "#lib/command/CommandPalette.svelte";
 import { headerEnd } from "#lib/header-end.svelte.ts";
 import { deLocalizeUrl } from "#lib/paraglide/runtime.js";
 import Avatar from "#lib/profile/Avatar.svelte";
@@ -52,4 +53,5 @@ onMount(() => {
 
 {@render children()}
 
+<CommandPalette />
 <SyncPrompts />
