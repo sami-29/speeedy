@@ -143,7 +143,12 @@ function cappedWorker() {
 	};
 }
 
+/** Each reader gets its own copy of the module, so a failed test cannot keep the next one's places. */
 async function cappedReader(cache = memoryAudioCache()) {
+	vi.resetModules();
+	const { createServerRenderer } = await import(
+		"../src/lib/voice/server-renderer.ts"
+	);
 	const sound = fakeVoiceAudio();
 	await sound.audio.unlock();
 	const worker = cappedWorker();
@@ -175,6 +180,29 @@ it("waits for the sentences a seek left behind instead of being refused", async 
 	worker.finish();
 	expect((await heard).words).toHaveLength(1);
 	await vi.waitFor(() => expect(worker.statuses).toEqual([200, 200, 200, 200]));
+});
+
+it("gives the only free place to the sentence being waited for, however slowly it is hashed", async () => {
+	const { worker, queue } = await cappedReader();
+	queue.prepare("Other.", [], 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.sent).toEqual(["Other."]));
+
+	const digest = crypto.subtle.digest.bind(crypto.subtle);
+	const slowFirst = vi
+		.spyOn(crypto.subtle, "digest")
+		.mockImplementationOnce(async (...args) => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			return digest(...args);
+		});
+	try {
+		const heard = queue.prepare("One.", ["Two."], 1);
+		await vi.waitFor(() => expect(worker.sent).toHaveLength(2));
+		expect(worker.sent).toEqual(["Other.", "One."]);
+		worker.finish(1);
+		expect((await heard).words).toHaveLength(1);
+	} finally {
+		slowFirst.mockRestore();
+	}
 });
 
 it("keeps the audio of a sentence a seek left behind, so going back costs nothing", async () => {

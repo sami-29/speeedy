@@ -16,11 +16,21 @@ type Options = {
 	onUsageChange?: () => void;
 };
 
+let lastKey: Promise<void> = Promise.resolve();
+
+/** Hashes can finish out of order. Keys come in the order asked, so the sentence being heard is first in line. */
 async function keyFor(text: string, voice: string, speed: number) {
-	const hash = await crypto.subtle.digest(
+	const digest = crypto.subtle.digest(
 		"SHA-256",
 		new TextEncoder().encode(text),
 	);
+	const before = lastKey;
+	lastKey = digest.then(
+		() => before,
+		() => before,
+	);
+	await lastKey;
+	const hash = await digest;
 	return `server|${voice}|${speed}|${btoa(String.fromCharCode(...new Uint8Array(hash)))}`;
 }
 
