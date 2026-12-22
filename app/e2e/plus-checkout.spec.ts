@@ -258,13 +258,17 @@ test.describe("coming back from checkout (ticket 99)", () => {
 	});
 });
 
-test.describe("/plus before Plus goes on sale (ticket 99)", () => {
-	test("keeps 'opens soon' and links to no checkout or sign-in", async ({
+test.describe("/plus, with Plus on sale", () => {
+	test("links to checkout, and to sign-in for a reader who has Plus", async ({
 		page,
 	}) => {
 		await openHydrated(page, "/plus");
-		await expect(page.getByText("Checkout opens soon")).toBeVisible();
-		await expect(page.locator('a[href="/account/checkout"]')).toHaveCount(0);
-		await expect(page.locator('a[href^="/account/sign-in"]')).toHaveCount(0);
+		await expect(
+			page.locator('main a[href="/account/checkout"]'),
+		).toBeVisible();
+		await expect(
+			page.locator('main a[href^="/account/sign-in"]'),
+		).toBeVisible();
+		await expect(page.getByText("Checkout opens soon")).toHaveCount(0);
 	});
 });
