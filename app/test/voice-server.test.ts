@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { memoryAudioCache } from "../src/lib/voice/audio-cache.ts";
+import { createSentenceQueue } from "../src/lib/voice/sentence-queue.ts";
 import { createServerRenderer } from "../src/lib/voice/server-renderer.ts";
 import { fakeVoiceAudio } from "./fake-kokoro.ts";
 
@@ -104,4 +105,289 @@ it("refuses invalid Word Timings without caching the bad response", async () => 
 	});
 	await expect(render("One.", 1)).rejects.toThrow();
 	expect(await cache.size()).toBe(0);
+});
+
+/** A Worker that refuses a third request while two are being made, whoever stopped waiting. */
+function cappedWorker() {
+	const sent: string[] = [];
+	const statuses: number[] = [];
+	const finish: (() => void)[] = [];
+	let inFlight = 0;
+	const fetcher: typeof fetch = async (_, init) => {
+		sent.push(JSON.parse(String(init?.body)).text);
+		if (inFlight >= 2) {
+			statuses.push(429);
+			return Response.json({ error: "too_many_in_flight" }, { status: 429 });
+		}
+		inFlight++;
+		const made = new Promise<void>((resolve) => finish.push(resolve)).then(
+			() => void inFlight--,
+		);
+		await new Promise<void>((resolve, reject) => {
+			init?.signal?.addEventListener("abort", () =>
+				reject(init.signal?.reason),
+			);
+			void made.then(resolve);
+		});
+		statuses.push(200);
+		return reply([[0, 0, 1]]);
+	};
+	return {
+		sent,
+		statuses,
+		fetcher,
+		/** Ends the oldest request, or the one `at` places after it. */
+		finish: (at = 0) => finish.splice(at, 1)[0]?.(),
+		occupy: () => void inFlight++,
+		vacate: () => void inFlight--,
+	};
+}
+
+async function cappedReader(cache = memoryAudioCache()) {
+	const sound = fakeVoiceAudio();
+	await sound.audio.unlock();
+	const worker = cappedWorker();
+	const render = createServerRenderer({
+		audio: sound.audio,
+		voice: "af_heart",
+		cache,
+		fetcher: worker.fetcher,
+	});
+	return { worker, render, queue: createSentenceQueue(render) };
+}
+
+it("waits for the sentences a seek left behind instead of being refused", async () => {
+	const { worker, queue } = await cappedReader();
+	queue.prepare("One.", ["Two."], 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One.", "Two."]));
+
+	// Seeks pile up; only the last one is still wanted when a request ends.
+	queue.prepare("Five.", ["Six."], 1).catch(() => {});
+	const heard = queue.prepare("Nine.", ["Ten."], 1);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(worker.sent).toEqual(["One.", "Two."]);
+
+	worker.finish();
+	await vi.waitFor(() => expect(worker.sent.at(-1)).toBe("Nine."));
+	worker.finish();
+	await vi.waitFor(() => expect(worker.sent.at(-1)).toBe("Ten."));
+	worker.finish();
+	worker.finish();
+	expect((await heard).words).toHaveLength(1);
+	await vi.waitFor(() => expect(worker.statuses).toEqual([200, 200, 200, 200]));
+});
+
+it("keeps the audio of a sentence a seek left behind, so going back costs nothing", async () => {
+	const { worker, render, queue } = await cappedReader();
+	queue.prepare("One.", [], 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One."]));
+	queue.cancel();
+	worker.finish();
+	await vi.waitFor(async () =>
+		expect((await render("One.", 1)).cached).toBe(true),
+	);
+	expect(worker.sent).toEqual(["One."]);
+});
+
+it("does not ask twice for a sentence the reader leaves and comes straight back to", async () => {
+	const { worker, queue } = await cappedReader();
+	queue.prepare("One.", ["Two."], 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One.", "Two."]));
+	queue.prepare("Nine.", [], 1).catch(() => {});
+	const heard = queue.prepare("One.", [], 1);
+	worker.finish();
+	expect((await heard).cached).toBe(true);
+	expect(worker.sent).toEqual(["One.", "Two."]);
+	worker.finish();
+});
+
+it("tries again while another tab holds the Account's two requests", async () => {
+	vi.useFakeTimers();
+	try {
+		const { worker, render } = await cappedReader();
+		worker.occupy();
+		worker.occupy();
+		const clip = render("One.", 1);
+		await vi.waitFor(() => expect(worker.statuses).toEqual([429]));
+		worker.vacate();
+		await vi.advanceTimersByTimeAsync(1000);
+		await vi.waitFor(() => expect(worker.sent).toHaveLength(2));
+		worker.finish();
+		expect((await clip).words).toHaveLength(1);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+/** Vitest's fake clock does not cover AbortSignal.timeout. */
+function fakeClock() {
+	vi.useFakeTimers();
+	vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+		const controller = new AbortController();
+		setTimeout(
+			() => controller.abort(new DOMException("Timed out", "TimeoutError")),
+			ms,
+		);
+		return controller.signal;
+	});
+}
+
+function realClock() {
+	vi.restoreAllMocks();
+	vi.useRealTimers();
+}
+
+it("gives a sentence its full time once sent, however long it waited to be sent", async () => {
+	fakeClock();
+	try {
+		const { worker, queue } = await cappedReader();
+		queue.prepare("One.", ["Two."], 1).catch(() => {});
+		await vi.waitFor(() => expect(worker.sent).toEqual(["One.", "Two."]));
+		const heard = queue.prepare("Nine.", [], 1);
+		heard.catch(() => {});
+		await vi.advanceTimersByTimeAsync(15_000);
+		worker.finish();
+		worker.finish();
+		await vi.waitFor(() => expect(worker.sent.at(-1)).toBe("Nine."));
+		await vi.advanceTimersByTimeAsync(8000);
+		worker.finish();
+		expect((await heard).words).toHaveLength(1);
+	} finally {
+		realClock();
+	}
+});
+
+it("gives up on a sentence that could not be sent for 20 seconds", async () => {
+	fakeClock();
+	try {
+		const { worker, render } = await cappedReader();
+		worker.occupy();
+		worker.occupy();
+		let failed: unknown;
+		render("One.", 1).catch((error) => {
+			failed = error;
+		});
+		await vi.waitFor(() => expect(worker.statuses).toContain(429));
+		await vi.advanceTimersByTimeAsync(19_000);
+		expect(failed).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(failed).toMatchObject({ name: "TimeoutError" });
+		const asked = worker.sent.length;
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(worker.sent).toHaveLength(asked);
+	} finally {
+		realClock();
+	}
+});
+
+it("shares a sentence still being made with a reader who comes back to it", async () => {
+	const { worker, queue } = await cappedReader();
+	queue.prepare("One.", [], 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One."]));
+	const nine = queue.prepare("Nine.", [], 1);
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One.", "Nine."]));
+	worker.finish(1);
+	await nine;
+
+	const heard = queue.prepare("One.", [], 1);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(worker.sent).toEqual(["One.", "Nine."]);
+	worker.finish();
+	expect((await heard).words).toHaveLength(1);
+});
+
+it("keeps trying for a reader who came back after the first one left a refused sentence", async () => {
+	fakeClock();
+	try {
+		const { worker, render } = await cappedReader();
+		worker.occupy();
+		worker.occupy();
+		const left = new AbortController();
+		const first = render("One.", 1, left.signal);
+		first.catch(() => {});
+		const second = render("One.", 1);
+		second.catch(() => {});
+		await vi.waitFor(() => expect(worker.statuses).toContain(429));
+		left.abort();
+		await expect(first).rejects.toMatchObject({ name: "AbortError" });
+		worker.vacate();
+		await vi.waitFor(
+			() => {
+				worker.finish();
+				expect(worker.statuses).toContain(200);
+			},
+			{ timeout: 3000 },
+		);
+		expect((await second).words).toHaveLength(1);
+		expect(worker.statuses.filter((status) => status === 200)).toHaveLength(1);
+	} finally {
+		realClock();
+	}
+});
+
+const never = () => new Promise<never>(() => {});
+
+it("plays a sentence whose save never finishes, and frees its place for the next", async () => {
+	const { worker, render } = await cappedReader({
+		...memoryAudioCache(),
+		put: never,
+	});
+	for (const text of ["Stuck.", "Jammed.", "Next."]) {
+		const heard = render(text, 1);
+		await vi.waitFor(() => expect(worker.sent.at(-1)).toBe(text));
+		worker.finish();
+		expect((await heard).words).toHaveLength(1);
+	}
+	// Paid for but not saved: still not paid for twice.
+	expect((await render("Stuck.", 1)).words).toHaveLength(1);
+	expect(worker.sent).toEqual(["Stuck.", "Jammed.", "Next."]);
+});
+
+it("plays a sentence whose save fails", async () => {
+	const { worker, render } = await cappedReader({
+		...memoryAudioCache(),
+		put: async () => {
+			throw new Error("quota");
+		},
+	});
+	const heard = render("Unsaved.", 1);
+	await vi.waitFor(() => expect(worker.sent).toEqual(["Unsaved."]));
+	worker.finish();
+	expect((await heard).words).toHaveLength(1);
+});
+
+it("asks for a sentence when the saved audio cannot be read", async () => {
+	fakeClock();
+	try {
+		const getEncoded = vi.fn(never);
+		const { worker, render } = await cappedReader({
+			...memoryAudioCache(),
+			getEncoded,
+		});
+		const heard = render("Unread.", 1);
+		for (const reads of [1, 2]) {
+			await vi.waitFor(() => expect(getEncoded).toHaveBeenCalledTimes(reads));
+			await vi.advanceTimersByTimeAsync(2000);
+		}
+		await vi.waitFor(() => expect(worker.sent).toEqual(["Unread."]));
+		worker.finish();
+		expect((await heard).words).toHaveLength(1);
+	} finally {
+		realClock();
+	}
+});
+
+it("still takes audio the Worker finishes right at its own 20 second limit", async () => {
+	fakeClock();
+	try {
+		const { worker, render } = await cappedReader();
+		const heard = render("Late.", 1);
+		heard.catch(() => {});
+		await vi.waitFor(() => expect(worker.sent).toEqual(["Late."]));
+		await vi.advanceTimersByTimeAsync(21_000);
+		worker.finish();
+		expect((await heard).words).toHaveLength(1);
+	} finally {
+		realClock();
+	}
 });

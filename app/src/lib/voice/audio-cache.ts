@@ -12,7 +12,7 @@ export const AUDIO_CACHE_NAME = "speeedy-voice-audio";
  * Only the audio counts toward the cap; when a new clip would go over it, the clips played
  * longest ago go first. A clip bigger than the whole cap is not kept.
  */
-type Encoded = { audio: ArrayBuffer; words: ClipWord[] };
+export type Encoded = { audio: ArrayBuffer; words: ClipWord[] };
 type Stored = Clip | Encoded;
 type Store = {
 	get(key: string): Promise<Stored | undefined>;
