@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Reading starts in the Library**: the Speeedy name inside the app opens it, and so does the reader when it has nothing open. One box takes pasted text, a file or "Try the demo", and pasting anywhere on the page fills it. Your recent texts are cards that resume in one tap, with the table a click away. On your first visit, one line offers the dyslexia-friendly font.
 - **Themes**: Speeedy is the default, with 1.x's colours, faces and motion (the page fade, the drifting dot grid and the word flash), all off under reduced motion. Editorial (experimental) and Cozy are the other two. Every screen has the same layout in all three, and the word sits in the middle of the reader. The home page, the search pages and the learn and legal pages keep one look of their own, Editorial in light.
+- **Listen waits for you**: switching to Listen while a text is playing no longer starts the voice. Press Play when you want to hear it.
+- **The on-device voice comes with Plus**: the Kokoro voice that downloads once and then works offline is now part of Plus. Listening with your browser's own voices stays free.
 
 ### Added
 - **Server Voices in Listen** let Plus readers hear English text with each word highlighted. If the server goes offline, a Device Voice takes over at the next sentence. Replaying audio saved on this device costs no Voice Hours.
@@ -38,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **You always know where Sync stands**: the account page says when Sync last ran, with Sync now, and what happened when it can't run: Speeedy unreachable, Plus ended (with the date your synced copy is kept until), signed out on this device, or an app too old to keep syncing. Your changes stay on the device meanwhile. Turning Sync off asks first and deletes the server copy, texts included; turning it on again shows the consent screen. Signing out can also remove your synced Library from that device, keeping anything not synced yet. If that removal fails, you stay signed in and can try again or sign out anyway. Your Server Voice and voice speed now sync too, while a Device Voice stays on its device. A document whose text never reached a device before its synced copy was deleted says so instead of waiting forever, and one saved by a newer Speeedy asks you to update.
 
 ### Fixed
+- **Home page demo under reduced motion**: when you ask your device for less motion, the word holds still at once, and the page no longer shows a Pause button that does nothing.
 - **Arabic and Hebrew in RSVP** — words now read from right to left. Arabic letters stay joined across the highlighted letter.
 - **The EPUB page on Kindle files** — /epub-speed-reader said MOBI and AZW3 books do not open yet. They do, as do FB2 files, when they have no DRM; the page says so now.
 - **Two languages stays earned when you delete a text** — deleting a document no longer takes back Two languages or changes the date you earned it, on this device, after a backup restore, or when your other devices sync. Changing a text's language while it is still in your Library counts at once. ([#46](https://github.com/sami-29/speeedy/pull/46))

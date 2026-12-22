@@ -86,6 +86,8 @@ let wpm = $state(450);
 let playing = $state(true);
 let wordIdx = $state(0);
 let reducedMotion = $state(false);
+/** False in the prerendered page, where nothing plays yet and so nothing can be paused. */
+let mounted = $state(false);
 let heroTimer: ReturnType<typeof setTimeout> | undefined;
 
 const currentWord = $derived(splitOrp(DEMO_WORDS[wordIdx] ?? "reading"));
@@ -212,12 +214,18 @@ const SPEED_ZONES = [
 
 onMount(() => {
 	offer = plusOffer(visitContext().surface, PLUS_ON_SALE);
-	reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-	if (!reducedMotion) {
+	const less = window.matchMedia("(prefers-reduced-motion: reduce)");
+	const follow = () => {
+		reducedMotion = less.matches;
+		// Under reduced motion these only clear their timers.
 		scheduleHero();
 		scheduleMode();
-	}
+	};
+	follow();
+	mounted = true;
+	less.addEventListener("change", follow);
 	void findLatest();
+	return () => less.removeEventListener("change", follow);
 });
 
 onDestroy(() => {
@@ -262,7 +270,7 @@ onDestroy(() => {
 				</span>
 				<!-- Over the word, not around it: a button's name has to include the text inside it,
 				     and this text changes several times a second. -->
-				{#if !reducedMotion}
+				{#if mounted && !reducedMotion}
 					<button
 						type="button"
 						class="rsvp-toggle"
@@ -292,7 +300,13 @@ onDestroy(() => {
 						<span>{wpm} WPM · {zoneLabel}</span>
 					</span>
 					{#if !reducedMotion}
-						<button type="button" class="play-btn" onclick={togglePlay}>
+						<!-- Keeps its room until it works, so the row does not shift. -->
+						<button
+							type="button"
+							class="play-btn"
+							style:visibility={mounted ? undefined : "hidden"}
+							onclick={togglePlay}
+						>
 							{playing ? "Pause" : "Resume"}
 						</button>
 					{/if}

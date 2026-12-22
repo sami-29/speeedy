@@ -508,6 +508,38 @@ test.describe("the live word demo", () => {
 		});
 	}
 
+	for (const width of [390, 1440]) {
+		test(`/ stacks it above the paste box, in one column, at ${width}px`, async ({
+			page,
+		}) => {
+			await page.setViewportSize({ width, height: 844 });
+			await openHydrated(page, "/");
+			await page.evaluate(() => document.fonts.ready);
+			const live = await demo(page).boundingBox();
+			const box = await page.getByTestId("paste-box").boundingBox();
+			expect(box && live).toBeTruthy();
+			if (!box || !live) return;
+			expect(live.y + live.height).toBeLessThanOrEqual(box.y);
+			expect(box.x).toBeGreaterThanOrEqual(live.x);
+			expect(box.x + box.width).toBeLessThanOrEqual(live.x + live.width);
+		});
+	}
+
+	test("/ holds still when the reader asks for less motion while it plays", async ({
+		page,
+	}) => {
+		await openHydrated(page, "/");
+		const controls = demo(page).getByRole("button", { name: /pause|resume/i });
+		await expect(controls).not.toHaveCount(0);
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		await expect(controls).toHaveCount(0);
+		const held = await demoWord(page).textContent();
+		await page.waitForTimeout(800);
+		await expect(demoWord(page)).toHaveText(held ?? "");
+		await page.emulateMedia({ reducedMotion: "no-preference" });
+		await expect(demoWord(page)).not.toHaveText(held ?? "", { timeout: 4000 });
+	});
+
 	for (const path of ["/", "/pdf-speed-reader"]) {
 		test(`${path} shows a still word and its copy without JavaScript`, async ({
 			browser,
@@ -517,6 +549,10 @@ test.describe("the live word demo", () => {
 			await page.goto(path);
 			await expect(demoWord(page)).toHaveText(/\S/);
 			await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+			// Nothing plays yet, so nothing offers to pause it.
+			await expect(
+				demo(page).getByRole("button", { name: /pause|play|resume/i }),
+			).toHaveCount(0);
 			// The box cannot work yet, so it does not pretend to: nothing reloads the page.
 			await expect(
 				page.getByRole("button", { name: "Start", exact: true }),
