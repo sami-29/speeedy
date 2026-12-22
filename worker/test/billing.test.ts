@@ -11,6 +11,7 @@ import worker from "../src";
 import { clock, requireSession } from "../src/auth";
 import { polarProvider } from "../src/billing/polar";
 import { network } from "./network";
+import { acceptAll, POSTHOG_CAPTURE_URL, readCapture } from "./posthog-capture";
 
 const POLAR = "https://polar.test/v1";
 const SITE = "https://speeedy.app";
@@ -50,16 +51,9 @@ beforeEach(() => {
 	checkouts = [];
 	events = [];
 	network.use(
-		http.post("https://posthog.test/batch/", async ({ request }) => {
-			// posthog-node gzips its requests.
-			const gzipped = request.headers.get("content-encoding") === "gzip";
-			const text = await new Response(
-				gzipped && request.body
-					? request.body.pipeThrough(new DecompressionStream("gzip"))
-					: request.body,
-			).text();
-			events.push(...(JSON.parse(text) as { batch: typeof events }).batch);
-			return HttpResponse.json({ status: 1 });
+		http.post(POSTHOG_CAPTURE_URL, async ({ request }) => {
+			events.push(...((await readCapture(request)).batch as typeof events));
+			return acceptAll();
 		}),
 		http.post(`${POLAR}/checkouts/`, async ({ request }) => {
 			checkouts.push((await request.json()) as Record<string, unknown>);
@@ -804,10 +798,11 @@ describe("security gate fixes (ticket 48)", () => {
 });
 
 describe("security gate fixes, Medium and Low (ticket 48)", () => {
-	it("lets no typed discount code into the checkout (M3)", async () => {
+	// M3 first shut typed codes out; the owner opened them again in c915c9c (2026-12-17).
+	it("lets a typed discount code into the checkout (M3, reopened)", async () => {
 		const { cookie } = await signedIn();
 		await postJson("/api/billing/checkout", { adult: true }, cookie);
-		expect(checkouts[0]?.allow_discount_codes).toBe(false);
+		expect(checkouts[0]?.allow_discount_codes).toBe(true);
 	});
 
 	it("accepts a rotated secret's signature among the first 5, and tries no more (L1)", async () => {

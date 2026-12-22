@@ -33,10 +33,17 @@ import {
 	createReaderLoader,
 	type ReaderSource,
 } from "#lib/reader/open.ts";
+import { listenForOpenDocument } from "#lib/reader/open-request.ts";
 import { loadReaderSettings } from "#lib/reader/prefs.ts";
 import ReaderShell from "#lib/reader/ReaderShell.svelte";
 import { type Reading, startReading } from "#lib/reader/reading.ts";
 import { type ReaderSettings, withPreset } from "#lib/reader/settings.ts";
+import {
+	applyUrlHints,
+	mergeUrlHints,
+	parseUrlHints,
+	type UrlHints,
+} from "#lib/reader/url-hints.ts";
 import { startSurveys } from "#lib/surveys/instance.ts";
 import { libraryChanged } from "#lib/sync/changes.ts";
 import { onSync, takeMove } from "#lib/sync/events.ts";
@@ -61,8 +68,11 @@ let keptId: string | undefined;
 /** Sync moved the open document: where the reader was before, for "Go back". */
 let moved = $state.raw<Position>();
 // The reader's settings are kept on this device, across texts and visits. The shell saves
-// each change the reader makes; a page preset below applies for this text only.
-let settings = $state<ReaderSettings>(loadReaderSettings(deviceStorage()));
+// each change the reader makes; a page preset or URL hint applies for this text only.
+const savedSettings = loadReaderSettings(deviceStorage());
+const pageHints = parseUrlHints(page.url.search);
+let urlHints = $state<UrlHints>(pageHints);
+let settings = $state<ReaderSettings>(applyUrlHints(savedSettings, pageHints));
 let failed = $state(false);
 /**
  * The current document came from the account and its text has not arrived (ticket 55): it is
@@ -125,6 +135,16 @@ function showMove() {
 onMount(() =>
 	onSync((event) => {
 		if (event.kind === "outcome") showMove();
+	}),
+);
+
+// The Command Palette can open another Library document while /reader stays mounted.
+onMount(() =>
+	listenForOpenDocument(() => {
+		if (gone || opening) return;
+		stopReading();
+		awaiting = undefined;
+		void restore().finally(() => toLibrary());
 	}),
 );
 
@@ -343,6 +363,7 @@ onMount(() => {
 		},
 	);
 	const handed = takeHandoff();
+	const queryHints = parseUrlHints(location.search);
 	if (!handed) {
 		const share = readShareTarget(location.search);
 		if (share) {
@@ -353,16 +374,21 @@ onMount(() => {
 				void tick().then(() => toLibrary(m.reader_share_link_only()));
 				return;
 			}
+			urlHints = queryHints;
+			settings = applyUrlHints(savedSettings, urlHints);
 			void open({ kind: "text", text: share.text }, "own", {
 				title: share.title,
 				sourceUrl: share.url,
 			});
 			return;
 		}
+		urlHints = queryHints;
+		settings = applyUrlHints(savedSettings, urlHints);
 		void restore().finally(() => toLibrary());
 		return;
 	}
-	settings = withPreset(settings, handed.preset);
+	urlHints = mergeUrlHints(queryHints, handed.hints);
+	settings = applyUrlHints(withPreset(savedSettings, handed.preset), urlHints);
 	const source =
 		"sample" in handed
 			? { kind: "sample" as const, sample: handed.sample }
@@ -396,6 +422,8 @@ async function leave() {
 			source={session.source}
 			language={session.language}
 			bind:settings
+			{savedSettings}
+			hints={urlHints}
 			{failed}
 			onNewText={leave}
 			moved={moved ? { onback: goBack } : undefined}

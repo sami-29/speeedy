@@ -1,9 +1,20 @@
 <script lang="ts">
+import { onMount } from "svelte";
+import { markChangelogSeen } from "#lib/changelog-badge.ts";
 import NewsletterForm from "#lib/NewsletterForm.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import Seo from "#lib/Seo.svelte";
 
 let { data } = $props();
+
+// Viewing this page clears the "new" mark on the version link.
+onMount(() => {
+	try {
+		markChangelogSeen(localStorage);
+	} catch {
+		// Storage can be blocked; the mark simply stays for this visit.
+	}
+});
 </script>
 
 <Seo title={m.changelog_title()} description={m.changelog_description()} path="/changelog" />

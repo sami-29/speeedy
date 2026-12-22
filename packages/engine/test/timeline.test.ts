@@ -160,11 +160,60 @@ describe("base WPM timing (1.x rules)", () => {
 		expect(durations("你好。再见", { wpm: 300 }).includes(600)).toBe(true);
 	});
 
-	it("stretches commas, semicolons and colons less, or like a sentence with commaAsPause", () => {
+	it("stretches commas, semicolons and colons less, or more with commaAsPause", () => {
 		expect(durations("a, b; c: d", { wpm: 300 })).toEqual([360, 360, 360, 200]);
 		expect(durations("a, b; c: d", { wpm: 300, commaAsPause: true })).toEqual([
-			600, 600, 360, 200,
+			800, 800, 800, 200,
 		]);
+	});
+
+	it("pauses on em and en dashes", () => {
+		expect(durations("wait—what", { wpm: 300 })).toEqual([360, 200]);
+		expect(durations("wait – what", { wpm: 300 })).toEqual([360, 200]);
+		expect(durations("wait—what", { wpm: 300, commaAsPause: true })).toEqual([
+			800, 200,
+		]);
+	});
+
+	it("pauses at the start of a list item", () => {
+		const document: Document = {
+			version: 1,
+			blocks: [
+				{ kind: "paragraph", text: "Intro here", spans: [] },
+				{
+					kind: "list-item",
+					depth: 0,
+					ordered: false,
+					text: "First item",
+					spans: [],
+				},
+			],
+		};
+		const { frames } = buildTimeline(document, { wpm: 300 });
+		expect(frames.map((frame) => frame.durationMs)).toEqual([
+			200, 200, 360, 200,
+		]);
+		expect(frames[2]?.context.listItemStart).toBe(true);
+		expect(frames[3]?.context.listItemStart).toBe(false);
+	});
+
+	it("pauses on a list item that opens the Document", () => {
+		const document: Document = {
+			version: 1,
+			blocks: [
+				{
+					kind: "list-item",
+					depth: 0,
+					ordered: true,
+					text: "First item",
+					spans: [],
+				},
+			],
+		};
+		const { frames } = buildTimeline(document, { wpm: 300 });
+		expect(frames.map((frame) => frame.durationMs)).toEqual([360, 200]);
+		expect(frames[0]?.context.listItemStart).toBe(true);
+		expect(frames[0]?.context.paragraphStart).toBe(false);
 	});
 
 	it("pauses at the start of a paragraph after the first", () => {
@@ -235,9 +284,10 @@ describe("punctuation pauses ignore closing quotes and brackets (1.x regression)
 		]);
 	});
 
-	it("does not pause on a hyphen or dash", () => {
+	it("does not pause on a hyphen, and pauses on a dash", () => {
+		expect(durations("well-known", { wpm: 300 })).toEqual([200, 200]);
 		expect(durations("well-known wait—what", { wpm: 300 })).toEqual([
-			200, 200, 200, 200,
+			200, 200, 360, 200,
 		]);
 	});
 });

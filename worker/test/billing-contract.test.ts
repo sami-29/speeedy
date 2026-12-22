@@ -12,6 +12,7 @@ import { polarProvider } from "../src/billing/polar";
 import { type BillingProvider, ProviderError } from "../src/billing/provider";
 import { type StripeEnv, stripeProvider } from "../src/billing/stripe";
 import { network } from "./network";
+import { acceptAll, POSTHOG_CAPTURE_URL } from "./posthog-capture";
 
 const POLAR = "https://polar.test/v1";
 const STRIPE = "https://stripe.test/v1";
@@ -1123,9 +1124,7 @@ describe("forced switch from Polar to Stripe (ticket 49)", () => {
 		polar.setup();
 		stripe.setup();
 		network.use(
-			http.post("https://posthog.test/batch/", () =>
-				HttpResponse.json({ status: 1 }),
-			),
+			http.post(POSTHOG_CAPTURE_URL, acceptAll),
 			http.post(
 				"https://challenges.cloudflare.com/turnstile/v0/siteverify",
 				() =>

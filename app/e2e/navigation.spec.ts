@@ -88,8 +88,8 @@ test.describe("rewind", () => {
 		await expect(rewind.getByRole("button")).toHaveText([
 			/5 words/,
 			/Sentence/,
-			/Paragraph/,
-			/Chapter/,
+			/Back one paragraph/,
+			/Back one chapter/,
 		]);
 
 		await rewind.getByRole("button", { name: "Back one sentence" }).click();
@@ -159,6 +159,140 @@ test.describe("rewind", () => {
 		await focusPage(page);
 		await page.keyboard.press("c");
 		await expect(word(page)).toHaveText("nine.");
+	});
+});
+
+test.describe("forward skip", () => {
+	test("keys skip forward by sentence, paragraph and chapter and clamp at the end", async ({
+		page,
+	}) => {
+		await openBook(page);
+		await focusPage(page);
+
+		// Start at Alpha (chapter 1 heading).
+		await expect(word(page)).toHaveText("Alpha");
+		await page.keyboard.press("ArrowRight");
+		await expect(word(page)).toHaveText("c1p1s1a");
+		await page.keyboard.press("ArrowRight");
+		await expect(word(page)).toHaveText("c1p1s2a");
+
+		// Paragraph: next block start.
+		await page.keyboard.press("Shift+ArrowRight");
+		await expect(word(page)).toHaveText("c1p2s1a");
+		await page.keyboard.press("Shift+ArrowRight");
+		await expect(word(page)).toHaveText("c1p3s1a");
+
+		// Chapter: next chapter, then last chapter, then clamp at the document end.
+		await page.keyboard.press("]");
+		await expect(word(page)).toHaveText("Beta");
+		await page.keyboard.press("]");
+		await expect(word(page)).toHaveText("Gamma");
+		await page.keyboard.press("]");
+		await expect(word(page)).toHaveText(LAST_WORD);
+		await page.keyboard.press("]");
+		await expect(word(page)).toHaveText(LAST_WORD);
+	});
+
+	test("buttons skip forward by paragraph and chapter with 2px-stroke icons and tooltips", async ({
+		page,
+	}) => {
+		await openBook(page);
+		const skip = page.getByRole("group", { name: "Skip forward" });
+		const paraBtn = skip.getByRole("button", { name: "Forward one paragraph" });
+		const chapBtn = skip.getByRole("button", { name: "Forward one chapter" });
+
+		await expect(paraBtn).toHaveAttribute(
+			"aria-keyshortcuts",
+			"Shift+ArrowRight",
+		);
+		await expect(chapBtn).toHaveAttribute("aria-keyshortcuts", "]");
+		await expect(paraBtn.locator("svg")).toHaveAttribute("stroke-width", "2");
+		await expect(chapBtn.locator("svg")).toHaveAttribute("stroke-width", "2");
+
+		await paraBtn.hover();
+		await expect(paraBtn.getByTestId("tooltip")).toBeVisible();
+		await expect(paraBtn.getByTestId("tooltip")).toHaveText(
+			"Forward one paragraph",
+		);
+
+		await paraBtn.click();
+		await expect(word(page)).toHaveText("c1p1s1a");
+		await paraBtn.click();
+		await expect(word(page)).toHaveText("c1p2s1a");
+
+		await chapBtn.click();
+		await expect(word(page)).toHaveText("Beta");
+		await chapBtn.click();
+		await expect(word(page)).toHaveText("Gamma");
+		await chapBtn.click();
+		await expect(word(page)).toHaveText(LAST_WORD);
+
+		await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+		const list = page.getByRole("list", { name: "Keyboard shortcuts" });
+		await expect(list).toContainText("Forward one sentence");
+		await expect(list).toContainText("Forward one paragraph");
+		await expect(list).toContainText("Forward one chapter");
+	});
+
+	test("a forward skip while playing keeps playing", async ({ page }) => {
+		await openBook(page);
+		await page.getByRole("button", { name: "Play" }).click();
+		await page.getByRole("button", { name: "Forward one chapter" }).click();
+		await expect(
+			page.getByRole("button", { name: "Pause", exact: true }),
+		).toBeVisible();
+		await expect(word(page)).toHaveText(/^(Beta|c2)/);
+	});
+
+	test("a text with no headings disables forward chapter skip and ] stays put", async ({
+		page,
+	}) => {
+		await openBook(page, "one two three. four five six. seven eight nine.");
+		await expect(word(page)).toHaveText("one");
+		await expect(
+			page.getByRole("button", { name: "Forward one chapter" }),
+		).toBeDisabled();
+		await focusPage(page);
+		await page.keyboard.press("]");
+		await expect(word(page)).toHaveText("one");
+	});
+
+	test("forward paragraph and chapter skips advance Position within bounds at 390×844", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await openBook(page);
+		const bar = progress(page);
+		const initialVal = Number(await bar.getAttribute("aria-valuenow"));
+		expect(initialVal).toBe(0);
+
+		await page.getByRole("button", { name: "Forward one paragraph" }).click();
+		await expect(word(page)).toHaveText("c1p1s1a");
+		const afterPara = Number(await bar.getAttribute("aria-valuenow"));
+		expect(afterPara).toBeGreaterThan(initialVal);
+		expect(afterPara).toBeLessThanOrEqual(100);
+
+		await page.getByRole("button", { name: "Forward one chapter" }).click();
+		await expect(word(page)).toHaveText("Beta");
+		const afterChap = Number(await bar.getAttribute("aria-valuenow"));
+		expect(afterChap).toBeGreaterThan(afterPara);
+		expect(afterChap).toBeLessThanOrEqual(100);
+
+		// Skipping past the last chapter clamps at the final word and end of the book.
+		await page.getByRole("button", { name: "Forward one chapter" }).click();
+		await page.getByRole("button", { name: "Forward one chapter" }).click();
+		await expect(word(page)).toHaveText(LAST_WORD);
+		await expect(page.getByTestId("word-count")).toHaveText("84 / 84 words");
+		const atEnd = Number(await bar.getAttribute("aria-valuenow"));
+		expect(atEnd).toBeGreaterThanOrEqual(afterChap);
+		expect(atEnd).toBeLessThanOrEqual(100);
+
+		const overflow = await page.evaluate(
+			() =>
+				document.documentElement.scrollWidth -
+				document.documentElement.clientWidth,
+		);
+		expect(overflow).toBeLessThanOrEqual(0);
 	});
 });
 

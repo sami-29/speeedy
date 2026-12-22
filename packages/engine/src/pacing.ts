@@ -41,12 +41,13 @@ function punctuationWeight(word: string, commaAsPause: boolean): number {
 	switch (Array.from(bare).pop()) {
 		case ",":
 		case ";":
+		case ":":
 		case "，":
 		case "；":
-			return commaAsPause ? 2 : 1.4;
-		case ":":
 		case "：":
-			return 1.4;
+		case "—":
+		case "–":
+			return commaAsPause ? 2.5 : 1.4;
 		default:
 			return 1;
 	}
@@ -113,7 +114,10 @@ export const punctuationRule: PacingRule = (frame, { settings }) => {
 		1 +
 		(punctuationWeight(lastWord(frame.text), settings.commaAsPause) - 1) *
 			sentencePause;
-	if (frame.context.paragraphStart && settings.paragraphPauseMultiplier > 1) {
+	if (
+		(frame.context.paragraphStart || frame.context.listItemStart) &&
+		settings.paragraphPauseMultiplier > 1
+	) {
 		multiplier *= settings.paragraphPauseMultiplier;
 	}
 	if (settings.contextPauseOnClose && frame.context.closesAside) {

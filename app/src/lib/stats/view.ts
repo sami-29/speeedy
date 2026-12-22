@@ -10,6 +10,7 @@ import {
 } from "@speeedy/engine";
 import type { StoredSession } from "#lib/library/store.ts";
 import { type SpeedZoneId, zoneFor } from "#lib/reader/zones.ts";
+import { type ActivityWeek, buildActivityCalendar } from "./calendar.ts";
 
 export const speedBandFor = (wpm: number): SpeedZoneId => zoneFor(wpm).id;
 
@@ -40,6 +41,8 @@ export type StatsView = {
 	chart: ChartPoint[];
 	/** The last seven days ending today, oldest first. */
 	week: DaySummary[];
+	/** The last 52 weeks of reading by local calendar day, oldest week first. */
+	calendar: ActivityWeek[];
 	/** The latest Sessions, newest first. */
 	recent: StoredSession[];
 };
@@ -82,6 +85,7 @@ export function buildStatsView({
 			shiftDate(today, -(WEEK_DAYS - 1)),
 			today,
 		),
+		calendar: buildActivityCalendar({ sessions: ordered, goalChanges, today }),
 		recent: ordered.slice(-RECENT_SESSIONS).reverse(),
 	};
 }

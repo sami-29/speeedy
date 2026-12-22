@@ -36,6 +36,7 @@ describe("reader settings", () => {
 			countdown: false,
 			pauseView: "fulltext",
 			showProgress: true,
+			showKeytips: true,
 			removeCitations: false,
 			tint: "none",
 			tintIntensity: 60,

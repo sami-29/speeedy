@@ -339,7 +339,7 @@ export function polarProvider(env: Env): BillingProvider {
 					// The checkout's email must be the Account's, or Polar links another customer.
 					customer_email: account.email,
 					success_url: successUrl,
-					// Only the launch discount, pre-applied here: no code can be typed in.
+					// The launch discount is pre-applied here; readers may also type a code.
 					allow_discount_codes: true,
 					...(launchDiscount
 						? { discount_id: prices.annualLaunch.discountId }
