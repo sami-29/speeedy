@@ -468,7 +468,7 @@ onDestroy(() => {
 				<div>
 					<h3 class="plan-title">Free</h3>
 					<div class="plan-price-row">
-						<span class="price-main">$0</span>
+						<span class="price-main paid">$0</span>
 						<span class="price-unit">No account needed</span>
 					</div>
 					<ul class="plan-list">
@@ -504,14 +504,7 @@ onDestroy(() => {
 							<li><strong>Priority feedback:</strong> Plus readers' bug reports &amp; feature requests jump to the front of the roadmap</li>
 						</ul>
 
-						<div class="coming-block">
-							<p class="coming-head">Included as they ship</p>
-							<ul class="coming-list">
-								<li><strong>Speed-Reading Course:</strong> Structured Ch. 3–6 drills &amp; retention techniques</li>
-								<li><strong>Custom Themes:</strong> Build and save your own reading palettes</li>
-								<li><strong>AI Recaps &amp; Quizzes:</strong> Chapter catch-ups and comprehension checks on your own books</li>
-							</ul>
-						</div>
+						<p class="coming-block">{m.plus_next()}</p>
 					</div>
 
 					<div>
@@ -519,7 +512,7 @@ onDestroy(() => {
 							href={localizeHref(offer.checkout ? "/account/checkout" : "/plus")}
 							class="btn-plus"
 						>
-							Get Plus — {figures.launch} first year
+							Get Plus for {figures.launch} the first year
 						</a>
 						<p class="plan-footnote">
 							Discount applies automatically at checkout until Jan 16, 2027. Cancel any time.
@@ -1105,34 +1098,8 @@ onDestroy(() => {
 		border-top: 2px solid #33383a;
 		padding-top: 12px;
 		margin-top: 8px;
+		font-weight: 700;
 	}
-	.coming-head {
-		font-size: 0.875rem;
-		font-weight: 800;
-		color: #ff5a3c;
-		margin-bottom: 6px;
-	}
-	.coming-list {
-		list-style: none;
-		display: grid;
-		gap: 6px;
-	}
-	.coming-list li {
-		font-size: 0.875rem;
-		color: #b9b9b2;
-		padding-left: 14px;
-		position: relative;
-	}
-	.coming-list li::before {
-		content: "";
-		position: absolute;
-		left: 0;
-		top: 9px;
-		width: 6px;
-		height: 2px;
-		background: #ff5a3c;
-	}
-	.coming-list li strong { color: #ecece6; font-weight: 700; }
 
 	.btn-plus {
 		display: inline-flex;

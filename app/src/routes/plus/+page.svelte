@@ -41,21 +41,6 @@ const rows = [
 	},
 ];
 
-const upcoming = [
-	{
-		title: "Speed-Reading Course (Ch. 3–6)",
-		text: "Structured drills and comprehension techniques built into Training.",
-	},
-	{
-		title: "Custom Themes",
-		text: "Build, tune, and save your own reading palettes beyond the three built-in themes.",
-	},
-	{
-		title: "AI Recaps & Comprehension Quizzes",
-		text: "Catch up on previous chapters and test retention on your own uploaded PDFs and EPUBs.",
-	},
-];
-
 const free = [
 	m.plus_free_modes(),
 	m.plus_free_listen(),
@@ -83,6 +68,10 @@ const free = [
 				</div>
 			</li>
 		{/each}
+		<li class="row" id="promotions">
+			<h2 class="title">{m.plus_promotions()}</h2>
+			<p class="max-w-[52ch]">Speeedy may show you other projects by its maker. With Plus, you can choose to see them in Settings.</p>
+		</li>
 		{#if offer.price}
 			<li class="row paid" id="price">
 				<div>
@@ -123,12 +112,7 @@ const free = [
 </section>
 
 <section class="page-column pb-s-4" id="upcoming">
-	<h2 class="title rule-heavy pt-s-4">Included in Plus as they ship.</h2>
-	<ul class="free max-w-[52ch]">
-		{#each upcoming as item (item.title)}
-			<li><strong>{item.title}:</strong> {item.text}</li>
-		{/each}
-	</ul>
+	<h2 class="title rule-heavy pt-s-4">{m.plus_next()}</h2>
 </section>
 
 <section class="page-column pb-s-4" id="free">

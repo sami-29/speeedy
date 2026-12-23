@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* app.html marks the Android app before the header and footer paint. */
+html[data-surface="twa"] a[href="/plus"] {
+	display: none;
+}
+
 /* Archivo variable, self-hosted (SIL OFL 1.1, see static/fonts/OFL.txt). One file covers
    weight 100-900 and width 62-125%, so headlines go condensed and numerals go wide. */
 @font-face {
