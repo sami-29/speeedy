@@ -112,7 +112,7 @@ const free = [
 </section>
 
 <section class="page-column pb-s-4" id="upcoming">
-	<h2 class="title rule-heavy pt-s-4">{m.plus_next()}</h2>
+	<p class="rule-heavy pt-s-3 font-bold">{m.plus_next()}</p>
 </section>
 
 <section class="page-column pb-s-4" id="free">

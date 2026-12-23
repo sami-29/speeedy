@@ -31,7 +31,7 @@ onMount(() => {
 					<a class="button-primary" href={localizeHref("/account/checkout")}>{m.plus_get()}</a>
 				{/if}
 				{#if links.tip}
-					<a class="button-ghost" href={KOFI_URL} rel="noopener">{m.support_tip_link()}</a>
+					<a class="segment inline-flex min-h-[52px] items-center border-2 border-ink" href={KOFI_URL} rel="noopener">{m.support_tip_link()}</a>
 				{/if}
 				{#if links.plus}
 					<a class="underline" href={localizeHref("/plus")}>{m.support_plus_link()}</a>

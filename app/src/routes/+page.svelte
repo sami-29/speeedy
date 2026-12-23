@@ -512,7 +512,7 @@ onDestroy(() => {
 							href={localizeHref(offer.checkout ? "/account/checkout" : "/plus")}
 							class="btn-plus"
 						>
-							Get Plus for {figures.launch} the first year
+							Get Plus · {figures.launch} first year
 						</a>
 						<p class="plan-footnote">
 							Discount applies automatically at checkout until Jan 16, 2027. Cancel any time.

@@ -19,8 +19,9 @@ onMount(async () => {
 </script>
 
 {#if plus !== null}
-	<label class="choice label">
+	<label class="choice label mt-s-1" class:locked={!plus}>
 		<input
+			class="size-6"
 			type="checkbox"
 			disabled={!plus}
 			checked={!plus || $showPromotions}
@@ -29,6 +30,12 @@ onMount(async () => {
 		{m.promotion_setting()}
 	</label>
 	{#if !plus}
-		<p class="caption text-ink-2">{m.nav_plus()} · <a class="underline" href={localizeHref("/plus")}>{m.support_plus_link()}</a></p>
+		<p class="caption pl-8 text-ink-2">{m.nav_plus()} · <a class="underline" href={localizeHref("/plus")}>{m.support_plus_link()}</a></p>
 	{/if}
 {/if}
+
+<style>
+	.locked, .locked input {
+		cursor: default;
+	}
+</style>
