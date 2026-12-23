@@ -457,10 +457,10 @@ onDestroy(() => {
 <!-- 5. Free vs. Plus Architectural Split -->
 <section class="section-paper" id="plus">
 	<div class="page-column">
-		<h2 class="headline">Free to read. Plus for sync, neural voices, and what's next.</h2>
+		<h2 class="headline">Free to read. Plus for sync, server voices, and what's next.</h2>
 		<p class="lead mt-s-2 max-w-[50ch]">
-			The core reader stays free with no account. Plus funds servers, voices, and ongoing
-			development — and Plus readers steer the roadmap.
+			You never need an account to read. What's free stays free.
+			Plus pays for servers and new features, and Plus readers help choose what we build next.
 		</p>
 
 		<div class="pricing-grid mt-s-4" class:single-col={!offer.price}>
@@ -472,7 +472,8 @@ onDestroy(() => {
 						<span class="price-unit">No account needed</span>
 					</div>
 					<ul class="plan-list">
-						<li><strong>All four modes:</strong> RSVP, Pacer, Ticker &amp; browser-voice Listen</li>
+						<li><strong>All four modes:</strong> RSVP, Pacer, Ticker &amp; Listen</li>
+						<li><strong>Listen:</strong> Browser voices and the on-device Kokoro voice</li>
 						<li><strong>Unlimited local imports:</strong> PDF, EPUB, DOCX, TXT, URLs</li>
 						<li><strong>Display aids:</strong> Bionic, OpenDyslexic, color tints &amp; 3 themes</li>
 						<li><strong>Training &amp; stats:</strong> Benchmarks, speed ramps, streaks &amp; Pomodoro</li>
@@ -500,7 +501,6 @@ onDestroy(() => {
 						<ul class="plan-list">
 							<li><strong>{figures.sync} Cloud Sync:</strong> Resume the exact word &amp; stats across desktop, phone &amp; tablet</li>
 							<li><strong>{figures.hours} hrs/mo Server Voices:</strong> Natural neural voices in Listen mode</li>
-							<li><strong>On-device Kokoro Voice:</strong> Unlimited offline neural speech in your browser</li>
 							<li><strong>Priority feedback:</strong> Plus readers' bug reports &amp; feature requests jump to the front of the roadmap</li>
 						</ul>
 

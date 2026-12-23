@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Reading starts in the Library**: the Speeedy name inside the app opens it, and so does the reader when it has nothing open. One box takes pasted text, a file or "Try the demo", and pasting anywhere on the page fills it. Your recent texts are cards that resume in one tap, with the table a click away. On your first visit, one line offers the dyslexia-friendly font.
 - **Themes**: Speeedy is the default, with 1.x's colours, faces and motion (the page fade, the drifting dot grid and the word flash), all off under reduced motion. Editorial (experimental) and Cozy are the other two. Every screen has the same layout in all three, and the word sits in the middle of the reader. The home page, the search pages and the learn and legal pages keep one look of their own, Editorial in light.
 - **Listen waits for you**: switching to Listen while a text is playing no longer starts the voice. Press Play when you want to hear it.
-- **The on-device voice comes with Plus**: the Kokoro voice that downloads once and then works offline is now part of Plus. Listening with your browser's own voices stays free.
+- **The on-device voice is free for everyone again.** Download Kokoro once to listen offline. Every feature that is or has been free in Speeedy 2.0 stays free.
 
 ### Added
 - **Server Voices in Listen** let Plus readers hear English text with each word highlighted. If the server goes offline, a Device Voice takes over at the next sentence. Replaying audio saved on this device costs no Voice Hours.

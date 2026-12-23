@@ -138,7 +138,7 @@ test.describe("/plus", () => {
 		);
 		const voices = body.indexOf("Server Voices");
 		const pays = body.indexOf(
-			"Plus funds ongoing development, sync servers, and neural voices; the core reader stays free with no account.",
+			"Plus pays for sync and Server Voices. What has been free stays free.",
 		);
 		expect(sync).toBeGreaterThan(-1);
 		expect(voices).toBeGreaterThan(sync);

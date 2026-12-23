@@ -34,12 +34,6 @@ const rows = [
 		text: m.plus_voices_text({ hours: figures.hours }),
 	},
 	{
-		id: "kokoro",
-		figure: "Offline",
-		title: "On-device Kokoro neural voice",
-		text: "Unlimited local neural speech that runs directly in your browser with no hourly cap.",
-	},
-	{
 		id: "priority",
 		figure: "First",
 		title: "Priority feedback & roadmap",

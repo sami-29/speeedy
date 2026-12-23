@@ -213,11 +213,10 @@ onDestroy(() => stopDevice?.());
 
 /** Downloaded: offered in the voice list. A failed voice stays there, so it can be tried again. */
 const deviceReady = $derived(
-	plus &&
-		(device?.phase === "downloaded" ||
-			device?.phase === "loading" ||
-			device?.phase === "ready" ||
-			device?.phase === "failed"),
+	device?.phase === "downloaded" ||
+		device?.phase === "loading" ||
+		device?.phase === "ready" ||
+		device?.phase === "failed",
 );
 const deviceVoice = { ...KOKORO_VOICE, name: m.listen_on_device_voice() };
 
@@ -551,7 +550,7 @@ function changeRate(direction: 1 | -1) {
 			{languageNote}
 			sentenceNote={wordSync === "sentence"}
 			{problem}
-			device={plus && onDevice ? device : undefined}
+			device={onDevice ? device : undefined}
 			ondownload={downloadVoice}
 			{deviceNote}
 		/>
