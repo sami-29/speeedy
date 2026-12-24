@@ -4,10 +4,7 @@ import { onMount } from "svelte";
 import { projects } from "#lib/house-projects.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
-import {
-	setShowPromotions,
-	showPromotions,
-} from "#lib/promotion-preference.ts";
+import { setShowPromotions, showPromotions } from "#lib/promotion-storage.ts";
 import { visitContext } from "#lib/visit.ts";
 
 let plus = $state<boolean | null>(null);

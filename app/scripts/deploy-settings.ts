@@ -31,6 +31,8 @@ export function deploySettings(
 } {
 	const values = parseEnv(file);
 	const env = { ...shell };
+	// Playwright's build swaps in a test project with this (see vite.config.ts).
+	delete env.SPEEEDY_E2E_PROJECTS;
 	const report = DEPLOY_SETTINGS.map((name) => {
 		delete env[name];
 		const value = values[name]?.trim();

@@ -68,9 +68,9 @@ const free = [
 				</div>
 			</li>
 		{/each}
-		<li class="row" id="promotions">
+		<li class="row paid" id="promotions">
 			<h2 class="title">{m.plus_promotions()}</h2>
-			<p class="max-w-[52ch]">Speeedy may show you other projects by its maker. With Plus, you can choose to see them in Settings.</p>
+			<p class="max-w-[52ch]">{m.plus_promotions_text()}</p>
 		</li>
 		{#if offer.price}
 			<li class="row paid" id="price">

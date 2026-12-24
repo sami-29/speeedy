@@ -1,33 +1,35 @@
 <script lang="ts">
 import { readPlusStatus, type Surface } from "@speeedy/contracts";
 import { onMount } from "svelte";
-import { deviceStorage, readJson, writeJson } from "#lib/device-storage.ts";
 import { projects } from "#lib/house-projects.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
-import { showPromotions } from "#lib/promotion-preference.ts";
+import {
+	dismissPromotion,
+	dismissTip,
+	promotionDismissed,
+	showPromotions,
+	tipDismissed,
+} from "#lib/promotion-storage.ts";
 import { chooseSupport } from "#lib/promotions.ts";
 import { KOFI_URL } from "#lib/support.ts";
 import { visitContext } from "#lib/visit.ts";
 
 let { place = "session" }: { place?: "session" | "page" } = $props();
 
-const TIP_KEY = "speeedy.support-dismissed";
-const dismissalKey = (id: string) => `speeedy.promotion-dismissed.${id}`;
 let surface = $state<Surface>("web");
 let plus = $state<boolean | null>(null);
 let closed = $state(false);
 const message = $derived.by(() => {
 	if (closed || plus === null) return null;
-	const storage = deviceStorage();
 	return chooseSupport({
 		surface,
 		place,
 		plus,
 		optedIn: $showPromotions,
-		tipDismissed: readJson(storage, TIP_KEY) === 1,
+		tipDismissed: tipDismissed(),
 		dismissed: projects
-			.filter(({ id }) => readJson(storage, dismissalKey(id)) === 1)
+			.filter(({ id }) => promotionDismissed(id))
 			.map(({ id }) => id),
 		promotions: projects,
 	});
@@ -41,11 +43,8 @@ onMount(async () => {
 
 function dismiss() {
 	if (!message) return;
-	writeJson(
-		deviceStorage(),
-		message === "tip" ? TIP_KEY : dismissalKey(message.id),
-		1,
-	);
+	if (message === "tip") dismissTip();
+	else dismissPromotion(message.id);
 	closed = true;
 }
 </script>

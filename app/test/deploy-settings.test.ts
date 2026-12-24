@@ -40,6 +40,13 @@ describe("deploySettings", () => {
 		expect(settings.env.POSTHOG_CLI_API_KEY).toBeUndefined();
 	});
 
+	it("never builds the e2e test project into a deploy", () => {
+		const settings = deploySettings(`SPEEEDY_EXTENSION_ORIGINS=${ORIGIN}`, {
+			SPEEEDY_E2E_PROJECTS: "1",
+		});
+		expect(settings.env.SPEEEDY_E2E_PROJECTS).toBeUndefined();
+	});
+
 	it("stops when no extension origin is set, after reporting every setting", () => {
 		for (const file of ["", "SPEEEDY_EXTENSION_ORIGINS=  "]) {
 			const settings = deploySettings(file, {});
