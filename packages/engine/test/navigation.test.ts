@@ -262,3 +262,128 @@ describe("back a number of words", () => {
 		expect(() => engine.backWords(5)).not.toThrow();
 	});
 });
+
+describe("skip one sentence", () => {
+	const doc = () => paragraphs("One two. Three four five. Six seven.");
+
+	it("goes to the start of the next sentence from inside or at a sentence start", () => {
+		const { engine, goTo } = setup(doc());
+		goTo("two.");
+		engine.skip();
+		expect(engine.frame?.text).toBe("Three");
+		engine.skip("sentence");
+		expect(engine.frame?.text).toBe("Six");
+	});
+
+	it("clamps at the final Frame and still emits seek", () => {
+		const { engine, seeks, goTo } = setup(doc());
+		goTo("Six");
+		engine.skip();
+		expect(engine.frame?.text).toBe("seven.");
+		expect(seeks).toEqual([{ block: 0, offset: 30 }]);
+		seeks.length = 0;
+		engine.skip();
+		expect(engine.frame?.text).toBe("seven.");
+		expect(seeks).toEqual([{ block: 0, offset: 30 }]);
+	});
+
+	it("emits seek with the landing Position", () => {
+		const { engine, seeks, goTo } = setup(doc());
+		goTo("One");
+		engine.skip();
+		expect(seeks).toEqual([{ block: 0, offset: 9 }]);
+	});
+
+	it("treats a closing quote after the full stop as the end of the sentence", () => {
+		const { engine, goTo } = setup(paragraphs('He said "stop." Then go.'));
+		goTo("He");
+		engine.skip();
+		expect(engine.frame?.text).toBe("Then");
+	});
+
+	it("crosses blocks and skips image placeholders", () => {
+		const document = {
+			version: 1,
+			blocks: [
+				{ kind: "paragraph", text: "First one. Second here.", spans: [] },
+				{ kind: "image-placeholder", alt: "a picture" },
+				{ kind: "paragraph", text: "Third part", spans: [] },
+			],
+		} as unknown as Document;
+		const { engine, goTo } = setup(document);
+		goTo("First");
+		engine.skip();
+		expect(engine.frame?.text).toBe("Second");
+		engine.skip();
+		expect(engine.frame?.text).toBe("Third");
+	});
+
+	it("resumes playing from the landing Frame", () => {
+		const { engine, clock, goTo } = setup(doc());
+		goTo("One");
+		engine.play();
+		clock.advance(100);
+		engine.skip();
+		expect(engine.playing).toBe(true);
+		expect(engine.frame?.text).toBe("Three");
+		clock.advance(250);
+		expect(engine.frame?.text).toBe("four");
+	});
+
+	it("does nothing for an empty Timeline", () => {
+		const { engine, seeks } = setup(paragraphs(""));
+		engine.skip();
+		expect(seeks).toEqual([]);
+		expect(engine.frame).toBeUndefined();
+	});
+});
+
+describe("skip one paragraph", () => {
+	it("goes to the start of the next paragraph and stops at the last Frame", () => {
+		const { engine, goTo } = setup(paragraphs("a b. c d.", "e f g", "h i"));
+		goTo("b.");
+		engine.skip("paragraph");
+		expect(engine.frame?.text).toBe("e");
+		engine.skip("paragraph");
+		expect(engine.frame?.text).toBe("h");
+		engine.skip("paragraph");
+		expect(engine.frame?.text).toBe("i");
+		engine.skip("paragraph");
+		expect(engine.frame?.text).toBe("i");
+	});
+});
+
+describe("skip one chapter", () => {
+	const book = (): Document => ({
+		version: 1,
+		blocks: [
+			{ kind: "heading", level: 1, text: "Ch One", spans: [] },
+			{ kind: "paragraph", text: "alpha beta", spans: [] },
+			{ kind: "heading", level: 3, text: "Aside", spans: [] },
+			{ kind: "paragraph", text: "gamma delta", spans: [] },
+			{ kind: "heading", level: 2, text: "Ch Two", spans: [] },
+			{ kind: "paragraph", text: "epsilon zeta", spans: [] },
+		],
+	});
+
+	it("goes to the next chapter heading, passing deep headings", () => {
+		const { engine, goTo } = setup(book(), { withChapters: true });
+		goTo("beta");
+		engine.skip("chapter");
+		expect(engine.position).toEqual({ block: 4, offset: 0 });
+	});
+
+	it("stops at the last Frame when there is no next chapter", () => {
+		const { engine, goTo } = setup(book(), { withChapters: true });
+		goTo("epsilon");
+		engine.skip("chapter");
+		expect(engine.frame?.text).toBe("zeta");
+	});
+
+	it("goes to the last Frame when there are no chapters", () => {
+		const { engine, goTo } = setup(paragraphs("one two", "three"));
+		goTo("one");
+		engine.skip("chapter");
+		expect(engine.frame?.text).toBe("three");
+	});
+});

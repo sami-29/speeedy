@@ -267,6 +267,7 @@ const DECLARED_EVENTS = {
 					"warm",
 					"budget_paused",
 					"quota_exceeded",
+					"too_many_in_flight",
 					"rate_limited",
 					"timeout",
 					"upstream_error",

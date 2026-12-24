@@ -128,4 +128,14 @@ function endDrag(event: PointerEvent) {
 		font-size: 0.8125rem;
 		color: var(--color-ink-2);
 	}
+
+	@media (max-width: 399px) {
+		.wpm {
+			gap: 4px;
+		}
+
+		.readout {
+			min-width: 4.25rem;
+		}
+	}
 </style>

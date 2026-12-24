@@ -21,6 +21,7 @@ import {
 	THEME_COLORS,
 	type ThemeFamily,
 } from "#lib/theme.ts";
+import VersionLink from "#lib/VersionLink.svelte";
 import Wordmark from "#lib/Wordmark.svelte";
 import { afterNavigate } from "$app/navigation";
 import { page } from "$app/state";
@@ -227,6 +228,9 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 				<FeedbackButton />
 				<a class="underline" href={localizeHref("/plus")}>{m.nav_plus()}</a>
 				<a class="underline" href={localizeHref("/support")}>{m.nav_support()}</a>
+				{#if inApp}
+					<VersionLink />
+				{/if}
 			</div>
 		</div>
 	</footer>

@@ -4,11 +4,14 @@ import type { BackUnit } from "@speeedy/engine";
 import { onDestroy, onMount, tick, untrack } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
 import { attachReadingSound } from "#lib/audio/reading-sound.ts";
+import { readerBridge } from "#lib/command/bridge.svelte.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import Icon from "#lib/Icon.svelte";
 import { library } from "#lib/library/instance.ts";
+import { progressSeeker } from "#lib/library/progress.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { profile } from "#lib/profile/state.svelte.ts";
+import Tooltip from "#lib/Tooltip.svelte";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
 import ChapterList from "./ChapterList.svelte";
 import {
@@ -30,12 +33,13 @@ import {
 } from "./modes.ts";
 import type { Chapter } from "./navigation.ts";
 import { pauseWhenHidden } from "./pacer/hidden.ts";
+import { pointerWakes } from "./pointer-wake.ts";
 import { followPomodoro } from "./pomodoro/follow.ts";
 import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
 import PomodoroTimer from "./pomodoro/PomodoroTimer.svelte";
 import { createWallClock, type PomodoroState } from "./pomodoro/timer.ts";
-import { saveReaderSettings } from "./prefs.ts";
-import type { Preset } from "./presets.ts";
+import { loadReaderMode, saveReaderMode, saveReaderSettings } from "./prefs.ts";
+import { type PresetSource, presetChanges } from "./presets.ts";
 import type { Reading } from "./reading.ts";
 import { type Remaining, remaining } from "./remaining.ts";
 import SeekBar from "./SeekBar.svelte";
@@ -50,11 +54,14 @@ import {
 	nextMode,
 	REWINDS,
 	type ReaderCommand,
+	SKIPS,
 	WORD_REWIND,
 } from "./shortcuts.ts";
-import { recordReaderSettings } from "./synced-settings.ts";
+import { recordSyncedChanges } from "./synced-settings.ts";
 import { positionAt } from "./tap.ts";
 import { applyTint } from "./tint/apply.ts";
+import { type UrlHintKey, type UrlHints, urlHintKeys } from "./url-hints.ts";
+import { editVisit, resetVisit } from "./visit-settings.ts";
 import WpmSlider from "./WpmSlider.svelte";
 import { clampWpm } from "./wpm.ts";
 
@@ -66,6 +73,8 @@ let {
 	source,
 	language,
 	settings = $bindable(),
+	savedSettings,
+	hints,
 	failed = false,
 	onNewText,
 	moved,
@@ -81,6 +90,10 @@ let {
 	/** BCP 47 tag of the text, `und` when it is not known. */
 	language: string;
 	settings: ReaderSettings;
+	/** The reader's persisted baseline, separate from Visit-only URL hints. */
+	savedSettings: ReaderSettings;
+	/** Visit-only URL hints applied to this reading. */
+	hints?: UrlHints;
 	failed?: boolean;
 	onNewText: () => void;
 	/** Sync moved this text's Position: the reader can go back to where they were. */
@@ -88,8 +101,41 @@ let {
 } = $props();
 
 const modes = readerModes.modes();
-let modeId = $state(modes[0]?.id ?? DEFAULT_MODE_ID);
+const initialHints = untrack(() => hints);
+const initialSaved = untrack(() => savedSettings);
+// A new visit opens in the first Reading Mode, as it always has. The mode the reader picks
+// is still stored, so a Share Link can carry it, but it does not choose the opening mode.
+const baselineMode: ModeId = modes[0]?.id ?? DEFAULT_MODE_ID;
+const loadedMode = untrack(() => loadReaderMode(deviceStorage()));
+const hintedMode =
+	initialHints?.mode && modes.some((entry) => entry.id === initialHints.mode)
+		? initialHints.mode
+		: undefined;
+let savedModeId = $state<ModeId>(
+	modes.some((entry) => entry.id === loadedMode) ? loadedMode : baselineMode,
+);
+let modeHint = $state<ModeId | undefined>(hintedMode);
+let modeId = $state<ModeId>(hintedMode ?? baselineMode);
 const mode = $derived(readerModes.get(modeId));
+
+// The saved baseline is what the reader keeps across visits; URL overrides apply to this
+// Visit only until the reader edits an overridden setting or resets to their own.
+let saved = $state<ReaderSettings>({ ...initialSaved });
+let overridden = $state<UrlHintKey[]>(urlHintKeys(initialHints));
+const urlHintsActive = $derived(
+	overridden.length > 0 || modeHint !== undefined,
+);
+const hintSummary = $derived.by(() => {
+	const parts: string[] = [];
+	if (overridden.includes("wpm")) {
+		parts.push(`${settings.wpm} ${m.reader_wpm_unit()}`);
+	}
+	if (modeHint !== undefined) parts.push(modeName(modeHint));
+	if (overridden.includes("punctuationPauses")) {
+		parts.push(m.preset_steady());
+	}
+	return parts.join(" · ");
+});
 // A mode that is paced by a voice has no reading speed: the controls for it are left out.
 const usesWpm = $derived(mode?.settingsUsed.includes("wpm") ?? true);
 
@@ -132,6 +178,7 @@ let helpOpen = $state(false);
 let settingsOpen = $state(false);
 let settingsButton: HTMLButtonElement | undefined = $state();
 let awake = $state(false);
+let tabPaused = $state(false);
 let toggle: HTMLButtonElement | undefined;
 
 // The speaker button mirrors the sound's mute, which the settings can change too. The
@@ -215,13 +262,18 @@ function wake() {
 	}, WAKE_MS);
 }
 
-// A video player's rule: any pointer movement brings the whole chrome back at once, and it
-// steps out again a moment after the pointer stops. The per-element `:hover` in app.css
+// A video player's rule: any real pointer movement brings the whole chrome back at once, and
+// it steps out again a moment after the pointer stops. The per-element `:hover` in app.css
 // revealed one control at a time while the words played, which is disorienting to read over.
-// Keys and taps already wake it; this adds the pointer.
+// Keys and taps already wake it; this adds the pointer, once it moves more than 3px so a
+// resting pointer on a vibrating desk cannot flash the controls.
 onMount(() => {
-	const wakeOnPointer = () => {
-		if (running) wake();
+	let lastPointer: { x: number; y: number } | undefined;
+	const wakeOnPointer = (event: PointerEvent) => {
+		const next = { x: event.clientX, y: event.clientY };
+		const wakes = pointerWakes(lastPointer, next);
+		lastPointer = next;
+		if (wakes && running) wake();
 	};
 	window.addEventListener("pointermove", wakeOnPointer, { passive: true });
 	return () => window.removeEventListener("pointermove", wakeOnPointer);
@@ -290,6 +342,9 @@ const wordCount = $derived(
 
 onMount(() => {
 	const engine = reading.engine;
+	// A URL hint can open a mode on another Clock (Listen): put the Engine on it before Play.
+	const startMode = untrack(() => mode);
+	if (startMode) reading.useClock(startMode.clock);
 	playing = engine.playing;
 	focusOnPlay = loadFocusOnPlay(deviceStorage());
 	// A mode view plays the Engine from its own effect, which runs these handlers inside it;
@@ -298,6 +353,7 @@ onMount(() => {
 		engine.on("play", () =>
 			untrack(() => {
 				playing = true;
+				tabPaused = false;
 				sessionFinish.close();
 				countdown.cancel();
 				if (focusOnPlay) void enterFocus();
@@ -361,6 +417,17 @@ $effect(() => {
 	};
 });
 
+// The root also carries `data-playing` whenever the Engine runs, awake or quiet, so
+// tooltips stay out of the way even while the chrome has woken.
+$effect(() => {
+	const root = document.documentElement;
+	if (running) root.dataset.playing = "";
+	else delete root.dataset.playing;
+	return () => {
+		delete root.dataset.playing;
+	};
+});
+
 // The page stylesheet fits the reader to the screen from this mark.
 $effect(() => {
 	const root = document.documentElement;
@@ -384,9 +451,12 @@ $effect(() => {
 $effect(() => applyTint(document.documentElement, settings));
 
 // A visual mode pauses on a hidden tab, so the reader does not lose text they never saw.
+// The reader is told why when they come back, until they read on.
 $effect(() => {
 	if (!mode || !pausesWhenHidden(mode)) return;
-	return pauseWhenHidden(reading.engine, { document });
+	return pauseWhenHidden(reading.engine, { document }, () => {
+		tabPaused = true;
+	});
 });
 
 /** Nothing is read behind the feedback form. */
@@ -395,19 +465,86 @@ function stopForFeedback() {
 	reading.engine.pause();
 }
 
+/** The settings a live preview replaced, kept until the preview is confirmed or cancelled. */
+let previewBase: ReaderSettings | undefined;
+
+function settingsDiff(
+	from: ReaderSettings,
+	to: ReaderSettings,
+): Partial<ReaderSettings> {
+	const change: Partial<ReaderSettings> = {};
+	for (const key of Object.keys(to) as (keyof ReaderSettings)[]) {
+		if (!Object.is(from[key], to[key])) {
+			(change as Record<string, unknown>)[key] = to[key];
+		}
+	}
+	return change;
+}
+
+/** Undo a preview without saving anything: the palette's Esc puts the reader back. */
+function cancelPreview() {
+	if (!previewBase) return;
+	const base = previewBase;
+	previewBase = undefined;
+	const current = settings;
+	if (current === base) return;
+	settings = base;
+	const revert = settingsDiff(current, base);
+	if (Object.keys(revert).length > 0) {
+		reading.live.change(enginePatch(revert, base));
+	}
+	pomodoro.follow();
+}
+
+/** Show a change on the reading surface without keeping it, for palette hover previews. */
+function previewSettings(change: Partial<ReaderSettings>) {
+	previewBase ??= settings;
+	const next = { ...settings, ...change };
+	const applied = settingsDiff(settings, next);
+	if (Object.keys(applied).length === 0) return;
+	settings = next;
+	reading.live.change(enginePatch(applied, next));
+	pomodoro.follow();
+}
+
 /**
  * A change the reader made: it applies at once and is kept on this device. The reading
  * preferences among it are kept in the Library too, which Sync sends (ticket 55).
  */
 function setSettings(change: Partial<ReaderSettings>) {
-	const before = settings;
-	settings = { ...settings, ...change };
+	if (previewBase) cancelPreview();
+	const next = editVisit(
+		{ saved, active: settings, overridden, mode: modeHint },
+		change,
+	);
+	saved = next.saved;
+	settings = next.active;
+	overridden = next.overridden;
 	reading.live.change(enginePatch(change, settings));
-	saveReaderSettings(deviceStorage(), settings);
+	saveReaderSettings(deviceStorage(), saved);
 	pomodoro.follow();
 	void Promise.resolve()
-		.then(() => recordReaderSettings(library(), before, change))
+		.then(() => recordSyncedChanges(library(), next.sync))
 		.catch(() => undefined);
+}
+
+/** Restore the reader's saved baseline and drop every Visit-only URL hint. */
+function resetUrlHints() {
+	const hadModeHint = modeHint !== undefined;
+	const next = resetVisit({
+		saved,
+		active: settings,
+		overridden,
+		mode: modeHint,
+	});
+	settings = next.active;
+	overridden = next.overridden;
+	modeHint = next.mode;
+	if (Object.keys(next.restore).length > 0) {
+		reading.live.change(enginePatch(next.restore, settings));
+		pomodoro.follow();
+	}
+	if (hadModeHint && modeId !== savedModeId) useMode(savedModeId);
 }
 
 function closeSettings() {
@@ -415,10 +552,11 @@ function closeSettings() {
 	settingsButton?.focus();
 }
 
-function applyPreset(preset: Preset) {
-	setSettings(preset.settings);
-	audio().setPrefs(preset.sound);
-	selectMode(preset.mode);
+function applyPreset(preset: PresetSource) {
+	const changes = presetChanges(preset);
+	if (Object.keys(changes.settings).length > 0) setSettings(changes.settings);
+	if (changes.sound) audio().setPrefs(changes.sound);
+	if (changes.mode) selectMode(changes.mode);
 }
 
 function setWpm(wpm: number) {
@@ -427,7 +565,8 @@ function setWpm(wpm: number) {
 	if (next !== settings.wpm) setSettings({ wpm: next });
 }
 
-function selectMode(id: ModeId) {
+/** Show a Reading Mode without saving it, for a reset that leaves the stored mode alone. */
+function useMode(id: ModeId) {
 	if (id === modeId) return;
 	const next = readerModes.get(id);
 	if (!next) return;
@@ -440,6 +579,47 @@ function selectMode(id: ModeId) {
 	reading.useClock(next.clock);
 	modeId = id;
 }
+
+function selectMode(id: ModeId) {
+	if (!readerModes.get(id)) return;
+	modeHint = undefined;
+	savedModeId = id;
+	saveReaderMode(deviceStorage(), id);
+	useMode(id);
+}
+
+function jumpToChapter(index: number) {
+	const chapter = chapters[index];
+	if (!chapter) return;
+	beforeSeek();
+	reading.engine.seek(chapter.position);
+}
+
+function jumpToPercent(percent: number) {
+	const seek = progressSeeker(doc);
+	beforeSeek();
+	reading.engine.seek(seek(percent / 100));
+}
+
+const bridgeToken = Symbol("reader-palette-bridge");
+$effect(() => {
+	readerBridge.set(bridgeToken, {
+		settings,
+		modeId,
+		modes,
+		chapters,
+		usesWpm,
+		applyPreset,
+		setSettings,
+		previewSettings,
+		cancelPreview,
+		setWpm,
+		selectMode,
+		jumpToChapter,
+		jumpToPercent,
+	});
+});
+onDestroy(() => readerBridge.clear(bridgeToken));
 
 function togglePlay() {
 	const engine = reading.engine;
@@ -472,6 +652,12 @@ function rewind(unit: BackUnit) {
 	reading.engine.back(unit);
 }
 
+/** Skip forward. Without chapters, chapter skip does nothing. */
+function skip(unit: BackUnit) {
+	if (unit === "chapter" && chapters.length === 0) return;
+	reading.engine.skip(unit);
+}
+
 /** Rewind by the reader's own number of words. */
 function rewindWords() {
 	reading.engine.backWords(settings.rewindStep);
@@ -484,6 +670,9 @@ function run(command: ReaderCommand) {
 			break;
 		case "back":
 			rewind(command.unit);
+			break;
+		case "skip":
+			skip(command.unit);
 			break;
 		case "back-words":
 			rewindWords();
@@ -611,33 +800,36 @@ const pauseView = $derived(
 	<div class="tools">
 		<button
 			type="button"
-			class="tool"
+			class="tool tooltip-trigger"
 			aria-label={m.reader_mute()}
 			aria-pressed={muted}
 			aria-keyshortcuts="Shift+S"
-			title={m.reader_mute()}
 			data-sound="none"
-			onclick={toggleMute}><Icon name={muted ? "muted" : "sound"} /></button
+			onclick={toggleMute}
+			><Icon name={muted ? "muted" : "sound"} /><Tooltip text={m.reader_mute()} side="bottom" /></button
 		>
 		<button
 			type="button"
-			class="tool"
+			class="tool tooltip-trigger"
 			aria-label={m.reader_focus()}
 			aria-keyshortcuts="F"
-			title={m.reader_focus()}
-			onclick={enterFocus}><Icon name="focus" /></button
+			onclick={enterFocus}
+			><Icon name="focus" /><Tooltip text={m.reader_focus()} side="bottom" /></button
 		>
 		<Shortcuts bind:open={helpOpen} />
 		<button
 			type="button"
-			class="tool"
+			class="tool tooltip-trigger"
 			aria-label={m.reader_settings_open()}
-			title={m.reader_settings_open()}
 			aria-expanded={settingsOpen}
 			aria-controls="reader-settings"
 			bind:this={settingsButton}
 			onclick={() => (settingsOpen ? closeSettings() : (settingsOpen = true))}
-			><Icon name="settings" /></button
+			><Icon name="settings" /><Tooltip
+				text={m.reader_settings_open()}
+				side="bottom"
+				align="end"
+			/></button
 		>
 	</div>
 	{#if source === "share"}
@@ -649,6 +841,18 @@ const pauseView = $derived(
 			<span role="status">{m.sync_moved()}</span>
 			<span aria-hidden="true">·</span>
 			<button type="button" class="segment" onclick={moved.onback}>{m.sync_moved_back()}</button>
+		</p>
+	{/if}
+	{#if urlHintsActive}
+		<p class="caption hints text-ink-2" data-testid="url-hints-cue">
+			<span role="status">{m.reader_link_hints({ hints: hintSummary })}</span>
+			<span aria-hidden="true">·</span>
+			<button
+				type="button"
+				class="segment"
+				data-testid="reset-url-hints"
+				onclick={resetUrlHints}>{m.reader_reset_to_yours()}</button
+			>
 		</p>
 	{/if}
 </div>
@@ -674,6 +878,29 @@ const pauseView = $derived(
 		<ChapterList {beforeSeek} engine={reading.engine} {chapters} />
 	{/if}
 </div>
+
+{#if settings.showKeytips}
+	<!-- Paused only, on wide screens: the keys stay out of the way while the words play. -->
+	<p
+		class="keytips caption text-ink-2"
+		data-chrome
+		data-testid="reader-keytips"
+		data-held={running ? "" : undefined}
+	>
+		{m.reader_keytips()}
+	</p>
+{/if}
+
+{#if tabPaused}
+	<p
+		class="tab-cue caption text-ink-2"
+		role="status"
+		data-chrome
+		data-testid="tab-pause-cue"
+	>
+		{m.reader_tab_paused()}
+	</p>
+{/if}
 
 {#if timer?.phase === "focus" && settings.pomodoroShowTimer}
 	<PomodoroTimer remainingMs={timer.remainingMs} />
@@ -739,16 +966,50 @@ const pauseView = $derived(
 				{rewindWordsName(settings.rewindStep)}
 			</button>
 			{#each REWINDS as entry (entry.unit)}
+				{#if entry.unit === "sentence"}
+					<button
+						type="button"
+						class="segment border-2 border-ink"
+						aria-label={shortcutName(entry.shortcut)}
+						aria-keyshortcuts={entry.keyshortcuts}
+						onclick={() => rewind(entry.unit)}
+					>
+						<span aria-hidden="true">←</span>
+						{rewindName(entry.unit)}
+					</button>
+				{:else}
+					<button
+						type="button"
+						class="segment border-2 border-ink icon-skip tooltip-trigger"
+						aria-label={shortcutName(entry.shortcut)}
+						aria-keyshortcuts={entry.keyshortcuts}
+						disabled={entry.unit === "chapter" && chapters.length === 0}
+						onclick={() => rewind(entry.unit)}
+					>
+						<Icon
+							name={entry.unit === "paragraph" ? "paragraph_back" : "chapter_back"}
+							size={20}
+						/>
+						<Tooltip text={shortcutName(entry.shortcut)} side="top" align="center" />
+					</button>
+				{/if}
+			{/each}
+		</div>
+		<div role="group" aria-label={m.reader_skip_label()} class="skips">
+			{#each SKIPS as entry (entry.unit)}
 				<button
 					type="button"
-					class="segment border-2 border-ink"
+					class="segment border-2 border-ink icon-skip tooltip-trigger"
 					aria-label={shortcutName(entry.shortcut)}
 					aria-keyshortcuts={entry.keyshortcuts}
 					disabled={entry.unit === "chapter" && chapters.length === 0}
-					onclick={() => rewind(entry.unit)}
+					onclick={() => skip(entry.unit)}
 				>
-					<span aria-hidden="true">←</span>
-					{rewindName(entry.unit)}
+					<Icon
+						name={entry.unit === "paragraph" ? "paragraph_forward" : "chapter_forward"}
+						size={20}
+					/>
+					<Tooltip text={shortcutName(entry.shortcut)} side="top" align="end" />
 				</button>
 			{/each}
 		</div>
@@ -775,7 +1036,7 @@ const pauseView = $derived(
 		{#if failed}
 			<p role="status" class="caption text-red-ink">{m.reader_rebuild_failed()}</p>
 		{/if}
-		<FeedbackButton onopen={stopForFeedback} />
+		<FeedbackButton onopen={stopForFeedback} icon />
 	</div>
 </section>
 
@@ -802,7 +1063,12 @@ const pauseView = $derived(
 		silent={mode?.clock === "timer"}
 		{focusOnPlay}
 		onfocusonplay={setFocusOnPlay}
-		snapshot={() => ({ settings, sound: audio().prefs, mode: modeId })}
+		snapshot={() => ({
+			settings: saved,
+			sound: audio().prefs,
+			// The mode on screen, unless a URL hint put it there for this Visit only.
+			mode: modeHint === undefined ? modeId : savedModeId,
+		})}
 		onapply={applyPreset}
 	/>
 </div>
@@ -860,11 +1126,17 @@ const pauseView = $derived(
 		margin: 0;
 	}
 
-	.moved {
+	.moved,
+	.hints {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0 0.5rem;
+	}
+
+	.hints {
+		flex-basis: 100%;
+		margin: 0;
 	}
 
 	/* A square button with one of Speeedy's icons, named for the screen reader. */
@@ -907,6 +1179,36 @@ const pauseView = $derived(
 		padding-block: var(--spacing-s-1);
 	}
 
+	/* Desktop only, paused only: a quiet line of the keys, holding its place so the text does
+	   not move when the words start. It fades out with the rest of the chrome while playing. */
+	.keytips {
+		display: none;
+		margin: 0;
+		padding-block: 0 var(--spacing-s-1);
+		text-align: center;
+	}
+
+	.keytips[data-held] {
+		opacity: 0;
+		visibility: hidden;
+		transition:
+			opacity var(--motion-quick) var(--motion-ease),
+			visibility 0s linear var(--motion-quick);
+	}
+
+	@container reader (min-width: 861px) {
+		.keytips {
+			display: block;
+		}
+	}
+
+	/* The tab-switch cue: flat text, no blur or shadow, cleared the moment reading resumes. */
+	.tab-cue {
+		margin: 0;
+		padding-block: 0 var(--spacing-s-1);
+		text-align: center;
+	}
+
 	.strip > :global(.list) {
 		flex-basis: 100%;
 	}
@@ -928,10 +1230,27 @@ const pauseView = $derived(
 		grid-template-areas:
 			"transport transport"
 			"speed place"
-			"zones more";
+			"zones zones"
+			"more more";
 		align-items: center;
 		gap: var(--spacing-s-1) var(--spacing-s-2);
 		padding-block: var(--spacing-s-2) max(var(--spacing-s-2), env(safe-area-inset-bottom));
+	}
+
+	@container reader (max-width: 860px) {
+		.speed:empty,
+		.zones:empty {
+			display: none;
+		}
+
+		/* No Speed Zones (Listen): drop their row, so its gap does not take room from the
+		   text above on a small phone. */
+		.controls:has(> .zones:empty) {
+			grid-template-areas:
+				"transport transport"
+				"speed place"
+				"more more";
+		}
 	}
 
 	@container reader (min-width: 861px) {
@@ -967,6 +1286,7 @@ const pauseView = $derived(
 	}
 
 	.more {
+		position: relative;
 		grid-area: more;
 		display: flex;
 		align-items: center;
@@ -980,17 +1300,17 @@ const pauseView = $derived(
 		visibility: hidden;
 	}
 
-	/* Play in the middle, two rewinds either side of it: in one row where there is room,
-	   and stacked in two on a narrower screen. The rewinds are one group for the screen
-	   reader; a subgrid lets its buttons sit on both sides of Play. */
+	/* Play in the middle, two rewinds on the left, compact paragraph & chapter pairs on the
+	   right on mobile (splitting left=back, right=forward on wide viewports). Subgrids let
+	   both ARIA groups share the grid around Play. */
 	.transport {
 		grid-area: transport;
 		display: grid;
-		grid-template-columns: auto 3.5rem auto;
+		grid-template-columns: auto 3.5rem auto auto;
 		grid-template-rows: auto auto;
 		justify-content: center;
 		align-items: center;
-		gap: var(--spacing-s-1) var(--spacing-s-2);
+		gap: var(--spacing-s-1) var(--spacing-s-1);
 	}
 
 	.play {
@@ -1000,6 +1320,7 @@ const pauseView = $derived(
 		place-items: center;
 		width: 3.5rem;
 		height: 3.5rem;
+		margin-inline: var(--spacing-s-1);
 		border-radius: 50%;
 		background: var(--color-accent);
 		color: var(--color-on-accent);
@@ -1011,7 +1332,8 @@ const pauseView = $derived(
 		background: var(--color-accent-hover);
 	}
 
-	.rewinds {
+	.rewinds,
+	.skips {
 		grid-column: 1 / -1;
 		grid-row: 1 / -1;
 		display: grid;
@@ -1020,7 +1342,8 @@ const pauseView = $derived(
 		pointer-events: none;
 	}
 
-	.rewinds > button {
+	.rewinds > button,
+	.skips > button {
 		pointer-events: auto;
 		min-height: 2.25rem;
 		padding: 0 var(--spacing-s-2);
@@ -1028,13 +1351,33 @@ const pauseView = $derived(
 		white-space: nowrap;
 	}
 
-	/* The narrowest phones: the two columns of rewinds and Play fit 320px. */
+	.rewinds > button:disabled,
+	.skips > button:disabled {
+		border-color: var(--color-ink-3);
+		color: var(--color-ink-3);
+		cursor: default;
+	}
+
+	.rewinds > button:disabled:hover,
+	.skips > button:disabled:hover {
+		background: transparent;
+	}
+
+	.rewinds > .icon-skip,
+	.skips > .icon-skip {
+		display: inline-grid;
+		place-items: center;
+		min-width: 2.75rem;
+		padding: 0;
+	}
+
+	/* The narrowest phones: the two columns of rewinds, Play, and skip pairs fit 320px. */
 	@media (max-width: 359px) {
-		.transport {
-			column-gap: var(--spacing-s-1);
+		.play {
+			margin-inline: 0;
 		}
 
-		.rewinds > button {
+		.rewinds > button:not(.icon-skip) {
 			padding-inline: var(--spacing-s-1);
 		}
 	}
@@ -1055,14 +1398,22 @@ const pauseView = $derived(
 		grid-area: 2 / 3;
 	}
 
+	.skips > :nth-child(1) {
+		grid-area: 1 / 4;
+	}
+
+	.skips > :nth-child(2) {
+		grid-area: 2 / 4;
+	}
+
 	@container reader (min-width: 1200px) {
 		.transport {
-			grid-template-columns: auto auto 3.5rem auto auto;
+			grid-template-columns: auto auto auto auto 3.5rem auto auto;
 			grid-template-rows: auto;
 		}
 
 		.play {
-			grid-column: 3;
+			grid-column: 5;
 			grid-row: 1;
 		}
 
@@ -1075,11 +1426,19 @@ const pauseView = $derived(
 		}
 
 		.rewinds > :nth-child(3) {
-			grid-area: 1 / 4;
+			grid-area: 1 / 3;
 		}
 
 		.rewinds > :nth-child(4) {
-			grid-area: 1 / 5;
+			grid-area: 1 / 4;
+		}
+
+		.skips > :nth-child(1) {
+			grid-area: 1 / 6;
+		}
+
+		.skips > :nth-child(2) {
+			grid-area: 1 / 7;
 		}
 	}
 

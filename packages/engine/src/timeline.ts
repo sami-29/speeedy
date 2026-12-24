@@ -170,6 +170,7 @@ function buildFrom(
 							.join(" ");
 			const context: FrameContext = {
 				paragraphStart: i === 0 && frames.length > 0,
+				listItemStart: i === 0 && block.kind === "list-item",
 				inQuotes: firstContext.inQuotes,
 				inParens: firstContext.inParens,
 				inBrackets: firstContext.inBrackets,

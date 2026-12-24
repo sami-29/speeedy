@@ -46,6 +46,8 @@ export type ReaderSettings = DisplaySettings &
 		pauseView: PauseView;
 		/** The progress bar under the reading surface. */
 		showProgress: boolean;
+		/** The line of key hints on desktop while paused. */
+		showKeytips: boolean;
 		/** Take inline citations such as "[4]" or "(Smith, 2020)" out of the next text opened. */
 		removeCitations: boolean;
 	} & TintSettings;
@@ -71,6 +73,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
 	countdown: false,
 	pauseView: "fulltext",
 	showProgress: true,
+	showKeytips: true,
 	removeCitations: false,
 	...DEFAULT_TINT_SETTINGS,
 };

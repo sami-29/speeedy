@@ -8,6 +8,7 @@ import {
 	type BackUnit,
 	backTarget,
 	backWordsTarget,
+	skipTarget,
 	startIndexes,
 } from "./navigation";
 import { buildTimeline, rebuildTimeline, resolveSettings } from "./timeline";
@@ -88,6 +89,11 @@ export type Engine = {
 	 * as the words it holds. Emits `seek`.
 	 */
 	backWords(words: number): void;
+	/**
+	 * Skip ahead to the start of the next sentence, paragraph or chapter, or to the last
+	 * Frame when there is no next one. Emits `seek`.
+	 */
+	skip(unit?: BackUnit): void;
 	on<E extends EngineEventName>(
 		event: E,
 		listener: (payload: EngineEvents[E]) => void,
@@ -366,6 +372,10 @@ export function createEngine(options: EngineOptions): Engine {
 		backWords(words) {
 			if (frames.length === 0) return;
 			moveTo(backWordsTarget(frames, index, words));
+		},
+		skip(unit = "sentence") {
+			if (frames.length === 0) return;
+			moveTo(skipTarget(startsFor(unit), index, frames.length));
 		},
 		updateSettings(patch) {
 			if (!document) {

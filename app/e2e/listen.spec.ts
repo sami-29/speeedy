@@ -230,6 +230,26 @@ test.describe("Listen with browser voices", () => {
 		).toHaveText(["RSVP", "Pacer", "Ticker", "Listen"]);
 	});
 
+	test("a ?mode=listen link opens on the speech Clock", async ({ page }) => {
+		await stubSpeech(page, { msPerWord: 1000 });
+		await page.goto("/reader");
+		await page.getByRole("textbox", { name: "Text to read" }).fill(SENTENCES);
+		await page.getByRole("button", { name: "Start" }).click();
+		await expect(word(page)).toHaveText(/\S/);
+		await page.goto("/reader?mode=listen&wpm=1000");
+		await expect(pane(page)).toBeVisible();
+		await page.getByRole("button", { name: "Play", exact: true }).click();
+		await expect
+			.poll(async () => (await spoken(page)).length)
+			.toBeGreaterThan(0);
+		// One word per second from the voice; the timer would race ahead at 1000 WPM.
+		await page.waitForTimeout(1200);
+		await page.getByRole("button", { name: "Pause", exact: true }).click();
+		const count = await page.getByTestId("word-count").textContent();
+		const place = Number(count?.match(/^(\d+)/)?.[1] ?? 0);
+		expect(place).toBeLessThanOrEqual(4);
+	});
+
 	test("speaks one sentence at a time and highlights the word being spoken", async ({
 		page,
 	}) => {

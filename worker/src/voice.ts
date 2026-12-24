@@ -304,11 +304,10 @@ async function speak(
 		}
 		const liveInFlight =
 			cur && cur.in_flight_expires_at > now ? cur.in_flight : 0;
-		events.capture("voice_request", { outcome: "rate_limited" });
-		return json(429, {
-			error:
-				liveInFlight >= MAX_IN_FLIGHT ? "too_many_in_flight" : "rate_limited",
-		});
+		const reason =
+			liveInFlight >= MAX_IN_FLIGHT ? "too_many_in_flight" : "rate_limited";
+		events.capture("voice_request", { outcome: reason });
+		return json(429, { error: reason });
 	}
 
 	// 2. Atomically reserve against the global monthly budget before calling Modal.
@@ -536,9 +535,13 @@ export async function handleVoice(
 			: json(405, { error: "method_not_allowed" }, { allow: "GET" });
 	}
 	if (action === "speak") {
-		return request.method === "POST"
-			? speak(request, env, ctx)
-			: json(405, { error: "method_not_allowed" }, { allow: "POST" });
+		if (request.method !== "POST")
+			return json(405, { error: "method_not_allowed" }, { allow: "POST" });
+		// Cloudflare may stop a request whose reader has gone. Its in-flight slot and
+		// reservation must still be settled.
+		const answer = speak(request, env, ctx);
+		ctx.waitUntil(answer.catch(() => {}));
+		return answer;
 	}
 	if (action === "warm") {
 		return request.method === "POST"

@@ -4,6 +4,7 @@ import { onMount } from "svelte";
 import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
 import SupportReminder from "#lib/SupportReminder.svelte";
+import ActivityCalendar from "#lib/stats/ActivityCalendar.svelte";
 import { LINE_HIDDEN_SETTING, loadStats } from "#lib/stats/load.ts";
 import SpeedChart from "#lib/stats/SpeedChart.svelte";
 import type { StatsView } from "#lib/stats/view.ts";
@@ -149,6 +150,12 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 				{m.stats_streak_best()}: <span data-testid="stats-best-streak">{view.streak.best}</span>
 			</p>
 			<p class="caption mt-s-1 max-w-[52ch] text-ink-2">{m.stats_streak_note()}</p>
+		</div>
+
+		<h2 class="title mt-s-3">{m.stats_calendar_title()}</h2>
+		<div class="rule-heavy pt-s-2">
+			<ActivityCalendar weeks={view.calendar} />
+			<p class="caption mt-s-1 max-w-[52ch] text-ink-2">{m.stats_calendar_note()}</p>
 		</div>
 
 		{#if view.chart.length > 0}
