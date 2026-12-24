@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { paraglideVitePlugin } from "@inlang/paraglide-js";
 import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
@@ -19,6 +20,17 @@ const { version } = JSON.parse(
 // scripts/extension-origins.ts): a production build trusts none unless SPEEEDY_EXTENSION_ORIGINS
 // lists them.
 export default defineConfig(({ command }) => ({
+	// Only Playwright's build substitutes a fixture for the shipped project list.
+	resolve: {
+		alias:
+			process.env.SPEEEDY_E2E_PROJECTS === "1"
+				? {
+						"#lib/house-projects.ts": fileURLToPath(
+							new URL("./e2e/house-projects.ts", import.meta.url),
+						),
+					}
+				: undefined,
+	},
 	define: {
 		__SPEEEDY_VERSION__: JSON.stringify(version),
 		__SPEEEDY_EXTENSION_ORIGINS__: JSON.stringify(

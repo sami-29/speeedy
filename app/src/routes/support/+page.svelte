@@ -19,36 +19,27 @@ onMount(() => {
 
 <Seo title={m.support_title()} description={m.support_description()} path="/support" />
 
-<section class="page-column pt-s-5 pb-s-5">
+<section class="page-column pt-s-5 pb-s-4">
 	<h1 class="headline enter">{m.support_headline()}</h1>
-	<p class="lead max-w-[34ch]">{m.support_lead()}</p>
+	<div class="max-w-[52ch] space-y-s-2">
+		<p class="lead">{m.support_lead()}</p>
+		<p>{m.support_pledge()}</p>
+		{#if links.tip || links.plus}
+			<p class="paid">{m.support_funding()}</p>
+			<div class="paid flex flex-wrap items-center gap-s-2 pt-s-1">
+				{#if links.plus}
+					<a class="button-primary" href={localizeHref("/account/checkout")}>{m.plus_get()}</a>
+				{/if}
+				{#if links.tip}
+					<a class="segment inline-flex min-h-[52px] items-center border-2 border-ink" href={KOFI_URL} rel="noopener">{m.support_tip_link()}</a>
+				{/if}
+				{#if links.plus}
+					<a class="underline" href={localizeHref("/plus")}>{m.support_plus_link()}</a>
+				{/if}
+			</div>
+		{/if}
+	</div>
 </section>
-
-{#if links.tip || links.plus}
-	<section class="page-column pb-s-4">
-		<div class="grid gap-s-3 sm:grid-cols-2">
-			{#if links.tip}
-				<div class="rule-heavy pt-s-3 space-y-s-2">
-					<h2 class="title">{m.support_tip_title()}</h2>
-					<p>{m.support_tip_text()}</p>
-					<p>
-						<a class="button-primary" href={KOFI_URL} rel="noopener">{m.support_tip_link()}</a>
-					</p>
-				</div>
-			{/if}
-			{#if links.plus}
-				<div class="rule-heavy pt-s-3 space-y-s-2">
-					<h2 class="title">{m.support_plus_title()}</h2>
-					<p>{m.support_plus_text()}</p>
-					<p class="flex flex-wrap items-center gap-s-2">
-						<a class="button-primary" href={localizeHref("/account/checkout")}>{m.plus_get()}</a>
-						<a class="underline" href={localizeHref("/plus")}>{m.support_plus_link()}</a>
-					</p>
-				</div>
-			{/if}
-		</div>
-	</section>
-{/if}
 
 <SearchSection title={m.support_free_title()}>
 	<ul class="ways">
@@ -82,6 +73,9 @@ onMount(() => {
 </section>
 
 <style>
+	:global(html[data-surface="twa"]) .paid {
+		display: none;
+	}
 	.ways li {
 		padding-block: var(--spacing-s-2);
 		border-top: 1px solid var(--color-rule);

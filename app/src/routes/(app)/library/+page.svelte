@@ -37,6 +37,7 @@ import { createReaderLoader, type ReaderSource } from "#lib/reader/open.ts";
 import { loadReaderSettings } from "#lib/reader/prefs.ts";
 import { startDemo, startReader, startSample } from "#lib/reader/start.ts";
 import { recordReaderSettings } from "#lib/reader/synced-settings.ts";
+import SupportReminder from "#lib/SupportReminder.svelte";
 import LibraryLine from "#lib/stats/LibraryLine.svelte";
 import SurveyCard from "#lib/surveys/SurveyCard.svelte";
 import { holdSync } from "#lib/sync/changes.ts";
@@ -500,6 +501,9 @@ async function undo() {
 			void refresh();
 		}}
 	/>
+	{#if docs.length > 0}
+		<SupportReminder place="page" />
+	{/if}
 </div>
 
 <style>

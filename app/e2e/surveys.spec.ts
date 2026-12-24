@@ -270,7 +270,7 @@ test.describe("micro-surveys", () => {
 			await page
 				.getByRole("textbox", { name: "Text to read" })
 				.fill("one two three four five six ".repeat(60));
-			await page.getByRole("button", { name: "Start" }).click();
+			await page.getByRole("button", { name: "Start", exact: true }).click();
 			await expect(page.getByTestId("word")).toHaveText(/\S/);
 			await page.screenshot({ path: `${dir}/reader-paused-${width}.png` });
 			await page.getByRole("button", { name: "New text" }).click();

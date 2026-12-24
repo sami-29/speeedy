@@ -21,6 +21,7 @@ export default defineConfig({
 		// A production build trusts no extension unless told which; the e2e build names the
 		// development one, as a store build would name its own.
 		env: {
+			SPEEEDY_E2E_PROJECTS: "1",
 			SPEEEDY_EXTENSION_ORIGINS: `chrome-extension://${DEV_EXTENSION_ID}`,
 		},
 		reuseExistingServer: false,

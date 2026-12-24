@@ -3,6 +3,7 @@ import { formatDuration, formatNumber } from "@speeedy/engine";
 import { onMount } from "svelte";
 import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
+import SupportReminder from "#lib/SupportReminder.svelte";
 import { LINE_HIDDEN_SETTING, loadStats } from "#lib/stats/load.ts";
 import SpeedChart from "#lib/stats/SpeedChart.svelte";
 import type { StatsView } from "#lib/stats/view.ts";
@@ -220,6 +221,7 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 			</label>
 		</div>
 	{/if}
+	<SupportReminder place="page" />
 </div>
 
 <style>

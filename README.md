@@ -2,7 +2,7 @@
 
 **Open-source speed reader in your browser: one word at a time, at a pace you choose.**
 
-Paste text or open a file and read it with RSVP (Rapid Serial Visual Presentation): each word appears in the same spot, lined up on its ORP (Optimal Recognition Point) letter. Free, with no ads and no account. Files and pasted text are read in your browser and never uploaded. Anonymous usage events and crash reports go through Speeedy's server without your IP address and never include what you read; the [privacy policy](https://speeedy.app/privacy) says what is collected and [the event list](https://speeedy.app/privacy/events) names every event.
+Paste text or open a file and read it with RSVP (Rapid Serial Visual Presentation): each word appears in the same spot, lined up on its ORP (Optimal Recognition Point) letter. Free, with no third-party ads and no account. Files and pasted text are read in your browser and never uploaded. Anonymous usage events and crash reports go through Speeedy's server without your IP address and never include what you read; the [privacy policy](https://speeedy.app/privacy) says what is collected and [the event list](https://speeedy.app/privacy/events) names every event.
 
 → **[speeedy.app](https://speeedy.app)**
 
