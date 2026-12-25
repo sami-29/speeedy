@@ -1,23 +1,27 @@
-import { HEX } from "./colour.ts";
-import type { ThemeColours } from "./custom-theme.ts";
+import {
+	type CustomTheme,
+	cleanThemeName,
+	isCustomTheme,
+	isThemeId,
+	MAX_THEME_NAME,
+	themeNameKey,
+} from "@speeedy/contracts/custom-theme";
 import { isRecord, readJson } from "./device-storage.ts";
 import {
 	APPEARANCE_STORAGE_KEY,
 	readChoice,
-	type Scheme,
-	THEME_FAMILIES,
 	THEME_STORAGE_KEY,
 	type ThemeFamily,
 } from "./theme.ts";
 
-export type SavedTheme = {
-	id: string;
-	name: string;
-	family: ThemeFamily;
-	picks: Record<Scheme, Partial<ThemeColours>>;
-};
+/** A Custom Theme as this device keeps it: the theme Sync carries, and its id. */
+export type SavedTheme = CustomTheme & { id: string };
 
-export const MAX_THEME_NAME = 40;
+export { MAX_THEME_NAME };
+/**
+ * Themes a reader can save. More can arrive from other devices (ticket 98): all are kept, and
+ * a new one saves only once the reader is under the limit again.
+ */
 export const MAX_THEMES = 20;
 export const THEMES_KEY = "speeedy.customThemes";
 type Store = Pick<Storage, "getItem" | "setItem"> | undefined;
@@ -36,33 +40,16 @@ export function themeAccess(plus: boolean | null | undefined) {
 	} as const;
 }
 
-function validSide(side: unknown) {
-	return (
-		isRecord(side) &&
-		Object.entries(side).every(
-			([key, value]) =>
-				["paper", "ink", "accent", "red"].includes(key) &&
-				typeof value === "string" &&
-				HEX.test(value),
-		)
-	);
+/** One check for the device and the Worker: anything else in the list is dropped as damaged. */
+function validTheme(item: unknown): item is SavedTheme {
+	if (!isRecord(item)) return false;
+	const { id, ...theme } = item;
+	return isThemeId(id) && isCustomTheme(theme);
 }
 
-function validTheme(item: unknown): item is SavedTheme {
-	return (
-		isRecord(item) &&
-		typeof item.id === "string" &&
-		!!item.id.trim() &&
-		typeof item.name === "string" &&
-		!!item.name &&
-		item.name === item.name.trim() &&
-		item.name.length <= MAX_THEME_NAME &&
-		THEME_FAMILIES.some((family) => item.family === family) &&
-		isRecord(item.picks) &&
-		validSide(item.picks.light) &&
-		validSide(item.picks.dark)
-	);
-}
+/** Two names are taken by each other when they match apart from case and composition. */
+export const sameName = (a: string, b: string) =>
+	themeNameKey(a) === themeNameKey(b);
 
 export function loadThemes(storage: Store) {
 	const data = readJson(storage, THEMES_KEY);
@@ -111,16 +98,9 @@ export function saveTheme(
 	draft: Omit<SavedTheme, "id"> & { id?: string },
 ) {
 	const { saved } = loadThemes(storage);
-	const name = draft.name.trim().slice(0, MAX_THEME_NAME).trimEnd();
+	const name = cleanThemeName(draft.name);
 	if (!name) return { ok: false, reason: "blank" } as const;
-	if (
-		saved.some(
-			(item) =>
-				item.id !== draft.id &&
-				item.name.localeCompare(name, undefined, { sensitivity: "accent" }) ===
-					0,
-		)
-	)
+	if (saved.some((item) => item.id !== draft.id && sameName(item.name, name)))
 		return { ok: false, reason: "taken" } as const;
 	if (!draft.id && saved.length >= MAX_THEMES)
 		return { ok: false, reason: "full" } as const;
@@ -155,6 +135,19 @@ export function chooseTheme(storage: Store, choice: ThemeFamily | SavedTheme) {
 	const selected = typeof choice === "string" ? undefined : choice;
 	if (selected || active) store(storage, saved, selected);
 	rememberFamily(storage, typeof choice === "string" ? choice : choice.family);
+}
+
+/**
+ * Replaces the list with what Sync settled on. The theme in use stays in use while it is still
+ * there; deleted elsewhere, the device goes back to its starting Theme.
+ */
+export function keepThemes(storage: Store, saved: SavedTheme[]) {
+	const { active } = loadThemes(storage);
+	return store(
+		storage,
+		saved,
+		saved.find((item) => item.id === active?.id),
+	);
 }
 
 export function deleteTheme(storage: Store, id: string) {

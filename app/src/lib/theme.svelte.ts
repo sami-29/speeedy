@@ -1,5 +1,6 @@
 import { browser } from "$app/env";
 import { deviceStorage } from "./device-storage.ts";
+import type { LibraryStore } from "./library/store.ts";
 import {
 	chooseTheme,
 	deleteTheme,
@@ -7,6 +8,7 @@ import {
 	type SavedTheme,
 	saveTheme,
 } from "./saved-themes.ts";
+import { recordTheme, recordThemeDeleted } from "./synced-themes.ts";
 import {
 	APPEARANCE_STORAGE_KEY,
 	type Appearance,
@@ -17,6 +19,16 @@ import {
 	type ThemeFamily,
 } from "./theme.ts";
 import { sideColours } from "./theme-paint.ts";
+
+/**
+ * Keeps a theme change in the Library too, so Sync carries it (ticket 98). Saving on the device
+ * never waits on it or depends on it: with no Library here, the theme still saves.
+ */
+function recordForSync(record: (store: LibraryStore) => Promise<void>) {
+	void import("./library/instance.ts")
+		.then(({ library }) => record(library()))
+		.catch(() => undefined);
+}
 
 export type ThemeDraft = Omit<SavedTheme, "id"> & { id?: string; side: Scheme };
 export type ThemeChoice = ThemeFamily | SavedTheme;
@@ -54,6 +66,8 @@ class ThemeState {
 	saveEditor(draft: ThemeDraft) {
 		const result = saveTheme(this.storage, draft);
 		if (!result.ok) return result.reason;
+		const saved = result.active;
+		if (saved) recordForSync((store) => recordTheme(store, saved));
 		this.choice = {
 			...this.choice,
 			saved: result.saved,
@@ -66,6 +80,7 @@ class ThemeState {
 	remove(id: string) {
 		const result = deleteTheme(this.storage, id);
 		if (!result.ok) return false;
+		recordForSync((store) => recordThemeDeleted(store, id));
 		if (this.editor?.id === id) this.editor = undefined;
 		this.choice = {
 			...this.choice,
@@ -103,6 +118,16 @@ class ThemeState {
 		query.addEventListener("change", (event) => {
 			this.systemDark = event.matches;
 		});
+	}
+
+	/**
+	 * Reads the saved themes again after Sync changed them. A theme in use that was deleted
+	 * elsewhere gives way to its starting Theme; one being edited stays in the editor, and
+	 * saving it says it was deleted.
+	 */
+	reload() {
+		const { saved, active, family } = readThemeChoice(this.storage);
+		this.choice = { ...this.choice, saved, active, family };
 	}
 
 	setFamily(choice: ThemeChoice) {

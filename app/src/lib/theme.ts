@@ -2,8 +2,13 @@
 // says). The root element carries both as `data-theme` and `data-scheme`; app.css does the
 // rest. The app shell bundles these rules for first paint (theme-inline.ts).
 
-export const THEME_FAMILIES = ["speeedy", "editorial", "cozy"] as const;
-export type ThemeFamily = (typeof THEME_FAMILIES)[number];
+import {
+	THEME_FAMILIES,
+	type ThemeFamily,
+} from "@speeedy/contracts/custom-theme";
+
+// One list of starting Themes, shared with the check Sync holds Custom Themes to.
+export { THEME_FAMILIES, type ThemeFamily };
 
 export const APPEARANCES = ["system", "light", "dark"] as const;
 export type Appearance = (typeof APPEARANCES)[number];

@@ -37,8 +37,11 @@ export const DELETED_THEME = Object.freeze({ deleted: true as const });
 /** Each theme is its own synced setting, under this prefix and its id. */
 export const THEME_KEY_PREFIX = "customTheme:";
 
+/** Never an id, though the pattern allows them: each names part of every object's prototype. */
+const PROTOTYPE_NAMES = new Set(["__proto__", "constructor", "prototype"]);
+
 export const isThemeId = (id: unknown): id is string =>
-	typeof id === "string" && THEME_ID.test(id);
+	typeof id === "string" && THEME_ID.test(id) && !PROTOTYPE_NAMES.has(id);
 
 export const themeKey = (id: string) => `${THEME_KEY_PREFIX}${id}`;
 

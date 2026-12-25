@@ -175,6 +175,9 @@ describe("a Custom Theme's id and setting key", () => {
 			"__proto__ x",
 			"x".repeat(65),
 			"<script>",
+			"__proto__",
+			"constructor",
+			"prototype",
 			1,
 			null,
 		])

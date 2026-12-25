@@ -7,7 +7,7 @@ import { startingColours, type ThemeColours } from "./custom-theme.ts";
 import { m } from "./paraglide/messages.js";
 import { localizeHref } from "./paraglide/runtime.js";
 import ColourRow from "./reader/display/ColourRow.svelte";
-import { MAX_THEME_NAME, themeAccess } from "./saved-themes.ts";
+import { MAX_THEME_NAME, MAX_THEMES, themeAccess } from "./saved-themes.ts";
 import { type ThemeDraft, theme } from "./theme.svelte.ts";
 import type { ThemeFamily } from "./theme.ts";
 import { visitContext } from "./visit.ts";
@@ -51,7 +51,13 @@ let error = $state<ReturnType<typeof theme.saveEditor>>();
 const errors = {
 	blank: m.theme_blank,
 	taken: m.theme_taken,
-	full: m.theme_full,
+	// Two devices together can bring more than 20: then it says how many to delete.
+	full: () => {
+		const count = theme.saved.length;
+		return count > MAX_THEMES
+			? m.theme_over({ count, over: count - MAX_THEMES + 1 })
+			: m.theme_full();
+	},
 	storage: m.theme_storage,
 	missing: m.theme_missing,
 };

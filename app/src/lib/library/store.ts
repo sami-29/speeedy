@@ -392,6 +392,12 @@ export type LibraryStore = {
 	setCurrent(id: string | null): Promise<void>;
 
 	setSetting(key: string, value: unknown): Promise<void>;
+	/**
+	 * Rewrites a setting as of `changedAt`, keeping whose it is and whether it stays here: Sync
+	 * settling a clash on a value it brought (ticket 98). Nothing changes unless the setting is
+	 * held and older than `changedAt`.
+	 */
+	reviseSetting(key: string, value: unknown, changedAt: number): Promise<void>;
 	/** Only what was set, each with its own change time. Nothing is filled from defaults. */
 	settings(): Promise<Record<string, SettingEntry>>;
 	setDailyGoal(change: {
@@ -1083,6 +1089,15 @@ export function createLibraryStore(
 				changedAt: now(),
 				...stamp,
 			});
+			await tx.done;
+		},
+
+		async reviseSetting(key, value, changedAt) {
+			const db = await database();
+			const tx = db.transaction("settings", "readwrite");
+			const held = await tx.store.get(key);
+			if (held !== undefined && held.changedAt < changedAt)
+				await tx.store.put({ ...held, value, changedAt });
 			await tx.done;
 		},
 

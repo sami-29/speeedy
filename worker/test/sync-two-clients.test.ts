@@ -394,6 +394,63 @@ describe("two devices of one Account, through the real Worker", () => {
 		expect(laptop.library.settings.wpm?.value).toBe(500);
 	});
 
+	it("Custom Themes made, edited and deleted on one device reach the other; the theme in use stays put (ticket 98)", async () => {
+		const { laptop, phone } = await twoDevices("themes@example.com");
+		const linen = {
+			name: "Linen",
+			family: "cozy",
+			picks: { light: { paper: "#fef3dd" }, dark: {} },
+		};
+		laptop.library.settings = {
+			"customTheme:linen": { value: linen, changedAt: laptop.tick() },
+			"customTheme:sky": {
+				value: { ...linen, name: "Sky" },
+				changedAt: laptop.tick(),
+			},
+			// The device's own: which theme is in use, and light or dark.
+			"speeedy.customThemes": { value: { activeId: "linen" }, changedAt: 1 },
+			appearance: { value: "dark", changedAt: 1 },
+		};
+		expect(await laptop.sync()).toMatchObject({ status: "synced" });
+		phone.tick(60_000);
+		expect(await phone.sync()).toMatchObject({ status: "synced" });
+		expect(Object.keys(phone.library.settings).sort()).toEqual([
+			"customTheme:linen",
+			"customTheme:sky",
+		]);
+
+		// The phone renames one and deletes the other; the laptop's later edit to the deleted
+		// one, made offline, does not bring it back.
+		phone.library.settings = {
+			...phone.library.settings,
+			"customTheme:linen": {
+				value: { ...linen, name: "Linen 2" },
+				changedAt: phone.tick(),
+			},
+			"customTheme:sky": { value: { deleted: true }, changedAt: phone.tick() },
+		};
+		laptop.library.settings = {
+			...laptop.library.settings,
+			"customTheme:sky": {
+				value: { ...linen, name: "Sky", picks: { light: {}, dark: {} } },
+				changedAt: laptop.tick(120_000),
+			},
+		};
+		await phone.sync();
+		await laptop.sync();
+		await phone.sync();
+		for (const each of [laptop, phone]) {
+			expect(each.library.settings["customTheme:linen"]?.value).toEqual({
+				...linen,
+				name: "Linen 2",
+			});
+			expect(each.library.settings["customTheme:sky"]?.value).toEqual({
+				deleted: true,
+			});
+		}
+		expect(phone.library.settings).not.toHaveProperty("appearance");
+	});
+
 	it("a delete on one device removes the document from the other, and its Sessions stay", async () => {
 		const { laptop, phone } = await twoDevices("delete@example.com");
 		const id = await laptop.add(doc("Soon to be deleted."));

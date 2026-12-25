@@ -5,6 +5,7 @@
 	"type": "module",
 	"exports": {
 		".": "./src/index.ts",
+		"./custom-theme": "./src/custom-theme.ts",
 		"./launcher": "./src/launcher.ts"
 	},
 	"scripts": {
