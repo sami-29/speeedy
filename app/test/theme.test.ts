@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { customTheme } from "../src/lib/custom-theme.ts";
+import { THEMES_KEY } from "../src/lib/saved-themes.ts";
 import {
 	APPEARANCE_STORAGE_KEY,
 	applyTheme,
@@ -11,7 +13,7 @@ import {
 	THEME_COLORS,
 	THEME_STORAGE_KEY,
 } from "../src/lib/theme.ts";
-import { withThemeTable } from "../src/lib/theme-inline.ts";
+import { withThemeScript } from "../src/lib/theme-inline.ts";
 
 describe("readChoice", () => {
 	it("follows the system with the default family when nothing is saved", () => {
@@ -128,15 +130,15 @@ describe("applyTheme", () => {
 	});
 });
 
-// The pre-paint script in app.html repeats readChoice and resolveScheme in plain JS so the
+// The pre-paint script in app.html uses the same reader as the app so the
 // first paint is right. Run it against fakes and hold it to the TypeScript.
 describe("the pre-paint script in app.html", () => {
 	const template = readFileSync(
 		new URL("../src/app.html", import.meta.url),
 		"utf8",
 	);
-	// The page as served: hooks.server.ts writes the old-name table into it.
-	const html = withThemeTable(template);
+	// The page as served: hooks.server.ts bundles the theme reader into it.
+	const html = withThemeScript(template);
 	const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
 
 	function run(
@@ -162,7 +164,7 @@ describe("the pre-paint script in app.html", () => {
 
 	it("gets the old-name table from theme.ts, not a copy", () => {
 		expect(template).not.toContain('"night"');
-		expect(script).toContain(JSON.stringify(LEGACY_THEMES));
+		for (const key of Object.keys(LEGACY_THEMES)) expect(script).toContain(key);
 	});
 
 	const cases: [string | undefined, string | undefined, boolean][] = [
@@ -221,5 +223,121 @@ describe("the pre-paint script in app.html", () => {
 				document: { documentElement: { dataset } },
 			}),
 		).not.toThrow();
+	});
+});
+
+describe("the pre-paint script with saved Custom Themes", () => {
+	const saved = {
+		id: "a",
+		name: "Linen",
+		family: "cozy" as const,
+		picks: {
+			light: { paper: "#fffbee", ink: "#ffffff" },
+			dark: { paper: "#102030" },
+		},
+	};
+	const script =
+		/<script>([\s\S]*?)<\/script>/.exec(
+			withThemeScript(
+				readFileSync(new URL("../src/app.html", import.meta.url), "utf8"),
+			),
+		)?.[1] ?? "";
+
+	// Runs the script as served, with `list` as the saved themes and `activeId` in use.
+	function paint(
+		pathname: string,
+		dark: boolean,
+		stored: Record<string, string>,
+	) {
+		const properties: Record<string, string> = {};
+		const dataset: Record<string, string> = {};
+		const bar: string[] = [];
+		runInNewContext(script, {
+			document: {
+				documentElement: {
+					dataset,
+					style: {
+						setProperty: (key: string, value: string) => {
+							properties[key] = value;
+						},
+					},
+				},
+				querySelector: () => ({
+					setAttribute: (_: string, value: string) => bar.push(value),
+				}),
+			},
+			location: { pathname },
+			matchMedia: () => ({ matches: dark }),
+			localStorage: { getItem: (key: string) => stored[key] ?? null },
+		});
+		return { properties, dataset, bar };
+	}
+	const using = {
+		[THEMES_KEY]: JSON.stringify({ saved: [saved], activeId: "a" }),
+	};
+
+	it("paints the same tokens, tint and browser bar as the app, in light and dark, with no network", () => {
+		for (const side of ["light", "dark"] as const) {
+			const { properties, dataset, bar } = paint(
+				"/account/sign-in",
+				side === "dark",
+				using,
+			);
+			const { tokens, tintMax } = customTheme(
+				saved.family,
+				side,
+				saved.picks[side],
+			);
+			expect(dataset).toEqual({ theme: "cozy", scheme: side });
+			expect(bar).toEqual([saved.picks[side].paper]);
+			expect(properties["--tint-max"]).toBe(String(tintMax));
+			for (const [key, value] of Object.entries(tokens))
+				expect(properties[`--color-${key}`]).toBe(value);
+		}
+	});
+
+	it("stores only what was picked, so the colours worked out follow today's rules", () => {
+		const stored = JSON.parse(using[THEMES_KEY]);
+		expect(Object.keys(stored.saved[0].picks.light).sort()).toEqual([
+			"ink",
+			"paper",
+		]);
+		expect(using[THEMES_KEY]).not.toMatch(/on-accent|accent-hover|tintMax/);
+	});
+
+	it("leaves an untouched side to the stylesheet", () => {
+		const untouched = {
+			[THEMES_KEY]: JSON.stringify({
+				saved: [{ ...saved, picks: { light: {}, dark: saved.picks.dark } }],
+				activeId: "a",
+			}),
+		};
+		const { properties, bar } = paint("/library", false, untouched);
+		expect(properties).toEqual({});
+		expect(bar).toEqual([THEME_COLORS.cozy.light]);
+	});
+
+	it("keeps public pages on Editorial light", () => {
+		const { properties, dataset, bar } = paint("/plus", true, using);
+		expect(dataset).toEqual({ theme: "editorial", scheme: "light" });
+		expect(properties).toEqual({});
+		expect(bar).toEqual([]);
+	});
+
+	it("drops a damaged or unknown saved theme and keeps the starting Theme", () => {
+		for (const value of [
+			"{",
+			"[]",
+			JSON.stringify({ saved: [{ ...saved, family: "sepia" }], activeId: "a" }),
+			JSON.stringify({ saved: [{ ...saved, picks: null }], activeId: "a" }),
+			JSON.stringify({ saved: [saved], activeId: "gone" }),
+		]) {
+			const { properties, dataset } = paint("/library", false, {
+				[THEMES_KEY]: value,
+				[THEME_STORAGE_KEY]: "editorial",
+			});
+			expect(properties).toEqual({});
+			expect(dataset).toEqual({ theme: "editorial", scheme: "light" });
+		}
 	});
 });

@@ -1,8 +1,6 @@
 // A theme is a family (the look) plus an appearance (light, dark, or whatever the system
 // says). The root element carries both as `data-theme` and `data-scheme`; app.css does the
-// rest. src/app.html repeats readChoice and resolveScheme in plain JS for the first paint,
-// with LEGACY_THEMES written into it at build time (theme-inline.ts); test/theme.test.ts
-// holds the two together.
+// rest. The app shell bundles these rules for first paint (theme-inline.ts).
 
 export const THEME_FAMILIES = ["speeedy", "editorial", "cozy"] as const;
 export type ThemeFamily = (typeof THEME_FAMILIES)[number];

@@ -533,7 +533,7 @@ test("Server Voices ask once, continue on this device and return with word timin
 		route.fulfill({
 			json: {
 				plan: "plus",
-				features: { sync: true, serverVoices: true },
+				features: { sync: true, serverVoices: true, customThemes: true },
 				limits: {
 					voiceHoursPerMonth: 20,
 					syncBytes: 1000000000,

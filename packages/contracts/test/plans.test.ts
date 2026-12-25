@@ -111,7 +111,7 @@ describe("planSnapshot", () => {
 	it("is the free plan's features and limits for no Account", () => {
 		assert.deepEqual(planSnapshot(null), {
 			plan: "free",
-			features: { sync: false, serverVoices: false },
+			features: { sync: false, serverVoices: false, customThemes: false },
 			limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
 		});
 	});
@@ -119,7 +119,7 @@ describe("planSnapshot", () => {
 	it("is the plus plan's features and limits for an active plus entitlement", () => {
 		assert.deepEqual(planSnapshot(plusAccount), {
 			plan: "plus",
-			features: { sync: true, serverVoices: true },
+			features: { sync: true, serverVoices: true, customThemes: true },
 			limits: {
 				voiceHoursPerMonth: 20,
 				syncBytes: 1_000_000_000,

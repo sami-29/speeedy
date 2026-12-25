@@ -1,4 +1,5 @@
 <script lang="ts">
+import { readFeature } from "@speeedy/contracts";
 import { onMount } from "svelte";
 import "../app.css";
 import { readerBridge } from "#lib/command/bridge.svelte.ts";
@@ -13,16 +14,13 @@ import { m } from "#lib/paraglide/messages.js";
 import { deLocalizeUrl, localizeHref } from "#lib/paraglide/runtime.js";
 import UpdateNotice from "#lib/pwa/UpdateNotice.svelte";
 import { startUpdateWatch } from "#lib/pwa/updates.svelte.ts";
+import { type SavedTheme, themeAccess } from "#lib/saved-themes.ts";
 import { LEARN_LINKS, READ_LINKS } from "#lib/seo/links.ts";
 import ThemeEditor from "#lib/ThemeEditor.svelte";
 import { startErrorCapture, trackPageview } from "#lib/telemetry.ts";
 import { theme } from "#lib/theme.svelte.ts";
-import {
-	type Appearance,
-	applyTheme,
-	THEME_COLORS,
-	type ThemeFamily,
-} from "#lib/theme.ts";
+import { type Appearance, type ThemeFamily } from "#lib/theme.ts";
+import { paintTheme } from "#lib/theme-paint.ts";
 import VersionLink from "#lib/VersionLink.svelte";
 import Wordmark from "#lib/Wordmark.svelte";
 import { afterNavigate } from "$app/navigation";
@@ -66,10 +64,19 @@ afterNavigate(({ type, from, to }) => {
 
 let picker = $state<HTMLElement>();
 let themeButton = $state<HTMLButtonElement>();
-function openEditor() {
+let plus = $state<boolean | null>();
+const access = $derived(themeAccess(plus));
+let deleteFailed = $state(false);
+async function checkEditing() {
+	if (!picker?.matches(":popover-open")) return;
+	deleteFailed = false;
+	plus = undefined;
+	if (theme.saved.length) plus = await readFeature(fetch, "customThemes");
+}
+function openEditor(item?: SavedTheme) {
 	picker?.hidePopover();
 	readerBridge.current?.pause();
-	theme.startEditor();
+	theme.startEditor(item);
 }
 function closeEditor() {
 	theme.editor = undefined;
@@ -91,25 +98,7 @@ $effect(() => {
 	const family: ThemeFamily = inApp ? theme.family : "editorial";
 	const scheme = inApp ? theme.scheme : "light";
 	if (!inApp) theme.editor = undefined;
-	const root = document.documentElement;
-	applyTheme(root, family, scheme);
-	const colours = inApp ? theme.colours : undefined;
-	document
-		.querySelector('meta[name="theme-color"]')
-		?.setAttribute(
-			"content",
-			colours?.tokens.paper ?? THEME_COLORS[family][scheme],
-		);
-	if (!colours) return;
-	for (const [name, value] of Object.entries(colours.tokens)) {
-		root.style.setProperty(`--color-${name}`, value);
-	}
-	root.style.setProperty("--tint-max", String(colours.tintMax));
-	return () => {
-		for (const name of Object.keys(colours.tokens))
-			root.style.removeProperty(`--color-${name}`);
-		root.style.removeProperty("--tint-max");
-	};
+	return paintTheme(family, scheme, inApp ? theme.colours : undefined);
 });
 
 const nav = $derived([
@@ -179,8 +168,8 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 				popovertarget="theme-picker">{m.theme_button()}</button
 			>
 			<!-- No display class on the popover itself: it would beat the rule that hides it. -->
-			<div bind:this={picker} id="theme-picker" popover class="picker border-2 border-ink bg-paper p-s-3">
-				<div class="grid gap-s-3">
+			<div bind:this={picker} id="theme-picker" popover ontoggle={checkEditing} class="picker border-2 border-ink bg-paper p-s-2">
+				<div class="grid gap-s-2">
 				<fieldset class="grid gap-s-1">
 					<legend class="caption mb-s-1 text-ink-2">{m.theme_family_legend()}</legend>
 					{#each families as item (item.id)}
@@ -189,13 +178,37 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 								type="radio"
 								name="theme-family"
 								value={item.id}
-								checked={theme.family === item.id}
+								checked={!theme.active && theme.chosenFamily === item.id}
 								onchange={() => theme.setFamily(item.id)}
 							/>
 							{item.label}
 						</label>
 					{/each}
 				</fieldset>
+				{#if theme.saved.length}
+					<fieldset class="grid min-w-0">
+						<legend class="caption mb-s-1 text-ink-2">{m.theme_yours()}</legend>
+						{#each theme.saved as item (item.id)}
+							<div class="saved flex items-center gap-s-1 border-t border-rule">
+								<label class="choice label min-w-0 flex-1">
+									<input type="radio" name="theme-family" value={item.id}
+										checked={theme.active?.id === item.id} onchange={() => theme.setFamily(item)} />
+									<span class="wrap-anywhere">{item.name}</span>
+								</label>
+								<button type="button" class="label min-h-11 min-w-11 underline disabled:text-ink-3 disabled:no-underline"
+									disabled={!access.edit} aria-label={m.theme_edit_label({name:item.name})}
+									aria-describedby={access.note === "upgrade" ? `theme-plus-${item.id}` : undefined}
+									onclick={() => openEditor(item)}>{m.theme_edit()}</button>
+								{#if access.note === "upgrade"}<span id={`theme-plus-${item.id}`} class="caption text-ink-2">{m.nav_plus()}</span>{/if}
+								<button type="button" class="label min-h-11 underline"
+									aria-label={m.theme_delete_label({name:item.name})}
+									onclick={() => (deleteFailed = !theme.remove(item.id))}>{m.theme_delete()}</button>
+							</div>
+						{/each}
+						{#if access.note === "connect"}<p class="caption text-ink-2">{m.theme_connect()}</p>{/if}
+						{#if deleteFailed}<p class="caption" role="alert">{m.theme_storage()}</p>{/if}
+					</fieldset>
+				{/if}
 				<fieldset class="grid gap-s-1">
 					<legend class="caption mb-s-1 text-ink-2">{m.theme_appearance_legend()}</legend>
 					{#each appearances as item (item.id)}
@@ -204,14 +217,14 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 								type="radio"
 								name="theme-appearance"
 								value={item.id}
-								checked={theme.appearance === item.id}
+								checked={theme.chosenAppearance === item.id}
 								onchange={() => theme.setAppearance(item.id)}
 							/>
 							{item.label}
 						</label>
 					{/each}
 				</fieldset>
-				<button type="button" class="segment border-2 border-ink" onclick={openEditor}>{m.theme_make()}</button>
+				<button type="button" class="segment border-2 border-ink" onclick={() => openEditor()}>{m.theme_make()}</button>
 				</div>
 			</div>
 			<!-- The avatar: the (app) layout puts it here, so public pages never load it. -->
@@ -221,7 +234,9 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 </header>
 
 {#if inApp && theme.editor}
-	<ThemeEditor bind:draft={theme.editor} {families} onclose={closeEditor} />
+	{#key theme.editor.id}
+		<ThemeEditor bind:draft={theme.editor} {families} onclose={closeEditor} />
+	{/key}
 {/if}
 
 <LegacyNotice />
@@ -280,7 +295,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 		top: 4.5rem;
 		right: var(--spacing-gutter);
 		margin: 0;
-		min-width: 14rem;
+		width: min(21rem, 100vw - 2 * var(--spacing-gutter));
 		max-height: calc(100dvh - 5rem);
 		overflow-y: auto;
 		border-radius: var(--radius-control);

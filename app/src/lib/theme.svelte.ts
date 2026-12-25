@@ -1,55 +1,88 @@
 import { browser } from "$app/env";
-import { customTheme, type ThemeColours } from "./custom-theme.ts";
+import { deviceStorage } from "./device-storage.ts";
+import {
+	chooseTheme,
+	deleteTheme,
+	readThemeChoice,
+	type SavedTheme,
+	saveTheme,
+} from "./saved-themes.ts";
 import {
 	APPEARANCE_STORAGE_KEY,
 	type Appearance,
 	DARK_QUERY,
-	DEFAULT_FAMILY,
-	readChoice,
 	resolveScheme,
 	type Scheme,
 	THEME_STORAGE_KEY,
 	type ThemeFamily,
 } from "./theme.ts";
+import { sideColours } from "./theme-paint.ts";
 
-export type ThemeDraft = {
-	family: ThemeFamily;
-	side: Scheme;
-	picks: Record<Scheme, Partial<ThemeColours>>;
-};
+export type ThemeDraft = Omit<SavedTheme, "id"> & { id?: string; side: Scheme };
+export type ThemeChoice = ThemeFamily | SavedTheme;
 
-// The reader's theme and appearance, kept in localStorage (no cookie), and the system's
-// light or dark setting, followed live. The root layout applies it to every page.
 class ThemeState {
-	chosenFamily = $state<ThemeFamily>(DEFAULT_FAMILY);
-	chosenAppearance = $state<Appearance>("system");
-	previewFamilyChoice = $state<ThemeFamily>();
+	private storage = deviceStorage();
+	private choice = $state.raw(readThemeChoice(this.storage));
+	get saved() {
+		return this.choice.saved;
+	}
+	get active() {
+		return this.choice.active;
+	}
+	get chosenFamily() {
+		return this.choice.family;
+	}
+	get chosenAppearance() {
+		return this.choice.appearance;
+	}
+	previewFamilyChoice = $state.raw<ThemeChoice>();
 	previewAppearanceChoice = $state<Appearance>();
 	systemDark = $state(false);
 	editor = $state<ThemeDraft>();
 
-	startEditor() {
-		this.editor ??= {
-			family: this.family,
+	startEditor(item?: SavedTheme) {
+		this.editor = {
+			id: item?.id,
+			name: item?.name ?? "",
+			family: item?.family ?? this.chosenFamily,
 			side: this.scheme,
-			picks: { light: {}, dark: {} },
+			picks: { light: { ...item?.picks.light }, dark: { ...item?.picks.dark } },
 		};
 	}
 
-	// A side stays exactly as in the stylesheet until its first edit.
-	colours = $derived.by(() => {
-		if (!this.editor || this.previewFamilyChoice) return;
-		const picks = this.editor.picks[this.scheme];
-		if (Object.keys(picks).length)
-			return customTheme(this.family, this.scheme, picks);
-	});
-
-	/** The family on screen: the palette preview, editor, or saved choice. */
-	get family(): ThemeFamily {
-		return this.previewFamilyChoice ?? this.editor?.family ?? this.chosenFamily;
+	saveEditor(draft: ThemeDraft) {
+		const result = saveTheme(this.storage, draft);
+		if (!result.ok) return result.reason;
+		this.choice = {
+			...this.choice,
+			saved: result.saved,
+			active: result.active,
+			family: draft.family,
+		};
+		this.editor = undefined;
 	}
 
-	/** The appearance on screen: the palette preview, editor, or saved choice. */
+	remove(id: string) {
+		const result = deleteTheme(this.storage, id);
+		if (!result.ok) return false;
+		if (this.editor?.id === id) this.editor = undefined;
+		this.choice = {
+			...this.choice,
+			saved: result.saved,
+			active: result.active,
+		};
+		return true;
+	}
+
+	private shown = $derived(
+		this.previewFamilyChoice ?? this.editor ?? this.active ?? this.chosenFamily,
+	);
+
+	get family(): ThemeFamily {
+		return typeof this.shown === "string" ? this.shown : this.shown.family;
+	}
+
 	get appearance(): Appearance {
 		return (
 			this.previewAppearanceChoice ?? this.editor?.side ?? this.chosenAppearance
@@ -57,19 +90,14 @@ class ThemeState {
 	}
 
 	scheme = $derived(resolveScheme(this.appearance, this.systemDark));
+	colours = $derived(
+		typeof this.shown === "string"
+			? undefined
+			: sideColours(this.shown, this.scheme),
+	);
 
 	constructor() {
 		if (!browser) return;
-		try {
-			const choice = readChoice(
-				localStorage.getItem(THEME_STORAGE_KEY),
-				localStorage.getItem(APPEARANCE_STORAGE_KEY),
-			);
-			this.chosenFamily = choice.family;
-			this.chosenAppearance = choice.appearance;
-		} catch {
-			// Storage can be blocked; the defaults stand.
-		}
 		const query = matchMedia(DARK_QUERY);
 		this.systemDark = query.matches;
 		query.addEventListener("change", (event) => {
@@ -77,41 +105,43 @@ class ThemeState {
 		});
 	}
 
-	setFamily(family: ThemeFamily) {
-		this.previewFamilyChoice = undefined;
+	setFamily(choice: ThemeChoice) {
+		this.clearPreview();
 		this.editor = undefined;
-		this.chosenFamily = family;
-		this.save();
+		chooseTheme(this.storage, choice);
+		this.choice = {
+			...this.choice,
+			family: typeof choice === "string" ? choice : choice.family,
+			active: typeof choice === "string" ? undefined : choice,
+		};
+		this.persistAppearance();
 	}
 
 	setAppearance(appearance: Appearance) {
-		this.previewAppearanceChoice = undefined;
+		this.clearPreview();
 		this.editor = undefined;
-		this.chosenAppearance = appearance;
-		this.save();
+		this.choice = { ...this.choice, appearance };
+		this.persistAppearance();
 	}
 
-	/** Show a family while the palette highlights it; nothing is saved. */
-	previewFamily(family: ThemeFamily) {
-		this.previewFamilyChoice = family;
+	previewFamily(choice: ThemeChoice) {
+		this.previewFamilyChoice = choice;
 	}
 
-	/** Show an appearance while the palette highlights it; nothing is saved. */
 	previewAppearance(appearance: Appearance) {
 		this.previewAppearanceChoice = appearance;
 	}
 
-	/** Drop any live preview and show the saved choice again. */
 	clearPreview() {
 		this.previewFamilyChoice = undefined;
 		this.previewAppearanceChoice = undefined;
 	}
 
 	// Both keys are written together, so an old "night" value never outlives a new choice.
-	private save() {
+	private persistAppearance() {
 		try {
-			localStorage.setItem(THEME_STORAGE_KEY, this.chosenFamily);
-			localStorage.setItem(APPEARANCE_STORAGE_KEY, this.chosenAppearance);
+			this.storage?.setItem(THEME_STORAGE_KEY, this.chosenFamily);
+			this.storage?.setItem(APPEARANCE_STORAGE_KEY, this.chosenAppearance);
 		} catch {
 			// The choice still applies for this page.
 		}
