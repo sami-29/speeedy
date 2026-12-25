@@ -148,6 +148,26 @@ Sent by: the app. Schema version 1.
 | `lifetime_sessions` | one of `1`, `2-5`, `6-20`, `21-plus` | yes |
 | `exp_pipeline_check` | one of `off`, `on` | no |
 
+## `theme_editor_opened`
+
+A reader opened the Custom Theme editor, to make a theme or edit one. A count only: no colour, no name and no starting Theme.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `theme_saved`
+
+A Custom Theme was saved. Sent only when the save worked. A count only: no colour, no name and no starting Theme.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
 ## `file_uploaded`
 
 A file was opened and read. Carries its format as one of a fixed list (`other` for the rest): no name, no size, no word count, no text.

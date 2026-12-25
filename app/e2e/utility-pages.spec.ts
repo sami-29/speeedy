@@ -12,7 +12,7 @@ const PAGES = [
 	{
 		path: "/plus",
 		h1: "Plus.",
-		title: "Speeedy Plus: Sync and Server Voices",
+		title: "Speeedy Plus: Sync, Server Voices and Custom Themes",
 		copy: true,
 	},
 	{
@@ -137,7 +137,7 @@ test.describe("/plus", () => {
 		);
 		const voices = body.indexOf("Server Voices");
 		const pays = body.indexOf(
-			"Plus pays for sync and Server Voices. What has been free stays free.",
+			"Plus pays for sync, Server Voices and Custom Themes. What has been free stays free.",
 		);
 		expect(sync).toBeGreaterThan(-1);
 		expect(voices).toBeGreaterThan(sync);
@@ -178,17 +178,23 @@ test.describe("/plus", () => {
 	});
 });
 
-test("the home page and Plus name only Custom Themes as next", async ({
+test("the home page and Plus list Custom Themes, and announce nothing as next", async ({
 	page,
 }) => {
 	for (const path of ["/", "/plus"]) {
 		await page.goto(path);
 		const main = page.locator("main");
-		await expect(main).toContainText("Next for Plus: Custom Themes");
+		await expect(main).toContainText("Custom Themes");
 		await expect(main).not.toContainText(
-			/AI Recaps|Speed-Reading Course|as they ship/i,
+			/Next for Plus|AI Recaps|Speed-Reading Course|as they ship/i,
 		);
 	}
+	await page.goto("/plus");
+	await expect(page.locator("#themes")).toContainText("up to 20 themes");
+	await expect(page.locator("#themes")).toContainText("keep working");
+	await expect(page.locator("#free")).toContainText(
+		"The three built-in Themes, and trying the Custom Theme editor",
+	);
 	await expect(page.locator("#promotions")).toContainText(
 		"No promotions, unless you want them",
 	);

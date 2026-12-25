@@ -309,3 +309,69 @@ test("a failed plan check leaves the name and colours ready to save on retry", a
 		"#fffbee",
 	);
 });
+
+type Sent = { event: string; properties: Record<string, unknown> };
+
+/** The Custom Theme events the page posts to /api/e, in the order they arrive. */
+async function themeEvents(page: Page) {
+	const sent: Sent[] = [];
+	await page.route("**/api/e", async (route) => {
+		const body = route.request().postDataJSON() as { events: Sent[] };
+		sent.push(...body.events.filter((e) => e.event.startsWith("theme_")));
+		await route.fulfill({ status: 204 });
+	});
+	return sent;
+}
+const names = (sent: Sent[]) => sent.map((e) => e.event);
+
+test("the editor opening and a theme saving are counted, a refused save is not, and nothing says which colours", async ({
+	page,
+}) => {
+	const sent = await themeEvents(page);
+	await fakeApi(page, "/api/plan", [200, plus]);
+	await page.goto("/library");
+	const editor = await open(page);
+	await editor.getByLabel("Start from").selectOption("cozy");
+	await editor.getByLabel("Background hex").fill("#fffbee");
+	await editor.getByRole("button", { name: "Save" }).click();
+	await expect(editor.getByText("Give the theme a name.")).toBeVisible();
+	await editor.getByLabel("Theme name").fill("Linen");
+	await editor.getByRole("button", { name: "Save" }).click();
+	await expect(editor).toHaveCount(0);
+	const again = await open(page);
+	await again.getByLabel("Theme name").fill("linen");
+	await again.getByRole("button", { name: "Save" }).click();
+	await expect(again.getByText("Another theme has that name.")).toBeVisible();
+	await again.getByLabel("Theme name").fill("Sage");
+	await again.getByRole("button", { name: "Save" }).click();
+	await expect(again).toHaveCount(0);
+	await expect
+		.poll(() => names(sent), { timeout: 10_000 })
+		.toEqual([
+			"theme_editor_opened",
+			"theme_saved",
+			"theme_editor_opened",
+			"theme_saved",
+		]);
+	for (const { properties } of sent) {
+		expect(
+			Object.keys(properties).filter((key) => !key.startsWith("exp_")),
+		).toEqual([]);
+	}
+	expect(JSON.stringify(sent)).not.toMatch(/linen|sage|fffbee|cozy/i);
+});
+
+test("opening the editor without Plus is counted, and Cancel sends nothing more", async ({
+	page,
+}) => {
+	const sent = await themeEvents(page);
+	await fakeApi(page, "/api/plan", [200, planSnapshot(null)]);
+	await page.goto("/library");
+	const editor = await open(page);
+	await editor.getByRole("button", { name: "Cancel" }).click();
+	await expect(editor).toHaveCount(0);
+	await open(page);
+	await expect
+		.poll(() => names(sent), { timeout: 10_000 })
+		.toEqual(["theme_editor_opened", "theme_editor_opened"]);
+});
