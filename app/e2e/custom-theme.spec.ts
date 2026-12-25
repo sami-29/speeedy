@@ -455,12 +455,15 @@ test("while the editor is open, the palette's highlights leave it be, and a choi
 	await editor.getByLabel("Background hex").fill("#669988");
 	const bar = page.locator('meta[name="theme-color"]');
 	await expect(bar).toHaveAttribute("content", "#669988");
+	// The draft's own notes: its Buttons and You are here are darkened on this Background.
+	const notes = editor.getByText(/Darkened|Lightened/);
+	await expect(notes).toHaveText([/Darkened/, /Darkened/]);
 	await page.keyboard.press("Control+Shift+P");
 	await page.keyboard.type("theme: cozy");
 	await expect(page.getByRole("option", { name: /Theme: Cozy/ })).toBeVisible();
 	await expect(bar).toHaveAttribute("content", "#669988");
 	await expect(page.locator("html")).toHaveAttribute("data-theme", "editorial");
-	await expect(editor.getByText(/Darkened|Lightened/)).toHaveCount(0);
+	await expect(notes).toHaveText([/Darkened/, /Darkened/]);
 	await page.keyboard.press("Enter");
 	await expect(editor).toHaveCount(0);
 	await expect(page.locator("html")).toHaveAttribute("data-theme", "cozy");
