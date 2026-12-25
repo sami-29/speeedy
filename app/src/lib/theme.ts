@@ -1,11 +1,14 @@
 // A theme is a family (the look) plus an appearance (light, dark, or whatever the system
 // says). The root element carries both as `data-theme` and `data-scheme`; app.css does the
-// rest. src/app.html repeats readChoice and resolveScheme in plain JS for the first paint,
-// with LEGACY_THEMES written into it at build time (theme-inline.ts); test/theme.test.ts
-// holds the two together.
+// rest. The app shell bundles these rules for first paint (theme-inline.ts).
 
-export const THEME_FAMILIES = ["speeedy", "editorial", "cozy"] as const;
-export type ThemeFamily = (typeof THEME_FAMILIES)[number];
+import {
+	THEME_FAMILIES,
+	type ThemeFamily,
+} from "@speeedy/contracts/custom-theme";
+
+// One list of starting Themes, shared with the check Sync holds Custom Themes to.
+export { THEME_FAMILIES, type ThemeFamily };
 
 export const APPEARANCES = ["system", "light", "dark"] as const;
 export type Appearance = (typeof APPEARANCES)[number];
@@ -35,8 +38,8 @@ const isAppearance = (value: string | null): value is Appearance =>
 /**
  * Theme names saved before the families were renamed, and what each reads as now. The
  * appearance applies only when none was saved. Night was Paper in dark; Paper is Editorial;
- * the old Classic family is the Speeedy look. This is the one table: the pre-paint script in
- * app.html gets it written in at build time.
+ * the old Classic family is the Speeedy look. This is the one table: the first-paint bundle
+ * (theme-first-paint.ts) bundles `readChoice`, through `readThemeChoice`, and so this table.
  */
 export const LEGACY_THEMES: Readonly<
 	Record<string, { family: ThemeFamily; appearance?: Scheme }>

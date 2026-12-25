@@ -344,6 +344,11 @@ describe("Account deletion: POST /api/account/delete (ticket 50)", () => {
 				`INSERT INTO billing_entitlements (account_id, plan, status, provider, as_of)
 				 VALUES (?1, 'plus', 'active', 'polar', ?2)`,
 			).bind(accountId, clock.now()),
+			// A synced Custom Theme (ticket 98).
+			env.DB.prepare(
+				`INSERT INTO sync_settings (account_id, key, value_json, changed_at, seq)
+				 VALUES (?1, 'customTheme:t1', '{"deleted":true}', ?2, 1)`,
+			).bind(accountId, clock.now()),
 		]);
 
 		const erasedAtPolar: string[] = [];
@@ -381,6 +386,11 @@ describe("Account deletion: POST /api/account/delete (ticket 50)", () => {
 			await env.DB.prepare(
 				"SELECT 1 FROM billing_entitlements WHERE account_id = ?1",
 			)
+				.bind(accountId)
+				.first(),
+		).toBeNull();
+		expect(
+			await env.DB.prepare("SELECT 1 FROM sync_settings WHERE account_id = ?1")
 				.bind(accountId)
 				.first(),
 		).toBeNull();

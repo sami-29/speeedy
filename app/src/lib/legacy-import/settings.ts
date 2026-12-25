@@ -1,3 +1,4 @@
+import { isHexColour } from "@speeedy/contracts/custom-theme";
 import { BED_IDS, type BedId } from "../audio/beds.ts";
 import { AUDIO_PREFS_KEY, clampPitch, clampVolume } from "../audio/prefs.ts";
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
@@ -112,16 +113,12 @@ const FONT_IDS: Record<string, string> = {
 	"IBM Plex Mono": "ibm-plex-mono",
 };
 
-const HEX = /^#[0-9a-f]{6}$/i;
-
 const number = (value: unknown): number | undefined =>
 	typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const bool = (value: unknown): boolean | undefined =>
 	typeof value === "boolean" ? value : undefined;
 const colour = (value: unknown, legacyDefault: string): string | undefined =>
-	typeof value === "string" &&
-	HEX.test(value) &&
-	value.toLowerCase() !== legacyDefault
+	isHexColour(value) && value.toLowerCase() !== legacyDefault
 		? value.toLowerCase()
 		: undefined;
 

@@ -1,6 +1,6 @@
 import { isSessionLanguage } from "@speeedy/contracts";
 import { SyncError } from "./errors.ts";
-import { isSettingValue, SYNCED_SETTINGS } from "./settings.ts";
+import { claimsSetting, isSettingTime, isSettingValue } from "./settings.ts";
 import type { Push } from "./types.ts";
 
 /**
@@ -58,13 +58,15 @@ const isSession = (each: unknown) =>
 	(each.language === undefined || isSessionLanguage(each.language)) &&
 	(each.languageChangedAt === undefined || isCount(each.languageChangedAt));
 
-const synced = new Set(SYNCED_SETTINGS);
-
-/** A setting that syncs holds a value of its kind; any other key is dropped by the merge. */
-const isSetting = ([key, entry]: [string, unknown]) =>
+/**
+ * Whether a push could carry `entry` under `key`: a setting time, and a value of its kind when
+ * the key claims to be a setting that syncs. A device leaves any other out of its pass, and a
+ * restore skips it, so one bad row never stops the rest (security review of ticket 98, M3).
+ */
+export const isPushableSetting = (key: string, entry: unknown): boolean =>
 	isRecord(entry) &&
-	isCount(entry.changedAt) &&
-	(!synced.has(key) || isSettingValue(key, entry.value));
+	isSettingTime(entry.changedAt) &&
+	(!claimsSetting(key) || isSettingValue(key, entry.value));
 
 const isGoalChange = (each: unknown) =>
 	isRecord(each) &&
@@ -95,7 +97,9 @@ export function checkPush(push: unknown): asserts push is Push {
 		every(push.tombstones, isTombstone) &&
 		every(push.sessions, isSession) &&
 		isRecord(push.settings) &&
-		Object.entries(push.settings).every(isSetting) &&
+		Object.entries(push.settings).every(([key, entry]) =>
+			isPushableSetting(key, entry),
+		) &&
 		every(push.dailyGoalChanges, isGoalChange) &&
 		every(push.trainingResults, isTrainingResult);
 	if (!valid) {

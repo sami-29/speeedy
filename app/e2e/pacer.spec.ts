@@ -131,10 +131,12 @@ test.describe("Reading Mode switch", () => {
 		await expect(word(page)).toHaveText(/^s[3-9]/, { timeout: 12_000 });
 		await page.getByRole("button", { name: "Pause" }).click();
 		await modeButton(page, "Pacer").click();
+		await expect(now(page).first()).toBeVisible();
 		await focusPage(page);
 		await page.keyboard.press("ArrowLeft");
+		// The word's node is replaced as the highlight moves, so wait for it before reading it.
+		await expect.poll(() => nowText(page)).toMatch(/^s\d+a$/);
 		const back = await nowText(page);
-		expect(back).toMatch(/^s\d+a$/);
 		await modeButton(page, "RSVP").click();
 		await expect(word(page)).toHaveText(back);
 	});

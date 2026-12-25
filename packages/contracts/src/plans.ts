@@ -6,7 +6,7 @@
 export const PLAN_IDS = ["free", "plus"] as const;
 export type PlanId = (typeof PLAN_IDS)[number];
 
-export const FEATURES = ["sync", "serverVoices"] as const;
+export const FEATURES = ["sync", "serverVoices", "customThemes"] as const;
 export type Feature = (typeof FEATURES)[number];
 
 export const LIMIT_NAMES = [
@@ -53,12 +53,12 @@ export interface Plan {
 
 export const PLANS = {
 	free: {
-		features: { sync: false, serverVoices: false },
+		features: { sync: false, serverVoices: false, customThemes: false },
 		limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
 		prices: {},
 	},
 	plus: {
-		features: { sync: true, serverVoices: true },
+		features: { sync: true, serverVoices: true, customThemes: true },
 		limits: {
 			voiceHoursPerMonth: 20,
 			syncBytes: 1_000_000_000,
@@ -211,4 +211,13 @@ async function fetchPlan(fetchImpl: FetchLike): Promise<PlanSnapshot | null> {
 	} catch {
 		return null;
 	}
+}
+
+/** A failed check offers a retry instead of directing a paying reader to Plus. */
+export async function readFeature(
+	fetchImpl: FetchLike,
+	feature: Feature,
+): Promise<boolean | null> {
+	const snapshot = await fetchPlan(fetchImpl);
+	return snapshot ? snapshotHasFeature(snapshot, feature) : null;
 }

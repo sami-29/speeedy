@@ -200,7 +200,9 @@ export async function pushSync(
 	fetcher: typeof fetch,
 	push: Push,
 	account: string,
-): Promise<{ cursor: string; refused: Refusal[] } | SyncFailure> {
+): Promise<
+	{ cursor: string; refused: Refusal[]; leftOut: string[] } | SyncFailure
+> {
 	const answer = await call(
 		fetcher,
 		"/api/sync/push",
@@ -209,7 +211,16 @@ export async function pushSync(
 	);
 	if (isFailure(answer)) return answer;
 	if (answer.status !== 200) return failureOf(answer);
-	return (await answer.json()) as { cursor: string; refused: Refusal[] };
+	const body = (await answer.json()) as {
+		cursor: string;
+		refused: Refusal[];
+		leftOut?: unknown;
+	};
+	// `leftOut`: the Custom Theme keys a cap kept out. A Worker from before it names none.
+	const leftOut = Array.isArray(body.leftOut)
+		? body.leftOut.filter((key): key is string => typeof key === "string")
+		: [];
+	return { cursor: body.cursor, refused: body.refused, leftOut };
 }
 
 /**

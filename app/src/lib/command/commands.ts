@@ -20,6 +20,7 @@ import {
 } from "#lib/reader/presets.ts";
 import type { ReaderSettings } from "#lib/reader/settings.ts";
 import { SPEED_ZONES, zoneFor } from "#lib/reader/zones.ts";
+import type { SavedTheme } from "#lib/saved-themes.ts";
 import {
 	APPEARANCES,
 	type Appearance,
@@ -39,7 +40,7 @@ export type CommandInput = {
 };
 
 export type CommandAction =
-	| { kind: "theme-family"; family: ThemeFamily }
+	| { kind: "theme-family"; family: ThemeFamily | SavedTheme }
 	| { kind: "appearance"; appearance: Appearance }
 	| { kind: "sound-set"; set: SoundSetId }
 	| { kind: "bed"; bed: BedId }
@@ -57,7 +58,7 @@ export type CommandAction =
 	| { kind: "jump-percent"; percent: number };
 
 export type PreviewAction =
-	| { kind: "theme-family"; family: ThemeFamily }
+	| { kind: "theme-family"; family: ThemeFamily | SavedTheme }
 	| { kind: "appearance"; appearance: Appearance }
 	| { kind: "sound-set"; set: SoundSetId }
 	| { kind: "font"; family: FontFamily };
@@ -85,6 +86,8 @@ export type CommandDocument = {
 
 export type CommandCatalogContext = {
 	family: ThemeFamily;
+	savedThemes?: readonly SavedTheme[];
+	activeThemeId?: string;
 	appearance: Appearance;
 	soundSet: SoundSetId;
 	beds: readonly BedId[];
@@ -214,10 +217,20 @@ export function buildCommands(ctx: CommandCatalogContext): CommandItem[] {
 		id: `theme-${family}`,
 		label: m.command_theme({ name: themeName(family) }),
 		aliases: ["theme", "colour", "color"],
-		active: ctx.family === family,
+		active: !ctx.activeThemeId && ctx.family === family,
 		preview: { kind: "theme-family", family },
 		action: { kind: "theme-family", family },
 	}));
+	for (const theme of ctx.savedThemes ?? []) {
+		themeCommands.push({
+			id: `theme-custom-${theme.id}`,
+			label: m.command_theme({ name: theme.name }),
+			aliases: ["theme", "colour", "color"],
+			active: ctx.activeThemeId === theme.id,
+			preview: { kind: "theme-family", family: theme },
+			action: { kind: "theme-family", family: theme },
+		});
+	}
 	commands.push({
 		id: "themes",
 		label: m.command_all_themes(),

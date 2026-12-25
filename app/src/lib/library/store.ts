@@ -301,6 +301,11 @@ const signedInStamp = async (meta: {
 }): Promise<{ owner?: string }> =>
 	ownedBy((await meta.get(SIGNED_IN_KEY))?.value);
 type MetaReader = { get(key: string): Promise<MetaRecord | undefined> };
+/** The Accounts an `accountsSeen` record lists. */
+const accountsIn = (seen: MetaRecord | undefined): string[] =>
+	Array.isArray(seen?.value)
+		? seen.value.filter((each): each is string => typeof each === "string")
+		: [];
 const removalsIn = async (meta: MetaReader): Promise<number> => {
 	const held = (await meta.get(REMOVALS_KEY))?.value;
 	return isNumber(held) ? held : 0;
@@ -391,9 +396,32 @@ export type LibraryStore = {
 	currentId(): Promise<string | null>;
 	setCurrent(id: string | null): Promise<void>;
 
-	setSetting(key: string, value: unknown): Promise<void>;
+	/**
+	 * Sets a setting as of now, for the Account signed in. `unowned`: for nobody, so the next Sync
+	 * pass asks before it goes up, as for a setting changed signed out (ticket 98, M2).
+	 */
+	setSetting(
+		key: string,
+		value: unknown,
+		options?: { unowned?: true },
+	): Promise<void>;
+	/**
+	 * Rewrites a setting as of `changedAt`, keeping whose it is and whether it stays here: Sync
+	 * settling a clash on a value it brought (ticket 98). Nothing changes unless the setting is
+	 * held and older than `changedAt`.
+	 */
+	reviseSetting(key: string, value: unknown, changedAt: number): Promise<void>;
 	/** Only what was set, each with its own change time. Nothing is filled from defaults. */
 	settings(): Promise<Record<string, SettingEntry>>;
+	/**
+	 * Every setting as the device keeps it, with whose it is and whether it stays here, the
+	 * Account signed in (null signed out) and every Account seen, read at one moment.
+	 */
+	settingsWithOwners(): Promise<{
+		signedIn: string | null;
+		accountsSeen: string[];
+		settings: Record<string, SettingEntry>;
+	}>;
 	setDailyGoal(change: {
 		minutes: number;
 		effectiveDate: string;
@@ -1070,19 +1098,30 @@ export function createLibraryStore(
 			else await db.put("meta", { key: CURRENT_KEY, value: id });
 		},
 
-		async setSetting(key, value) {
+		async setSetting(key, value, options) {
 			if (key === "") {
 				throw new LibraryError("invalid-argument", "A setting needs a name.");
 			}
 			const db = await database();
 			const tx = db.transaction(["settings", "meta"], "readwrite");
-			const stamp = await signedInStamp(tx.objectStore("meta"));
+			const stamp = options?.unowned
+				? {}
+				: await signedInStamp(tx.objectStore("meta"));
 			await tx.objectStore("settings").put({
 				key,
 				value,
 				changedAt: now(),
 				...stamp,
 			});
+			await tx.done;
+		},
+
+		async reviseSetting(key, value, changedAt) {
+			const db = await database();
+			const tx = db.transaction("settings", "readwrite");
+			const held = await tx.store.get(key);
+			if (held !== undefined && held.changedAt < changedAt)
+				await tx.store.put({ ...held, value, changedAt });
 			await tx.done;
 		},
 
@@ -1210,10 +1249,26 @@ export function createLibraryStore(
 
 		async accountsSeen() {
 			const db = await database();
-			const seen = await db.get("meta", ACCOUNTS_KEY);
-			return Array.isArray(seen?.value)
-				? seen.value.filter((each): each is string => typeof each === "string")
-				: [];
+			return accountsIn(await db.get("meta", ACCOUNTS_KEY));
+		},
+
+		async settingsWithOwners() {
+			const db = await database();
+			const tx = db.transaction(["settings", "meta"], "readonly");
+			const meta = tx.objectStore("meta");
+			const [all, signedIn, seen] = await Promise.all([
+				tx.objectStore("settings").getAll(),
+				signedInStamp(meta),
+				meta.get(ACCOUNTS_KEY),
+			]);
+			await tx.done;
+			return {
+				signedIn: signedIn.owner ?? null,
+				accountsSeen: accountsIn(seen),
+				settings: Object.fromEntries(
+					all.map(({ key, ...entry }) => [key, settingEntry(entry)]),
+				),
+			};
 		},
 
 		async syncRecords() {

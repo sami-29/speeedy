@@ -1,10 +1,24 @@
-import { LEGACY_THEMES } from "./theme.ts";
+import { build } from "vite";
 
-/** Where app.html's pre-paint script takes the old-name table. Valid JS as it stands: `{}`. */
-const MARKER = "/*speeedy-legacy-themes*/{}";
+// Bundle the same reader and colour rules as the hydrated app once at prerender.
+// The result runs synchronously inside the existing, CSP-hashed head script.
+const result = await build({
+	configFile: false,
+	logLevel: "silent",
+	build: {
+		write: false,
+		lib: {
+			entry: "src/lib/theme-first-paint.ts",
+			name: "theme",
+			formats: ["iife"],
+		},
+	},
+});
+const built = Array.isArray(result) ? result[0] : result;
+const code = built && "output" in built ? built.output[0]?.code : undefined;
+if (!code) throw new Error("Missing first-paint theme script");
+const script: string = code;
 
-/** Writes LEGACY_THEMES into the pre-paint script, so the page and readChoice share one table. */
-export function withThemeTable(html: string): string {
-	// A function, so `$` in the table is never read as a replacement pattern.
-	return html.replace(MARKER, () => JSON.stringify(LEGACY_THEMES));
+export function withThemeScript(html: string, appRoute = true): string {
+	return html.replace("/*speeedy-theme*/", () => (appRoute ? script : ""));
 }

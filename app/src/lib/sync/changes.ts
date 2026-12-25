@@ -14,6 +14,8 @@ const WRITES = {
 	setDeviceOnly: "rename",
 	savePosition: "position",
 	setSetting: "settings",
+	// Sync's own, but a rename that settles a clash of theme names must go up (ticket 98).
+	reviseSetting: "settings",
 	setDailyGoal: "settings",
 	addSession: "session-end",
 	addTrainingResult: "session-end",

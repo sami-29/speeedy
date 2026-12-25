@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
 	type FetchLike,
+	planSnapshot,
+	readFeature,
 	readPlan,
 	readPlusStatus,
 	snapshotHasFeature,
@@ -11,12 +13,12 @@ import {
 
 const FREE = {
 	plan: "free",
-	features: { sync: false, serverVoices: false },
+	features: { sync: false, serverVoices: false, customThemes: false },
 	limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
 };
 const PLUS = {
 	plan: "plus",
-	features: { sync: true, serverVoices: true },
+	features: { sync: true, serverVoices: true, customThemes: true },
 	limits: {
 		voiceHoursPerMonth: 20,
 		syncBytes: 1_000_000_000,
@@ -90,7 +92,10 @@ describe("readPlan", () => {
 			"plus",
 			{},
 			{ plan: "plus" },
-			{ ...PLUS, features: { sync: "yes", serverVoices: true } },
+			{
+				...PLUS,
+				features: { sync: "yes", serverVoices: true, customThemes: true },
+			},
 			{ ...PLUS, limits: { ...PLUS.limits, voiceHoursPerMonth: -1 } },
 			{ ...PLUS, plan: "gold" },
 		]) {
@@ -98,4 +103,32 @@ describe("readPlan", () => {
 			assert.deepEqual(snapshot, FREE, JSON.stringify(body));
 		}
 	});
+});
+
+it("allows saving Custom Themes only with active Plus and distinguishes a failed check", async () => {
+	const check = (body: unknown) =>
+		readFeature(fetchReturning(body).fetch, "customThemes");
+	assert.equal(
+		await check(
+			planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+		),
+		true,
+	);
+	assert.equal(await check(planSnapshot(null)), false);
+	assert.equal(
+		await check(
+			planSnapshot({ entitlement: { plan: "plus", status: "ended" } }),
+		),
+		false,
+	);
+	assert.equal(
+		await check({ ...PLUS, features: { sync: true, serverVoices: true } }),
+		null,
+	);
+	assert.equal(
+		await readFeature(async () => {
+			throw new TypeError("offline");
+		}, "customThemes"),
+		null,
+	);
 });

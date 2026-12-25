@@ -1,4 +1,5 @@
 <script lang="ts">
+import { isHexColour } from "@speeedy/contracts/custom-theme";
 import { m } from "#lib/paraglide/messages.js";
 import { theme } from "#lib/theme.svelte.ts";
 
@@ -9,6 +10,8 @@ let {
 	value,
 	fallback,
 	sub = false,
+	hex = false,
+	note,
 	onchange,
 }: {
 	id: string;
@@ -17,47 +20,76 @@ let {
 	resetLabel: string;
 	/** `#rrggbb`, or empty for the theme's colour. */
 	value: string;
-	/** The custom property that holds the theme's colour, for the swatch. */
+	/** A theme custom property, or the starting colour itself in the editor. */
 	fallback: string;
 	sub?: boolean;
+	hex?: boolean;
+	note?: string;
 	onchange: (value: string) => void;
 } = $props();
 
-// The swatch shows the theme's own colour until the reader picks one. A colour field takes
-// only a hex value, so it is read from the page, and again when the theme changes.
+let invalid = $state<string>();
+function change(next: string) {
+	invalid = undefined;
+	onchange(next);
+}
+
+// Reader settings use the computed theme colour until the reader picks one.
 let themed = $state("#000000");
 $effect(() => {
+	if (hex) return;
 	void theme.family;
 	void theme.scheme;
+	void theme.colours;
 	// The root's theme attributes are set by another effect: read once they are in.
 	const frame = requestAnimationFrame(() => {
 		const found = getComputedStyle(document.documentElement)
 			.getPropertyValue(fallback)
 			.trim();
-		if (/^#[0-9a-f]{6}$/i.test(found)) themed = found;
+		if (isHexColour(found)) themed = found;
 	});
 	return () => cancelAnimationFrame(frame);
 });
 </script>
 
-<div class="row" class:sub>
+<div class="row" class:sub class:hex>
 	<label class="label name" for={id}>{label}</label>
 	<span class="controls">
 		<button
 			type="button"
 			class="segment border-2 border-ink"
 			aria-label={resetLabel}
-			disabled={value === ""}
-			onclick={() => onchange("")}>{m.reader_theme_colour()}</button
+			disabled={value === "" && invalid === undefined}
+			onclick={() => change("")}>{hex ? m.theme_reset_button() : m.reader_theme_colour()}</button
 		>
 		<input
 			{id}
 			class="swatch border-2 border-ink bg-paper"
 			type="color"
-			value={value || themed}
-			oninput={(event) => onchange(event.currentTarget.value)}
+			value={value || (hex ? fallback : themed)}
+			oninput={(event) => change(event.currentTarget.value)}
 		/>
+		{#if hex}
+			<input
+				type="text"
+				class="code border-2 border-ink bg-paper"
+				aria-label={m.theme_hex({label})}
+				aria-invalid={invalid !== undefined}
+				aria-describedby={`${id}-note`}
+				autocomplete="off"
+				spellcheck="false"
+				value={invalid ?? (value || fallback)}
+				oninput={(event) => {
+					const text = event.currentTarget.value;
+					if (isHexColour(text)) change(text.toLowerCase());
+					else invalid = text;
+				}}
+			/>
+		{/if}
 	</span>
+	{#if hex}
+		<p class="caption text-ink-2" id={`${id}-note`} aria-live="polite">{invalid !== undefined ? m.theme_bad_hex() : note}</p>
+	{/if}
 </div>
 
 <style>
@@ -70,6 +102,42 @@ $effect(() => {
 		min-height: 52px;
 		padding-block: var(--spacing-s-1);
 		border-bottom: 2px solid var(--color-ink);
+	}
+
+	.hex {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 0 var(--spacing-s-1);
+		border-color: var(--color-rule);
+	}
+
+	.hex button {
+		order: 1;
+		padding-inline: var(--spacing-s-1);
+	}
+
+	.code {
+		width: 6rem;
+		height: 44px;
+		font-size: 1rem;
+		text-align: center;
+	}
+
+	.hex p {
+		grid-column: 1 / -1;
+	}
+
+	@media (max-width: 374px) {
+		.hex {
+			grid-template-columns: 1fr;
+		}
+		.hex .controls {
+			margin-inline-start: 0;
+			justify-content: space-between;
+		}
+		.hex .code {
+			flex: 1;
+		}
 	}
 
 	.sub .name {

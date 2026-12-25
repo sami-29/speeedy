@@ -218,6 +218,22 @@ const DECLARED_EVENTS = {
 			lifetime_sessions: { kind: "enum", values: LIFETIME_SESSIONS_BUCKETS },
 		},
 	},
+	theme_editor_opened: {
+		origin: "client",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"A reader opened the Custom Theme editor, to make a theme or edit one. A count only: no colour, no name and no starting Theme.",
+		props: {},
+	},
+	theme_saved: {
+		origin: "client",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"A Custom Theme was saved. Sent only when the save worked. A count only: no colour, no name and no starting Theme.",
+		props: {},
+	},
 	file_uploaded: {
 		origin: "client",
 		kind: "product",

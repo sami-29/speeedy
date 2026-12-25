@@ -765,3 +765,271 @@ describe("Sync server: /api/sync/* (ticket 53)", () => {
 		expect(p2.dailyGoalChanges.map((g) => g.id)).toEqual(["g1"]);
 	});
 });
+
+describe("Custom Themes in Sync (ticket 98)", () => {
+	const json = { "content-type": "application/json" };
+	const ok = { limit: async () => ({ success: true }) };
+	const bindings = { SYNC_LIMITER: ok, SYNC_PULL_LIMITER: ok };
+	const theme = (name: string, paper = "#fef3dd") => ({
+		name,
+		family: "cozy",
+		picks: { light: { paper }, dark: {} },
+	});
+	const pushAs =
+		(cookie: string) =>
+		(settings: Record<string, unknown>): Promise<Response> =>
+			call("/api/sync/push", {
+				cookie,
+				method: "POST",
+				headers: json,
+				body: JSON.stringify({ settings }),
+				bindings,
+			});
+	const pulledBy = async (cookie: string) =>
+		(
+			(await (await call("/api/sync/pull", { cookie, bindings })).json()) as {
+				settings: Record<string, { value: unknown; changedAt: number }>;
+			}
+		).settings;
+
+	it("keeps a well-formed theme and a deleted marker, and gives them back only to their Account", async () => {
+		const { cookie } = await signIn("themes@example.com");
+		const other = await signIn("other-themes@example.com");
+		const push = pushAs(cookie);
+		expect(
+			(
+				await push({
+					"customTheme:t1": { value: theme("<b>Linen</b>"), changedAt: NOW },
+					"customTheme:t2": { value: { deleted: true }, changedAt: NOW },
+				})
+			).status,
+		).toBe(200);
+		expect(await pulledBy(cookie)).toEqual({
+			"customTheme:t1": { value: theme("<b>Linen</b>"), changedAt: NOW },
+			"customTheme:t2": { value: { deleted: true }, changedAt: NOW },
+		});
+		expect(await pulledBy(other.cookie)).toEqual({});
+	});
+
+	it("refuses a malformed or oversized theme, or a theme key with a bad id, and stores none of the push", async () => {
+		const { cookie } = await signIn("bad-themes@example.com");
+		const push = pushAs(cookie);
+		const good = { value: theme("Linen"), changedAt: NOW };
+		const bad: Record<string, unknown>[] = [
+			{
+				"customTheme:t1": {
+					value: { ...theme("Linen"), extra: 1 },
+					changedAt: NOW,
+				},
+			},
+			{
+				"customTheme:t1": {
+					value: { ...theme("Linen"), family: "night" },
+					changedAt: NOW,
+				},
+			},
+			{ "customTheme:t1": { value: theme("L".repeat(41)), changedAt: NOW } },
+			{ "customTheme:t1": { value: theme("Linen", "#fff"), changedAt: NOW } },
+			{
+				"customTheme:t1": {
+					value: theme("Linen", "x".repeat(100_000)),
+					changedAt: NOW,
+				},
+			},
+			{ "customTheme:t1": { value: { deleted: false }, changedAt: NOW } },
+			{ "customTheme:t1": { value: theme("Linen"), changedAt: "now" } },
+			{ "customTheme:t1": { value: theme("Linen") } },
+			{ "customTheme:../t1": good },
+			{ "customTheme:": good },
+			{ [`customTheme:${"x".repeat(65)}`]: good },
+		];
+		for (const settings of bad) {
+			const res = await push({
+				wpm: { value: 400, changedAt: NOW },
+				...settings,
+			});
+			expect(res.status, JSON.stringify(settings).slice(0, 80)).toBe(400);
+		}
+		// Prototype-named keys, as JSON sends them.
+		for (const body of [
+			'{"settings":{"customTheme:t1":{"value":{"name":"A","family":"cozy","picks":{"light":{},"dark":{}},"__proto__":{"x":1}},"changedAt":1}}}',
+			'{"settings":{"customTheme:t1":{"value":{"name":"A","family":"cozy","picks":{"light":{"__proto__":"#000000"},"dark":{}}},"changedAt":1}}}',
+		]) {
+			const res = await call("/api/sync/push", {
+				cookie,
+				method: "POST",
+				headers: json,
+				body,
+				bindings,
+			});
+			expect(res.status).toBe(400);
+		}
+		expect(await pulledBy(cookie)).toEqual({});
+	});
+
+	it("keeps a deleted theme deleted when a device that was offline sends a later edit", async () => {
+		const { cookie } = await signIn("deleted-theme@example.com");
+		const push = pushAs(cookie);
+		await push({ "customTheme:t1": { value: theme("Linen"), changedAt: NOW } });
+		await push({
+			"customTheme:t1": { value: { deleted: true }, changedAt: NOW + 1 },
+		});
+		expect(
+			(
+				await push({
+					"customTheme:t1": {
+						value: theme("Linen", "#000000"),
+						changedAt: NOW + 9,
+					},
+				})
+			).status,
+		).toBe(200);
+		expect((await pulledBy(cookie))["customTheme:t1"]?.value).toEqual({
+			deleted: true,
+		});
+	});
+
+	/** Rows straight into D1, past what a push would check: `live` themes, then `deleted` markers. */
+	const holdThemes = (accountId: string, live: number, deleted = 0) =>
+		env.DB.batch(
+			Array.from({ length: live + deleted }, (_, n) =>
+				env.DB.prepare(
+					`INSERT INTO sync_settings (account_id, key, value_json, changed_at, seq)
+					 VALUES (?1, ?2, ?3, ?4, 0)`,
+				).bind(
+					accountId,
+					`customTheme:held${n}`,
+					JSON.stringify(n < live ? theme(`Held ${n}`) : { deleted: true }),
+					NOW,
+				),
+			),
+		);
+	const leftOut = async (res: Response) =>
+		((await res.json()) as { leftOut?: string[] }).leftOut;
+
+	it("past the cap on live themes, leaves a new theme out and names it, but still takes edits, deletes and every other record", async () => {
+		const { MAX_LIVE_THEMES } = await import("../src/sync");
+		const { cookie, accountId } = await signIn("full-themes@example.com");
+		const push = pushAs(cookie);
+		// The Account's Sync row first.
+		await push({ wpm: { value: 300, changedAt: NOW } });
+		await holdThemes(accountId, MAX_LIVE_THEMES, 5);
+		const res = await push({
+			wpm: { value: 420, changedAt: NOW + 1 },
+			"customTheme:new": { value: theme("New"), changedAt: NOW + 1 },
+			"customTheme:held0": { value: theme("Edited"), changedAt: NOW + 1 },
+			"customTheme:held2": { value: { deleted: true }, changedAt: NOW + 1 },
+			"customTheme:gone": { value: { deleted: true }, changedAt: NOW + 1 },
+		});
+		expect(res.status).toBe(200);
+		expect(await leftOut(res)).toEqual(["customTheme:new"]);
+		const pulled = await pulledBy(cookie);
+		expect(pulled.wpm?.value).toBe(420);
+		expect(pulled["customTheme:new"]).toBeUndefined();
+		expect(pulled["customTheme:held0"]?.value).toEqual(theme("Edited"));
+		expect(pulled["customTheme:held2"]?.value).toEqual({ deleted: true });
+		// Deleted markers have their own cap: this one is well under it.
+		expect(pulled["customTheme:gone"]?.value).toEqual({ deleted: true });
+	});
+
+	it("counts deleted markers apart, to their own cap, and always lets a live theme be deleted", async () => {
+		const { MAX_DELETED_THEMES } = await import("../src/sync");
+		const { cookie, accountId } = await signIn("many-deleted@example.com");
+		const push = pushAs(cookie);
+		await push({ wpm: { value: 300, changedAt: NOW } });
+		await holdThemes(accountId, 1, MAX_DELETED_THEMES);
+		const res = await push({
+			"customTheme:fresh": { value: theme("Fresh"), changedAt: NOW + 1 },
+			"customTheme:gone": { value: { deleted: true }, changedAt: NOW + 1 },
+			"customTheme:held0": { value: { deleted: true }, changedAt: NOW + 1 },
+		});
+		expect(res.status).toBe(200);
+		expect(await leftOut(res)).toEqual(["customTheme:gone"]);
+		const pulled = await pulledBy(cookie);
+		expect(pulled["customTheme:fresh"]?.value).toEqual(theme("Fresh"));
+		expect(pulled["customTheme:gone"]).toBeUndefined();
+		expect(pulled["customTheme:held0"]?.value).toEqual({ deleted: true });
+	});
+
+	it("takes new themes up to the cap and no further in one push, and names those it left out", async () => {
+		const { MAX_LIVE_THEMES } = await import("../src/sync");
+		const { cookie, accountId } = await signIn("nearly-full@example.com");
+		const push = pushAs(cookie);
+		await push({ wpm: { value: 300, changedAt: NOW } });
+		await holdThemes(accountId, MAX_LIVE_THEMES - 1);
+		const res = await push({
+			"customTheme:a": { value: theme("A"), changedAt: NOW },
+			"customTheme:b": { value: theme("B"), changedAt: NOW },
+		});
+		expect(res.status).toBe(200);
+		const out = (await leftOut(res)) ?? [];
+		expect(out).toHaveLength(1);
+		const pulled = await pulledBy(cookie);
+		const kept = ["customTheme:a", "customTheme:b"].filter(
+			(key) => key in pulled,
+		);
+		expect([...kept, ...out].sort()).toEqual([
+			"customTheme:a",
+			"customTheme:b",
+		]);
+	});
+
+	it("names nothing left out when every theme was taken", async () => {
+		const { cookie } = await signIn("few-themes@example.com");
+		const res = await pushAs(cookie)({
+			"customTheme:a": { value: theme("A"), changedAt: NOW },
+		});
+		expect(await leftOut(res)).toEqual([]);
+	});
+
+	// Security review of ticket 98, L1.
+	it("refuses a setting time that is not a whole number from 0 to the latest a clock can read", async () => {
+		const { cookie } = await signIn("setting-times@example.com");
+		const push = pushAs(cookie);
+		for (const changedAt of [-1, 1.5, 8.64e15 + 1, 1e300]) {
+			for (const key of ["wpm", "customTheme:t1"]) {
+				const value = key === "wpm" ? 400 : theme("Linen");
+				const res = await push({ [key]: { value, changedAt } });
+				expect(res.status, `${key} at ${changedAt}`).toBe(400);
+			}
+		}
+		expect(await pulledBy(cookie)).toEqual({});
+		const latest = await push({
+			wpm: { value: 400, changedAt: 8.64e15 },
+		});
+		expect(latest.status).toBe(200);
+	});
+
+	it("deletes the Account's themes when Sync is turned off, and puts them in Download my data", async () => {
+		const { cookie, accountId } = await signIn("export-themes@example.com");
+		const push = pushAs(cookie);
+		await push({
+			"customTheme:t1": { value: theme('Linen "</script>'), changedAt: NOW },
+		});
+		const exported = await call("/api/account/export", { cookie });
+		expect(exported.headers.get("content-type")).toContain("application/json");
+		const text = await exported.text();
+		expect(parseBackup(text).ok).toBe(true);
+		const raw = JSON.parse(text) as {
+			settings: { key: string; value: unknown }[];
+		};
+		expect(raw.settings).toContainEqual(
+			expect.objectContaining({
+				key: "customTheme:t1",
+				value: theme('Linen "</script>'),
+			}),
+		);
+		const off = await call("/api/sync/consent", {
+			cookie,
+			method: "POST",
+			headers: json,
+			body: JSON.stringify({ consent: "off" }),
+		});
+		expect(off.status).toBe(200);
+		expect(
+			await env.DB.prepare("SELECT 1 FROM sync_settings WHERE account_id = ?1")
+				.bind(accountId)
+				.first(),
+		).toBeNull();
+	});
+});

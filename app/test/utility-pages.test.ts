@@ -9,7 +9,7 @@ import {
 	showsFooterForm,
 } from "../src/lib/newsletter.ts";
 import { plusOffer, supportLinks } from "../src/lib/support.ts";
-import { withThemeTable } from "../src/lib/theme-inline.ts";
+import { withThemeScript } from "../src/lib/theme-inline.ts";
 
 describe("/support links per surface (ticket 65)", () => {
 	it("hides the Ko-fi tip and the Plus line in the Android app, which has no payment UI", () => {
@@ -55,7 +55,7 @@ describe("what /plus offers per surface (ticket 99)", () => {
 describe("the Android app is known before first paint (ticket 99 security gate)", () => {
 	// /plus is prerendered as the web's page. The pre-paint script in app.html marks the TWA
 	// so its CSS hides the price before the page hydrates and reads the surface itself.
-	const html = withThemeTable(
+	const html = withThemeScript(
 		readFileSync(new URL("../src/app.html", import.meta.url), "utf8"),
 	);
 	const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";

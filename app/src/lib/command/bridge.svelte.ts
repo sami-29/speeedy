@@ -5,6 +5,7 @@ import type { ReaderSettings } from "#lib/reader/settings.ts";
 
 /** The actions a reader with a Document open lends to the app-shell Command Palette. */
 export type ReaderCommandBridge = {
+	pause: () => void;
 	settings: ReaderSettings;
 	modeId: ModeId;
 	modes: readonly { id: ModeId }[];

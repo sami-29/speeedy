@@ -645,3 +645,28 @@ describe("the launch and Plus editions (ticket 95)", () => {
 		expect(PLUS_ON_SALE).toBe(true);
 	});
 });
+
+describe("Custom Themes in Sync (ticket 98)", () => {
+	it("are named in the Privacy Policy's Sync paragraph and the consent screen's summary", () => {
+		expect(text("privacy_sync_text")).toContain("Custom Themes");
+		expect(text("sync_consent_lead")).toContain("Custom Themes");
+	});
+});
+
+describe("the Sync consent screen and the Privacy Policy", () => {
+	it("say the same thing word for word, where the policy quotes the screen", () => {
+		const pairs = [
+			["sync_consent_title", "privacy_sync_consent_head"],
+			["sync_consent_lead", "privacy_sync_consent_lead"],
+			["sync_consent_server", "privacy_sync_consent_stored"],
+			["sync_consent_files", "privacy_sync_consent_files"],
+			["sync_consent_history", "privacy_sync_consent_history"],
+			["sync_consent_turn_off", "privacy_sync_consent_off"],
+		] as const;
+		for (const [screen, policy] of pairs)
+			expect(text(policy), policy).toBe(text(screen));
+		expect(text("privacy_sync_consent_device")).toBe(
+			text("sync_consent_device_only").replace("{size}", "{sync}"),
+		);
+	});
+});

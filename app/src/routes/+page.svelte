@@ -501,10 +501,9 @@ onDestroy(() => {
 						<ul class="plan-list">
 							<li><strong>{figures.sync} Cloud Sync:</strong> Resume the exact word &amp; stats across desktop, phone &amp; tablet</li>
 							<li><strong>{figures.hours} hrs/mo Server Voices:</strong> Natural neural voices in Listen mode</li>
+							<li><strong>Custom Themes:</strong> Your own four colours on a built-in Theme, up to 20, on every device with Sync</li>
 							<li><strong>Priority feedback:</strong> Plus readers' bug reports &amp; feature requests jump to the front of the roadmap</li>
 						</ul>
-
-						<p class="coming-block">{m.plus_next()}</p>
 					</div>
 
 					<div>
@@ -1093,13 +1092,6 @@ onDestroy(() => {
 		color: #b9b9b2;
 	}
 	.plan-plus .plan-list li strong { color: #ecece6; }
-
-	.coming-block {
-		border-top: 2px solid #33383a;
-		padding-top: 12px;
-		margin-top: 8px;
-		font-weight: 700;
-	}
 
 	.btn-plus {
 		display: inline-flex;

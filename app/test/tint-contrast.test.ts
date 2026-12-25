@@ -5,6 +5,7 @@ import {
 } from "../src/lib/reader/tint/settings.ts";
 import { contrast } from "./contrast.ts";
 import {
+	drawn,
 	matchingBodies,
 	readCss,
 	SCHEMES,
@@ -50,21 +51,6 @@ function over(top: string, ground: string, alpha: number): string {
 function colourOf(name: string, theme: string, scheme: string): string {
 	return tokensFor(theme, scheme)[name];
 }
-
-// [what is drawn on the reading surface, minimum]
-const drawn: [string, number][] = [
-	// The word, the text, the paused sentence, read words and the red a hovered link takes.
-	["ink", 4.5],
-	["ink-2", 4.5],
-	["ink-3", 4.5],
-	["red-ink", 4.5],
-	// Quotes and asides take ink-2 and ink-3 until the reader picks their own colour
-	// (display.css), so they are covered above.
-	// The pivot letter and the countdown (large text), the axis, the current word's rule
-	// and the focus ring.
-	["red", 3],
-	["accent", 3],
-];
 
 const tints = TINTS.filter((tint) => tint !== "none");
 

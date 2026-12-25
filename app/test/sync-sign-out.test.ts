@@ -136,6 +136,30 @@ describe("removing the synced Library on sign-out", () => {
 		expect(await store.get(signedOutDoc.id)).not.toBeNull();
 	});
 
+	it("keeps Custom Themes on this device, as every synced setting, and counts one the account has not got (ticket 98)", async () => {
+		const linen = {
+			name: "Linen",
+			family: "cozy",
+			picks: { light: { paper: "#fef3dd" }, dark: {} },
+		};
+		await store.setSetting("customTheme:a", linen);
+		await store.setSetting("customTheme:b", { ...linen, name: "Sky" });
+		const server = {
+			...(await accountAsHere()),
+			settings: { "customTheme:a": { value: linen, changedAt: clock } },
+		};
+		const result = await removeSyncedLibrary({
+			store,
+			fetcher: pulling(server),
+			account: ME,
+		});
+		expect(result).toEqual({ removed: 0, unsynced: 1 });
+		expect(Object.keys(await store.settings()).sort()).toEqual([
+			"customTheme:a",
+			"customTheme:b",
+		]);
+	});
+
 	it("keeps a document read further here than the account knows, and says so", async () => {
 		const meta = (
 			await store.addDocument({

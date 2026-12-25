@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { MARK_CONTRAST, TEXT_CONTRAST } from "../src/lib/colour.ts";
 import {
 	groundOf,
-	MARK_CONTRAST,
 	readableColour,
-	TEXT_CONTRAST,
 } from "../src/lib/reader/display/readable.ts";
 import { contrast } from "./contrast.ts";
 

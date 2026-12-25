@@ -34,6 +34,12 @@ const rows = [
 		text: m.plus_voices_text({ hours: figures.hours }),
 	},
 	{
+		id: "themes",
+		figure: m.plus_themes_figure(),
+		title: m.plus_themes_title(),
+		text: m.plus_themes_text(),
+	},
+	{
 		id: "priority",
 		figure: "First",
 		title: "Priority feedback & roadmap",
@@ -44,6 +50,7 @@ const rows = [
 const free = [
 	m.plus_free_modes(),
 	m.plus_free_listen(),
+	m.plus_free_themes(),
 	m.plus_free_library(),
 	m.plus_free_stats(),
 	m.plus_free_ads(),
@@ -109,10 +116,6 @@ const free = [
 			<p class="text-ink-2">{m.plus_soon_text()}</p>
 		</div>
 	{/if}
-</section>
-
-<section class="page-column pb-s-4" id="upcoming">
-	<p class="rule-heavy pt-s-3 font-bold">{m.plus_next()}</p>
 </section>
 
 <section class="page-column pb-s-4" id="free">

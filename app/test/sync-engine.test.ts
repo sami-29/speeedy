@@ -1,8 +1,9 @@
-import type {
-	DeviceState,
-	LocalWrite,
-	ServerState,
-	SyncDocument,
+import {
+	type DeviceState,
+	type LocalWrite,
+	type ServerState,
+	type SyncDocument,
+	syncedCopies,
 } from "@speeedy/sync";
 import { describe, expect, it } from "vitest";
 import {
@@ -74,6 +75,8 @@ function fakeWorker(options: {
 	pushRefused?: { status: number; error: string };
 	/** The 413 `error` an announce answers for each document ID it refuses. */
 	announceRefused?: Record<string, string>;
+	/** The Custom Theme keys each push answers it left out at a cap. */
+	leftOut?: string[];
 }): { fetcher: typeof fetch; calls: Calls } {
 	const calls: Calls = {
 		pull: [],
@@ -118,7 +121,11 @@ function fakeWorker(options: {
 					options.pushRefused.status,
 				);
 			calls.push.push(JSON.parse(String(init?.body)));
-			return json({ cursor: `${server.generation}.10`, refused: [] });
+			return json({
+				cursor: `${server.generation}.10`,
+				refused: [],
+				...(options.leftOut ? { leftOut: options.leftOut } : {}),
+			});
 		}
 		if (url === "/api/sync/announce") {
 			const body = JSON.parse(String(init?.body)) as {
@@ -181,6 +188,40 @@ function fakePort(
 }
 
 describe("one Sync pass", () => {
+	// Security review of ticket 98, L2.
+	it("keeps a theme the account left out at its cap out of what the account holds, so sign-out counts it", async () => {
+		const theme = (name: string) => ({
+			value: { name, family: "cozy", picks: { light: {}, dark: {} } },
+			changedAt: 5,
+			owner: "acct-1",
+		});
+		const device = deviceState({
+			generation: "gen-1",
+			settings: {
+				"customTheme:a": theme("Linen"),
+				"customTheme:b": theme("Sky"),
+			},
+		});
+		const { fetcher, calls } = fakeWorker({ leftOut: ["customTheme:b"] });
+		const { port } = fakePort(device);
+		const outcome = await runSync({
+			port,
+			fetcher,
+			cursor: null,
+			account: "acct-1",
+		});
+		if (outcome.status !== "synced") throw new Error(outcome.status);
+		expect(
+			Object.keys((calls.push[0] as { settings: object }).settings),
+		).toEqual(["customTheme:a", "customTheme:b"]);
+		expect(Object.keys(outcome.server.settings)).toEqual(["customTheme:a"]);
+		expect(outcome.refused).toBe(0);
+		expect(
+			syncedCopies({ account: "acct-1", device, server: outcome.server })
+				.unsynced,
+		).toBe(1);
+	});
+
 	it("does nothing on two empty sides, and still records the cursor", async () => {
 		const { fetcher, calls } = fakeWorker({});
 		const { port, writes } = fakePort(deviceState());

@@ -16,7 +16,12 @@ export {
 	pickLatest,
 } from "./merge.ts";
 export {
+	claimsSetting,
+	isSettingTime,
 	isSettingValue,
+	isSyncedSetting,
+	isThemeSetting,
+	MAX_SETTING_TIME,
 	SETTING_KINDS,
 	SYNCED_SETTINGS,
 	type SyncedSetting,
@@ -25,3 +30,4 @@ export { type SyncedCopies, syncedCopies } from "./sign-out.ts";
 export { applyPush, syncDevice, syncFields } from "./sync.ts";
 export { capTitle, MAX_TITLE_LENGTH } from "./title.ts";
 export type * from "./types.ts";
+export { isPushableSetting } from "./validate.ts";

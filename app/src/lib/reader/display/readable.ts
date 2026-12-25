@@ -3,34 +3,8 @@
 // theme's own colour when it falls short: DESIGN.md's AA Floor covers the pair actually
 // drawn, and a theme change can turn a good pick into a bad one.
 
-/** WCAG AA for text. */
-export const TEXT_CONTRAST = 4.5;
-/** WCAG AA for a large mark, such as the ORP letter. */
-export const MARK_CONTRAST = 3;
-
-const HEX = /^#[0-9a-f]{6}$/i;
-
-const channels = (hex: string): [number, number, number] => [
-	Number.parseInt(hex.slice(1, 3), 16),
-	Number.parseInt(hex.slice(3, 5), 16),
-	Number.parseInt(hex.slice(5, 7), 16),
-];
-
-function luminance(hex: string): number {
-	const [r, g, b] = channels(hex).map((value) => {
-		const c = value / 255;
-		return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-	}) as [number, number, number];
-	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function ratio(a: string, b: string): number {
-	const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [
-		number,
-		number,
-	];
-	return (hi + 0.05) / (lo + 0.05);
-}
+import { isHexColour } from "@speeedy/contracts/custom-theme";
+import { mix, ratio } from "../../colour.ts";
 
 /**
  * The pick if it reaches `minimum` against `ground`, else "" (the theme's colour). An empty
@@ -41,7 +15,7 @@ export function readableColour(
 	ground: string,
 	minimum: number,
 ): string {
-	if (!HEX.test(pick) || !HEX.test(ground)) return pick;
+	if (!isHexColour(pick) || !isHexColour(ground)) return pick;
 	return ratio(pick, ground) >= minimum ? pick : "";
 }
 
@@ -61,19 +35,11 @@ export function groundOf({
 	intensity?: number;
 	max?: number;
 }): string {
-	if (!HEX.test(paper)) return "";
-	if (!tint || !HEX.test(tint)) return paper.toLowerCase();
+	if (!isHexColour(paper)) return "";
+	if (!isHexColour(tint)) return paper.toLowerCase();
 	const alpha = (intensity * max) / 100;
 	if (!Number.isFinite(alpha)) return paper.toLowerCase();
-	const top = channels(tint);
-	const under = channels(paper);
-	return `#${under
-		.map((value, i) =>
-			Math.round((top[i] as number) * alpha + value * (1 - alpha))
-				.toString(16)
-				.padStart(2, "0"),
-		)
-		.join("")}`;
+	return mix(paper, tint, alpha);
 }
 
 /** Read the ground off the root element's computed custom properties. */
