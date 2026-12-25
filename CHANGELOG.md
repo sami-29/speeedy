@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The on-device voice is free for everyone again.** Download Kokoro once to listen offline. Every feature that is or has been free in Speeedy 2.0 stays free.
 
 ### Added
+- **Custom Themes**: pick four colours (Background, Text, Buttons and You are here) on top of Speeedy, Editorial or Cozy, for the light and dark side, and the whole app changes as you pick. Trying the editor is free. Saving up to 20 themes is part of Plus, and Sync puts them on every device. If Plus ends, the themes you saved still work.
 - **Reader controls on phones**: the paused controls no longer overlap on small screens, and the reader's icon buttons (Go to, Feedback, the rewinds and skips) carry flat tooltips that stay out of the way while a text plays.
 - **Presets by group and a Steady preset**: save a preset for just pacing, display, sound or Reading Mode and WPM and apply it without touching the rest, or pick Steady to turn off punctuation pauses, Smart Speed and Speed Ramp for one steady speed.
 - **Share Links can suggest a pace and mode**: a Share Link can carry a reading speed, Reading Mode or Steady pacing, and opening a link with `?wpm=`, `?mode=` or `?steady=1` applies it to that visit only, with a Reset to yours button. Nothing is saved until you change that setting yourself.

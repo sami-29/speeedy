@@ -8,6 +8,7 @@ import { m } from "./paraglide/messages.js";
 import { localizeHref } from "./paraglide/runtime.js";
 import ColourRow from "./reader/display/ColourRow.svelte";
 import { MAX_THEME_NAME, MAX_THEMES, themeAccess } from "./saved-themes.ts";
+import { trackEvent } from "./telemetry.ts";
 import { type ThemeDraft, theme } from "./theme.svelte.ts";
 import type { ThemeFamily } from "./theme.ts";
 import { visitContext } from "./visit.ts";
@@ -74,10 +75,14 @@ async function save() {
 	await checkPlan();
 	if (!access.save || theme.editor !== editing) return;
 	error = theme.saveEditor(editing);
-	if (!error) onclose();
+	if (error) return;
+	// A count only. The colours, the name and the starting Theme stay on the device.
+	trackEvent("theme_saved", {});
+	onclose();
 }
 
 onMount(() => {
+	trackEvent("theme_editor_opened", {});
 	void checkPlan();
 	close.focus();
 	function onEscape(event: KeyboardEvent) {

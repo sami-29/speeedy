@@ -328,3 +328,38 @@ describe("newsletter_signup", () => {
 		);
 	});
 });
+
+describe("the Custom Theme events", () => {
+	const client = clientEvents(EVENTS);
+	const names = ["theme_editor_opened", "theme_saved"] as const;
+
+	it("are client events that declare no properties", () => {
+		for (const name of names) {
+			assert.equal(EVENTS[name].origin, "client");
+			assert.deepEqual(
+				Object.keys(EVENTS[name].props).filter(
+					(key) => !key.startsWith("exp_"),
+				),
+				[],
+				name,
+			);
+		}
+	});
+
+	it("pass with nothing attached", () => {
+		for (const name of names)
+			assert.equal(checkEvent(client, name, {}).ok, true);
+	});
+
+	it("refuse a colour, a name or a starting Theme", () => {
+		for (const name of names) {
+			for (const key of ["colour", "colours", "name", "family", "theme"]) {
+				assert.equal(
+					checkEvent(client, name, { [key]: "#112233" }).ok,
+					false,
+					`${name} ${key}`,
+				);
+			}
+		}
+	});
+});
