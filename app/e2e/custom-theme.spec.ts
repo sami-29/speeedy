@@ -14,7 +14,7 @@ async function open(page: Page) {
 	await page.getByRole("button", { name: "Make your own" }).click();
 	const editor = page.getByRole("complementary", { name: "Make your own" });
 	await expect(
-		editor.getByRole("button", { name: "Close theme editor" }),
+		editor.getByRole("button", { name: "Close Theme editor" }),
 	).toBeFocused();
 	return editor;
 }
@@ -100,7 +100,7 @@ test("Escape and close restore Match system, and a public page drops the draft",
 		await editor.getByLabel("Background hex").fill("#669988");
 		if (action === "escape") await page.keyboard.press("Escape");
 		else if (action === "close")
-			await editor.getByRole("button", { name: "Close theme editor" }).click();
+			await editor.getByRole("button", { name: "Close Theme editor" }).click();
 		else {
 			await page
 				.getByRole("navigation")
@@ -236,7 +236,7 @@ test("save, reload offline, switch, preview, edit, then use and delete after Plu
 	}
 	await toggle(page).click();
 	await menu.getByRole("button", { name: "Edit Linen" }).click();
-	const editing = page.getByRole("complementary", { name: "Edit theme" });
+	const editing = page.getByRole("complementary", { name: "Edit Theme" });
 	await expect(editing.getByLabel("Background hex")).toHaveValue("#fffbee");
 	await editing.getByLabel("Background hex").fill("#ddffee");
 	await editing.getByLabel("Theme name").fill("Mint");
@@ -334,14 +334,14 @@ test("the editor opening and a theme saving are counted, a refused save is not, 
 	await editor.getByLabel("Start from").selectOption("cozy");
 	await editor.getByLabel("Background hex").fill("#fffbee");
 	await editor.getByRole("button", { name: "Save" }).click();
-	await expect(editor.getByText("Give the theme a name.")).toBeVisible();
+	await expect(editor.getByText("Give the Theme a name.")).toBeVisible();
 	await editor.getByLabel("Theme name").fill("Linen");
 	await editor.getByRole("button", { name: "Save" }).click();
 	await expect(editor).toHaveCount(0);
 	const again = await open(page);
 	await again.getByLabel("Theme name").fill("linen");
 	await again.getByRole("button", { name: "Save" }).click();
-	await expect(again.getByText("Another theme has that name.")).toBeVisible();
+	await expect(again.getByText("Another Theme has that name.")).toBeVisible();
 	await again.getByLabel("Theme name").fill("Sage");
 	await again.getByRole("button", { name: "Save" }).click();
 	await expect(again).toHaveCount(0);
@@ -374,4 +374,157 @@ test("opening the editor without Plus is counted, and Cancel sends nothing more"
 	await expect
 		.poll(() => names(sent), { timeout: 10_000 })
 		.toEqual(["theme_editor_opened", "theme_editor_opened"]);
+});
+
+/** Saved themes on the device before the page's own scripts run, as an earlier visit left them. */
+async function holdThemes(page: Page, names: string[]) {
+	await page.addInitScript((list) => {
+		if (localStorage.getItem("speeedy.customThemes")) return;
+		localStorage.setItem(
+			"speeedy.customThemes",
+			JSON.stringify({
+				saved: list.map((name, n) => ({
+					id: `held-${n}`,
+					name,
+					family: "cozy",
+					picks: { light: { paper: "#fffbee" }, dark: {} },
+				})),
+			}),
+		);
+	}, names);
+}
+
+test("the sample's button wears the Buttons colour", async ({ page }) => {
+	await saveTheme(page, "editorial", "light");
+	await page.goto("/library");
+	const editor = await open(page);
+	await editor.getByLabel("Buttons", { exact: true }).fill("#332277");
+	await expect(editor.getByRole("button", { name: "Next word" })).toHaveCSS(
+		"background-color",
+		"rgb(51, 34, 119)",
+	);
+});
+
+test("a theme deleted while it was edited saves as a new theme with the same name and colours", async ({
+	page,
+}) => {
+	await fakeApi(page, "/api/plan", [200, plus]);
+	await holdThemes(page, ["Linen"]);
+	await page.goto("/library");
+	await expect(page.locator("html")).toHaveAttribute("data-hydrated", "");
+	await toggle(page).click();
+	await page.getByRole("button", { name: "Edit Linen" }).click();
+	const editor = page.getByRole("complementary", { name: "Edit Theme" });
+	await editor.getByLabel("Background hex").fill("#ddffee");
+	// Another tab, or a Sync pass, deletes it.
+	await page.evaluate(() =>
+		localStorage.setItem("speeedy.customThemes", '{"saved":[]}'),
+	);
+	await editor.getByRole("button", { name: "Save" }).click();
+	await expect(
+		page.getByText(
+			/deleted elsewhere\. Save again to keep these colours as a new Theme/,
+		),
+	).toBeVisible();
+	await expect(page.getByLabel("Theme name")).toHaveValue("Linen");
+	await expect(page.getByLabel("Background hex")).toHaveValue("#ddffee");
+	await page.getByRole("button", { name: "Save" }).click();
+	await expect(page.getByRole("complementary")).toHaveCount(0);
+	await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
+		"content",
+		"#ddffee",
+	);
+	const saved = await page.evaluate(
+		() =>
+			JSON.parse(localStorage.getItem("speeedy.customThemes") ?? "{}")
+				.saved as {
+				id: string;
+				name: string;
+			}[],
+	);
+	expect(saved.map((each) => each.name)).toEqual(["Linen"]);
+	expect(saved[0]?.id).not.toBe("held-0");
+});
+
+test("while the editor is open, the palette's highlights leave it be, and a choice closes it as Cancel does", async ({
+	page,
+}) => {
+	await saveTheme(page, "editorial", "light");
+	await page.goto("/library");
+	const editor = await open(page);
+	await editor.getByLabel("Background hex").fill("#669988");
+	const bar = page.locator('meta[name="theme-color"]');
+	await expect(bar).toHaveAttribute("content", "#669988");
+	await page.keyboard.press("Control+Shift+P");
+	await page.keyboard.type("theme: cozy");
+	await expect(page.getByRole("option", { name: /Theme: Cozy/ })).toBeVisible();
+	await expect(bar).toHaveAttribute("content", "#669988");
+	await expect(page.locator("html")).toHaveAttribute("data-theme", "editorial");
+	await expect(editor.getByText(/Darkened|Lightened/)).toHaveCount(0);
+	await page.keyboard.press("Enter");
+	await expect(editor).toHaveCount(0);
+	await expect(page.locator("html")).toHaveAttribute("data-theme", "cozy");
+	await expect(bar).toHaveAttribute("content", "#dce6de");
+	const again = await open(page);
+	await again.getByLabel("Background hex").fill("#669988");
+	await toggle(page).click();
+	await page
+		.locator("#theme-picker")
+		.getByRole("radio", { name: "Dark", exact: true })
+		.check();
+	await expect(again).toHaveCount(0);
+	await expect(page.locator("html")).toHaveAttribute("data-scheme", "dark");
+});
+
+test("another tab's saves and deletes show in this tab's menu", async ({
+	page,
+	context,
+}) => {
+	await fakeApi(page, "/api/plan", [200, plus]);
+	const other = await context.newPage();
+	await fakeApi(other, "/api/plan", [200, plus]);
+	await other.goto("/library");
+	await expect(other.locator("html")).toHaveAttribute("data-hydrated", "");
+	await page.goto("/library");
+	const editor = await open(page);
+	await editor.getByLabel("Theme name").fill("Mint");
+	await editor.getByRole("button", { name: "Save" }).click();
+	await expect(editor).toHaveCount(0);
+	await toggle(other).click();
+	const menu = other.locator("#theme-picker");
+	await expect(menu.getByRole("radio", { name: "Mint" })).toBeVisible();
+	await other.keyboard.press("Escape");
+	await toggle(page).click();
+	await page.getByRole("button", { name: "Delete Mint" }).click();
+	await toggle(other).click();
+	await expect(menu.getByRole("radio", { name: "Mint" })).toHaveCount(0);
+});
+
+test("by keyboard, Edit stays reachable without Plus, and a delete moves focus on and says so", async ({
+	page,
+}) => {
+	await fakeApi(page, "/api/plan", [
+		200,
+		planSnapshot({ entitlement: { plan: "plus", status: "ended" } }),
+	]);
+	await holdThemes(page, ["Linen", "Sky"]);
+	await page.goto("/library");
+	await expect(page.locator("html")).toHaveAttribute("data-hydrated", "");
+	await toggle(page).click();
+	const menu = page.locator("#theme-picker");
+	const edit = menu.getByRole("button", { name: "Edit Linen" });
+	await expect(edit).toHaveAttribute("aria-disabled", "true");
+	await edit.focus();
+	await expect(edit).toBeFocused();
+	await expect(edit).toHaveAccessibleDescription("Plus");
+	await page.keyboard.press("Enter");
+	await expect(page.getByRole("complementary")).toHaveCount(0);
+	await menu.getByRole("button", { name: "Delete Linen" }).click();
+	await expect(menu.getByRole("status")).toHaveText("Deleted Linen.");
+	await expect(menu.getByRole("button", { name: "Delete Sky" })).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(menu.getByRole("status")).toHaveText("Deleted Sky.");
+	await expect(
+		menu.getByRole("button", { name: "Make your own" }),
+	).toBeFocused();
 });

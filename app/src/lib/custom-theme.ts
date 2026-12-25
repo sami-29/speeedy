@@ -8,7 +8,7 @@ import {
 	ratio,
 	TEXT_CONTRAST,
 } from "./colour.ts";
-import { TINT_INTENSITY_RANGE } from "./reader/tint/settings.ts";
+import { TINT_COLOURS, TINT_INTENSITY_RANGE } from "./reader/tint/settings.ts";
 import { type Scheme, THEME_COLORS, type ThemeFamily } from "./theme.ts";
 
 export type ThemeColours = Record<"paper" | "ink" | "accent" | "red", string>;
@@ -115,9 +115,9 @@ function colourTokens(picks: ThemeColours) {
 	};
 }
 
-// Match tint.css. A cap must work at every typed percentage, not just full strength:
-// a mix of opposing channels can be darkest partway through the slider.
-const tints = ["#ffa050", "#50c88c", "#d2b96e"].map(channels);
+// A cap must work at every typed percentage, not just full strength: a mix of opposing
+// channels can be darkest partway through the slider.
+const tints = Object.values(TINT_COLOURS).map(channels);
 
 function strongestTint(tokens: ReturnType<typeof colourTokens>) {
 	const paper = channels(tokens.paper);

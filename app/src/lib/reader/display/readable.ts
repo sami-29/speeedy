@@ -3,9 +3,8 @@
 // theme's own colour when it falls short: DESIGN.md's AA Floor covers the pair actually
 // drawn, and a theme change can turn a good pick into a bad one.
 
-import { HEX, mix, ratio } from "../../colour.ts";
-
-export { MARK_CONTRAST, TEXT_CONTRAST } from "../../colour.ts";
+import { isHexColour } from "@speeedy/contracts/custom-theme";
+import { mix, ratio } from "../../colour.ts";
 
 /**
  * The pick if it reaches `minimum` against `ground`, else "" (the theme's colour). An empty
@@ -16,7 +15,7 @@ export function readableColour(
 	ground: string,
 	minimum: number,
 ): string {
-	if (!HEX.test(pick) || !HEX.test(ground)) return pick;
+	if (!isHexColour(pick) || !isHexColour(ground)) return pick;
 	return ratio(pick, ground) >= minimum ? pick : "";
 }
 
@@ -36,8 +35,8 @@ export function groundOf({
 	intensity?: number;
 	max?: number;
 }): string {
-	if (!HEX.test(paper)) return "";
-	if (!tint || !HEX.test(tint)) return paper.toLowerCase();
+	if (!isHexColour(paper)) return "";
+	if (!isHexColour(tint)) return paper.toLowerCase();
 	const alpha = (intensity * max) / 100;
 	if (!Number.isFinite(alpha)) return paper.toLowerCase();
 	return mix(paper, tint, alpha);

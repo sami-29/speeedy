@@ -58,7 +58,7 @@ const effectiveSettings = $derived(bridge?.settings ?? savedSettings);
 const baseCommands = $derived(
 	buildCommands({
 		family: theme.chosenFamily,
-		savedThemes: theme.saved,
+		savedThemes: theme.listed,
 		activeThemeId: theme.active?.id,
 		appearance: theme.chosenAppearance,
 		soundSet: prefs.soundSet,

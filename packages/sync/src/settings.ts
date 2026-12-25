@@ -63,6 +63,28 @@ export function syncedKeys(fixed: readonly string[] = SYNCED_SETTINGS): {
 export const isThemeSetting = (key: string): boolean =>
 	key.startsWith(THEME_KEY_PREFIX);
 
+/**
+ * Whether `key` claims to be a setting that syncs, valid or not: such a setting must hold a value
+ * of its kind. Any other key is dropped by the merge.
+ */
+export const claimsSetting = (key: string): boolean =>
+	Object.hasOwn(SETTING_KINDS, key) || isThemeSetting(key);
+
+/**
+ * The latest time a JavaScript `Date` can hold, so no device's clock, however wrong, gives a
+ * later one. Below it every whole number is exact, so a change one later always beats it.
+ */
+export const MAX_SETTING_TIME = 8.64e15;
+
+/**
+ * A setting's change time: a whole number of milliseconds, 0 up to `MAX_SETTING_TIME` (security
+ * review of ticket 98, L1).
+ */
+export const isSettingTime = (value: unknown): value is number =>
+	Number.isSafeInteger(value) &&
+	(value as number) >= 0 &&
+	(value as number) <= MAX_SETTING_TIME;
+
 /** Larger than any reading setting; the app holds each to its own range when it reads it. */
 const MAX_SETTING_NUMBER = 100_000;
 

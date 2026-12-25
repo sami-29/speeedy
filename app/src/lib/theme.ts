@@ -38,8 +38,8 @@ const isAppearance = (value: string | null): value is Appearance =>
 /**
  * Theme names saved before the families were renamed, and what each reads as now. The
  * appearance applies only when none was saved. Night was Paper in dark; Paper is Editorial;
- * the old Classic family is the Speeedy look. This is the one table: the pre-paint script in
- * app.html gets it written in at build time.
+ * the old Classic family is the Speeedy look. This is the one table: the first-paint bundle
+ * (theme-first-paint.ts) bundles `readChoice`, through `readThemeChoice`, and so this table.
  */
 export const LEGACY_THEMES: Readonly<
 	Record<string, { family: ThemeFamily; appearance?: Scheme }>

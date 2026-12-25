@@ -330,7 +330,16 @@ async function runPass({
 			}
 			cursorNow = pushed.cursor;
 			refused += pushed.refused.length;
-			inAccount = applyPush(inAccount, part).server;
+			// A theme the account left out at its cap is not in it: sign-out counts it as unsynced,
+			// and the next pass sends it again (security review of ticket 98, L2).
+			const leftOut = new Set(pushed.leftOut);
+			const taken = {
+				...part,
+				settings: Object.fromEntries(
+					Object.entries(part.settings).filter(([key]) => !leftOut.has(key)),
+				),
+			};
+			inAccount = applyPush(inAccount, taken).server;
 		}
 		return null;
 	};

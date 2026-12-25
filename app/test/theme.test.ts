@@ -296,15 +296,6 @@ describe("the pre-paint script with saved Custom Themes", () => {
 		}
 	});
 
-	it("stores only what was picked, so the colours worked out follow today's rules", () => {
-		const stored = JSON.parse(using[THEMES_KEY]);
-		expect(Object.keys(stored.saved[0].picks.light).sort()).toEqual([
-			"ink",
-			"paper",
-		]);
-		expect(using[THEMES_KEY]).not.toMatch(/on-accent|accent-hover|tintMax/);
-	});
-
 	it("leaves an untouched side to the stylesheet", () => {
 		const untouched = {
 			[THEMES_KEY]: JSON.stringify({

@@ -1,3 +1,4 @@
+import { isHexColour } from "@speeedy/contracts/custom-theme";
 import type { OrpFocus } from "@speeedy/engine";
 import { clampRange, type NumberRange } from "../range.ts";
 
@@ -154,8 +155,6 @@ const NUMBERS = [
 ] as const;
 
 const COLOURS = ["orpColour", "quoteColour", "asideColour"] as const;
-/** Only a plain hex colour is kept: the value goes into a style. */
-const HEX = /^#[0-9a-f]{6}$/i;
 
 /** What is sound in a stored value; the rest is left out. */
 export function displaySettingsFrom(
@@ -174,7 +173,8 @@ export function displaySettingsFrom(
 	}
 	for (const key of COLOURS) {
 		const stored = value[key];
-		if (typeof stored === "string" && (stored === "" || HEX.test(stored))) {
+		// Only a plain hex colour is kept: the value goes into a style.
+		if (stored === "" || isHexColour(stored)) {
 			settings[key] = stored.toLowerCase();
 		}
 	}

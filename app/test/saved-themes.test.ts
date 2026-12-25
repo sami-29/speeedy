@@ -6,6 +6,7 @@ import {
 	loadThemes,
 	readThemeChoice,
 	saveTheme,
+	shownThemes,
 	THEMES_KEY,
 	themeAccess,
 } from "../src/lib/saved-themes.ts";
@@ -165,26 +166,80 @@ it("reports a refusal when the device will not store, and keeps what was there",
 });
 
 it("allows saving and editing only with Plus, and says why when it is not", () => {
-	assert.deepEqual(themeAccess(true), {
-		save: true,
-		edit: true,
-		note: undefined,
-	});
+	assert.deepEqual(themeAccess(true), { allowed: true, note: undefined });
 	// Free, or Plus that has ended: the answer is the same, a plain "no".
-	assert.deepEqual(themeAccess(false), {
-		save: false,
-		edit: false,
-		note: "upgrade",
-	});
+	assert.deepEqual(themeAccess(false), { allowed: false, note: "upgrade" });
 	// Could not check: neither Plus nor free is assumed.
-	assert.deepEqual(themeAccess(null), {
-		save: false,
-		edit: false,
-		note: "connect",
+	assert.deepEqual(themeAccess(null), { allowed: false, note: "connect" });
+	assert.deepEqual(themeAccess(undefined), { allowed: false, note: undefined });
+});
+
+// Security review of ticket 98, M1: on a device another Account used, its themes stay its own.
+it("lets a name another Account's theme has, and saves an edit of that theme as a new one", () => {
+	const storage = device();
+	saveTheme(storage, draft);
+	const theirs = loadThemes(storage).active;
+	assert.ok(theirs);
+	const elsewhere = new Set([theirs.id]);
+	const edited = saveTheme(
+		storage,
+		{ ...theirs, picks: { light: { paper: "#000000" }, dark: {} } },
+		elsewhere,
+	);
+	assert.ok(edited.ok);
+	assert.notEqual(edited.active?.id, theirs.id);
+	assert.deepEqual(loadThemes(storage).saved, [
+		theirs,
+		{
+			...theirs,
+			id: edited.active?.id,
+			picks: { light: { paper: "#000000" }, dark: {} },
+		},
+	]);
+	// Names still clash among the reader's own themes.
+	assert.deepEqual(saveTheme(storage, { ...draft, name: "LINEN" }, elsewhere), {
+		ok: false,
+		reason: "taken",
 	});
-	assert.deepEqual(themeAccess(undefined), {
-		save: false,
-		edit: false,
-		note: undefined,
-	});
+});
+
+it("numbers a name two themes share on screen only, the smaller id keeping it", () => {
+	const storage = device();
+	storage.setItem(
+		THEMES_KEY,
+		JSON.stringify({
+			saved: [
+				{ ...draft, id: "b", name: "Linen" },
+				{ ...draft, id: "a", name: "linen" },
+				{ ...draft, id: "c", name: "Linen 2" },
+			],
+		}),
+	);
+	const { saved } = loadThemes(storage);
+	assert.deepEqual(
+		shownThemes(saved).map((each) => [each.id, each.name]),
+		[
+			["b", "Linen 3"],
+			["a", "linen"],
+			["c", "Linen 2"],
+		],
+	);
+	assert.deepEqual(
+		loadThemes(storage).saved.map((each) => each.name),
+		["Linen", "linen", "Linen 2"],
+	);
+});
+
+// Spec review (c)3: another tab may have deleted the theme a stale menu still lists.
+it("ignores a theme to use that the list no longer holds", () => {
+	const storage = device();
+	saveTheme(storage, draft);
+	const gone = loadThemes(storage).active;
+	assert.ok(gone);
+	chooseTheme(storage, "speeedy");
+	deleteTheme(storage, gone.id);
+	assert.equal(chooseTheme(storage, gone), undefined);
+	assert.equal(readThemeChoice(storage).active, undefined);
+	assert.equal(readThemeChoice(storage).family, "speeedy");
+	assert.equal(chooseTheme(storage, "cozy"), "cozy");
 });

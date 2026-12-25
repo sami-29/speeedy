@@ -1,14 +1,16 @@
 import {
+	DELETED_THEME,
 	hasFeature,
 	hashDocument,
+	isDeletedTheme,
 	limit,
 	THEME_KEY_PREFIX,
 	validateDocument,
 } from "@speeedy/contracts";
 import {
+	claimsSetting,
 	type DailyGoalChange,
-	isSettingValue,
-	isSyncedSetting,
+	isPushableSetting,
 	isThemeSetting,
 	MAX_TITLE_LENGTH,
 	mergeDocument,
@@ -60,15 +62,22 @@ const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const SAFE_HASH = /^[0-9a-f]{64}$/;
 
 /**
- * Custom Theme rows an Account may hold, deleted markers included (ticket 98). A device keeps
- * 20 at most, but every device's are kept, and a delete stays as a marker for good: the cap is
- * far above what reading on a few devices ever makes, and only stops a client filling the
- * table. Past it, a new theme stays on the device it was made on; edits and deletes of themes
- * the Account holds, and every other record, still sync.
+ * Live Custom Themes an Account may hold (ticket 98). A device saves 20 at most, but every
+ * device's are kept: the cap is far above what reading on a few devices ever makes, and only
+ * stops a client filling the table. Past it, a new theme stays on the device it was made on,
+ * and the push answer names it in `leftOut`; edits and deletes of themes the Account holds, and
+ * every other record, still sync.
  */
-export const MAX_THEME_ROWS = 500;
-/** The keys of Custom Theme rows: `customTheme:` up to, not including, `customTheme;`. */
-const THEME_KEYS_FROM = THEME_KEY_PREFIX;
+export const MAX_LIVE_THEMES = 200;
+/**
+ * Deleted markers an Account may hold, counted apart from live themes: a delete stays as a
+ * marker for good, so they would otherwise use up the live cap over the years. Deleting a theme
+ * the Account holds always lands; only a marker for a theme it never held counts here.
+ */
+export const MAX_DELETED_THEMES = 2_000;
+/** What a deleted marker's row holds, as `JSON.stringify` writes `DELETED_THEME`. */
+const DELETED_JSON = JSON.stringify(DELETED_THEME);
+/** The end of the Custom Theme keys: `customTheme:` up to, not including, `customTheme;`. */
 const THEME_KEYS_TO = `${THEME_KEY_PREFIX.slice(0, -1)};`;
 
 /** Generation-scoped R2 prefix so a post-wipe re-sync cannot be deleted by an old wipe purge. */
@@ -901,6 +910,9 @@ async function push(
 	const statements: D1PreparedStatement[] = [];
 	const r2ToDelete: string[] = [];
 	const refused: Refusal[] = [];
+	/** New Custom Themes past a cap, and the statement that would have added each. */
+	const leftOut: string[] = [];
+	const capped = new Map<number, string>();
 
 	// M3: Guard every write against a concurrent wipe by checking `sync_accounts.generation = ?`,
 	// and against a concurrent "off" by checking the consent in the same statement.
@@ -1087,40 +1099,55 @@ async function push(
 				changedAt: r.changed_at,
 			};
 		}
-		let themeRows = currentRows.filter((r) => isThemeSetting(r.key)).length;
+		const held = { live: 0, deleted: 0 };
+		for (const r of currentRows) {
+			if (!isThemeSetting(r.key)) continue;
+			if (r.value_json === DELETED_JSON) held.deleted++;
+			else held.live++;
+		}
 		const incoming: Record<string, SettingEntry> = {};
 		for (const [k, raw] of Object.entries(body.settings)) {
-			if (!isSyncedSetting(k) && !isThemeSetting(k)) continue;
+			if (!claimsSetting(k)) continue;
 			if (
 				!raw ||
 				typeof raw !== "object" ||
 				!Object.hasOwn(raw, "value") ||
-				!isSettingValue(k, (raw as SettingEntry).value) ||
-				!isFiniteNum((raw as SettingEntry).changedAt)
+				!isPushableSetting(k, raw)
 			) {
 				return json(400, { error: "invalid_request" });
 			}
-			// Past the cap a new theme is left out, not refused: the rest of the push still lands.
+			const { value, changedAt } = raw as SettingEntry;
+			// Past a cap a new theme is left out, not refused: the rest of the push still lands.
 			if (isThemeSetting(k) && !Object.hasOwn(current, k)) {
-				if (themeRows >= MAX_THEME_ROWS) continue;
-				themeRows++;
+				const kind = isDeletedTheme(value) ? "deleted" : "live";
+				const cap = kind === "live" ? MAX_LIVE_THEMES : MAX_DELETED_THEMES;
+				if (held[kind] >= cap) {
+					leftOut.push(k);
+					continue;
+				}
+				held[kind]++;
 			}
-			incoming[k] = {
-				value: (raw as SettingEntry).value,
-				changedAt: (raw as SettingEntry).changedAt,
-			};
+			incoming[k] = { value, changedAt };
 		}
 		const merged = mergeSettings(current, incoming);
-		// A push running beside this one could add themes too: the cap holds in the write itself.
-		const underCap = `(EXISTS (SELECT 1 FROM sync_settings WHERE account_id = ?1 AND key = ?3)
-			OR (SELECT COUNT(*) FROM sync_settings WHERE account_id = ?1 AND key >= ?6 AND key < ?7) < ?8)`;
+		// A push running beside this one could add themes too: the cap holds in the write itself,
+		// counting live themes or deleted markers, whichever the new row is.
+		const underCap = (kind: "live" | "deleted") =>
+			`(SELECT COUNT(*) FROM sync_settings WHERE account_id = ?1 AND key >= ?6 AND key < ?7
+				AND value_json ${kind === "deleted" ? "=" : "<>"} ?8) < ?9`;
 		for (const [k, entry] of Object.entries(merged)) {
 			if (!Object.hasOwn(incoming, k)) continue;
-			const theme = isThemeSetting(k);
+			// A new theme row: the kind of row the cap counts it as.
+			const added =
+				!isThemeSetting(k) || Object.hasOwn(current, k)
+					? undefined
+					: isDeletedTheme(entry.value)
+						? "deleted"
+						: "live";
 			bumpSeq();
 			const statement = env.DB.prepare(
 				`INSERT INTO sync_settings (account_id, key, value_json, changed_at, seq)
-				 SELECT ?1, ?3, ?4, ?5, ${curSeqSub} WHERE ${sameGen}${theme ? ` AND ${underCap}` : ""}
+				 SELECT ?1, ?3, ?4, ?5, ${curSeqSub} WHERE ${sameGen}${added ? ` AND ${underCap(added)}` : ""}
 				 ON CONFLICT (account_id, key) DO UPDATE SET
 				   value_json = excluded.value_json, changed_at = excluded.changed_at, seq = excluded.seq`,
 			);
@@ -1131,13 +1158,15 @@ async function push(
 				JSON.stringify(entry.value),
 				entry.changedAt,
 			];
+			if (added) capped.set(statements.length, k);
 			statements.push(
-				theme
+				added
 					? statement.bind(
 							...values,
-							THEME_KEYS_FROM,
+							THEME_KEY_PREFIX,
 							THEME_KEYS_TO,
-							MAX_THEME_ROWS,
+							DELETED_JSON,
+							added === "live" ? MAX_LIVE_THEMES : MAX_DELETED_THEMES,
 						)
 					: statement.bind(...values),
 			);
@@ -1227,7 +1256,10 @@ async function push(
 	}
 
 	if (statements.length > 0) {
-		await env.DB.batch(statements);
+		const results = await env.DB.batch(statements);
+		// A theme the cap stopped inside the write wrote nothing: it is named with the others.
+		for (const [index, key] of capped)
+			if (results[index]?.meta.changes === 0) leftOut.push(key);
 	}
 
 	if (r2ToDelete.length > 0 && env.SYNC_BUCKET) {
@@ -1238,7 +1270,8 @@ async function push(
 	const after = await ensureSyncAccount(env, accountId);
 	return json(
 		200,
-		{ cursor: `${after.generation}.${after.counter}`, refused },
+		// `leftOut`: the theme keys a cap kept out, so the app does not count them as synced.
+		{ cursor: `${after.generation}.${after.counter}`, refused, leftOut },
 		{ "set-cookie": cookie },
 	);
 }

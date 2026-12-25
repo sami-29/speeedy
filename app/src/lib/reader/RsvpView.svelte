@@ -1,14 +1,10 @@
 <script lang="ts">
 import type { Frame } from "@speeedy/engine";
 import { untrack } from "svelte";
+import { MARK_CONTRAST, TEXT_CONTRAST } from "#lib/colour.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { fitScale } from "./display/fit.ts";
-import {
-	MARK_CONTRAST,
-	readableColour,
-	readGround,
-	TEXT_CONTRAST,
-} from "./display/readable.ts";
+import { readableColour, readGround } from "./display/readable.ts";
 import { DEFAULT_DISPLAY_SETTINGS, textStyle } from "./display/settings.ts";
 import {
 	flashParts,

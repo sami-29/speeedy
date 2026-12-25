@@ -21,16 +21,19 @@ import {
 } from "../src/lib/library/store.ts";
 import {
 	deleteTheme,
+	keepThemes,
 	loadThemes,
 	readThemeChoice,
 	type SavedTheme,
 	saveTheme,
+	shownThemes,
 	THEMES_KEY,
 } from "../src/lib/saved-themes.ts";
 import {
 	recordTheme,
 	recordThemeDeleted,
 	takeSyncedThemes,
+	themesOwnedElsewhere,
 	withSyncedThemes,
 } from "../src/lib/synced-themes.ts";
 import { THEME_STORAGE_KEY } from "../src/lib/theme.ts";
@@ -45,18 +48,35 @@ function storage() {
 	};
 }
 
-/** The Library's settings store, as `setSetting` and `reviseSetting` keep it. */
-function library(account?: string) {
+/**
+ * The Library's settings store, as `setSetting` and `reviseSetting` keep it, with `account`
+ * signed in and `seen` every Account ever signed in on the device.
+ */
+function library(
+	account?: string,
+	seen: string[] = account === undefined ? [] : [account],
+) {
 	let clock = 1_000;
 	const held: Record<string, SettingEntry> = {};
 	return {
 		held,
 		tick: () => ++clock,
-		async setSetting(key: string, value: unknown) {
+		async setSetting(
+			key: string,
+			value: unknown,
+			options: { unowned?: true } = {},
+		) {
 			held[key] = {
 				value: structuredClone(value),
 				changedAt: ++clock,
-				...(account === undefined ? {} : { owner: account }),
+				...(account === undefined || options.unowned ? {} : { owner: account }),
+			};
+		},
+		async settingsWithOwners() {
+			return {
+				signedIn: account ?? null,
+				accountsSeen: [...seen],
+				settings: structuredClone(held),
 			};
 		},
 		async reviseSetting(key: string, value: unknown, changedAt: number) {
@@ -301,6 +321,113 @@ describe("taking synced themes onto the device", () => {
 	});
 });
 
+// Security review of ticket 98, M1 and M2.
+describe("a device two Accounts use", () => {
+	const owned = (
+		value: SavedTheme,
+		owner: string | undefined,
+		changedAt = 5,
+	): SettingEntry => ({
+		...entry(value, changedAt),
+		...(owner === undefined ? {} : { owner }),
+	});
+
+	it("settles a clash of names only among the signed-in Account's own themes, and changes neither Account's row", async () => {
+		const here = storage();
+		const store = library("acct-b", ["acct-a", "acct-b"]);
+		const theirs = theme("a", "Linen");
+		const mine = theme("b", "Linen");
+		const kept = theme("c", "linen");
+		store.held[themeKey("a")] = owned(theirs, "acct-a");
+		store.held[themeKey("b")] = owned(mine, "acct-b");
+		store.held[themeKey("c")] = { ...owned(kept, undefined), localOnly: true };
+		keepThemes(here, [theirs, mine, kept]);
+		const before = structuredClone(store.held);
+		await takeSyncedThemes(here, store);
+		expect(store.held).toEqual(before);
+		const { saved } = loadThemes(here);
+		expect(saved.map((each) => each.name)).toEqual(["Linen", "Linen", "linen"]);
+		// On screen only, the smaller id keeps the name.
+		expect(shownThemes(saved).map((each) => each.name)).toEqual([
+			"Linen",
+			"Linen 2",
+			"linen 3",
+		]);
+	});
+
+	it("still settles a clash among the signed-in Account's own themes", async () => {
+		const here = storage();
+		const store = library("acct-b", ["acct-a", "acct-b"]);
+		store.held[themeKey("a")] = owned(theme("a", "Night"), "acct-b", 7);
+		store.held[themeKey("b")] = owned(theme("b", "night"), "acct-b", 9);
+		await takeSyncedThemes(here, store);
+		expect(store.held[themeKey("b")]).toEqual(
+			owned(theme("b", "night 2"), "acct-b", 10),
+		);
+		expect(store.held[themeKey("a")]).toEqual(
+			owned(theme("a", "Night"), "acct-b", 7),
+		);
+	});
+
+	it("finds the themes another Account owns, and none signed out", async () => {
+		const signedIn = library("acct-b");
+		signedIn.held[themeKey("a")] = owned(theme("a", "A"), "acct-a");
+		signedIn.held[themeKey("b")] = owned(theme("b", "B"), "acct-b");
+		signedIn.held[themeKey("c")] = owned(theme("c", "C"), undefined);
+		signedIn.held.wpm = { value: 300, changedAt: 1, owner: "acct-a" };
+		expect(await themesOwnedElsewhere(signedIn)).toEqual(new Set(["a"]));
+		const signedOut = library();
+		signedOut.held[themeKey("a")] = owned(theme("a", "A"), "acct-a");
+		expect(await themesOwnedElsewhere(signedOut)).toEqual(new Set());
+	});
+
+	it("records a theme the Library has no record of for nobody, so the next pass asks before it goes up", async () => {
+		const here = storage();
+		saveTheme(here, draft("Linen"));
+		const linen = loadThemes(here).active as SavedTheme;
+		const store = library("acct-b", ["acct-a", "acct-b"]);
+		await takeSyncedThemes(here, store);
+		expect(store.held[themeKey(linen.id)]).toEqual({
+			value: entry(linen).value,
+			changedAt: expect.any(Number),
+		});
+		const result = syncDevice({
+			device: {
+				generation: "g1",
+				documents: [],
+				tombstones: [],
+				sessions: [],
+				settings: store.held,
+				dailyGoalChanges: [],
+				trainingResults: [],
+			},
+			server: {
+				generation: "g1",
+				documents: [],
+				tombstones: [],
+				sessions: [],
+				settings: {},
+				dailyGoalChanges: [],
+				trainingResults: [],
+			},
+			now: store.tick(),
+			newId: () => "unused",
+			account: "acct-b",
+			otherAccount: "acct-a",
+		});
+		expect(result.status).toBe("question");
+	});
+
+	it("records it as the signed-in Account's when no other Account has been seen", async () => {
+		const here = storage();
+		saveTheme(here, draft("Linen"));
+		const linen = loadThemes(here).active as SavedTheme;
+		const store = library("acct");
+		await takeSyncedThemes(here, store);
+		expect(store.held[themeKey(linen.id)]?.owner).toBe("acct");
+	});
+});
+
 describe("two devices of one Account", () => {
 	const account = "acct";
 
@@ -429,6 +556,30 @@ describe("the Library's rename of a synced theme", () => {
 		);
 		expect(await store.settings()).toEqual({
 			[themeKey("a")]: entry(theme("a", "Edited"), 20),
+		});
+		store.close();
+	});
+});
+
+describe("the Library's settings with whose they are", () => {
+	it("names the Account signed in and every one seen, and writes a setting for nobody when asked", async () => {
+		const store = createLibraryStore({
+			name: `${LIBRARY_DB_NAME}-owners`,
+			now: () => 10,
+		});
+		await store.setSignedIn("acct-a", 1);
+		await store.setSignedIn("acct-b", 2);
+		await store.setSetting(themeKey("a"), entry(theme("a", "Mine")).value);
+		await store.setSetting(themeKey("b"), entry(theme("b", "Nobody's")).value, {
+			unowned: true,
+		});
+		expect(await store.settingsWithOwners()).toEqual({
+			signedIn: "acct-b",
+			accountsSeen: ["acct-a", "acct-b"],
+			settings: {
+				[themeKey("a")]: { ...entry(theme("a", "Mine"), 10), owner: "acct-b" },
+				[themeKey("b")]: entry(theme("b", "Nobody's"), 10),
+			},
 		});
 		store.close();
 	});

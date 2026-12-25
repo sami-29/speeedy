@@ -778,6 +778,35 @@ describe("merging into a Library that already has things", () => {
 		});
 	});
 
+	// Security review of ticket 98, M3: such a row would sit on the device where no push can carry it.
+	it("skips a setting that claims to sync but holds what no push could carry, and keeps the rest", async () => {
+		const a = device("a");
+		const b = device("b");
+		clock = 1_000;
+		await a.setSetting("libraryLineHidden", true);
+		await a.setSetting("onlyHere", 5);
+		const file = JSON.parse(await textOf(a)) as BackupFile;
+		const linen = {
+			name: "Linen",
+			family: "cozy",
+			picks: { light: {}, dark: {} },
+		};
+		file.settings.push(
+			{ key: "customTheme:bad", value: 5, changedAt: 1_000 },
+			{ key: "customTheme:../x", value: linen, changedAt: 1_000 },
+			{ key: "customTheme:late", value: linen, changedAt: 1_000.5 },
+			{ key: "wpm", value: "fast", changedAt: 1_000 },
+			{ key: "customTheme:good", value: linen, changedAt: 1_000 },
+		);
+		const result = await restoreBackup(b, JSON.stringify(file));
+		expect(result.ok).toBe(true);
+		expect(Object.keys(await b.settings()).sort()).toEqual([
+			"customTheme:good",
+			"libraryLineHidden",
+			"onlyHere",
+		]);
+	});
+
 	it("does not let a device-only flag on one side quietly switch the other off", async () => {
 		const a = device("a");
 		const b = device("b");

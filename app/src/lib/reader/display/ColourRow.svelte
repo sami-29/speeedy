@@ -1,5 +1,5 @@
 <script lang="ts">
-import { HEX } from "#lib/colour.ts";
+import { isHexColour } from "@speeedy/contracts/custom-theme";
 import { m } from "#lib/paraglide/messages.js";
 import { theme } from "#lib/theme.svelte.ts";
 
@@ -46,7 +46,7 @@ $effect(() => {
 		const found = getComputedStyle(document.documentElement)
 			.getPropertyValue(fallback)
 			.trim();
-		if (HEX.test(found)) themed = found;
+		if (isHexColour(found)) themed = found;
 	});
 	return () => cancelAnimationFrame(frame);
 });
@@ -81,7 +81,7 @@ $effect(() => {
 				value={invalid ?? (value || fallback)}
 				oninput={(event) => {
 					const text = event.currentTarget.value;
-					if (HEX.test(text)) change(text.toLowerCase());
+					if (isHexColour(text)) change(text.toLowerCase());
 					else invalid = text;
 				}}
 			/>

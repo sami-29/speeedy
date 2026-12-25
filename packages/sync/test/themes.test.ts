@@ -15,7 +15,15 @@ import {
 	syncDevice,
 	syncedCopies,
 } from "../src/index.ts";
-import { counter, device, NOW, run, server, synced } from "./fixtures.ts";
+import {
+	counter,
+	device,
+	deviceDoc,
+	NOW,
+	run,
+	server,
+	synced,
+} from "./fixtures.ts";
 
 const theme = (name: string, paper = "#fef3dd") => ({
 	name,
@@ -88,6 +96,68 @@ describe("a Custom Theme is a synced setting", () => {
 			{ "customTheme:": { value: theme("Linen"), changedAt: 1 } },
 		])
 			expect(push(bad), JSON.stringify(bad)).toThrow(SyncError);
+	});
+
+	// Security review of ticket 98, L1: a time no later edit could beat, or one past what a clock
+	// can read, would stop that setting changing for good.
+	it("takes a setting's time only as a whole number from 0 to the latest a clock can read", () => {
+		const at = (changedAt: number) => () =>
+			applyPush(server(), {
+				...emptyPush(),
+				settings: { [A]: { value: theme("Linen"), changedAt } },
+			});
+		for (const good of [0, NOW, 8.64e15])
+			expect(at(good), String(good)).not.toThrow();
+		for (const bad of [1.5, 8.64e15 + 1, 1e300, -1])
+			expect(at(bad), String(bad)).toThrow(SyncError);
+		expect(() =>
+			applyPush(server(), {
+				...emptyPush(),
+				settings: { wpm: { value: 300, changedAt: 2.5 } },
+			}),
+		).toThrow(SyncError);
+	});
+});
+
+// Security review of ticket 98, M3: a setting no push could carry, from a restored backup or a
+// row stored before the checks, must not stop every pass on the device.
+describe("a setting this device holds that no push could carry", () => {
+	const bad = {
+		[A]: { value: 5, changedAt: 3, owner: "acct" },
+		[themeKey("c")]: { value: theme("Moss"), changedAt: -1, owner: "acct" },
+		[themeKey("d")]: { value: theme("Dune"), changedAt: 1.5, owner: "acct" },
+		wpm: { value: "fast", changedAt: 4, owner: "acct" },
+	};
+
+	it("stays on the device, out of the pass, and the rest still syncs", () => {
+		const result = synced({
+			device: device({
+				documents: [deviceDoc("d1")],
+				settings: { ...bad, [B]: live("Sky", 2, "acct") },
+			}),
+			server: server(),
+			account: "acct",
+		});
+		expect(result.push.settings).toEqual({ [B]: live("Sky", 2) });
+		expect(result.push.documents.map((each) => each.id)).toEqual(["d1"]);
+		for (const [key, entry] of Object.entries(bad))
+			expect(result.device.settings[key], key).toEqual(entry);
+	});
+
+	it("is not asked about on a device another Account used", () => {
+		const unowned = Object.fromEntries(
+			Object.entries(bad).map(([key, { value, changedAt }]) => [
+				key,
+				{ value, changedAt },
+			]),
+		);
+		const result = run({
+			device: device({ settings: unowned }),
+			server: server(),
+			account: "acct-b",
+			otherAccount: "acct-a",
+		});
+		expect(result.status).toBe("synced");
 	});
 });
 
