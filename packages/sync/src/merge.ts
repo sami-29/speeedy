@@ -1,4 +1,6 @@
+import { isDeletedTheme } from "@speeedy/contracts";
 import { SyncError } from "./errors.ts";
+import { isThemeSetting } from "./settings.ts";
 import type {
 	SettingEntry,
 	Stamped,
@@ -188,7 +190,11 @@ export function mergeInsertOnce<T extends { id: string }>(
 	return unionBy(kept, incoming, (held) => held);
 }
 
-/** Settings merge one key at a time, each by its own change time. */
+/**
+ * Settings merge one key at a time, each by its own change time. A Custom Theme's delete is
+ * final: it beats any change to that theme, earlier or later, so a device that was offline
+ * never brings a deleted theme back (ticket 98).
+ */
 export function mergeSettings(
 	a: Record<string, SettingEntry>,
 	b: Record<string, SettingEntry>,
@@ -201,11 +207,22 @@ export function mergeSettings(
 			const theirs = Object.hasOwn(b, key) ? b[key] : undefined;
 			if (mine === undefined) return [key, theirs as SettingEntry];
 			if (theirs === undefined) return [key, mine];
-			return [key, pickEntry(mine, theirs)];
+			return [key, pickEntry(key, mine, theirs)];
 		}),
 	);
 }
 
-const pickEntry = (a: SettingEntry, b: SettingEntry): SettingEntry =>
-	pickLatest({ value: a, at: a.changedAt }, { value: b, at: b.changedAt })
-		.value;
+function pickEntry(
+	key: string,
+	a: SettingEntry,
+	b: SettingEntry,
+): SettingEntry {
+	if (isThemeSetting(key)) {
+		const aGone = isDeletedTheme(a.value);
+		if (aGone !== isDeletedTheme(b.value)) return aGone ? a : b;
+	}
+	return pickLatest(
+		{ value: a, at: a.changedAt },
+		{ value: b, at: b.changedAt },
+	).value;
+}

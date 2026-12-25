@@ -8,7 +8,7 @@ import {
 	mergeTombstone,
 	mergeTombstones,
 } from "./merge.ts";
-import { SYNCED_SETTINGS } from "./settings.ts";
+import { syncedKeys as syncedKeysOf } from "./settings.ts";
 import type {
 	DeviceDocument,
 	DeviceState,
@@ -76,7 +76,7 @@ type Plan =
  */
 export function syncDevice(input: SyncInput): SyncResult {
 	const { device, server, now } = input;
-	const syncedKeys = new Set(input.syncedSettings ?? SYNCED_SETTINGS);
+	const syncedKeys = syncedKeysOf(input.syncedSettings);
 	const firstSync = device.generation !== server.generation;
 	const serverLive = new Map(server.documents.map((doc) => [doc.id, doc]));
 	const serverDead = new Map(server.tombstones.map((each) => [each.id, each]));

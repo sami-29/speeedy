@@ -245,7 +245,10 @@ export type SyncInput = {
 	 * The page is going away: new imports and deletes the reader could still undo go up now.
 	 */
 	sendHeld?: boolean;
-	/** The setting keys that sync. Every other setting stays on the device. */
+	/**
+	 * The fixed setting keys that sync; Custom Themes sync under their own keys whatever this
+	 * names. Every other setting stays on the device.
+	 */
 	syncedSettings?: readonly string[];
 };
 

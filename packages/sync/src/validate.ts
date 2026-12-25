@@ -1,6 +1,6 @@
 import { isSessionLanguage } from "@speeedy/contracts";
 import { SyncError } from "./errors.ts";
-import { isSettingValue, SYNCED_SETTINGS } from "./settings.ts";
+import { isSettingValue, isSyncedSetting, isThemeSetting } from "./settings.ts";
 import type { Push } from "./types.ts";
 
 /**
@@ -58,13 +58,15 @@ const isSession = (each: unknown) =>
 	(each.language === undefined || isSessionLanguage(each.language)) &&
 	(each.languageChangedAt === undefined || isCount(each.languageChangedAt));
 
-const synced = new Set(SYNCED_SETTINGS);
-
-/** A setting that syncs holds a value of its kind; any other key is dropped by the merge. */
+/**
+ * A setting that syncs holds a value of its kind, and a key that claims to be a Custom Theme
+ * must be a valid one; any other key is dropped by the merge.
+ */
 const isSetting = ([key, entry]: [string, unknown]) =>
 	isRecord(entry) &&
 	isCount(entry.changedAt) &&
-	(!synced.has(key) || isSettingValue(key, entry.value));
+	(!(isSyncedSetting(key) || isThemeSetting(key)) ||
+		isSettingValue(key, entry.value));
 
 const isGoalChange = (each: unknown) =>
 	isRecord(each) &&
