@@ -1,6 +1,7 @@
 <script lang="ts">
 import { onMount } from "svelte";
 import "../app.css";
+import { readerBridge } from "#lib/command/bridge.svelte.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import { headerEnd } from "#lib/header-end.svelte.ts";
 import { say } from "#lib/learn/say.ts";
@@ -13,6 +14,7 @@ import { deLocalizeUrl, localizeHref } from "#lib/paraglide/runtime.js";
 import UpdateNotice from "#lib/pwa/UpdateNotice.svelte";
 import { startUpdateWatch } from "#lib/pwa/updates.svelte.ts";
 import { LEARN_LINKS, READ_LINKS } from "#lib/seo/links.ts";
+import ThemeEditor from "#lib/ThemeEditor.svelte";
 import { startErrorCapture, trackPageview } from "#lib/telemetry.ts";
 import { theme } from "#lib/theme.svelte.ts";
 import {
@@ -62,6 +64,18 @@ afterNavigate(({ type, from, to }) => {
 	main.dataset.enter = "";
 });
 
+let picker = $state<HTMLElement>();
+let themeButton = $state<HTMLButtonElement>();
+function openEditor() {
+	picker?.hidePopover();
+	readerBridge.current?.pause();
+	theme.startEditor();
+}
+function closeEditor() {
+	theme.editor = undefined;
+	themeButton?.focus();
+}
+
 const inApp = $derived(page.route.id?.startsWith("/(app)") ?? false);
 
 // The path without a locale prefix or a trailing slash, as the route tables list it.
@@ -76,10 +90,26 @@ const showForm = $derived(showsFooterForm(path));
 $effect(() => {
 	const family: ThemeFamily = inApp ? theme.family : "editorial";
 	const scheme = inApp ? theme.scheme : "light";
-	applyTheme(document.documentElement, family, scheme);
+	if (!inApp) theme.editor = undefined;
+	const root = document.documentElement;
+	applyTheme(root, family, scheme);
+	const colours = inApp ? theme.colours : undefined;
 	document
 		.querySelector('meta[name="theme-color"]')
-		?.setAttribute("content", THEME_COLORS[family][scheme]);
+		?.setAttribute(
+			"content",
+			colours?.tokens.paper ?? THEME_COLORS[family][scheme],
+		);
+	if (!colours) return;
+	for (const [name, value] of Object.entries(colours.tokens)) {
+		root.style.setProperty(`--color-${name}`, value);
+	}
+	root.style.setProperty("--tint-max", String(colours.tintMax));
+	return () => {
+		for (const name of Object.keys(colours.tokens))
+			root.style.removeProperty(`--color-${name}`);
+		root.style.removeProperty("--tint-max");
+	};
 });
 
 const nav = $derived([
@@ -145,10 +175,11 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 			<button
 				type="button"
 				class="segment border-2 border-ink max-[400px]:px-s-1"
+				bind:this={themeButton}
 				popovertarget="theme-picker">{m.theme_button()}</button
 			>
 			<!-- No display class on the popover itself: it would beat the rule that hides it. -->
-			<div id="theme-picker" popover class="picker border-2 border-ink bg-paper p-s-3">
+			<div bind:this={picker} id="theme-picker" popover class="picker border-2 border-ink bg-paper p-s-3">
 				<div class="grid gap-s-3">
 				<fieldset class="grid gap-s-1">
 					<legend class="caption mb-s-1 text-ink-2">{m.theme_family_legend()}</legend>
@@ -180,6 +211,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 						</label>
 					{/each}
 				</fieldset>
+				<button type="button" class="segment border-2 border-ink" onclick={openEditor}>{m.theme_make()}</button>
 				</div>
 			</div>
 			<!-- The avatar: the (app) layout puts it here, so public pages never load it. -->
@@ -187,6 +219,10 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 		{/if}
 	</div>
 </header>
+
+{#if inApp && theme.editor}
+	<ThemeEditor bind:draft={theme.editor} {families} onclose={closeEditor} />
+{/if}
 
 <LegacyNotice />
 
@@ -245,6 +281,8 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 		right: var(--spacing-gutter);
 		margin: 0;
 		min-width: 14rem;
+		max-height: calc(100dvh - 5rem);
+		overflow-y: auto;
 		border-radius: var(--radius-control);
 		color: var(--color-ink);
 	}

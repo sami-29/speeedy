@@ -98,3 +98,39 @@ export function tokensFor(theme: string, scheme: string): Tokens {
 		}),
 	);
 }
+
+// [foreground, background, minimum]
+export const pairs: [string, string, number][] = [
+	["ink", "paper", 4.5],
+	["paper", "ink", 4.5],
+	["ink-2", "paper", 4.5],
+	["ink-3", "paper", 4.5],
+	["ink", "paper-2", 4.5],
+	["ink-2", "paper-2", 4.5],
+	["ink-3", "paper-2", 4.5],
+	["red-ink", "paper", 4.5],
+	["on-red", "red", 4.5],
+	["on-accent", "accent", 4.5],
+	["on-accent", "accent-hover", 4.5],
+	// Accent text sits on the ground; on the second ground accent ink draws strokes only.
+	["accent-ink", "paper", 4.5],
+	["accent-ink", "paper-2", 3],
+	// Non-text marks: the reading position, focus rings, the primary action's edge.
+	["red", "paper", 3],
+	["accent", "paper", 3],
+];
+
+// [what is drawn on the reading surface, minimum]
+export const drawn: [string, number][] = [
+	// The word, the text, the paused sentence, read words and the red a hovered link takes.
+	["ink", 4.5],
+	["ink-2", 4.5],
+	["ink-3", 4.5],
+	["red-ink", 4.5],
+	// Quotes and asides take ink-2 and ink-3 until the reader picks their own colour
+	// (display.css), so they are covered above.
+	// The pivot letter and the countdown (large text), the axis, the current word's rule
+	// and the focus ring.
+	["red", 3],
+	["accent", 3],
+];

@@ -459,8 +459,7 @@ $effect(() => {
 	});
 });
 
-/** Nothing is read behind the feedback form. */
-function stopForFeedback() {
+function pauseReading() {
 	countdown.cancel();
 	reading.engine.pause();
 }
@@ -604,6 +603,7 @@ function jumpToPercent(percent: number) {
 const bridgeToken = Symbol("reader-palette-bridge");
 $effect(() => {
 	readerBridge.set(bridgeToken, {
+		pause: pauseReading,
 		settings,
 		modeId,
 		modes,
@@ -1036,7 +1036,7 @@ const pauseView = $derived(
 		{#if failed}
 			<p role="status" class="caption text-red-ink">{m.reader_rebuild_failed()}</p>
 		{/if}
-		<FeedbackButton onopen={stopForFeedback} icon />
+		<FeedbackButton onopen={pauseReading} icon />
 	</div>
 </section>
 

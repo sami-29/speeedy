@@ -1,4 +1,5 @@
 import { browser } from "$app/env";
+import { customTheme, type ThemeColours } from "./custom-theme.ts";
 import {
 	APPEARANCE_STORAGE_KEY,
 	type Appearance,
@@ -6,9 +7,16 @@ import {
 	DEFAULT_FAMILY,
 	readChoice,
 	resolveScheme,
+	type Scheme,
 	THEME_STORAGE_KEY,
 	type ThemeFamily,
 } from "./theme.ts";
+
+export type ThemeDraft = {
+	family: ThemeFamily;
+	side: Scheme;
+	picks: Record<Scheme, Partial<ThemeColours>>;
+};
 
 // The reader's theme and appearance, kept in localStorage (no cookie), and the system's
 // light or dark setting, followed live. The root layout applies it to every page.
@@ -18,15 +26,34 @@ class ThemeState {
 	previewFamilyChoice = $state<ThemeFamily>();
 	previewAppearanceChoice = $state<Appearance>();
 	systemDark = $state(false);
+	editor = $state<ThemeDraft>();
 
-	/** The family on screen: a palette preview, else the saved choice. */
-	get family(): ThemeFamily {
-		return this.previewFamilyChoice ?? this.chosenFamily;
+	startEditor() {
+		this.editor ??= {
+			family: this.family,
+			side: this.scheme,
+			picks: { light: {}, dark: {} },
+		};
 	}
 
-	/** The appearance on screen: a palette preview, else the saved choice. */
+	// A side stays exactly as in the stylesheet until its first edit.
+	colours = $derived.by(() => {
+		if (!this.editor || this.previewFamilyChoice) return;
+		const picks = this.editor.picks[this.scheme];
+		if (Object.keys(picks).length)
+			return customTheme(this.family, this.scheme, picks);
+	});
+
+	/** The family on screen: the palette preview, editor, or saved choice. */
+	get family(): ThemeFamily {
+		return this.previewFamilyChoice ?? this.editor?.family ?? this.chosenFamily;
+	}
+
+	/** The appearance on screen: the palette preview, editor, or saved choice. */
 	get appearance(): Appearance {
-		return this.previewAppearanceChoice ?? this.chosenAppearance;
+		return (
+			this.previewAppearanceChoice ?? this.editor?.side ?? this.chosenAppearance
+		);
 	}
 
 	scheme = $derived(resolveScheme(this.appearance, this.systemDark));
@@ -52,12 +79,14 @@ class ThemeState {
 
 	setFamily(family: ThemeFamily) {
 		this.previewFamilyChoice = undefined;
+		this.editor = undefined;
 		this.chosenFamily = family;
 		this.save();
 	}
 
 	setAppearance(appearance: Appearance) {
 		this.previewAppearanceChoice = undefined;
+		this.editor = undefined;
 		this.chosenAppearance = appearance;
 		this.save();
 	}
