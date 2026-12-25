@@ -7,6 +7,7 @@ import {
 	readThemeChoice,
 	saveTheme,
 	THEMES_KEY,
+	themeAccess,
 } from "../src/lib/saved-themes.ts";
 
 function device() {
@@ -112,4 +113,78 @@ it("switches and deletes without a plan check, falling back to the active theme'
 	assert.equal(readThemeChoice(storage).family, "cozy");
 	assert.equal(readThemeChoice(storage).active, undefined);
 	assert.deepEqual(loadThemes(storage).saved, []);
+});
+
+it("keeps only the picks and the starting family in what it stores", () => {
+	const storage = device();
+	saveTheme(storage, draft);
+	const raw = JSON.parse(storage.getItem(THEMES_KEY) ?? "{}");
+	assert.deepEqual(Object.keys(raw.saved[0]).sort(), [
+		"family",
+		"id",
+		"name",
+		"picks",
+	]);
+	assert.deepEqual(raw.saved[0].picks, draft.picks);
+});
+
+it("never overwrites another theme, and only an edit keeps its own name", () => {
+	const storage = device();
+	saveTheme(storage, draft);
+	const linen = loadThemes(storage).active;
+	assert.ok(linen);
+	const other = { ...draft, picks: { light: { paper: "#000000" }, dark: {} } };
+	assert.deepEqual(saveTheme(storage, other), { ok: false, reason: "taken" });
+	assert.deepEqual(loadThemes(storage).saved, [linen]);
+	assert.ok(saveTheme(storage, { ...linen, name: "LINEN" }).ok);
+	assert.deepEqual(
+		saveTheme(storage, { ...linen, id: "gone", name: "Other" }),
+		{ ok: false, reason: "missing" },
+	);
+});
+
+it("reports a refusal when the device will not store, and keeps what was there", () => {
+	const storage = device();
+	saveTheme(storage, draft);
+	const before = loadThemes(storage);
+	const full = {
+		getItem: storage.getItem,
+		setItem: () => {
+			throw new DOMException("full", "QuotaExceededError");
+		},
+	};
+	assert.deepEqual(saveTheme(full, { ...draft, name: "Sky" }), {
+		ok: false,
+		reason: "storage",
+	});
+	assert.deepEqual(deleteTheme(full, before.saved[0]?.id ?? ""), {
+		ok: false,
+		reason: "storage",
+	});
+	assert.deepEqual(loadThemes(storage), before);
+});
+
+it("allows saving and editing only with Plus, and says why when it is not", () => {
+	assert.deepEqual(themeAccess(true), {
+		save: true,
+		edit: true,
+		note: undefined,
+	});
+	// Free, or Plus that has ended: the answer is the same, a plain "no".
+	assert.deepEqual(themeAccess(false), {
+		save: false,
+		edit: false,
+		note: "plus",
+	});
+	// Could not check: neither Plus nor free is assumed.
+	assert.deepEqual(themeAccess(null), {
+		save: false,
+		edit: false,
+		note: "connect",
+	});
+	assert.deepEqual(themeAccess(undefined), {
+		save: false,
+		edit: false,
+		note: undefined,
+	});
 });

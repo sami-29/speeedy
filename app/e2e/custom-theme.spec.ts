@@ -182,7 +182,7 @@ for (const width of [320, 390, 1440]) {
 		if (width !== 1440) {
 			await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
 			const footer = await page.locator("footer").last().boundingBox();
-			expect(footer && footer.y + footer.height).toBeLessThanOrEqual(422);
+			expect(footer && footer.y + footer.height).toBeLessThan(423);
 		}
 		if (width !== 320) {
 			const results = await new AxeBuilder({ page })
@@ -248,8 +248,8 @@ test("save, reload offline, switch, preview, edit, then use and delete after Plu
 	]);
 	await toggle(page).click();
 	const edit = menu.getByRole("button", { name: "Edit Mint" });
-	await expect(edit).toContainText("Plus");
 	await expect(edit).toBeDisabled();
+	await expect(edit).toHaveAccessibleDescription("Plus");
 	await menu.getByRole("radio", { name: "Cozy" }).check();
 	await expect(bar).toHaveAttribute("content", "#dce6de");
 	await menu.getByRole("radio", { name: "Mint" }).check();

@@ -197,7 +197,9 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 								</label>
 								<button type="button" class="label min-h-11 min-w-11 underline disabled:text-ink-3 disabled:no-underline"
 									disabled={!access.edit} aria-label={m.theme_edit_label({name:item.name})}
-									onclick={() => openEditor(item)}>{m.theme_edit()}{#if access.note === "plus"} <span class="caption">{m.nav_plus()}</span>{/if}</button>
+									aria-describedby={access.note === "plus" ? `theme-plus-${item.id}` : undefined}
+									onclick={() => openEditor(item)}>{m.theme_edit()}</button>
+								{#if access.note === "plus"}<span id={`theme-plus-${item.id}`} class="caption text-ink-2">{m.nav_plus()}</span>{/if}
 								<button type="button" class="label min-h-11 underline"
 									aria-label={m.theme_delete_label({name:item.name})}
 									onclick={() => (deleteFailed = !theme.remove(item.id))}>{m.theme_delete()}</button>
