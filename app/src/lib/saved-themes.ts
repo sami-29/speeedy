@@ -32,7 +32,7 @@ export function themeAccess(plus: boolean | null | undefined) {
 	return {
 		save: plus === true,
 		edit: plus === true,
-		note: plus === false ? "plus" : plus === null ? "connect" : undefined,
+		note: plus === false ? "upgrade" : plus === null ? "connect" : undefined,
 	} as const;
 }
 

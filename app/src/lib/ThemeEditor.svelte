@@ -146,7 +146,7 @@ onMount(() => {
 		<div class="flex flex-wrap gap-s-1">
 			<button type="submit" class="button-primary flex-1 gap-s-1" disabled={!access.save || checking}>
 				{m.theme_save()}
-				{#if access.note === "plus"}<span class="caption">{m.nav_plus()}</span>{/if}
+				{#if access.note === "upgrade"}<span class="caption">{m.nav_plus()}</span>{/if}
 			</button>
 			<button type="button" class="segment border-2 border-ink" onclick={onclose}>{m.theme_cancel()}</button>
 		</div>
@@ -154,7 +154,7 @@ onMount(() => {
 			{#if access.note === "connect"}
 				{m.theme_connect()}
 				<button type="button" class="min-h-11 underline" disabled={checking} onclick={checkPlan}>{m.theme_retry()}</button>
-			{:else if access.note === "plus"}
+			{:else if access.note === "upgrade"}
 				{#if visitContext().surface === "twa"}
 					{m.plus_web_only()}
 				{:else}

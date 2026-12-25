@@ -174,7 +174,7 @@ it("allows saving and editing only with Plus, and says why when it is not", () =
 	assert.deepEqual(themeAccess(false), {
 		save: false,
 		edit: false,
-		note: "plus",
+		note: "upgrade",
 	});
 	// Could not check: neither Plus nor free is assumed.
 	assert.deepEqual(themeAccess(null), {
