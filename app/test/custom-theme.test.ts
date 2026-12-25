@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { customTheme, startingColours } from "../src/lib/custom-theme.ts";
 import { groundOf } from "../src/lib/reader/display/readable.ts";
 import {
+	TINT_COLOURS,
 	TINT_INTENSITY_RANGE,
 	TINTS,
 } from "../src/lib/reader/tint/settings.ts";
@@ -22,7 +23,13 @@ const tints = TINTS.filter((t) => t !== "none").map((tint) => {
 		matchingBodies(css, { tint }).join(""),
 	);
 	if (!match) throw Error(tint);
-	return match[1];
+	return match[1] as string;
+});
+
+describe("the tint colours", () => {
+	it("that set the cap are the ones tint.css draws", () => {
+		expect(Object.values(TINT_COLOURS)).toEqual(tints);
+	});
 });
 
 function* colourSets() {

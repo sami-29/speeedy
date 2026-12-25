@@ -28,14 +28,13 @@ type Store = Pick<Storage, "getItem" | "setItem"> | undefined;
 
 /**
  * What a Plus check lets the reader do: `true` has it, `false` does not (or it ended), `null`
- * could not be checked, `undefined` is still being checked. Switching to a saved theme and
- * deleting one never depend on it, so they are not here. The check is a courtesy in the app,
- * not a security boundary: saving touches no server.
+ * could not be checked, `undefined` is still being checked. `allowed` covers saving and editing
+ * alike; switching to a saved theme and deleting one never depend on it. The check is a
+ * courtesy in the app, not a security boundary: saving touches no server.
  */
 export function themeAccess(plus: boolean | null | undefined) {
 	return {
-		save: plus === true,
-		edit: plus === true,
+		allowed: plus === true,
 		note: plus === false ? "upgrade" : plus === null ? "connect" : undefined,
 	} as const;
 }
@@ -50,6 +49,60 @@ function validTheme(item: unknown): item is SavedTheme {
 /** Two names are taken by each other when they match apart from case and composition. */
 export const sameName = (a: string, b: string) =>
 	themeNameKey(a) === themeNameKey(b);
+
+/** `name` with ` n` added, cut so the whole stays within the limit. */
+function numbered(name: string, n: number): string {
+	const suffix = ` ${n}`;
+	let base = "";
+	for (const char of name) {
+		if (base.length + char.length > MAX_THEME_NAME - suffix.length) break;
+		base += char;
+	}
+	return `${base.trimEnd()}${suffix}`;
+}
+
+/**
+ * Two themes with the same name are both kept: in each clash the theme with the smallest id
+ * keeps the name, and each other one gets the lowest number not taken. It depends only on the
+ * themes, not on their order, so two devices that hold the same themes settle a clash the same
+ * way, and once no names clash it renames nothing.
+ */
+export function renumber(themes: readonly SavedTheme[]): Map<string, string> {
+	const taken = new Set(themes.map((each) => themeNameKey(each.name)));
+	const clashes = new Map<string, SavedTheme[]>();
+	for (const each of themes) {
+		const key = themeNameKey(each.name);
+		clashes.set(key, [...(clashes.get(key) ?? []), each]);
+	}
+	const renamed = new Map<string, string>();
+	const keys = [...clashes.keys()].sort();
+	for (const key of keys) {
+		const group = (clashes.get(key) ?? []).sort((a, b) =>
+			a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+		);
+		for (const each of group.slice(1)) {
+			let n = 2;
+			while (taken.has(themeNameKey(numbered(each.name, n)))) n++;
+			const name = numbered(each.name, n);
+			taken.add(themeNameKey(name));
+			renamed.set(each.id, name);
+		}
+	}
+	return renamed;
+}
+
+/**
+ * The themes as the menus name them. Names clash only within one Account's themes, so on a
+ * device two Accounts use, two themes can share a name: the screen numbers them apart, and
+ * nothing is written (security review of ticket 98, M1).
+ */
+export function shownThemes(saved: readonly SavedTheme[]): SavedTheme[] {
+	const names = renumber(saved);
+	return saved.map((each) => {
+		const name = names.get(each.id);
+		return name === undefined ? each : { ...each, name };
+	});
+}
 
 export function loadThemes(storage: Store) {
 	const data = readJson(storage, THEMES_KEY);
@@ -76,6 +129,7 @@ export function readThemeChoice(storage: Store) {
 			family: themes.active?.family ?? choice.family,
 		};
 	} catch {
+		// Storage can be blocked; the defaults stand.
 		return { ...themes, ...readChoice(null, null) };
 	}
 }
@@ -93,14 +147,32 @@ function store(storage: Store, saved: SavedTheme[], active?: SavedTheme) {
 	}
 }
 
+/**
+ * Saves a new theme, or an edit of one. `elsewhere`: the ids of themes another Account owns
+ * (security review of ticket 98, M1). Their names are not taken, and an edit of one saves as a
+ * new theme, leaving theirs as it was.
+ */
 export function saveTheme(
 	storage: Store,
-	draft: Omit<SavedTheme, "id"> & { id?: string },
+	edit: Omit<SavedTheme, "id"> & { id?: string },
+	elsewhere: ReadonlySet<string> = new Set(),
 ) {
+	const { id: editing, ...fields } = edit;
+	const draft: Omit<SavedTheme, "id"> & { id?: string } =
+		editing === undefined || elsewhere.has(editing)
+			? fields
+			: { ...fields, id: editing };
 	const { saved } = loadThemes(storage);
 	const name = cleanThemeName(draft.name);
 	if (!name) return { ok: false, reason: "blank" } as const;
-	if (saved.some((item) => item.id !== draft.id && sameName(item.name, name)))
+	if (
+		saved.some(
+			(item) =>
+				item.id !== draft.id &&
+				!elsewhere.has(item.id) &&
+				sameName(item.name, name),
+		)
+	)
 		return { ok: false, reason: "taken" } as const;
 	if (!draft.id && saved.length >= MAX_THEMES)
 		return { ok: false, reason: "full" } as const;
@@ -130,11 +202,25 @@ function rememberFamily(storage: Store, family: ThemeFamily) {
 	}
 }
 
-export function chooseTheme(storage: Store, choice: ThemeFamily | SavedTheme) {
+/**
+ * Puts a Theme, or a saved theme, in use, and gives back the one put in use: a saved theme as
+ * the list holds it. Undefined, and nothing changes, for a saved theme the list no longer holds,
+ * as when another tab deleted it.
+ */
+export function chooseTheme(
+	storage: Store,
+	choice: ThemeFamily | SavedTheme,
+): ThemeFamily | SavedTheme | undefined {
 	const { saved, active } = loadThemes(storage);
-	const selected = typeof choice === "string" ? undefined : choice;
+	const selected =
+		typeof choice === "string"
+			? undefined
+			: saved.find((item) => item.id === choice.id);
+	if (typeof choice !== "string" && !selected) return undefined;
 	if (selected || active) store(storage, saved, selected);
-	rememberFamily(storage, typeof choice === "string" ? choice : choice.family);
+	const chosen = selected ?? (choice as ThemeFamily);
+	rememberFamily(storage, typeof chosen === "string" ? chosen : chosen.family);
+	return chosen;
 }
 
 /**

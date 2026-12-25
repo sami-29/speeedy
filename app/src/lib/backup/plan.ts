@@ -5,6 +5,8 @@ import {
 } from "@speeedy/contracts";
 import {
 	canonicalJson,
+	claimsSetting,
+	isPushableSetting,
 	mergeDocument,
 	mergeSession,
 	mergeSettings,
@@ -207,8 +209,13 @@ export function planRestore(
 
 	const theirs: Record<string, SettingEntry> = {};
 	for (const each of backup.settings) {
+		const entry = { value: each.value, changedAt: each.changedAt };
+		// One no push could carry would sit here unsynced for good (security review of ticket 98,
+		// M3); a setting that never syncs keeps any value.
+		if (claimsSetting(each.key) && !isPushableSetting(each.key, entry))
+			continue;
 		Object.defineProperty(theirs, each.key, {
-			value: { value: each.value, changedAt: each.changedAt },
+			value: entry,
 			enumerable: true,
 			writable: true,
 			configurable: true,

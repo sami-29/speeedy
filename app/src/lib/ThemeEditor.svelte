@@ -1,16 +1,20 @@
 <script lang="ts">
-import { readFeature } from "@speeedy/contracts";
 import { computeOrp } from "@speeedy/engine";
 import { onMount } from "svelte";
 import { luminance } from "./colour.ts";
-import { startingColours, type ThemeColours } from "./custom-theme.ts";
+import {
+	customTheme,
+	startingColours,
+	type ThemeColours,
+} from "./custom-theme.ts";
 import { m } from "./paraglide/messages.js";
 import { localizeHref } from "./paraglide/runtime.js";
 import ColourRow from "./reader/display/ColourRow.svelte";
-import { MAX_THEME_NAME, MAX_THEMES, themeAccess } from "./saved-themes.ts";
+import { MAX_THEME_NAME, MAX_THEMES } from "./saved-themes.ts";
 import { trackEvent } from "./telemetry.ts";
 import { type ThemeDraft, theme } from "./theme.svelte.ts";
 import type { ThemeFamily } from "./theme.ts";
+import { themePlan } from "./theme-plan.svelte.ts";
 import { visitContext } from "./visit.ts";
 
 let {
@@ -32,10 +36,13 @@ const rows = $derived([
 	{ key: "red", label: m.theme_position() },
 ] as const);
 
+// What the draft's side shows, worked out from the draft itself, not from whatever is on screen.
+const worked = $derived(customTheme(draft.family, draft.side, picks).tokens);
+
 function adjustment(key: keyof ThemeColours) {
-	const shown = theme.colours?.tokens[key];
+	const shown = worked[key];
 	const pick = picks[key] ?? starting[key];
-	if (!shown || shown === pick) return;
+	if (shown === pick) return;
 	return luminance(shown) < luminance(pick)
 		? m.theme_darkened()
 		: m.theme_lightened();
@@ -45,9 +52,8 @@ const words = $derived(m.theme_sample_line().split(" "));
 let index = $state(0);
 const word = $derived(computeOrp(words[index] ?? ""));
 let close: HTMLButtonElement;
-let plus = $state<boolean | null>();
-const access = $derived(themeAccess(plus));
-let checking = $state(false);
+const access = $derived(themePlan.access);
+const checking = $derived(themePlan.checking);
 let error = $state<ReturnType<typeof theme.saveEditor>>();
 const errors = {
 	blank: m.theme_blank,
@@ -63,18 +69,17 @@ const errors = {
 	missing: m.theme_missing,
 };
 
-async function checkPlan() {
-	checking = true;
-	plus = await readFeature(fetch, "customThemes");
-	checking = false;
-}
+const checkPlan = () => themePlan.check();
 
 async function save() {
-	if (!access.save || checking) return;
+	if (!access.allowed || checking) return;
 	const editing = draft;
-	await checkPlan();
-	if (!access.save || theme.editor !== editing) return;
-	error = theme.saveEditor(editing);
+	const [, elsewhere] = await Promise.all([
+		checkPlan(),
+		theme.ownedElsewhere(),
+	]);
+	if (!themePlan.access.allowed || theme.editor !== editing) return;
+	error = theme.saveEditor(editing, elsewhere);
 	if (error) return;
 	// A count only. The colours, the name and the starting Theme stay on the device.
 	trackEvent("theme_saved", {});
@@ -142,7 +147,7 @@ onMount(() => {
 		<div class="h-1 bg-rule" aria-hidden="true">
 			<div class="h-full bg-red" style:width={`${((index+1)/words.length)*100}%`}></div>
 		</div>
-		<button type="button" class="segment justify-self-center border-2 border-ink"
+		<button type="button" class="button-primary justify-self-center"
 			onclick={() => (index = (index+1)%words.length)}>{m.theme_next()}</button>
 	</section>
 
@@ -155,7 +160,7 @@ onMount(() => {
 				aria-describedby="theme-save-note" oninput={() => (error = undefined)} />
 		</label>
 		<div class="flex flex-wrap gap-s-1">
-			<button type="submit" class="button-primary flex-1 gap-s-1" disabled={!access.save || checking}>
+			<button type="submit" class="button-primary flex-1 gap-s-1" disabled={!access.allowed || checking}>
 				{m.theme_save()}
 				{#if access.note === "upgrade"}<span class="caption">{m.nav_plus()}</span>{/if}
 			</button>

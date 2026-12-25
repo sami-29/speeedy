@@ -8,7 +8,7 @@ import {
 	mergeTombstone,
 	mergeTombstones,
 } from "./merge.ts";
-import { syncedKeys as syncedKeysOf } from "./settings.ts";
+import { syncedKeys } from "./settings.ts";
 import type {
 	DeviceDocument,
 	DeviceState,
@@ -23,7 +23,7 @@ import type {
 	SyncSession,
 	SyncTombstone,
 } from "./types.ts";
-import { checkPush } from "./validate.ts";
+import { checkPush, isPushableSetting } from "./validate.ts";
 
 const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 
@@ -76,7 +76,10 @@ type Plan =
  */
 export function syncDevice(input: SyncInput): SyncResult {
 	const { device, server, now } = input;
-	const syncedKeys = syncedKeysOf(input.syncedSettings);
+	const keysThatSync = syncedKeys(input.syncedSettings);
+	/** A setting of this device this pass takes: one that syncs, and that a push could carry. */
+	const takes = (key: string, entry: SettingEntry) =>
+		keysThatSync.has(key) && isPushableSetting(key, entry);
 	const firstSync = device.generation !== server.generation;
 	const serverLive = new Map(server.documents.map((doc) => [doc.id, doc]));
 	const serverDead = new Map(server.tombstones.map((each) => [each.id, each]));
@@ -254,7 +257,7 @@ export function syncDevice(input: SyncInput): SyncResult {
 		);
 	const unownedSettings = Object.entries(device.settings).filter(
 		([key, entry]) =>
-			syncedKeys.has(key) &&
+			takes(key, entry) &&
 			entry.owner === undefined &&
 			entry.localOnly !== true &&
 			!same(
@@ -495,11 +498,9 @@ export function syncDevice(input: SyncInput): SyncResult {
 	// Settings, one key at a time. Another Account's value stays out of the merge: it is never
 	// sent, and the signed-in Account's own value is the one this device shows.
 	const pushedSettings: Record<string, SettingEntry> = {};
-	const syncedOnly = (all: Record<string, SettingEntry>) =>
-		Object.fromEntries(
-			Object.entries(all).filter(([key]) => syncedKeys.has(key)),
-		);
-	const settingsHere = syncedOnly(device.settings);
+	const settingsHere = Object.fromEntries(
+		Object.entries(device.settings).filter(([key, entry]) => takes(key, entry)),
+	);
 	const mySettings = Object.fromEntries(
 		Object.entries(settingsHere)
 			.filter(
@@ -521,7 +522,9 @@ export function syncDevice(input: SyncInput): SyncResult {
 				});
 		}
 	}
-	const theirSettings = syncedOnly(server.settings);
+	const theirSettings = Object.fromEntries(
+		Object.entries(server.settings).filter(([key]) => keysThatSync.has(key)),
+	);
 	for (const [key, entry] of Object.entries(
 		mergeSettings(mySettings, theirSettings),
 	)) {

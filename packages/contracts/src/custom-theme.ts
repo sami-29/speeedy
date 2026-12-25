@@ -27,7 +27,6 @@ export const MAX_THEME_NAME = 40;
 
 /** A theme's id, as the app makes them (`crypto.randomUUID()`). */
 const THEME_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const COLOUR = /^#[0-9a-f]{6}$/i;
 /** Control characters, line breaks and half an emoji: never part of a name. */
 const NOT_TEXT = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u;
 
@@ -86,11 +85,12 @@ export function isThemeName(name: unknown): name is string {
 	);
 }
 
+/** A plain `#rrggbb` colour: the one form a colour takes before it goes into a style. */
+export const isHexColour = (value: unknown): value is string =>
+	typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+
 const isSide = (side: unknown): side is ThemeSide =>
-	exactly(side, [], THEME_SWATCHES) &&
-	Object.values(side).every(
-		(colour) => typeof colour === "string" && COLOUR.test(colour),
-	);
+	exactly(side, [], THEME_SWATCHES) && Object.values(side).every(isHexColour);
 
 export function isCustomTheme(value: unknown): value is CustomTheme {
 	return (

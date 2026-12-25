@@ -1,6 +1,5 @@
 <script lang="ts">
-import { readFeature } from "@speeedy/contracts";
-import { onMount } from "svelte";
+import { onMount, tick } from "svelte";
 import "../app.css";
 import { readerBridge } from "#lib/command/bridge.svelte.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
@@ -14,13 +13,14 @@ import { m } from "#lib/paraglide/messages.js";
 import { deLocalizeUrl, localizeHref } from "#lib/paraglide/runtime.js";
 import UpdateNotice from "#lib/pwa/UpdateNotice.svelte";
 import { startUpdateWatch } from "#lib/pwa/updates.svelte.ts";
-import { type SavedTheme, themeAccess } from "#lib/saved-themes.ts";
+import type { SavedTheme } from "#lib/saved-themes.ts";
 import { LEARN_LINKS, READ_LINKS } from "#lib/seo/links.ts";
 import ThemeEditor from "#lib/ThemeEditor.svelte";
 import { startErrorCapture, trackPageview } from "#lib/telemetry.ts";
 import { theme } from "#lib/theme.svelte.ts";
 import { type Appearance, type ThemeFamily } from "#lib/theme.ts";
 import { paintTheme } from "#lib/theme-paint.ts";
+import { themePlan } from "#lib/theme-plan.svelte.ts";
 import VersionLink from "#lib/VersionLink.svelte";
 import Wordmark from "#lib/Wordmark.svelte";
 import { afterNavigate } from "$app/navigation";
@@ -64,14 +64,30 @@ afterNavigate(({ type, from, to }) => {
 
 let picker = $state<HTMLElement>();
 let themeButton = $state<HTMLButtonElement>();
-let plus = $state<boolean | null>();
-const access = $derived(themeAccess(plus));
+let makeButton = $state<HTMLButtonElement>();
+const access = $derived(themePlan.access);
 let deleteFailed = $state(false);
-async function checkEditing() {
+let deleted = $state("");
+function checkEditing() {
 	if (!picker?.matches(":popover-open")) return;
 	deleteFailed = false;
-	plus = undefined;
-	if (theme.saved.length) plus = await readFeature(fetch, "customThemes");
+	deleted = "";
+	themePlan.forget();
+	if (theme.saved.length) void themePlan.check();
+}
+// The focused row goes: focus moves to the next row's Delete, or to "Make your own", and the
+// delete is said, as a preset's is.
+async function removeTheme(item: SavedTheme) {
+	const rows = theme.listed;
+	const next = rows[rows.findIndex((each) => each.id === item.id) + 1];
+	deleteFailed = !theme.remove(item.id);
+	if (deleteFailed) return;
+	deleted = m.theme_deleted({ name: item.name });
+	await tick();
+	const target = next
+		? picker?.querySelector<HTMLButtonElement>(`[data-delete="${next.id}"]`)
+		: makeButton;
+	target?.focus();
 }
 function openEditor(item?: SavedTheme) {
 	picker?.hidePopover();
@@ -188,27 +204,30 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 				{#if theme.saved.length}
 					<fieldset class="grid min-w-0">
 						<legend class="caption mb-s-1 text-ink-2">{m.theme_yours()}</legend>
-						{#each theme.saved as item (item.id)}
+						{#each theme.listed as item (item.id)}
 							<div class="saved flex items-center gap-s-1 border-t border-rule">
 								<label class="choice label min-w-0 flex-1">
 									<input type="radio" name="theme-family" value={item.id}
 										checked={theme.active?.id === item.id} onchange={() => theme.setFamily(item)} />
 									<span class="wrap-anywhere">{item.name}</span>
 								</label>
-								<button type="button" class="label min-h-11 min-w-11 underline disabled:text-ink-3 disabled:no-underline"
-									disabled={!access.edit} aria-label={m.theme_edit_label({name:item.name})}
+								<!-- aria-disabled, not disabled: it keeps focus, so the "Plus" label is reached. -->
+								<button type="button" class="label min-h-11 min-w-11 underline aria-disabled:text-ink-3 aria-disabled:no-underline"
+									aria-disabled={!access.allowed} aria-label={m.theme_edit_label({name:item.name})}
 									aria-describedby={access.note === "upgrade" ? `theme-plus-${item.id}` : undefined}
-									onclick={() => openEditor(item)}>{m.theme_edit()}</button>
+									onclick={() => access.allowed && openEditor(item)}>{m.theme_edit()}</button>
 								{#if access.note === "upgrade"}<span id={`theme-plus-${item.id}`} class="caption text-ink-2">{m.nav_plus()}</span>{/if}
-								<button type="button" class="label min-h-11 underline"
+								<button type="button" class="label min-h-11 underline" data-delete={item.id}
 									aria-label={m.theme_delete_label({name:item.name})}
-									onclick={() => (deleteFailed = !theme.remove(item.id))}>{m.theme_delete()}</button>
+									onclick={() => removeTheme(item)}>{m.theme_delete()}</button>
 							</div>
 						{/each}
 						{#if access.note === "connect"}<p class="caption text-ink-2">{m.theme_connect()}</p>{/if}
 						{#if deleteFailed}<p class="caption" role="alert">{m.theme_storage()}</p>{/if}
 					</fieldset>
 				{/if}
+				<!-- Outside the list, which goes with its last theme. -->
+				<p class="caption text-ink-2" class:sr-only={!deleted} role="status">{deleted}</p>
 				<fieldset class="grid gap-s-1">
 					<legend class="caption mb-s-1 text-ink-2">{m.theme_appearance_legend()}</legend>
 					{#each appearances as item (item.id)}
@@ -224,7 +243,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 						</label>
 					{/each}
 				</fieldset>
-				<button type="button" class="segment border-2 border-ink" onclick={() => openEditor()}>{m.theme_make()}</button>
+				<button type="button" class="segment border-2 border-ink" bind:this={makeButton} onclick={() => openEditor()}>{m.theme_make()}</button>
 				</div>
 			</div>
 			<!-- The avatar: the (app) layout puts it here, so public pages never load it. -->
@@ -234,7 +253,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 </header>
 
 {#if inApp && theme.editor}
-	{#key theme.editor.id}
+	{#key theme.editorOpenings}
 		<ThemeEditor bind:draft={theme.editor} {families} onclose={closeEditor} />
 	{/key}
 {/if}

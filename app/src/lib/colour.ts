@@ -3,8 +3,6 @@ export const TEXT_CONTRAST = 4.5;
 /** WCAG AA for a large mark, such as the ORP letter. */
 export const MARK_CONTRAST = 3;
 
-export const HEX = /^#[0-9a-f]{6}$/i;
-
 type RGB = [number, number, number];
 export const channels = (hex: string): RGB => [
 	Number.parseInt(hex.slice(1, 3), 16),

@@ -651,8 +651,10 @@ describe("Custom Themes in Sync (ticket 98)", () => {
 		expect(text("privacy_sync_text")).toContain("Custom Themes");
 		expect(text("sync_consent_lead")).toContain("Custom Themes");
 	});
+});
 
-	it("keeps the consent screen and the Privacy Policy's quote of it word for word", () => {
+describe("the Sync consent screen and the Privacy Policy", () => {
+	it("say the same thing word for word, where the policy quotes the screen", () => {
 		const pairs = [
 			["sync_consent_title", "privacy_sync_consent_head"],
 			["sync_consent_lead", "privacy_sync_consent_lead"],
