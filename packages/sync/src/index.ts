@@ -17,6 +17,8 @@ export {
 } from "./merge.ts";
 export {
 	isSettingValue,
+	isSyncedSetting,
+	isThemeSetting,
 	SETTING_KINDS,
 	SYNCED_SETTINGS,
 	type SyncedSetting,

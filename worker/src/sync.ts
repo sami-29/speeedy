@@ -2,11 +2,14 @@ import {
 	hasFeature,
 	hashDocument,
 	limit,
+	THEME_KEY_PREFIX,
 	validateDocument,
 } from "@speeedy/contracts";
 import {
 	type DailyGoalChange,
 	isSettingValue,
+	isSyncedSetting,
+	isThemeSetting,
 	MAX_TITLE_LENGTH,
 	mergeDocument,
 	mergeInsertOnce,
@@ -15,7 +18,6 @@ import {
 	mergeTombstone,
 	type Refusal,
 	type SettingEntry,
-	SYNCED_SETTINGS,
 	type SyncDocument,
 	type SyncSession,
 	type SyncTombstone,
@@ -56,7 +58,18 @@ const PENDING_WINDOW_MS = 60 * 60_000;
 const PULL_PAGE_MAX = 1000;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const SAFE_HASH = /^[0-9a-f]{64}$/;
-const ALLOWED_SETTINGS = new Set(SYNCED_SETTINGS);
+
+/**
+ * Custom Theme rows an Account may hold, deleted markers included (ticket 98). A device keeps
+ * 20 at most, but every device's are kept, and a delete stays as a marker for good: the cap is
+ * far above what reading on a few devices ever makes, and only stops a client filling the
+ * table. Past it, a new theme stays on the device it was made on; edits and deletes of themes
+ * the Account holds, and every other record, still sync.
+ */
+export const MAX_THEME_ROWS = 500;
+/** The keys of Custom Theme rows: `customTheme:` up to, not including, `customTheme;`. */
+const THEME_KEYS_FROM = THEME_KEY_PREFIX;
+const THEME_KEYS_TO = `${THEME_KEY_PREFIX.slice(0, -1)};`;
 
 /** Generation-scoped R2 prefix so a post-wipe re-sync cannot be deleted by an old wipe purge. */
 export const generationR2Prefix = (accountId: string, generation: string) =>
@@ -1059,7 +1072,8 @@ async function push(
 		);
 	}
 
-	// 4. Settings (only allowlisted SYNCED_SETTINGS keys, each with a value of its kind).
+	// 4. Settings: the fixed keys that sync and Custom Themes, each only with a value of its
+	// kind. A key that claims to be a theme is refused when it is not a valid one.
 	if (body.settings && typeof body.settings === "object") {
 		const { results: currentRows } = await env.DB.prepare(
 			"SELECT key, value_json, changed_at FROM sync_settings WHERE account_id = ?1",
@@ -1073,9 +1087,10 @@ async function push(
 				changedAt: r.changed_at,
 			};
 		}
+		let themeRows = currentRows.filter((r) => isThemeSetting(r.key)).length;
 		const incoming: Record<string, SettingEntry> = {};
 		for (const [k, raw] of Object.entries(body.settings)) {
-			if (!ALLOWED_SETTINGS.has(k)) continue;
+			if (!isSyncedSetting(k) && !isThemeSetting(k)) continue;
 			if (
 				!raw ||
 				typeof raw !== "object" ||
@@ -1085,25 +1100,46 @@ async function push(
 			) {
 				return json(400, { error: "invalid_request" });
 			}
-			incoming[k] = raw as SettingEntry;
+			// Past the cap a new theme is left out, not refused: the rest of the push still lands.
+			if (isThemeSetting(k) && !Object.hasOwn(current, k)) {
+				if (themeRows >= MAX_THEME_ROWS) continue;
+				themeRows++;
+			}
+			incoming[k] = {
+				value: (raw as SettingEntry).value,
+				changedAt: (raw as SettingEntry).changedAt,
+			};
 		}
 		const merged = mergeSettings(current, incoming);
+		// A push running beside this one could add themes too: the cap holds in the write itself.
+		const underCap = `(EXISTS (SELECT 1 FROM sync_settings WHERE account_id = ?1 AND key = ?3)
+			OR (SELECT COUNT(*) FROM sync_settings WHERE account_id = ?1 AND key >= ?6 AND key < ?7) < ?8)`;
 		for (const [k, entry] of Object.entries(merged)) {
 			if (!Object.hasOwn(incoming, k)) continue;
+			const theme = isThemeSetting(k);
 			bumpSeq();
+			const statement = env.DB.prepare(
+				`INSERT INTO sync_settings (account_id, key, value_json, changed_at, seq)
+				 SELECT ?1, ?3, ?4, ?5, ${curSeqSub} WHERE ${sameGen}${theme ? ` AND ${underCap}` : ""}
+				 ON CONFLICT (account_id, key) DO UPDATE SET
+				   value_json = excluded.value_json, changed_at = excluded.changed_at, seq = excluded.seq`,
+			);
+			const values = [
+				accountId,
+				state.generation,
+				k,
+				JSON.stringify(entry.value),
+				entry.changedAt,
+			];
 			statements.push(
-				env.DB.prepare(
-					`INSERT INTO sync_settings (account_id, key, value_json, changed_at, seq)
-					 SELECT ?1, ?3, ?4, ?5, ${curSeqSub} WHERE ${sameGen}
-					 ON CONFLICT (account_id, key) DO UPDATE SET
-					   value_json = excluded.value_json, changed_at = excluded.changed_at, seq = excluded.seq`,
-				).bind(
-					accountId,
-					state.generation,
-					k,
-					JSON.stringify(entry.value),
-					entry.changedAt,
-				),
+				theme
+					? statement.bind(
+							...values,
+							THEME_KEYS_FROM,
+							THEME_KEYS_TO,
+							MAX_THEME_ROWS,
+						)
+					: statement.bind(...values),
 			);
 		}
 	}

@@ -5,7 +5,7 @@ import {
 	mergeSettings,
 	mergeTombstone,
 } from "./merge.ts";
-import { SYNCED_SETTINGS } from "./settings.ts";
+import { syncedKeys } from "./settings.ts";
 import { syncFields } from "./sync.ts";
 import type { DeviceState, ServerState } from "./types.ts";
 
@@ -75,7 +75,7 @@ export function syncedCopies(input: {
 			unsynced++;
 	}
 
-	const keys = new Set(input.syncedSettings ?? SYNCED_SETTINGS);
+	const keys = syncedKeys(input.syncedSettings);
 	for (const [key, entry] of Object.entries(device.settings)) {
 		if (!keys.has(key) || !mine(entry) || entry.localOnly === true) continue;
 		const theirs = Object.hasOwn(server.settings, key)

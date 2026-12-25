@@ -175,3 +175,87 @@ test("the account page says how much of the synced Library is used", async ({
 		"0.3 of 1 GB used",
 	);
 });
+
+test("Custom Themes follow the account: a theme from another device appears, one saved here goes up, and one deleted elsewhere gives way to its starting Theme", async ({
+	page,
+}) => {
+	const theme = (name: string, paper: string) => ({
+		name,
+		family: "cozy",
+		picks: { light: { paper }, dark: {} },
+	});
+	// This device uses Linen, saved before Sync knew of it, and has Moss; another device
+	// deleted Linen and made Sky.
+	await page.addInitScript(
+		(saved) => {
+			if (localStorage.getItem("speeedy.customThemes")) return;
+			localStorage.setItem("speeedy.theme", "cozy");
+			localStorage.setItem("speeedy.appearance", "light");
+			localStorage.setItem(
+				"speeedy.customThemes",
+				JSON.stringify({ saved, activeId: "linen" }),
+			);
+		},
+		[
+			{ id: "linen", ...theme("Linen", "#fffbee") },
+			{ id: "moss", ...theme("Moss", "#e8f0e0") },
+		],
+	);
+	await fakeApi(page, "/api/sync/consent", [
+		200,
+		{ sync: true, consent: "on", account: "acct-1" },
+	]);
+	await fakeApi(page, "/api/sync/pull", [
+		200,
+		{
+			generation: "gen-1",
+			documents: [],
+			tombstones: [],
+			sessions: [],
+			settings: {
+				"customTheme:linen": { value: { deleted: true }, changedAt: 5 },
+				"customTheme:sky": {
+					value: theme("<b>Sky</b>", "#e0f0ff"),
+					changedAt: 6,
+				},
+			},
+			dailyGoalChanges: [],
+			trainingResults: [],
+			cursor: "gen-1.1",
+			reset: false,
+			hasMore: false,
+			usedBytes: 0,
+			account: "acct-1",
+		},
+	]);
+	const pushes = (await fakeApi(page, "/api/sync/push", [
+		200,
+		{ cursor: "gen-1.2", refused: [] },
+	])) as { settings?: Record<string, { value: unknown }> }[];
+
+	await openHydrated(page, "/library");
+	const bar = page.locator('meta[name="theme-color"]');
+	// Linen was in use: Cozy, the Theme it started from, takes its place.
+	await expect(bar).toHaveAttribute("content", "#dce6de");
+	await expect
+		.poll(() =>
+			pushes.some((each) => each.settings?.["customTheme:moss"] !== undefined),
+		)
+		.toBe(true);
+	expect(
+		pushes.some((each) =>
+			Object.keys(each.settings ?? {}).some(
+				(key) => key.startsWith("speeedy.") || key === "appearance",
+			),
+		),
+	).toBe(false);
+
+	await page.getByRole("button", { name: "Theme", exact: true }).click();
+	const menu = page.locator("#theme-picker");
+	await expect(menu.getByRole("radio", { name: "Linen" })).toHaveCount(0);
+	await expect(menu.getByRole("radio", { name: "Moss" })).toBeVisible();
+	// A name is text, never markup.
+	await expect(menu.getByRole("radio", { name: "<b>Sky</b>" })).toBeVisible();
+	await expect(menu.locator("b")).toHaveCount(0);
+	await expect(menu.getByRole("radio", { name: "Cozy" })).toBeChecked();
+});
