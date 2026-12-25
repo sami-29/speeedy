@@ -4,6 +4,7 @@ import { describe, it } from "vitest";
 import {
 	type FetchLike,
 	readPlan,
+	readPlusStatus,
 	snapshotHasFeature,
 	snapshotLimit,
 } from "../src/plans.ts";
@@ -34,6 +35,26 @@ function fetchReturning(
 	};
 	return { fetch: fake, urls };
 }
+
+describe("readPlusStatus", () => {
+	it("distinguishes a signed-out reader from a Plus reader", async () => {
+		assert.equal(await readPlusStatus(fetchReturning(FREE).fetch), false);
+		assert.equal(await readPlusStatus(fetchReturning(PLUS).fetch), true);
+	});
+
+	it("leaves the answer unknown on failure", async () => {
+		for (const fetch of [
+			async () => {
+				throw new TypeError("offline");
+			},
+			fetchReturning(FREE, { status: 500 }).fetch,
+			fetchReturning({ plan: "free" }).fetch,
+			async () => new Response("not JSON"),
+		]) {
+			assert.equal(await readPlusStatus(fetch), null);
+		}
+	});
+});
 
 describe("readPlan", () => {
 	it("asks /api/plan and returns the Worker's features and limits", async () => {

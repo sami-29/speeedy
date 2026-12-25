@@ -1,5 +1,6 @@
 <script lang="ts">
 import SoundSettings from "#lib/audio/SoundSettings.svelte";
+import PromotionSetting from "#lib/PromotionSetting.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { deviceStorage } from "../device-storage.ts";
 import { builtinPresetName, modeName } from "./copy.ts";
@@ -350,6 +351,9 @@ function remove(preset: Preset) {
 				{m.reader_remove_citations()}
 			</label>
 			<p id="citations-note" class="caption text-ink-2">{m.reader_remove_citations_note()}</p>
+			{#if open}
+				<PromotionSetting />
+			{/if}
 		</div>
 	</section>
 

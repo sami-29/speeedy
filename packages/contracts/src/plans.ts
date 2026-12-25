@@ -191,12 +191,24 @@ export type FetchLike = (
  * that is not a plan) gives the free plan, so a broken endpoint never unlocks a feature.
  */
 export async function readPlan(fetchImpl: FetchLike): Promise<PlanSnapshot> {
+	return (await fetchPlan(fetchImpl)) ?? planSnapshot(null);
+}
+
+/** Support messages need a confirmed answer, even for a signed-out reader. */
+export async function readPlusStatus(
+	fetchImpl: FetchLike,
+): Promise<boolean | null> {
+	const snapshot = await fetchPlan(fetchImpl);
+	return snapshot ? snapshot.plan === "plus" : null;
+}
+
+async function fetchPlan(fetchImpl: FetchLike): Promise<PlanSnapshot | null> {
 	try {
 		const response = await fetchImpl(PLAN_PATH);
-		if (!response.ok) return planSnapshot(null);
+		if (!response.ok) return null;
 		const body: unknown = await response.json();
-		return isPlanSnapshot(body) ? body : planSnapshot(null);
+		return isPlanSnapshot(body) ? body : null;
 	} catch {
-		return planSnapshot(null);
+		return null;
 	}
 }

@@ -1,8 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { planSnapshot } from "@speeedy/contracts";
 import { fakeApi } from "./fake-api.ts";
 
-// The on-device voice in Listen, which comes with Plus, with a stand-in for its worker: CI never downloads the model.
+// The on-device voice in Listen, with a stand-in for its worker: CI never downloads the model.
 // The stand-in speaks the worker's protocol and makes a quiet tone for each word, so the real
 // speaker, audio Clock and Listener run. How the real model sounds is a manual check.
 //
@@ -155,27 +156,8 @@ const nowText = async (page: Page) =>
 	(await pane(page).locator('[data-state="now"]').allTextContents()).join("");
 const voiceSelect = (page: Page) => page.getByLabel("Voice", { exact: true });
 
-/** Answers as the Worker does for a reader with Plus. */
-async function withPlus(page: Page) {
-	await fakeApi(page, "/api/plan", [
-		200,
-		{
-			plan: "plus",
-			features: { sync: true, serverVoices: true },
-			limits: {
-				voiceHoursPerMonth: 20,
-				syncBytes: 1_000_000_000,
-				syncDocumentBytes: 100_000_000,
-			},
-		},
-	]);
-	await fakeApi(page, "/api/voice/usage", [
-		200,
-		{ usedSeconds: 0, limitSeconds: 72_000, periodKey: "sub:1796256000000" },
-	]);
-}
-
 async function openListen(page: Page) {
+	await fakeApi(page, "/api/plan", [200, planSnapshot(null)]);
 	await page.goto("/reader");
 	await page.getByRole("textbox", { name: "Text to read" }).fill(ENGLISH);
 	await page.getByRole("button", { name: "Start" }).click();
@@ -194,26 +176,10 @@ async function download(page: Page) {
 }
 
 test.describe("Listen on the on-device voice", () => {
-	test("is not offered without Plus", async ({ page }) => {
-		await stubSpeech(page);
-		const requests = watchVoiceRequests(page);
-		const plans = await fakeApi(page, "/api/plan", [200, null]);
-		await openListen(page);
-		await expect.poll(() => plans.length).toBeGreaterThan(0);
-		await expect(
-			page.getByRole("option", { name: "Server Voices come with Plus" }),
-		).toBeDisabled();
-		await expect(page.getByTestId("listen-device")).toHaveCount(0);
-		await page.getByRole("button", { name: "Play" }).click();
-		await expect.poll(() => nowText(page)).not.toBe("");
-		expect(requests).toEqual([]);
-	});
-
 	test("offers the download, and asks no host and starts no worker before the reader agrees", async ({
 		page,
 	}) => {
 		await stubSpeech(page);
-		await withPlus(page);
 		const requests = watchVoiceRequests(page);
 		await openListen(page);
 		const row = page.getByTestId("listen-device");
@@ -232,11 +198,10 @@ test.describe("Listen on the on-device voice", () => {
 		expect(requests).toEqual([]);
 	});
 
-	test("downloads with the reader's consent, then reads with it, the highlight following the audio", async ({
+	test("a reader without an account can download, choose and hear the voice", async ({
 		page,
 	}) => {
 		await stubSpeech(page);
-		await withPlus(page);
 		await serveWorker(page, "ok");
 		await openListen(page);
 		await page.getByRole("button", { name: "Download 37.3 MB" }).click();
@@ -246,6 +211,11 @@ test.describe("Listen on the on-device voice", () => {
 		);
 		await expect(voiceSelect(page)).toHaveValue(KOKORO_URI);
 		await expect(page.getByTestId("listen-device")).toHaveCount(0);
+		await expect(
+			page.getByRole("option", { name: "Server Voices come with Plus" }),
+		).toBeDisabled();
+		await voiceSelect(page).selectOption("local-en-us");
+		await voiceSelect(page).selectOption(KOKORO_URI);
 		await page.getByRole("button", { name: "Play" }).click();
 		const seen = new Set<string>();
 		await expect
@@ -274,7 +244,6 @@ test.describe("Listen on the on-device voice", () => {
 		page,
 	}) => {
 		await stubSpeech(page);
-		await withPlus(page);
 		await serveWorker(page, "fail");
 		await openListen(page);
 		await download(page);
@@ -300,7 +269,6 @@ test.describe("Listen on the on-device voice", () => {
 			page,
 		}) => {
 			await stubSpeech(page);
-			await withPlus(page);
 			await serveWorker(page, "ok");
 			await page.setViewportSize({
 				width: viewport.width,

@@ -1,33 +1,55 @@
 <script lang="ts">
+import { readPlusStatus, type Surface } from "@speeedy/contracts";
 import { onMount } from "svelte";
-import { deviceStorage } from "#lib/device-storage.ts";
+import { projects } from "#lib/house-projects.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
-import { KOFI_URL, supportLinks } from "#lib/support.ts";
-import { startSync } from "#lib/sync/instance.ts";
+import {
+	dismissPromotion,
+	dismissTip,
+	promotionDismissed,
+	showPromotions,
+	tipDismissed,
+} from "#lib/promotion-storage.ts";
+import { chooseSupport } from "#lib/promotions.ts";
+import { KOFI_URL } from "#lib/support.ts";
 import { visitContext } from "#lib/visit.ts";
 
-const DISMISS_KEY = "speeedy.support-dismissed";
+let { place = "session" }: { place?: "session" | "page" } = $props();
 
-let visible = $state(false);
+let surface = $state<Surface>("web");
+let plus = $state<boolean | null>(null);
+let closed = $state(false);
+const message = $derived.by(() => {
+	if (closed || plus === null) return null;
+	return chooseSupport({
+		surface,
+		place,
+		plus,
+		optedIn: $showPromotions,
+		tipDismissed: tipDismissed(),
+		dismissed: projects
+			.filter(({ id }) => promotionDismissed(id))
+			.map(({ id }) => id),
+		promotions: projects,
+	});
+});
 
 onMount(async () => {
-	const links = supportLinks(visitContext().surface);
-	if (!links.tip && !links.plus) return;
-	const storage = deviceStorage();
-	if (storage?.getItem(DISMISS_KEY) === "1") return;
-	const gate = await startSync().catch(() => null);
-	if (gate && gate !== "off") return;
-	visible = true;
+	if (place === "page" && !projects.length) return;
+	surface = visitContext().surface;
+	if (surface !== "twa") plus = await readPlusStatus(fetch);
 });
 
 function dismiss() {
-	deviceStorage()?.setItem(DISMISS_KEY, "1");
-	visible = false;
+	if (!message) return;
+	if (message === "tip") dismissTip();
+	else dismissPromotion(message.id);
+	closed = true;
 }
 </script>
 
-{#if visible}
+{#if message === "tip"}
 	<aside class="support-reminder" aria-label={m.nav_support()}>
 		<p class="text-sm text-ink-2">{m.support_reminder_text()}</p>
 		<div class="actions">
@@ -36,16 +58,48 @@ function dismiss() {
 			<button type="button" class="dismiss" onclick={dismiss}>{m.support_reminder_dismiss()}</button>
 		</div>
 	</aside>
+{:else if message}
+	<aside class="promotion text-sm text-ink-2" class:support-reminder={place === "session"} aria-label={m.promotion_label()}>
+		<p>{m.promotion_label()}:
+			<a class="underline" href={message.link} rel="noreferrer">{message.name}</a>.
+			{message.text}
+		</p>
+		<button type="button" class="dismiss" onclick={dismiss}>{m.support_reminder_dismiss()}</button>
+	</aside>
 {/if}
 
 <style>
+	.promotion {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--spacing-s-1);
+		overflow-wrap: anywhere;
+	}
+	.promotion:not(.support-reminder) {
+		margin-top: var(--spacing-s-3);
+		border-top: 1px solid var(--color-rule);
+	}
+	.promotion .dismiss {
+		flex: none;
+		padding-inline: var(--spacing-s-1);
+	}
+	.dismiss:hover {
+		color: var(--color-red-ink);
+	}
 	.support-reminder {
 		display: grid;
 		gap: var(--spacing-s-2);
 		padding: var(--spacing-s-3);
 		border: 1px solid var(--color-rule);
 		border-radius: var(--radius-control);
-		background: var(--color-surface);
+		background: var(--color-paper);
+	}
+
+	.promotion.support-reminder {
+		justify-items: start;
+		gap: 0;
+		padding: var(--spacing-s-2);
 	}
 
 	.actions {

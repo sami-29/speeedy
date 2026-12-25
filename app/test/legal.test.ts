@@ -357,10 +357,10 @@ describe("the terms follow the ticket 56 draft", () => {
 	const terms = joined("terms");
 
 	it("states the Free Pledge in its own section", () => {
-		const pledge = joined("terms_pledge");
-		expect(pledge).toMatch(/free to use/i);
-		expect(pledge).toMatch(/no account required/i);
-		expect(pledge).toMatch(/with notice/i);
+		expect(text("terms_pledge_text")).toBe(
+			"Every feature that is or has been free in Speeedy 2.0 stays free. We may remove a feature, but we will never put it behind payment. You never need an account to read. We never show third-party ads. We may show small promotions for our own projects, never while you're reading. Plus turns them off. New features may be part of Plus.",
+		);
+		expect(joined("terms_pledge")).not.toMatch(/with notice/i);
 	});
 
 	it("puts the Free Pledge and the consent rule outside the change clause", () => {

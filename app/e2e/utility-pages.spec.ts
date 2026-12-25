@@ -5,8 +5,7 @@ import { NEWSLETTER_OPEN } from "#lib/newsletter.ts";
 import { openHydrated } from "./hydrated.ts";
 import { settled } from "./motion.ts";
 
-// Ticket 65: /plus, /support, /share-link and /changelog. Which links the Android app hides
-// is unit-tested (`support.ts`): a test cannot give Chrome an android-app:// referrer.
+// Ticket 65: /plus, /support, /share-link and /changelog.
 // Titles come from ticket 34's URL map. The changelog quotes past releases, so the
 // no-"best" rule for page copy does not apply to it.
 const PAGES = [
@@ -138,7 +137,7 @@ test.describe("/plus", () => {
 		);
 		const voices = body.indexOf("Server Voices");
 		const pays = body.indexOf(
-			"Plus funds ongoing development, sync servers, and neural voices; the core reader stays free with no account.",
+			"Plus pays for sync and Server Voices. What has been free stays free.",
 		);
 		expect(sync).toBeGreaterThan(-1);
 		expect(voices).toBeGreaterThan(sync);
@@ -179,12 +178,62 @@ test.describe("/plus", () => {
 	});
 });
 
+test("the home page and Plus name only Custom Themes as next", async ({
+	page,
+}) => {
+	for (const path of ["/", "/plus"]) {
+		await page.goto(path);
+		const main = page.locator("main");
+		await expect(main).toContainText("Next for Plus: Custom Themes");
+		await expect(main).not.toContainText(
+			/AI Recaps|Speed-Reading Course|as they ship/i,
+		);
+	}
+	await expect(page.locator("#promotions")).toContainText(
+		"No promotions, unless you want them",
+	);
+});
+
+test("Android hides payment links and prices even before hydration", async ({
+	page,
+}) => {
+	// Keep the inline surface marker, but stop the application from hydrating.
+	await page.route("**/*.js", (route) => route.abort());
+	for (const path of ["/support", "/plus", "/"]) {
+		await page.goto(`${path}?ref=twa`);
+		await expect(page.locator("html")).toHaveAttribute("data-surface", "twa");
+		await expect(page.locator("html[data-hydrated]")).toHaveCount(0);
+		await expect(
+			page.locator(
+				'a[href="/plus"]:visible, a[href="/account/checkout"]:visible, a[href*="ko-fi.com"]:visible, .paid:visible',
+			),
+		).toHaveCount(0);
+	}
+});
+
 test.describe("/support", () => {
+	test("the Android app keeps the personal note without the funding request", async ({
+		page,
+	}) => {
+		await openHydrated(page, "/support?ref=twa");
+		const main = page.locator("main");
+		await expect(main).toContainText(
+			"I'm Sami, and I build Speeedy on my own.",
+		);
+		await expect(main).toContainText("Everything that's free now stays free.");
+		await expect(main).not.toContainText("Plus and tips pay for the servers");
+		await expect(
+			main.locator(
+				'a[href*="ko-fi.com"], a[href="/plus"], a[href="/account/checkout"]',
+			),
+		).toHaveCount(0);
+	});
 	test("has one Ko-fi tip link, the free ways to help and a line to Plus", async ({
 		page,
 	}) => {
 		await page.goto("/support");
 		const main = page.locator("main");
+		await expect(main).toContainText("Plus and tips pay for the servers");
 		await expect(main.locator('a[href*="ko-fi.com"]')).toHaveCount(1);
 		await expect(
 			main.locator('a[href="https://ko-fi.com/speeedy"]'),

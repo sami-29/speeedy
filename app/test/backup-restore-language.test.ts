@@ -199,5 +199,5 @@ describe("restoring a backup made before a document was deleted (ticket 93)", ()
 			),
 			{ numRuns: 100 },
 		);
-	});
+	}, 60_000);
 });

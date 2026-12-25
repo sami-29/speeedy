@@ -212,7 +212,10 @@ test.describe("the 2.0 notice", () => {
 		await page.goto("/");
 		const notice = noticeOf(page);
 		await expect(notice).toBeVisible();
-		await expect(notice).toContainText("free with no account required");
+		await expect(notice).toContainText(
+			"What has been free in Speeedy 2.0 stays free.",
+		);
+		await expect(notice).toContainText("You never need an account to read.");
 		await expect(notice).toContainText(
 			"Your documents stay on your device. Speeedy never sees them.",
 		);
