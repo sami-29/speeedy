@@ -11,7 +11,7 @@ import {
 	THEME_COLORS,
 	THEME_STORAGE_KEY,
 } from "../src/lib/theme.ts";
-import { withThemeTable } from "../src/lib/theme-inline.ts";
+import { withThemeScript } from "../src/lib/theme-inline.ts";
 
 describe("readChoice", () => {
 	it("follows the system with the default family when nothing is saved", () => {
@@ -128,15 +128,15 @@ describe("applyTheme", () => {
 	});
 });
 
-// The pre-paint script in app.html repeats readChoice and resolveScheme in plain JS so the
+// The pre-paint script in app.html uses the same reader as the app so the
 // first paint is right. Run it against fakes and hold it to the TypeScript.
 describe("the pre-paint script in app.html", () => {
 	const template = readFileSync(
 		new URL("../src/app.html", import.meta.url),
 		"utf8",
 	);
-	// The page as served: hooks.server.ts writes the old-name table into it.
-	const html = withThemeTable(template);
+	// The page as served: hooks.server.ts bundles the theme reader into it.
+	const html = withThemeScript(template);
 	const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
 
 	function run(
@@ -162,7 +162,7 @@ describe("the pre-paint script in app.html", () => {
 
 	it("gets the old-name table from theme.ts, not a copy", () => {
 		expect(template).not.toContain('"night"');
-		expect(script).toContain(JSON.stringify(LEGACY_THEMES));
+		for (const key of Object.keys(LEGACY_THEMES)) expect(script).toContain(key);
 	});
 
 	const cases: [string | undefined, string | undefined, boolean][] = [
@@ -222,4 +222,59 @@ describe("the pre-paint script in app.html", () => {
 			}),
 		).not.toThrow();
 	});
+});
+
+import { customTheme } from "../src/lib/custom-theme.ts";
+import { THEMES_KEY } from "../src/lib/saved-themes.ts";
+
+it("paints the same custom tokens, tint and browser bar before hydration, even offline", () => {
+	const saved = {
+		id: "a",
+		name: "Linen",
+		family: "cozy" as const,
+		picks: {
+			light: { paper: "#fffbee", ink: "#ffffff" },
+			dark: { paper: "#102030" },
+		},
+	};
+	const html = withThemeScript(
+		readFileSync(new URL("../src/app.html", import.meta.url), "utf8"),
+	);
+	const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
+	for (const side of ["light", "dark"] as const) {
+		const properties: Record<string, string> = {};
+		let bar = "";
+		const storage: Record<string, string> = {
+			[THEMES_KEY]: JSON.stringify({ saved: [saved], activeId: saved.id }),
+		};
+		runInNewContext(script, {
+			document: {
+				documentElement: {
+					dataset: {},
+					style: {
+						setProperty: (key: string, value: string) => {
+							properties[key] = value;
+						},
+					},
+				},
+				querySelector: () => ({
+					setAttribute: (_: string, value: string) => {
+						bar = value;
+					},
+				}),
+			},
+			location: { pathname: "/account/sign-in" },
+			matchMedia: () => ({ matches: side === "dark" }),
+			localStorage: { getItem: (key: string) => storage[key] ?? null },
+		});
+		const { tokens, tintMax } = customTheme(
+			saved.family,
+			side,
+			saved.picks[side],
+		);
+		expect(bar).toBe(saved.picks[side].paper);
+		expect(properties["--tint-max"]).toBe(String(tintMax));
+		for (const [key, value] of Object.entries(tokens))
+			expect(properties[`--color-${key}`]).toBe(value);
+	}
 });

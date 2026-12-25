@@ -1,5 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { planSnapshot } from "@speeedy/contracts";
+import { fakeApi } from "./fake-api.ts";
 import { settled } from "./motion.ts";
 import { settings } from "./settings-panel.ts";
 import { saveTheme } from "./theme.ts";
@@ -177,6 +179,11 @@ for (const width of [320, 390, 1440]) {
 		);
 		const box = await editor.boundingBox();
 		expect(box?.height).toBe(width === 1440 ? 844 : 422);
+		if (width !== 1440) {
+			await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+			const footer = await page.locator("footer").last().boundingBox();
+			expect(footer && footer.y + footer.height).toBeLessThanOrEqual(422);
+		}
 		if (width !== 320) {
 			const results = await new AxeBuilder({ page })
 				.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
@@ -185,3 +192,120 @@ for (const width of [320, 390, 1440]) {
 		}
 	});
 }
+
+const plus = planSnapshot({ entitlement: { plan: "plus", status: "active" } });
+
+test("save, reload offline, switch, preview, edit, then use and delete after Plus ends", async ({
+	page,
+	context,
+}) => {
+	await fakeApi(page, "/api/plan", [200, plus]);
+	await page.goto("/library");
+	const editor = await open(page);
+	await editor.getByLabel("Start from").selectOption("cozy");
+	await editor.getByLabel("Background hex").fill("#fffbee");
+	await editor.getByLabel("Theme name").fill("  Linen  ");
+	await editor.getByRole("button", { name: "Save" }).click();
+	await expect(editor).toHaveCount(0);
+	const bar = page.locator('meta[name="theme-color"]');
+	await expect(bar).toHaveAttribute("content", "#fffbee");
+	await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+	await context.setOffline(true);
+	await page.reload();
+	await expect(page.locator("html")).toHaveAttribute("data-hydrated", "");
+	await expect(bar).toHaveAttribute("content", "#fffbee");
+	await context.setOffline(false);
+	await toggle(page).click();
+	const menu = page.locator("#theme-picker");
+	await expect(menu.getByRole("radio", { name: "Linen" })).toBeChecked();
+	await menu.getByRole("radio", { name: "Speeedy" }).check();
+	await page.keyboard.press("Escape");
+	await expect(bar).toHaveAttribute("content", "#f3f3f8");
+	for (const key of ["Escape", "Enter"]) {
+		await page.keyboard.press("Control+Shift+P");
+		await page.keyboard.type("linen");
+		await expect(
+			page.getByRole("option", { name: /Theme: Linen/ }),
+		).toBeVisible();
+		await expect(bar).toHaveAttribute("content", "#fffbee");
+		await page.keyboard.press(key);
+		await expect(bar).toHaveAttribute(
+			"content",
+			key === "Escape" ? "#f3f3f8" : "#fffbee",
+		);
+	}
+	await toggle(page).click();
+	await menu.getByRole("button", { name: "Edit Linen" }).click();
+	const editing = page.getByRole("complementary", { name: "Edit theme" });
+	await expect(editing.getByLabel("Background hex")).toHaveValue("#fffbee");
+	await editing.getByLabel("Background hex").fill("#ddffee");
+	await editing.getByLabel("Theme name").fill("Mint");
+	await editing.getByRole("button", { name: "Save" }).click();
+	await expect(editing).toHaveCount(0);
+	await fakeApi(page, "/api/plan", [
+		200,
+		planSnapshot({ entitlement: { plan: "plus", status: "ended" } }),
+	]);
+	await toggle(page).click();
+	const edit = menu.getByRole("button", { name: "Edit Mint" });
+	await expect(edit).toContainText("Plus");
+	await expect(edit).toBeDisabled();
+	await menu.getByRole("radio", { name: "Cozy" }).check();
+	await expect(bar).toHaveAttribute("content", "#dce6de");
+	await menu.getByRole("radio", { name: "Mint" }).check();
+	await expect(bar).toHaveAttribute("content", "#ddffee");
+	await settled(page);
+	const results = await new AxeBuilder({ page })
+		.include("#theme-picker")
+		.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+		.analyze();
+	expect(results.violations).toEqual([]);
+	await menu.getByRole("button", { name: "Delete Mint" }).click();
+	await expect(menu.getByText("Yours")).toHaveCount(0);
+	await expect(menu.getByRole("radio", { name: "Cozy" })).toBeChecked();
+	await expect(bar).toHaveAttribute("content", "#dce6de");
+});
+
+for (const android of [true, false]) {
+	test(`free preview shows the Plus save option on ${android ? "Android" : "the web"}`, async ({
+		page,
+	}) => {
+		await fakeApi(page, "/api/plan", [200, planSnapshot(null)]);
+		await page.goto(android ? "/library?ref=twa" : "/library");
+		const editor = await open(page);
+		await expect(
+			editor.getByRole("button", { name: /Save.*Plus/ }),
+		).toBeDisabled();
+		const links = editor.getByRole("link");
+		if (android) {
+			await expect(links).toHaveCount(0);
+			await expect(
+				editor.getByText("Plus is sold on the web, at speeedy.app."),
+			).toBeVisible();
+		} else {
+			await expect(links).toHaveCount(1);
+			await expect(links).toHaveAttribute("href", "/plus");
+		}
+	});
+}
+
+test("a failed plan check leaves the name and colours ready to save on retry", async ({
+	page,
+}) => {
+	await fakeApi(page, "/api/plan", [503, {}]);
+	await page.goto("/library");
+	const editor = await open(page);
+	await editor.getByLabel("Theme name").fill("Linen");
+	await editor.getByLabel("Background hex").fill("#fffbee");
+	await expect(
+		editor.getByText(/Connect to the internet to save/),
+	).toBeVisible();
+	await fakeApi(page, "/api/plan", [200, plus]);
+	await editor.getByRole("button", { name: "Try again" }).click();
+	await editor.getByRole("button", { name: "Save" }).click();
+	await expect(editor).toHaveCount(0);
+	await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
+		"content",
+		"#fffbee",
+	);
+});

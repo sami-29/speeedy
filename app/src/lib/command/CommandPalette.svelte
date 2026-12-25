@@ -57,8 +57,10 @@ const bridge = $derived(readerBridge.current);
 const effectiveSettings = $derived(bridge?.settings ?? savedSettings);
 const baseCommands = $derived(
 	buildCommands({
-		family: theme.family,
-		appearance: theme.appearance,
+		family: theme.chosenFamily,
+		savedThemes: theme.saved,
+		activeThemeId: theme.active?.id,
+		appearance: theme.chosenAppearance,
 		soundSet: prefs.soundSet,
 		beds: prefs.beds,
 		muted: prefs.muted,

@@ -1,12 +1,16 @@
 <script lang="ts">
+import { readFeature } from "@speeedy/contracts";
 import { computeOrp } from "@speeedy/engine";
 import { onMount } from "svelte";
 import { luminance } from "./colour.ts";
 import { startingColours, type ThemeColours } from "./custom-theme.ts";
 import { m } from "./paraglide/messages.js";
+import { localizeHref } from "./paraglide/runtime.js";
 import ColourRow from "./reader/display/ColourRow.svelte";
+import { MAX_THEME_NAME, themeAccess } from "./saved-themes.ts";
 import { type ThemeDraft, theme } from "./theme.svelte.ts";
 import type { ThemeFamily } from "./theme.ts";
+import { visitContext } from "./visit.ts";
 
 let {
 	draft = $bindable(),
@@ -40,7 +44,35 @@ const words = $derived(m.theme_sample_line().split(" "));
 let index = $state(0);
 const word = $derived(computeOrp(words[index] ?? ""));
 let close: HTMLButtonElement;
+let plus = $state<boolean | null>();
+const access = $derived(themeAccess(plus));
+let checking = $state(false);
+let error = $state<ReturnType<typeof theme.saveEditor>>();
+const errors = {
+	blank: m.theme_blank,
+	taken: m.theme_taken,
+	full: m.theme_full,
+	storage: m.theme_storage,
+	missing: m.theme_missing,
+};
+
+async function checkPlan() {
+	checking = true;
+	plus = await readFeature(fetch, "customThemes");
+	checking = false;
+}
+
+async function save() {
+	if (!access.save || checking) return;
+	const editing = draft;
+	await checkPlan();
+	if (!access.save || theme.editor !== editing) return;
+	error = theme.saveEditor(editing);
+	if (!error) onclose();
+}
+
 onMount(() => {
+	void checkPlan();
 	close.focus();
 	function onEscape(event: KeyboardEvent) {
 		if (event.key !== "Escape" || event.defaultPrevented || event.isComposing)
@@ -56,7 +88,7 @@ onMount(() => {
 
 <aside class="editor bg-paper text-ink" aria-labelledby="editor-title">
 	<div class="flex items-center justify-between gap-s-1">
-		<h2 class="title" id="editor-title">{m.theme_make()}</h2>
+		<h2 class="title" id="editor-title">{draft.id ? m.theme_edit_title() : m.theme_make()}</h2>
 		<button type="button" class="segment border-2 border-ink" bind:this={close}
 			aria-label={m.theme_close()} onclick={onclose}>{m.theme_close_button()}</button>
 	</div>
@@ -99,13 +131,40 @@ onMount(() => {
 		<div class="h-1 bg-rule" aria-hidden="true">
 			<div class="h-full bg-red" style:width={`${((index+1)/words.length)*100}%`}></div>
 		</div>
-		<button type="button" class="button-primary justify-self-center"
+		<button type="button" class="segment justify-self-center border-2 border-ink"
 			onclick={() => (index = (index+1)%words.length)}>{m.theme_next()}</button>
 	</section>
 
-	<button type="button" class="segment justify-self-start border-2 border-ink" onclick={onclose}>
-		{m.theme_cancel()}
-	</button>
+	<form class="grid gap-s-1 border-t-2 border-rule pt-s-2" onsubmit={(event) => {event.preventDefault(); void save();}}>
+		<label class="label grid gap-s-1">
+			{m.theme_name()}
+			<input type="text" class="min-h-11 min-w-0 border-2 border-ink bg-paper px-s-1 text-base"
+				maxlength={MAX_THEME_NAME} autocomplete="off" bind:value={draft.name}
+				aria-invalid={error === "blank" || error === "taken"}
+				aria-describedby="theme-save-note" oninput={() => (error = undefined)} />
+		</label>
+		<div class="flex flex-wrap gap-s-1">
+			<button type="submit" class="button-primary flex-1 gap-s-1" disabled={!access.save || checking}>
+				{m.theme_save()}
+				{#if access.note === "plus"}<span class="caption">{m.nav_plus()}</span>{/if}
+			</button>
+			<button type="button" class="segment border-2 border-ink" onclick={onclose}>{m.theme_cancel()}</button>
+		</div>
+		<div id="theme-save-note" aria-live="polite" class="caption text-ink-2">
+			{#if access.note === "connect"}
+				{m.theme_connect()}
+				<button type="button" class="min-h-11 underline" disabled={checking} onclick={checkPlan}>{m.theme_retry()}</button>
+			{:else if access.note === "plus"}
+				{#if visitContext().surface === "twa"}
+					{m.plus_web_only()}
+				{:else}
+					<a class="inline-flex min-h-11 items-center underline" href={localizeHref("/plus")}>{m.support_plus_link()}</a>
+				{/if}
+			{:else if error}
+				{errors[error]()}
+			{/if}
+		</div>
+	</form>
 </aside>
 
 <style>
@@ -133,6 +192,11 @@ onMount(() => {
 	@media (max-width: 374px) {
 		.title {
 			font-size: 1.375rem;
+		}
+	}
+	@media (max-width: 860px) {
+		:global(body):has(.editor) {
+			padding-bottom: 50dvh;
 		}
 	}
 	@media (min-width: 861px) {
