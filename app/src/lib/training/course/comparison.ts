@@ -7,7 +7,7 @@ export type Verdict = "better" | "same" | "lower" | "faster-less";
 
 // Ten questions, so one question is ten points. Two is the least that is more than a slip.
 const UNDERSTANDING_POINTS = 20;
-// Of the first speed. Timing the same page twice rarely differs by this much.
+// Of the first speed. A smaller move is called about the same.
 const SPEED_SHARE = 0.1;
 
 /** Understanding is what the Course is about, so it decides first. Speed breaks a tie. */
