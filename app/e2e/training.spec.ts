@@ -167,6 +167,102 @@ test.describe("the /training hub", () => {
 	});
 });
 
+test("the Course keeps a completed Benchmark and opens Lesson 2", async ({
+	page,
+}) => {
+	test.setTimeout(120_000);
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await page.setViewportSize({ width: 320, height: 800 });
+	async function check(name: string) {
+		await settled(page);
+		await page.evaluate(() => document.fonts.ready);
+		expect(
+			await page.evaluate(() => document.documentElement.scrollWidth),
+		).toBe(320);
+		const audit = await new AxeBuilder({ page })
+			.withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+			.analyze();
+		expect(audit.violations, name).toEqual([]);
+		if (!process.env.SHOTS) return;
+		for (const colorScheme of ["light", "dark"] as const) {
+			await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+			await expect(page.locator("html")).toHaveAttribute(
+				"data-scheme",
+				colorScheme,
+			);
+			for (const width of [320, 390, 1440]) {
+				await page.setViewportSize({ width, height: 900 });
+				await page.screenshot({
+					path: `${process.env.SHOTS}/${name}-${colorScheme}-${width}.png`,
+					fullPage: true,
+				});
+			}
+		}
+		await page.setViewportSize({ width: 320, height: 800 });
+	}
+
+	await page.goto("/training");
+	const hub = page.getByTestId("hub-course");
+	await expect(hub).toContainText("Lesson 1");
+	await check("training");
+	await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+	await page.context().setOffline(true);
+	await hub.getByRole("link").press("Enter");
+	const rows = page.locator("main ol > li");
+	await expect(rows).toHaveCount(7);
+	await expect(rows.first()).toHaveAttribute("aria-current", "step");
+	const start = page.getByRole("link", { name: "Start Lesson 1" });
+	await expect(start).toBeVisible();
+	await check("course");
+	await start.press("Enter");
+	await expect(page).toHaveURL(/\/training\/course\/1$/);
+	await expect(page.getByTestId("benchmark-start")).toBeEnabled();
+	await check("lesson-1");
+	await page.getByTestId("benchmark-start").press("Enter");
+	await expect(page.getByTestId("benchmark-passage")).toBeVisible();
+	await page.clock.install();
+	await page.reload();
+	await expect(page.getByTestId("benchmark-start")).toBeEnabled();
+	expect(await stored(page)).toEqual([]);
+	await page.getByTestId("benchmark-start").press("Enter");
+	const text =
+		(await page.getByTestId("benchmark-passage").textContent())?.trim() ?? "";
+	const index = BENCHMARK_PASSAGES.findIndex((each) =>
+		text.startsWith(each.text.slice(0, 40)),
+	);
+	expect([0, 1, 2]).toContain(index);
+	await page.clock.fastForward(60_000);
+	await page.getByTestId("benchmark-done").press("Enter");
+	await answer(page, "benchmark", BENCHMARK_PASSAGES[index], 7);
+	await expect(page.getByTestId("benchmark-saved")).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Sources" })).toBeVisible();
+	await check("lesson-1-result");
+	const results = await stored(page);
+	expect(results).toHaveLength(2);
+	const wpm = results.find((row) => row.kind === "benchmark")?.scores.wpm;
+	expect(wpm).toBeGreaterThan(0);
+	expect(results.find((row) => row.kind === "lesson")?.scores).toEqual({
+		lesson: 1,
+		passage: index,
+		wpm,
+		comprehension: 70,
+	});
+	await page.getByRole("link", { name: "Back to the Course" }).press("Enter");
+	await expect(rows.first()).toContainText("70% right");
+	await expect(
+		rows.first().getByRole("link", { name: /Do it again/ }),
+	).toBeVisible();
+	await expect(rows.nth(1)).toHaveAttribute("aria-current", "step");
+	await page.reload();
+	await expect(rows.nth(1)).toHaveAttribute("aria-current", "step");
+	await check("course-done");
+	await page.goto("/training");
+	await expect(hub).toContainText("Lesson 2");
+	await expect(page.getByTestId("hub-benchmark")).toContainText(
+		"70% comprehension",
+	);
+});
+
 test.describe("speed sprints", () => {
 	test("runs a passage on the stage, asks questions, saves the result and plots it", async ({
 		page,

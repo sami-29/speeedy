@@ -1,9 +1,12 @@
 <script lang="ts">
-import { onMount, tick } from "svelte";
+import { onMount, tick, untrack } from "svelte";
 import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
-import { createBenchmark } from "./benchmark/controller.ts";
+import {
+	type BenchmarkResult,
+	createBenchmark,
+} from "./benchmark/controller.ts";
 import { BENCHMARK_PASSAGES } from "./benchmark/passages.ts";
 import {
 	type BenchmarkTrend,
@@ -15,11 +18,25 @@ import Quiz from "./Quiz.svelte";
 import ResultFigures from "./ResultFigures.svelte";
 import TrendSection from "./TrendSection.svelte";
 
+let {
+	practice,
+}: {
+	practice?: {
+		passages: readonly number[];
+		start: () => void;
+		finish: (result: BenchmarkResult, passage: number) => Promise<void>;
+	};
+} = $props();
+
 // The Benchmark drill: a timed passage, then ten questions, then the speed and the score. It
 // prerenders as its intro and turns into the test once the page has hydrated. The passage
 // is not in the page until the reader presses Start.
 const bench = createBenchmark({
-	passages: BENCHMARK_PASSAGES,
+	passages: untrack(
+		() =>
+			practice?.passages.map((i) => BENCHMARK_PASSAGES[i]) ??
+			BENCHMARK_PASSAGES,
+	),
 	now: () => performance.now(),
 	random: Math.random,
 });
@@ -46,7 +63,7 @@ async function loadTrend() {
 
 onMount(() => {
 	ready = true;
-	void loadTrend();
+	if (!practice) void loadTrend();
 });
 
 /** Moves keyboard and screen-reader focus to the new step's heading. */
@@ -61,6 +78,7 @@ function start() {
 	saved = false;
 	error = "";
 	bench.start();
+	practice?.start();
 	void advance();
 }
 
@@ -80,8 +98,14 @@ async function submit() {
 	void advance();
 	try {
 		await saveBenchmarkResult(library(), result);
+		if (practice) {
+			const passage = BENCHMARK_PASSAGES.findIndex(
+				(each) => each.id === snap.passage?.id,
+			);
+			await practice.finish(result, passage);
+		}
 		saved = true;
-		await loadTrend();
+		if (!practice) await loadTrend();
 	} catch {
 		error = m.library_error_storage();
 	}
@@ -159,15 +183,17 @@ function again() {
 		{:else if saved}
 			<p class="caption mt-s-2 text-ink-2" data-testid="benchmark-saved">{m.benchmark_saved()}</p>
 		{/if}
-		<div class="mt-s-3 flex flex-wrap items-center gap-s-2">
-			<button type="button" class="button-primary" data-testid="benchmark-again" onclick={again}>
-				{m.benchmark_again()}
-			</button>
-			<a class="underline" href={localizeHref("/reader")}>{m.benchmark_read_now()}</a>
-		</div>
+		{#if !practice}
+			<div class="mt-s-3 flex flex-wrap items-center gap-s-2">
+				<button type="button" class="button-primary" data-testid="benchmark-again" onclick={again}>
+					{m.benchmark_again()}
+				</button>
+				<a class="underline" href={localizeHref("/reader")}>{m.benchmark_read_now()}</a>
+			</div>
+		{/if}
 	{/if}
 
-	{#if snap.phase === "intro" || snap.phase === "results"}
+	{#if !practice && (snap.phase === "intro" || snap.phase === "results")}
 		<TrendSection
 			testid="benchmark"
 			{trend}

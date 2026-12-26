@@ -79,6 +79,8 @@ test.describe("precache", () => {
 			"/library",
 			"/stats",
 			"/training",
+			"/training/course",
+			"/training/course/1",
 			"/s",
 			"/account/offline",
 			"/manifest.webmanifest",

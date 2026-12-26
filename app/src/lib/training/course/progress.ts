@@ -1,0 +1,59 @@
+import type { TrainingResult } from "../../library/store.ts";
+
+// These are positions in BENCHMARK_PASSAGES, never positions within the smaller draw.
+export const LESSON_1_PASSAGES = [0, 1, 2] as const;
+export const LESSON_7_PASSAGES = [3, 4] as const;
+const LESSON_NUMBERS = [1, 2, 3, 4, 5, 6, 7];
+
+function validLesson({
+	id,
+	kind,
+	scores,
+	completedAt,
+}: TrainingResult): boolean {
+	if (
+		kind !== "lesson" ||
+		typeof id !== "string" ||
+		!id ||
+		!Number.isSafeInteger(completedAt) ||
+		completedAt < 0 ||
+		!scores ||
+		!Object.values(scores).every(Number.isFinite)
+	)
+		return false;
+	const { lesson, wpm, comprehension, passage } = scores;
+	if (!LESSON_NUMBERS.includes(lesson)) return false;
+	if (wpm !== undefined && (!Number.isSafeInteger(wpm) || wpm < 0))
+		return false;
+	if (
+		comprehension !== undefined &&
+		(!Number.isInteger(comprehension) ||
+			comprehension < 0 ||
+			comprehension > 100)
+	)
+		return false;
+	if (lesson !== 1 && lesson !== 7) return true;
+
+	const pool: readonly number[] =
+		lesson === 1 ? LESSON_1_PASSAGES : LESSON_7_PASSAGES;
+	return (
+		pool.includes(passage) && wpm !== undefined && comprehension !== undefined
+	);
+}
+
+/** Sync can deliver repeats out of order. Equal timestamps break ties the same way on both devices. */
+export function courseProgress(results: readonly TrainingResult[]) {
+	const latest = new Map<number, TrainingResult>();
+	for (const result of results) {
+		if (!validLesson(result)) continue;
+		const number = result.scores.lesson;
+		const prior = latest.get(number);
+		if (
+			!prior ||
+			result.completedAt > prior.completedAt ||
+			(result.completedAt === prior.completedAt && result.id > prior.id)
+		)
+			latest.set(number, result);
+	}
+	return { latest, next: LESSON_NUMBERS.find((number) => !latest.has(number)) };
+}

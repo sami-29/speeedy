@@ -46,6 +46,8 @@ describe("cross-origin isolation headers", () => {
 		expect(at("/reader")["x-robots-tag"]).toBe("noindex");
 		expect(at("/account/x")["x-robots-tag"]).toBe("noindex");
 		expect(at("/training/sprints")["x-robots-tag"]).toBe("noindex");
+		expect(at("/training/course")["x-robots-tag"]).toBe("noindex");
+		expect(at("/training/course/1")["x-robots-tag"]).toBe("noindex");
 		expect(at("/training/chunk-width")["x-robots-tag"]).toBe("noindex");
 		expect(at("/")["x-robots-tag"]).toBeUndefined();
 	});

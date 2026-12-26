@@ -115,7 +115,7 @@ export const pairs: [string, string, number][] = [
 	// Accent text sits on the ground; on the second ground accent ink draws strokes only.
 	["accent-ink", "paper", 4.5],
 	["accent-ink", "paper-2", 3],
-	// Non-text marks: the reading position, focus rings, the primary action's edge.
+	// The large current Lesson number and the reading position, focus rings and button edge.
 	["red", "paper", 3],
 	["accent", "paper", 3],
 ];

@@ -1,12 +1,11 @@
 <script lang="ts">
 import { formatNumber } from "@speeedy/engine";
-import { onMount } from "svelte";
-import { library } from "#lib/library/instance.ts";
-import type { TrainingResult } from "#lib/library/store.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
+import { lessons } from "#lib/training/course/lessons.ts";
 import { dayLabel } from "#lib/training/date.ts";
 import { trainingDrills } from "#lib/training/registry.ts";
+import { trainingHistory } from "#lib/training/results.svelte.ts";
 import { buildTrend } from "#lib/training/trend.ts";
 
 // The Training hub: every drill in the registry, its latest result, and the way to it. A
@@ -40,23 +39,17 @@ const drills = trainingDrills.drills().flatMap(({ id }) => {
 	return shown ? [{ id, ...shown }] : [];
 });
 
-/** Undefined while the results load, so no row says there are none before it knows. */
-let results = $state.raw<TrainingResult[]>();
-let error = $state("");
+const training = trainingHistory();
+const results = $derived(training.results);
+const next = $derived(
+	lessons.find((row) => row.number === training.progress.next),
+);
 
 const latest = $derived(
 	new Map(
 		drills.map(({ id }) => [id, results && buildTrend(results, id).rows[0]]),
 	),
 );
-
-onMount(async () => {
-	try {
-		results = await library().trainingResults();
-	} catch {
-		error = m.library_error_storage();
-	}
-});
 </script>
 
 <svelte:head>
@@ -67,9 +60,19 @@ onMount(async () => {
 	<h1 class="headline">{m.app_training_title()}</h1>
 	<div>
 		<p class="lead max-w-[46ch]">{m.training_lead()}</p>
-		{#if error}
-			<p role="alert" class="label mt-s-2 text-red-ink">{error}</p>
+		{#if training.error}
+			<p role="alert" class="label mt-s-2 text-red-ink">{training.error}</p>
 		{/if}
+	</div>
+
+	<h2 class="title mt-s-3">{m.course_title()}</h2>
+	<div class="rule-heavy pt-s-2" data-testid="hub-course">
+		<p class="label max-w-[52ch]">
+			{next ? m.course_next({ number: next.number, name: next.name() }) : m.course_complete()}
+		</p>
+		<a class="segment open mt-s-3 border-2 border-ink" href={localizeHref("/training/course")}>
+			{m.course_open()}
+		</a>
 	</div>
 
 	{#each drills as drill (drill.id)}
