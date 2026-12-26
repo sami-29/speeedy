@@ -839,3 +839,262 @@ test.describe("the Training pages", () => {
 		});
 	}
 });
+
+// Lessons 5 and 6 run in the real reader with Plus, on a text of at least 600 words.
+const plusCourse = async (page: Page) =>
+	page.route("**/api/plan", (route) => route.fulfill({ json: coursePlus }));
+// 70 sentences of ten words: the right arrow moves a sentence, so each press is "s<n>w0".
+const longText = Array.from({ length: 70 }, (_, s) =>
+	Array.from({ length: 10 }, (_, w) => `s${s}w${w}${w === 9 ? "." : ""}`).join(
+		" ",
+	),
+).join(" ");
+const savedWpm = (page: Page) =>
+	page.evaluate(
+		() => JSON.parse(localStorage.getItem("speeedy.reader") ?? "{}").wpm,
+	);
+const zone = (page: Page, name: string) =>
+	page
+		.getByRole("group", { name: "Speed Zones" })
+		.getByRole("button", { name, exact: true });
+
+test("Lesson 5 with an empty Library uses a practice text and the reader's speed comes back", async ({
+	page,
+}) => {
+	test.setTimeout(120_000);
+	await plusCourse(page);
+	await page.goto("/training/course/5");
+	await page.evaluate(() =>
+		localStorage.setItem("speeedy.reader", JSON.stringify({ wpm: 300 })),
+	);
+	const main = page.locator("main");
+	await expect(
+		main.getByText(
+			"No recent text in your Library is long enough, so this Lesson uses a practice text.",
+		),
+	).toBeVisible();
+	await checkCourse(page, "lesson-5-built-in");
+	await main.getByRole("button", { name: "Open in reader" }).click();
+	const next = page.getByRole("button", { name: "Next", exact: true });
+	const done = page.getByRole("button", { name: "Done", exact: true });
+	await expect(page.getByText(/^Skim for about a minute/)).toBeVisible();
+	await expect(page.getByTestId("url-hints-cue")).toHaveCount(0);
+	await zone(page, "Skim").click();
+	await expect(zone(page, "Skim")).toHaveAttribute("aria-pressed", "true");
+	await expect(done).toHaveCount(0);
+	// A reload, or a way out, finds the reader's own speed: the Lesson's was never saved.
+	expect(await savedWpm(page)).toBe(300);
+	expect(await rowsIn(page, "settings")).toEqual([]);
+	await checkCourse(page, "lesson-5-reader-skim");
+	await next.focus();
+	await page.keyboard.press("Enter");
+	await expect(page.getByText(/^Now read on properly/)).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Done", exact: true }),
+	).toBeFocused();
+	await zone(page, "Read").click();
+	expect(await savedWpm(page)).toBe(300);
+	await checkCourse(page, "lesson-5-reader-read");
+	await page.getByRole("button", { name: "Done", exact: true }).click();
+	await expect(page).toHaveURL(/\/training\/course\/5$/);
+	await expect(main).toContainText(
+		"You skimmed at 400 WPM and read at 250 WPM. Those speeds only lasted for that visit.",
+	);
+	expect(await stored(page)).toMatchObject([
+		{ kind: "lesson", scores: { lesson: 5, skimWpm: 400, readWpm: 250 } },
+	]);
+	expect(Object.keys((await stored(page))[0]?.scores ?? {}).sort()).toEqual([
+		"lesson",
+		"readWpm",
+		"skimWpm",
+	]);
+	expect(await rowsIn(page, "documents")).toEqual([]);
+	expect(await savedWpm(page)).toBe(300);
+	expect(await rowsIn(page, "settings")).toEqual([]);
+	const keep = main.getByRole("button", { name: "Keep 250 WPM" });
+	await expect(main).toContainText(
+		"Your own speed is 300 WPM. Do you want to use 250 WPM instead?",
+	);
+	await checkCourse(page, "lesson-5-takeaway");
+	await keep.press("Enter");
+	await expect(
+		main.getByText("Saved. Your speed is now 250 WPM."),
+	).toBeVisible();
+	expect(await savedWpm(page)).toBe(250);
+	expect(await rowsIn(page, "settings")).toMatchObject([
+		{ key: "wpm", value: 250 },
+	]);
+});
+
+test("Lesson 5 on a Library text keeps its Position and the reader's own speed", async ({
+	page,
+}) => {
+	test.setTimeout(120_000);
+	await plusCourse(page);
+	await page.goto("/library");
+	await page.getByRole("textbox", { name: "Text to read" }).fill(longText);
+	await page.getByRole("button", { name: "Start", exact: true }).click();
+	const word = page.getByTestId("word");
+	await expect(word).toHaveText("s0w0");
+	await page.evaluate(() =>
+		localStorage.setItem("speeedy.reader", JSON.stringify({ wpm: 300 })),
+	);
+	for (const key of ["ArrowRight", "ArrowRight", "ArrowRight"])
+		await page.keyboard.press(key);
+	await expect(word).toHaveText("s3w0");
+	await page.goto("/training/course/5");
+	const main = page.locator("main");
+	await expect(
+		main.getByRole("radio", { name: /\(\d+ words to read\)$/ }),
+	).toBeChecked();
+	await checkCourse(page, "lesson-5-own-text");
+	await main.getByRole("button", { name: "Open in reader" }).click();
+	await expect(word).toHaveText("s3w0");
+	await expect(page.getByText(/^Skim for about a minute/)).toBeVisible();
+	await zone(page, "Skim").click();
+	await page.keyboard.press("ArrowRight");
+	await expect(word).toHaveText("s4w0");
+	expect(await savedWpm(page)).toBe(300);
+	// A reload mid-Lesson finds the reader's own speed, and the text where it was left.
+	await page.reload();
+	await expect(word).toHaveText("s4w0");
+	expect(await savedWpm(page)).toBe(300);
+	expect(await rowsIn(page, "settings")).toEqual([]);
+	await page.goto("/training/course/5");
+	await main.getByRole("button", { name: "Open in reader" }).click();
+	await expect(word).toHaveText("s4w0");
+	await page.getByRole("button", { name: "Next", exact: true }).click();
+	await page.getByRole("button", { name: "Back to Lesson" }).click();
+	await expect(page).toHaveURL(/\/training\/course\/5$/);
+	expect(await stored(page)).toEqual([]);
+	expect(await savedWpm(page)).toBe(300);
+	await main.getByRole("button", { name: "Open in reader" }).click();
+	await expect(word).toHaveText("s4w0");
+	await page.getByRole("button", { name: "Next", exact: true }).click();
+	await page.getByRole("button", { name: "Done", exact: true }).click();
+	await expect(page).toHaveURL(/\/training\/course\/5$/);
+	const results = await stored(page);
+	expect(results).toHaveLength(1);
+	expect(JSON.stringify(results)).not.toMatch(/s0w0|documentId|title/);
+	expect(await savedWpm(page)).toBe(300);
+	expect(await rowsIn(page, "settings")).toEqual([]);
+	// The text is the current document, read from its Position, as from the Library.
+	await page.goto("/reader");
+	await expect(word).toHaveText("s4w0");
+	await expect(
+		page.getByRole("button", { name: "Done", exact: true }),
+	).toHaveCount(0);
+	expect(await rowsIn(page, "documents")).toHaveLength(1);
+	const sessions = await rowsIn<{ documentId: string | null }>(
+		page,
+		"sessions",
+	);
+	expect(sessions.length).toBeLessThanOrEqual(1);
+	for (const session of sessions) expect(session.documentId).not.toBeNull();
+});
+
+const stubVoices = (page: Page, voices: object[], appearAfterMs = 0) =>
+	page.addInitScript(
+		({ all, delay }) => {
+			let loaded = delay === 0;
+			const changed = new Set<() => void>();
+			if (!loaded)
+				setTimeout(() => {
+					loaded = true;
+					for (const listener of changed) listener();
+				}, delay);
+			Object.defineProperty(window, "speechSynthesis", {
+				configurable: true,
+				value: {
+					speaking: false,
+					pending: false,
+					paused: false,
+					getVoices: () => (loaded ? all : []),
+					addEventListener: (type: string, listener: () => void) => {
+						if (type === "voiceschanged") changed.add(listener);
+					},
+					removeEventListener: (type: string, listener: () => void) => {
+						if (type === "voiceschanged") changed.delete(listener);
+					},
+					speak() {},
+					cancel() {},
+					pause() {},
+					resume() {},
+				},
+			});
+		},
+		{ all: voices, delay: appearAfterMs },
+	);
+
+test("Lesson 6 with no voice opens in the Pacer and leaves the saved Reading Mode alone", async ({
+	page,
+}) => {
+	test.setTimeout(120_000);
+	await plusCourse(page);
+	await stubVoices(page, []);
+	await page.goto("/training/course/6");
+	const main = page.locator("main");
+	await expect(
+		main.getByText(
+			"No voice on this device can read this text, so it opens in the Pacer.",
+		),
+	).toBeVisible();
+	await checkCourse(page, "lesson-6-pacer");
+	await main.getByRole("button", { name: "Open in reader" }).click();
+	await expect(
+		page.getByText("Follow the Pacer along the text", { exact: false }),
+	).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Pacer", pressed: true }),
+	).toBeVisible();
+	await expect(page.getByTestId("url-hints-cue")).toHaveCount(0);
+	expect(
+		await page.evaluate(() => localStorage.getItem("speeedy.reader.mode")),
+	).toBeNull();
+	await checkCourse(page, "lesson-6-reader-pacer");
+	await page.getByRole("button", { name: "Done", exact: true }).click();
+	await expect(page).toHaveURL(/\/training\/course\/6$/);
+	expect(await stored(page)).toMatchObject([{ scores: { lesson: 6 } }]);
+	expect(Object.keys((await stored(page))[0]?.scores ?? {})).toEqual([
+		"lesson",
+	]);
+	expect(
+		await page.evaluate(() => localStorage.getItem("speeedy.reader.mode")),
+	).toBeNull();
+});
+
+test("Lesson 6 opens in Listen when a voice for the text turns up", async ({
+	page,
+}) => {
+	test.setTimeout(120_000);
+	await plusCourse(page);
+	await stubVoices(
+		page,
+		[
+			{
+				voiceURI: "local-en-us",
+				name: "Local English",
+				lang: "en-US",
+				localService: true,
+				default: true,
+			},
+		],
+		400,
+	);
+	await page.goto("/training/course/6");
+	const main = page.locator("main");
+	await expect(main.getByText(/^It opens in Listen/)).toBeVisible();
+	await checkCourse(page, "lesson-6-listen");
+	await main.getByRole("button", { name: "Open in reader" }).click();
+	await expect(
+		page.getByText(/^Follow the text while the voice reads it/),
+	).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Listen", pressed: true }),
+	).toBeVisible();
+	await expect(page.getByTestId("url-hints-cue")).toHaveCount(0);
+	expect(
+		await page.evaluate(() => localStorage.getItem("speeedy.reader.mode")),
+	).toBeNull();
+	await checkCourse(page, "lesson-6-reader-listen");
+});

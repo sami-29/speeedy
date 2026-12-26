@@ -38,7 +38,8 @@ describe("Course practice in the reader", () => {
 		const passage = COURSE_PASSAGES[0];
 		handOff(practiceText(2, passage, "Try this"));
 		const entry = takeHandoff();
-		if (!entry || !("practice" in entry)) throw new Error("No practice");
+		if (!entry || !("document" in entry && "practice" in entry))
+			throw new Error("No practice");
 		expect(takeHandoff()).toBeUndefined();
 		expect(entry.practice.prompt).toBe("Try this");
 		const clock = createManualClock();
