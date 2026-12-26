@@ -516,9 +516,11 @@ function previewSettings(change: Partial<ReaderSettings>) {
  */
 function setSettings(change: Partial<ReaderSettings>) {
 	if (previewBase) cancelPreview();
+	// Lesson 5's speeds apply to this visit alone: they never enter the saved settings.
 	const next = editVisit(
 		{ saved, active: settings, overridden, mode: modeHint },
 		change,
+		practice?.visitSpeed ? ["wpm"] : [],
 	);
 	saved = next.saved;
 	settings = next.active;
@@ -839,7 +841,7 @@ const pauseView = $derived(
 	</div>
 	{#if practice}
 		<div class="practice basis-full" data-held={running ? "" : undefined}>
-			<PracticeStrip {practice} />
+			<PracticeStrip {practice} wpm={settings.wpm} />
 		</div>
 	{/if}
 	{#if source === "share"}
@@ -853,7 +855,7 @@ const pauseView = $derived(
 			<button type="button" class="segment" onclick={moved.onback}>{m.sync_moved_back()}</button>
 		</p>
 	{/if}
-	{#if urlHintsActive}
+	{#if urlHintsActive && !practice}
 		<p class="caption hints text-ink-2" data-testid="url-hints-cue">
 			<span role="status">{m.reader_link_hints({ hints: hintSummary })}</span>
 			<span aria-hidden="true">·</span>

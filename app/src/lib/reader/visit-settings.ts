@@ -35,7 +35,8 @@ export function beginVisit(
 
 /**
  * An explicit edit the reader makes. Only the edited keys reach the saved baseline; any
- * other URL overrides stay active, and an edited override key is promoted to saved.
+ * other URL overrides stay active, and an edited override key is promoted to saved. A key in
+ * `visitOnly` (Lesson 5's speed) changes the active settings alone.
  */
 export type VisitEdit = VisitState & {
 	/** The synced settings the edit moved from the saved baseline, for Sync. */
@@ -45,6 +46,7 @@ export type VisitEdit = VisitState & {
 export function editVisit(
 	state: VisitState,
 	change: Partial<ReaderSettings>,
+	visitOnly: readonly (keyof ReaderSettings)[] = [],
 ): VisitEdit {
 	const edited = Object.keys(change).filter(
 		(key) => (change as Record<string, unknown>)[key] !== undefined,
@@ -52,7 +54,9 @@ export function editVisit(
 	const saved = { ...state.saved };
 	const active = { ...state.active };
 	for (const key of edited) {
-		(saved as Record<string, unknown>)[key] = change[key];
+		// A visit-only key is never written to the baseline, so nothing can save or sync it.
+		if (!visitOnly.includes(key))
+			(saved as Record<string, unknown>)[key] = change[key];
 		(active as Record<string, unknown>)[key] = change[key];
 	}
 	const overridden = state.overridden.filter((key) => !edited.includes(key));
@@ -61,7 +65,14 @@ export function editVisit(
 		active,
 		overridden,
 		mode: state.mode,
-		sync: syncedChanges(state.saved, change),
+		sync: syncedChanges(
+			state.saved,
+			Object.fromEntries(
+				Object.entries(change).filter(
+					([key]) => !visitOnly.includes(key as keyof ReaderSettings),
+				),
+			),
+		),
 	};
 }
 

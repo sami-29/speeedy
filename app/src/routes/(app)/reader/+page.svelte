@@ -28,6 +28,7 @@ import { readShareTarget } from "#lib/pwa/share-target.ts";
 import {
 	handOff,
 	leaveNotice,
+	type Practice,
 	type PracticeHandoff,
 	takeHandoff,
 } from "#lib/reader/handoff.ts";
@@ -168,7 +169,7 @@ function show(
 	source: DocumentSource,
 	language: string,
 	place?:
-		| { id: string; contentHash: string }
+		| { id: string; contentHash: string; practice?: Practice }
 		| Pick<PracticeHandoff, "practice">,
 	startAt?: Position,
 ) {
@@ -200,7 +201,7 @@ function show(
 		language,
 		document,
 		chapters,
-		practice: place && "practice" in place ? place.practice : undefined,
+		practice: place?.practice,
 		reading: startReading({
 			timeline: built.timeline,
 			settings,
@@ -306,8 +307,11 @@ async function open(
 	opening = false;
 }
 
-/** Open the document the Library holds as current, at its Position. */
-async function restore() {
+/**
+ * Open the document the Library holds as current, at its Position. A Lesson's `practice` rides
+ * along without changing how the document is kept.
+ */
+async function restore(practice?: Practice) {
 	try {
 		await startLegacyImport();
 		await recoverPositions();
@@ -344,7 +348,7 @@ async function restore() {
 			meta.title,
 			meta.source,
 			effectiveLanguage(meta),
-			{ id, contentHash: meta.contentHash },
+			{ id, contentHash: meta.contentHash, practice },
 			startAt,
 		);
 	} catch {
@@ -395,9 +399,20 @@ onMount(() => {
 		void restore().finally(() => toLibrary());
 		return;
 	}
+	if ("documentId" in handed) {
+		// A Lesson on a document of the reader's own: it opens as it does from the Library.
+		const { documentId, practice } = handed;
+		void library()
+			.setCurrent(documentId)
+			.then(() => restore(practice))
+			.catch(() => undefined)
+			.finally(() => toLibrary());
+		return;
+	}
 	if ("practice" in handed) {
 		// Build directly. Practice never enters the Library or installs a Position saver.
-		const { document, language, title, source, practice } = handed;
+		const { document, language, title, source, practice, hints } = handed;
+		if (hints) urlHints = hints;
 		opening = true;
 		void loader.build(document, { language }, settings).then((built) => {
 			opening = false;

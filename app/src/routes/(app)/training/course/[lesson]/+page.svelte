@@ -7,6 +7,7 @@ import BenchmarkPractice from "#lib/training/course/BenchmarkPractice.svelte";
 import CourseNotice from "#lib/training/course/CourseNotice.svelte";
 import DrillPractice from "#lib/training/course/DrillPractice.svelte";
 import { finishLesson } from "#lib/training/course/finish.ts";
+import KeepSpeed from "#lib/training/course/KeepSpeed.svelte";
 import { lessons } from "#lib/training/course/lessons.ts";
 import { CoursePlan } from "#lib/training/course/plan.svelte.ts";
 import ReaderPractice from "#lib/training/course/ReaderPractice.svelte";
@@ -31,6 +32,14 @@ let finished = $state.raw<{
 	visit: CoursePlan;
 	scores: Record<string, number>;
 }>();
+
+// A Lesson that returns to this page carries the numbers it saved, and nothing else.
+function returnedScores(state: object): Record<string, number> {
+	const { skimWpm, readWpm } = state as Record<string, unknown>;
+	return typeof skimWpm === "number" && typeof readWpm === "number"
+		? { skimWpm, readWpm }
+		: {};
+}
 
 async function finish(number: number, scores: Record<string, number>) {
 	const visit = plan;
@@ -68,11 +77,14 @@ async function finish(number: number, scores: Record<string, number>) {
 				</div>
 			{/key}
 			{@const returned = content.practice.kind === "reader" && "finishedLesson" in page.state && page.state.finishedLesson === number}
-			{@const scores = finished?.visit === plan ? finished.scores : returned ? {} : undefined}
+			{@const scores = finished?.visit === plan ? finished.scores : returned ? returnedScores(page.state) : undefined}
 			{#if scores}
 				<section class="rule-2 pt-s-3">
 					<h2 class="title">{m.lesson_takeaway()}</h2>
 					<p class="mt-s-2 max-w-[60ch]">{content.takeaway(scores)}</p>
+					{#if scores.readWpm !== undefined}
+						<KeepSpeed wpm={scores.readWpm} />
+					{/if}
 					<h3 class="label mt-s-3">{m.lesson_sources()}</h3>
 					<div class="label flex flex-wrap gap-x-s-3">
 						{#each content.sources as id (id)}

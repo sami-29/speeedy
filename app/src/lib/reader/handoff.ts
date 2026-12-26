@@ -4,13 +4,31 @@ import type { DocumentSource } from "#lib/library/store.ts";
 import type { ReaderPreset } from "./settings.ts";
 import type { UrlHints } from "./url-hints.ts";
 
+/** What the reader's Lesson strip shows: the Lesson, what to try, and how its parts go. */
+export type Practice = {
+	lesson: number;
+	prompt: string;
+	/** A second part: Next in the strip leads to it, and Done comes after it. */
+	second?: string;
+	/** Speeds the reader sets last for this visit only: they are never saved or synced. */
+	visitSpeed?: true;
+};
+
 /** A Lesson lends the reader a Document for one visit, without a Library entry or Position. */
 export type PracticeHandoff = {
 	source: DocumentSource;
 	document: Document;
 	title: string;
 	language: string;
-	practice: { lesson: number; prompt: string };
+	practice: Practice;
+	/** Visit-only hints, such as the Reading Mode the Lesson opens in. */
+	hints?: UrlHints;
+};
+
+/** A Lesson that practises on a document of the reader's own: a real Library document. */
+export type OwnPracticeHandoff = {
+	documentId: string;
+	practice: Practice;
 };
 
 /**
@@ -21,6 +39,7 @@ export type PracticeHandoff = {
  */
 export type Handoff =
 	| PracticeHandoff
+	| OwnPracticeHandoff
 	| ({
 			source: DocumentSource;
 			preset?: ReaderPreset;
