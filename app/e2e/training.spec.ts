@@ -843,7 +843,12 @@ test.describe("the Training pages", () => {
 // Lessons 5 and 6 run in the real reader with Plus, on a text of at least 600 words.
 const plusCourse = async (page: Page) =>
 	page.route("**/api/plan", (route) => route.fulfill({ json: coursePlus }));
-const longText = Array.from({ length: 700 }, (_, i) => `w${i}`).join(" ");
+// 70 sentences of ten words: the right arrow moves a sentence, so each press is "s<n>w0".
+const longText = Array.from({ length: 70 }, (_, s) =>
+	Array.from({ length: 10 }, (_, w) => `s${s}w${w}${w === 9 ? "." : ""}`).join(
+		" ",
+	),
+).join(" ");
 const savedWpm = (page: Page) =>
 	page.evaluate(
 		() => JSON.parse(localStorage.getItem("speeedy.reader") ?? "{}").wpm,
@@ -911,9 +916,6 @@ test("Lesson 5 with an empty Library uses a practice text and the reader's speed
 		"Your own speed is 300 WPM. Do you want to use 250 WPM instead?",
 	);
 	await checkCourse(page, "lesson-5-takeaway");
-	await page.reload();
-	await expect(keep).toBeVisible();
-	expect(await savedWpm(page)).toBe(300);
 	await keep.press("Enter");
 	await expect(
 		main.getByText("Saved. Your speed is now 250 WPM."),
@@ -933,13 +935,13 @@ test("Lesson 5 on a Library text keeps its Position and the reader's own speed",
 	await page.getByRole("textbox", { name: "Text to read" }).fill(longText);
 	await page.getByRole("button", { name: "Start", exact: true }).click();
 	const word = page.getByTestId("word");
-	await expect(word).toHaveText("w0");
+	await expect(word).toHaveText("s0w0");
 	await page.evaluate(() =>
 		localStorage.setItem("speeedy.reader", JSON.stringify({ wpm: 300 })),
 	);
 	for (const key of ["ArrowRight", "ArrowRight", "ArrowRight"])
 		await page.keyboard.press(key);
-	await expect(word).toHaveText("w3");
+	await expect(word).toHaveText("s3w0");
 	await page.goto("/training/course/5");
 	const main = page.locator("main");
 	await expect(
@@ -947,30 +949,38 @@ test("Lesson 5 on a Library text keeps its Position and the reader's own speed",
 	).toBeChecked();
 	await checkCourse(page, "lesson-5-own-text");
 	await main.getByRole("button", { name: "Open in reader" }).click();
-	await expect(word).toHaveText("w3");
+	await expect(word).toHaveText("s3w0");
 	await expect(page.getByText(/^Skim for about a minute/)).toBeVisible();
 	await zone(page, "Skim").click();
 	await page.keyboard.press("ArrowRight");
-	await expect(word).toHaveText("w4");
+	await expect(word).toHaveText("s4w0");
 	expect(await savedWpm(page)).toBe(300);
+	// A reload mid-Lesson finds the reader's own speed, and the text where it was left.
+	await page.reload();
+	await expect(word).toHaveText("s4w0");
+	expect(await savedWpm(page)).toBe(300);
+	expect(await rowsIn(page, "settings")).toEqual([]);
+	await page.goto("/training/course/5");
+	await main.getByRole("button", { name: "Open in reader" }).click();
+	await expect(word).toHaveText("s4w0");
 	await page.getByRole("button", { name: "Next", exact: true }).click();
 	await page.getByRole("button", { name: "Back to Lesson" }).click();
 	await expect(page).toHaveURL(/\/training\/course\/5$/);
 	expect(await stored(page)).toEqual([]);
 	expect(await savedWpm(page)).toBe(300);
 	await main.getByRole("button", { name: "Open in reader" }).click();
-	await expect(word).toHaveText("w4");
+	await expect(word).toHaveText("s4w0");
 	await page.getByRole("button", { name: "Next", exact: true }).click();
 	await page.getByRole("button", { name: "Done", exact: true }).click();
 	await expect(page).toHaveURL(/\/training\/course\/5$/);
 	const results = await stored(page);
 	expect(results).toHaveLength(1);
-	expect(JSON.stringify(results)).not.toMatch(/w0|documentId|title/);
+	expect(JSON.stringify(results)).not.toMatch(/s0w0|documentId|title/);
 	expect(await savedWpm(page)).toBe(300);
 	expect(await rowsIn(page, "settings")).toEqual([]);
 	// The text is the current document, read from its Position, as from the Library.
 	await page.goto("/reader");
-	await expect(word).toHaveText("w4");
+	await expect(word).toHaveText("s4w0");
 	await expect(
 		page.getByRole("button", { name: "Done", exact: true }),
 	).toHaveCount(0);
