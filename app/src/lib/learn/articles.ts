@@ -108,6 +108,14 @@ export const ARTICLES: readonly Article[] = [
 							labelKey: "learn_faster_skimming_rsvp_link",
 						},
 					},
+					{
+						kind: "frame",
+						key: "learn_faster_skimming_course",
+						link: {
+							href: "/training/course",
+							labelKey: "learn_faster_skimming_course_link",
+						},
+					},
 				],
 			},
 			{
@@ -395,6 +403,14 @@ export const ARTICLES: readonly Article[] = [
 						link: {
 							href: "/reading-speed-test",
 							labelKey: "learn_avg_test_link",
+						},
+					},
+					{
+						kind: "frame",
+						key: "learn_avg_course",
+						link: {
+							href: "/training/course",
+							labelKey: "learn_avg_course_link",
 						},
 					},
 				],
