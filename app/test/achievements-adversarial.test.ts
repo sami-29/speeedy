@@ -216,7 +216,7 @@ function referenceModel(
 	out.set("two-languages", { goal: 2, model: rule(languages, 2) });
 
 	const countable = drills
-		.filter((each) => each.kind !== "benchmark")
+		.filter((each) => each.kind === "sprints" || each.kind === "chunk-width")
 		.sort((a, b) => a.completedAt - b.completedAt);
 	out.set("ten-drills", {
 		goal: 10,
@@ -282,7 +282,13 @@ const sessionsArb = fc.array(sessionFields, { maxLength: 30 }).map((list) =>
 const drillsArb = fc
 	.array(
 		fc.record({
-			kind: fc.constantFrom("benchmark", "sprints", "flash", "pairs"),
+			kind: fc.constantFrom(
+				"benchmark",
+				"sprints",
+				"chunk-width",
+				"flash",
+				"pairs",
+			),
 			completedAt: fc.integer({ min: 0, max: 15 }),
 		}),
 		{ maxLength: 16 },
@@ -991,7 +997,7 @@ describe("lines and hostile records", () => {
 		expect(find(states, "second-reading").sofar.have).toBe(0);
 	});
 
-	it("counts only Training results that are not benchmarks, at ten exactly", () => {
+	it("counts chunk-width practice as the tenth drill after nine sprints", () => {
 		const drill = (index: number, kind: string): TrainingResult => ({
 			id: `drill-${index}`,
 			kind,
@@ -1007,7 +1013,7 @@ describe("lines and hostile records", () => {
 			progress: 9 / 10,
 			sofar: { have: 9, goal: 10, unit: "drills" },
 		});
-		const tenth = drill(200, "flash");
+		const tenth = drill(200, "chunk-width");
 		expect(
 			find(build({ trainingResults: [...nine, tenth] }), "ten-drills").earnedAt,
 		).toBe(200);
