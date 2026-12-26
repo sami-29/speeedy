@@ -137,6 +137,7 @@ describe("Classic and 2.0 share an origin and keep apart", () => {
 		]);
 	});
 
+	// It reads every source file of both apps, which takes over 5 s on a busy disk.
 	it("clashes with nothing 2.0 stores, in localStorage, sessionStorage, IndexedDB or Cache Storage", () => {
 		const app = new Set(appKeys());
 		// The scan finds 2.0's own names, or it would prove nothing.
@@ -148,7 +149,7 @@ describe("Classic and 2.0 share an origin and keep apart", () => {
 			if (key === "speeedy-db" || key === "speeedy:last-doc-id") continue;
 			expect(app.has(key), key).toBe(false);
 		}
-	});
+	}, 60_000);
 
 	it("scopes 1.x's service worker by its path, with no scope of its own to override", () => {
 		// 1.x registers /classic/sw.js with scope /classic/ (vite-plugin-pwa derives both from
