@@ -1250,8 +1250,12 @@ const pauseView = $derived(
 	/* Leave room for the word on short phones, even with the extra Lesson row. */
 	@media (max-height: 640px) {
 		.bar:has(.practice) {
-			padding-block-start: 0;
+			padding-block: 0 4px;
 			row-gap: 4px;
+		}
+
+		.bar:has(.practice) ~ .strip {
+			padding-block: 4px;
 		}
 
 		.bar:has(.practice) ~ .controls {

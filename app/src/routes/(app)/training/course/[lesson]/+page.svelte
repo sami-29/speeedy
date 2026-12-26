@@ -4,24 +4,38 @@ import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { trackEvent } from "#lib/telemetry.ts";
 import BenchmarkTest from "#lib/training/BenchmarkTest.svelte";
+import CourseNotice from "#lib/training/course/CourseNotice.svelte";
+import DrillPractice from "#lib/training/course/DrillPractice.svelte";
 import { finishLesson } from "#lib/training/course/finish.ts";
 import { lessons } from "#lib/training/course/lessons.ts";
+import { CoursePlan } from "#lib/training/course/plan.svelte.ts";
 import ReaderPractice from "#lib/training/course/ReaderPractice.svelte";
 import { page } from "$app/state";
 
-const lesson = $derived(
-	lessons.find((row) => String(row.number) === page.params.lesson),
+const { lesson, plan } = $derived({
+	lesson: lessons.find((row) => String(row.number) === page.params.lesson),
+	plan: new CoursePlan(),
+});
+const next = $derived(
+	lesson && lessons.find((row) => row.number === lesson.number + 1),
 );
+$effect(() => {
+	if (lesson?.needsPlus || next?.needsPlus) void plan.check();
+});
 const title = $derived(
 	lesson
 		? m.lesson_title({ number: lesson.number, name: lesson.name() })
 		: m.course_name(),
 );
-let finished = $state<number>();
+let finished = $state.raw<{
+	visit: CoursePlan;
+	scores: Record<string, number>;
+}>();
 
 async function finish(number: number, scores: Record<string, number>) {
+	const visit = plan;
 	await finishLesson(number, scores);
-	finished = number;
+	finished = { visit, scores };
 }
 </script>
 
@@ -34,39 +48,48 @@ async function finish(number: number, scores: Record<string, number>) {
 		{@const { number, content } = lesson}
 		<h1 class="headline">{title}</h1>
 		<p class="lead max-w-[52ch]">{lesson.goal()}</p>
-		<p class="max-w-[60ch]">{content.explanation()}</p>
-		{#key number}
-			<div class="rule-heavy pt-s-3">
-				{#if content.practice.kind === "reader"}
-					<ReaderPractice lesson={number} practice={content.practice} />
-				{:else}
-					<BenchmarkTest practice={{
-						passages: content.practice.passages,
-						start: () => trackEvent("lesson_started", { lesson: number }),
-						finish: ({ wpm, comprehension }, passage) => finish(number, { wpm, comprehension, passage }),
-					}} />
-				{/if}
-			</div>
-		{/key}
-		{#if finished === number || ("finishedLesson" in page.state && page.state.finishedLesson === number)}
-			{@const next = lessons.find(row => row.number === number + 1)}
-			<section class="rule-2 pt-s-3">
-				<h2 class="title">{m.lesson_takeaway()}</h2>
-				<p class="mt-s-2 max-w-[60ch]">{content.takeaway()}</p>
-				<h3 class="label mt-s-3">{m.lesson_sources()}</h3>
-				<div class="label flex flex-wrap gap-x-s-3">
-					{#each content.sources as id (id)}
-						{@const source = SOURCES[id]}
-						<a class="inline-flex min-h-11 items-center underline" href="https://doi.org/{source.doi}">
-							{source.short} ({source.year})
-						</a>
-					{/each}
+		{#if !plan.allows(lesson)}
+			<CourseNotice {plan} />
+		{:else}
+			<p class="max-w-[60ch]">{content.explanation()}</p>
+			{#key number}
+				<div class="rule-heavy pt-s-3">
+					{#if content.practice.kind === "benchmark"}
+						<BenchmarkTest practice={{
+							passages: content.practice.passages,
+							start: () => trackEvent("lesson_started", { lesson: number }),
+							finish: ({ wpm, comprehension }, passage) => finish(number, { wpm, comprehension, passage }),
+						}} />
+					{:else if content.practice.kind === "reader"}
+						<ReaderPractice lesson={number} practice={content.practice} />
+					{:else}
+						<DrillPractice drill={content.practice.kind}
+							start={() => trackEvent("lesson_started", { lesson: number })}
+							finish={(scores) => finish(number, scores)} />
+					{/if}
 				</div>
-			</section>
-			{#if next?.content}
-				<a class="button-primary justify-self-start" href={localizeHref(`/training/course/${next.number}`)}>
-					{m.course_start({ number: next.number })}
-				</a>
+			{/key}
+			{@const returned = content.practice.kind === "reader" && "finishedLesson" in page.state && page.state.finishedLesson === number}
+			{@const scores = finished?.visit === plan ? finished.scores : returned ? {} : undefined}
+			{#if scores}
+				<section class="rule-2 pt-s-3">
+					<h2 class="title">{m.lesson_takeaway()}</h2>
+					<p class="mt-s-2 max-w-[60ch]">{content.takeaway(scores)}</p>
+					<h3 class="label mt-s-3">{m.lesson_sources()}</h3>
+					<div class="label flex flex-wrap gap-x-s-3">
+						{#each content.sources as id (id)}
+							{@const source = SOURCES[id]}
+							<a class="inline-flex min-h-11 items-center underline" href="https://doi.org/{source.doi}">
+								{source.short} ({source.year})
+							</a>
+						{/each}
+					</div>
+				</section>
+				{#if next?.content && plan.allows(next)}
+					<a class="button-primary justify-self-start" href={localizeHref(`/training/course/${next.number}`)}>
+						{m.course_start({ number: next.number })}
+					</a>
+				{/if}
 			{/if}
 		{/if}
 	{/if}
