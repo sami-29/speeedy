@@ -7,7 +7,9 @@ export default defineConfig({
 	testMatch: "*.spec.ts",
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
-	reporter: process.env.CI ? [["github"], ["list"]] : "list",
+	reporter: process.env.CI
+		? [["github"], ["list"], ["../../test/flaky-reporter.mjs"]]
+		: "list",
 	use: { baseURL: "http://localhost:4174", trace: "retain-on-failure" },
 	projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 	webServer: {

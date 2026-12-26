@@ -8,10 +8,15 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { deploySettings, originsMissingFrom } from "./deploy-settings.ts";
+import {
+	deploySettings,
+	missingFromPlan,
+	originsMissingFrom,
+} from "./deploy-settings.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const chunks = join(root, "app/build/_app/immutable");
+const PLAN_URL = "https://speeedy.app/api/plan";
 
 function fail(message: string): never {
 	console.error(`deploy: ${message}`);
@@ -51,6 +56,27 @@ function run(command: string): void {
 	});
 	if (result.status !== 0) fail(`failed: ${command}`);
 }
+
+// `deploy:app` never deploys the Worker, so a build that needs a newer one has to wait for it.
+const plan: unknown = await fetch(PLAN_URL, {
+	signal: AbortSignal.timeout(20_000),
+})
+	.then((response) => {
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		return response.json();
+	})
+	.catch((error: unknown) =>
+		fail(`could not read the live plan from ${PLAN_URL}: ${error}`),
+	);
+const unknownToWorker = missingFromPlan(plan);
+if (unknownToWorker.length > 0) {
+	fail(
+		`the live Worker does not know ${unknownToWorker.join(", ")}, so this build would put Plus readers on the free plan. Deploy the Worker first: run \`npx wrangler deploy\` in worker/.`,
+	);
+}
+console.log(
+	"deploy: the live Worker knows every feature and limit in this build.",
+);
 
 run("pnpm --filter @speeedy/app... build");
 

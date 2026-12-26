@@ -10,9 +10,13 @@ const port = Number(process.env.PW_PORT ?? 4173);
 export default defineConfig({
 	testDir: "e2e",
 	fullyParallel: true,
+	// More workers than this run out of time in fixture teardown on a 16-thread machine.
+	workers: 4,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
-	reporter: process.env.CI ? [["github"], ["list"]] : "list",
+	reporter: process.env.CI
+		? [["github"], ["list"], ["../test/flaky-reporter.mjs"]]
+		: "list",
 	use: { baseURL: `http://localhost:${port}`, trace: "retain-on-failure" },
 	projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 	webServer: {
