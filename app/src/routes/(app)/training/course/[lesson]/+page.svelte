@@ -1,11 +1,12 @@
 <script lang="ts">
 import { SOURCES } from "#lib/learn/sources.ts";
-import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { trackEvent } from "#lib/telemetry.ts";
 import BenchmarkTest from "#lib/training/BenchmarkTest.svelte";
+import { finishLesson } from "#lib/training/course/finish.ts";
 import { lessons } from "#lib/training/course/lessons.ts";
+import ReaderPractice from "#lib/training/course/ReaderPractice.svelte";
 import { page } from "$app/state";
 
 const lesson = $derived(
@@ -19,12 +20,8 @@ const title = $derived(
 let finished = $state<number>();
 
 async function finish(number: number, scores: Record<string, number>) {
-	await library().addTrainingResult({
-		kind: "lesson",
-		scores: { lesson: number, ...scores },
-	});
+	await finishLesson(number, scores);
 	finished = number;
-	trackEvent("lesson_finished", { lesson: number });
 }
 </script>
 
@@ -40,14 +37,18 @@ async function finish(number: number, scores: Record<string, number>) {
 		<p class="max-w-[60ch]">{content.explanation()}</p>
 		{#key number}
 			<div class="rule-heavy pt-s-3">
-				<BenchmarkTest practice={{
-					passages: content.practice.passages,
-					start: () => trackEvent("lesson_started", { lesson: number }),
-					finish: ({ wpm, comprehension }, passage) => finish(number, { wpm, comprehension, passage }),
-				}} />
+				{#if content.practice.kind === "reader"}
+					<ReaderPractice lesson={number} practice={content.practice} />
+				{:else}
+					<BenchmarkTest practice={{
+						passages: content.practice.passages,
+						start: () => trackEvent("lesson_started", { lesson: number }),
+						finish: ({ wpm, comprehension }, passage) => finish(number, { wpm, comprehension, passage }),
+					}} />
+				{/if}
 			</div>
 		{/key}
-		{#if finished === number}
+		{#if finished === number || ("finishedLesson" in page.state && page.state.finishedLesson === number)}
 			{@const next = lessons.find(row => row.number === number + 1)}
 			<section class="rule-2 pt-s-3">
 				<h2 class="title">{m.lesson_takeaway()}</h2>

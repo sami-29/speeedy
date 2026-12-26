@@ -75,23 +75,25 @@ async function answer(
 	return count;
 }
 
-const stored = (page: Page) =>
+const rowsIn = <T = unknown>(page: Page, store: string) =>
 	page.evaluate(
-		() =>
-			new Promise<{ kind: string; scores: Record<string, number> }[]>(
-				(resolve, reject) => {
-					const open = indexedDB.open("speeedy-library");
-					open.onerror = () => reject(open.error);
-					open.onsuccess = () => {
-						const all = open.result
-							.transaction("trainingResults")
-							.objectStore("trainingResults")
-							.getAll();
-						all.onsuccess = () => resolve(all.result);
-						all.onerror = () => reject(all.error);
-					};
-				},
-			),
+		(name) =>
+			new Promise<T[]>((resolve, reject) => {
+				const open = indexedDB.open("speeedy-library");
+				open.onerror = () => reject(open.error);
+				open.onsuccess = () => {
+					const all = open.result.transaction(name).objectStore(name).getAll();
+					all.onsuccess = () => resolve(all.result);
+					all.onerror = () => reject(all.error);
+				};
+			}),
+		store,
+	);
+
+const stored = (page: Page) =>
+	rowsIn<{ kind: string; scores: Record<string, number> }>(
+		page,
+		"trainingResults",
 	);
 
 test.describe("the /training hub", () => {
@@ -261,6 +263,80 @@ test("the Course keeps a completed Benchmark and opens Lesson 2", async ({
 	await expect(page.getByTestId("hub-benchmark")).toContainText(
 		"70% comprehension",
 	);
+});
+
+test("Lesson 2 counts reading offline and only Done finishes it", async ({
+	page,
+}) => {
+	test.setTimeout(90_000);
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await page.setViewportSize({ width: 320, height: 568 });
+	await page.goto("/library");
+	await page
+		.getByRole("textbox", { name: "Text to read" })
+		.fill("My first line. Saved here for later. One more line.");
+	await page.getByRole("button", { name: "Start", exact: true }).click();
+	const word = page.getByTestId("word");
+	await expect(word).toHaveText("My");
+	await page.keyboard.press("ArrowRight");
+	await expect(word).toHaveText("Saved");
+	await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+	await page.goto("/training/course");
+	await page.context().setOffline(true);
+	await page.getByRole("link", { name: "Start Lesson 2" }).press("Enter");
+	const start = page.getByRole("button", { name: "Open in reader" });
+	const done = page.getByRole("button", { name: "Done", exact: true });
+	const takeaway = page.getByRole("heading", { name: "What to remember" });
+	await start.press("Enter");
+	await expect(done).toBeVisible();
+	await page.reload();
+	await expect(word).toHaveText("Saved");
+	await expect(done).toHaveCount(0);
+	await page.goto("/training/course/2");
+	await start.press("Enter");
+	await page.getByRole("button", { name: "Back to Lesson" }).press("Enter");
+	await expect(start).toBeVisible();
+	await expect(takeaway).toHaveCount(0);
+	expect(await stored(page)).toEqual([]);
+
+	await start.press("Enter");
+	await expect(done).toBeVisible();
+	await expect(done).not.toBeFocused();
+	await expect(page.getByText(/Left Arrow/)).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Back one sentence" }),
+	).toHaveAttribute("aria-keyshortcuts", "ArrowLeft");
+	await settled(page);
+	const audit = await new AxeBuilder({ page })
+		.withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+		.analyze();
+	expect(audit.violations).toEqual([]);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+		320,
+	);
+	await page.getByRole("button", { name: "Play", exact: true }).press("Enter");
+	await expect(done).toBeHidden();
+	await expect(page.getByText(/Left Arrow/)).toBeHidden();
+	await expect(word).toBeInViewport({ ratio: 1 });
+	await expect(word).not.toHaveText("Fold");
+	await page.getByRole("button", { name: "Pause", exact: true }).press("Enter");
+	await expect(done).toBeVisible();
+	await expect(done).not.toBeFocused();
+	await done.press("Enter");
+	await expect(page).toHaveURL(/\/training\/course\/2$/);
+	await expect(takeaway).toBeVisible();
+	expect(await stored(page)).toMatchObject([
+		{ kind: "lesson", scores: { lesson: 2 } },
+	]);
+	await page.getByRole("link", { name: "Back to the Course" }).press("Enter");
+	await expect(page.locator("main ol > li").nth(1)).toContainText("Done");
+	await page.goto("/reader");
+	await expect(word).toHaveText("Saved");
+	expect(await rowsIn(page, "documents")).toHaveLength(1);
+	expect(await rowsIn(page, "contents")).toHaveLength(1);
+	const sessions = await rowsIn<{ activeMs: number }>(page, "sessions");
+	expect(sessions).toMatchObject([{ documentId: null }]);
+	expect(sessions[0]?.activeMs).toBeGreaterThan(0);
 });
 
 test.describe("speed sprints", () => {

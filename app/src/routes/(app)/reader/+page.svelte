@@ -25,7 +25,12 @@ import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { consumeLaunchFiles, type LaunchQueue } from "#lib/pwa/launch.ts";
 import { readShareTarget } from "#lib/pwa/share-target.ts";
-import { handOff, leaveNotice, takeHandoff } from "#lib/reader/handoff.ts";
+import {
+	handOff,
+	leaveNotice,
+	type PracticeHandoff,
+	takeHandoff,
+} from "#lib/reader/handoff.ts";
 import { type Chapter, chapterList } from "#lib/reader/navigation.ts";
 import {
 	BUILD_FAILED,
@@ -98,6 +103,7 @@ let session = $state.raw<{
 	chapters: Chapter[];
 	title: string | null;
 	source: DocumentSource;
+	practice?: PracticeHandoff["practice"];
 	/** The language tag the text is read in, `und` when unknown. */
 	language: string;
 }>();
@@ -161,10 +167,13 @@ function show(
 	title: string | null,
 	source: DocumentSource,
 	language: string,
-	kept?: { id: string; contentHash: string },
+	place?:
+		| { id: string; contentHash: string }
+		| Pick<PracticeHandoff, "practice">,
 	startAt?: Position,
 ) {
 	stopReading();
+	const kept = place && "id" in place ? place : undefined;
 	if (kept) {
 		const store = library();
 		const { id, contentHash } = kept;
@@ -191,6 +200,7 @@ function show(
 		language,
 		document,
 		chapters,
+		practice: place && "practice" in place ? place.practice : undefined,
 		reading: startReading({
 			timeline: built.timeline,
 			settings,
@@ -345,9 +355,7 @@ async function restore() {
 // Only Listen on this page speaks with the on-device voice, whose rating is one of the surveys.
 onMount(startSurveys);
 
-// Text or a file handed over by another route (a paste or drop on `/`, a Share Link opened at
-// `/s`, the demo) wins over the Library's current document: open it, which also keeps it in
-// the Library with its source, and do not restore.
+// A hand-off takes precedence over restoring the current Library document.
 onMount(() => {
 	// The OS opened a file with the installed app (`file_handlers`, Chromium only). The file
 	// can arrive after an empty reader has gone on to the Library: then it comes back.
@@ -387,6 +395,18 @@ onMount(() => {
 		void restore().finally(() => toLibrary());
 		return;
 	}
+	if ("practice" in handed) {
+		// Build directly. Practice never enters the Library or installs a Position saver.
+		const { document, language, title, source, practice } = handed;
+		opening = true;
+		void loader.build(document, { language }, settings).then((built) => {
+			opening = false;
+			if (gone) return;
+			if (built) show(built, document, title, source, language, { practice });
+			else toLibrary(BUILD_FAILED);
+		});
+		return;
+	}
 	urlHints = mergeUrlHints(queryHints, handed.hints);
 	settings = applyUrlHints(withPreset(savedSettings, handed.preset), urlHints);
 	const source =
@@ -398,9 +418,15 @@ onMount(() => {
 	void open(source, handed.source);
 });
 
-/** Leaves this text for the Library, where the next one starts. A refresh stays there too. */
+/** Return a practice to its Lesson. Only New text clears the current Library document. */
 async function leave() {
 	session?.reading.engine.pause();
+	if (session?.practice) {
+		await goto(localizeHref(`/training/course/${session.practice.lesson}`), {
+			replaceState: true,
+		});
+		return;
+	}
 	await library()
 		.setCurrent(null)
 		.catch(() => undefined);
@@ -425,6 +451,7 @@ async function leave() {
 			{savedSettings}
 			hints={urlHints}
 			{failed}
+			practice={session.practice}
 			onNewText={leave}
 			moved={moved ? { onback: goBack } : undefined}
 		/>
