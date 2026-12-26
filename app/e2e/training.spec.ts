@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { planSnapshot } from "@speeedy/contracts";
 import { BENCHMARK_PASSAGES } from "../src/lib/training/benchmark/passages.ts";
 import { DRILL_PASSAGES } from "../src/lib/training/drills/passages.ts";
 import { settled } from "./motion.ts";
@@ -167,39 +168,47 @@ test.describe("the /training hub", () => {
 	});
 });
 
+async function checkCourse(page: Page, name: string) {
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await page.setViewportSize({ width: 320, height: 800 });
+	await settled(page);
+	await page.evaluate(() => document.fonts.ready);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+		320,
+	);
+	const audit = await new AxeBuilder({ page })
+		.withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+		.analyze();
+	expect(audit.violations, name).toEqual([]);
+	if (!process.env.SHOTS) return;
+	for (const colorScheme of ["light", "dark"] as const) {
+		await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+		await expect(page.locator("html")).toHaveAttribute(
+			"data-scheme",
+			colorScheme,
+		);
+		for (const width of [320, 390, 1440]) {
+			await page.setViewportSize({ width, height: 900 });
+			// The header drops links in response to the resize.
+			await expect
+				.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+				.toBe(width);
+			await page.screenshot({
+				path: `${process.env.SHOTS}/${name}-${colorScheme}-${width}.png`,
+				fullPage: true,
+			});
+		}
+	}
+	await page.setViewportSize({ width: 320, height: 800 });
+}
+
 test("the Course keeps a completed Benchmark and opens Lesson 2", async ({
 	page,
 }) => {
 	test.setTimeout(120_000);
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await page.setViewportSize({ width: 320, height: 800 });
-	async function check(name: string) {
-		await settled(page);
-		await page.evaluate(() => document.fonts.ready);
-		expect(
-			await page.evaluate(() => document.documentElement.scrollWidth),
-		).toBe(320);
-		const audit = await new AxeBuilder({ page })
-			.withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
-			.analyze();
-		expect(audit.violations, name).toEqual([]);
-		if (!process.env.SHOTS) return;
-		for (const colorScheme of ["light", "dark"] as const) {
-			await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-			await expect(page.locator("html")).toHaveAttribute(
-				"data-scheme",
-				colorScheme,
-			);
-			for (const width of [320, 390, 1440]) {
-				await page.setViewportSize({ width, height: 900 });
-				await page.screenshot({
-					path: `${process.env.SHOTS}/${name}-${colorScheme}-${width}.png`,
-					fullPage: true,
-				});
-			}
-		}
-		await page.setViewportSize({ width: 320, height: 800 });
-	}
+	const check = (name: string) => checkCourse(page, name);
 
 	await page.goto("/training");
 	const hub = page.getByTestId("hub-course");
@@ -261,6 +270,176 @@ test("the Course keeps a completed Benchmark and opens Lesson 2", async ({
 	await expect(page.getByTestId("hub-benchmark")).toContainText(
 		"70% comprehension",
 	);
+});
+
+const coursePlus = planSnapshot({
+	entitlement: { plan: "plus", status: "active" },
+});
+const offer = "Lessons 3 to 7 come with Plus.";
+const connect = "Connect to the internet to open Lessons 3 to 7";
+
+test("the Course checks before offering Plus and guards a Lesson opened by address", async ({
+	page,
+}) => {
+	test.setTimeout(120_000);
+	const main = page.locator("main");
+	const retry = page.getByRole("button", { name: "Try again" });
+	const pending = Promise.withResolvers<void>();
+	let online = false;
+	await page.route("**/api/plan", async (route) => {
+		await pending.promise;
+		return online ? route.fulfill({ json: planSnapshot(null) }) : route.abort();
+	});
+	await page.goto("/training/course");
+	await expect(main.getByText("Start Lesson 1")).toBeVisible();
+	await expect(main).not.toContainText(offer);
+	await expect(main).not.toContainText(connect);
+	await expect(main.getByText("Start Lesson 3")).toHaveCount(0);
+	await checkCourse(page, "course-checking");
+	pending.resolve();
+	await expect(main).toContainText(connect);
+	await expect(main.locator('a[href="/plus"]')).toHaveCount(0);
+	await checkCourse(page, "course-offline");
+	online = true;
+	await retry.press("Enter");
+	await expect(main).toContainText(offer);
+	await expect(main.locator('a[href="/plus"]')).toHaveCount(1);
+	await expect(main.getByText(/Start Lesson [3-7]/)).toHaveCount(0);
+	await checkCourse(page, "course-free");
+	await page.goto("/training/course/3");
+	await expect(main).toContainText(offer);
+	await expect(phase(page)).toHaveCount(0);
+	await checkCourse(page, "locked");
+	await page.goto("/training/course?ref=twa");
+	await expect(main).toContainText("Plus is sold on the web, at speeedy.app.");
+	await expect(main.locator('a[href="/plus"]')).toHaveCount(0);
+	await checkCourse(page, "course-android");
+});
+
+test("Plus Lessons keep both Drill and Lesson scores after Plus ends", async ({
+	page,
+}) => {
+	test.setTimeout(180_000);
+	let plan = coursePlus;
+	await page.route("**/api/plan", (route) => route.fulfill({ json: plan }));
+	await page.goto("/training/course");
+	const main = page.locator("main");
+	const rows = main.locator("ol > li");
+	await expect(main.getByText("Start Lesson 3")).toBeVisible();
+	await page.evaluate(async () => {
+		localStorage.setItem(
+			"speeedy.training",
+			JSON.stringify({ chunkWidth: 4, wpm: 600, ramp: true }),
+		);
+		const open = indexedDB.open("speeedy-library");
+		await new Promise<void>((resolve, reject) => {
+			open.onerror = () => reject(open.error);
+			open.onsuccess = () => {
+				const transaction = open.result.transaction(
+					"trainingResults",
+					"readwrite",
+				);
+				for (const lesson of [1, 2])
+					transaction.objectStore("trainingResults").put({
+						id: String(lesson),
+						kind: "lesson",
+						completedAt: 100,
+						scores:
+							lesson === 1
+								? { lesson, wpm: 200, comprehension: 70, passage: 0 }
+								: { lesson },
+					});
+				transaction.oncomplete = () => {
+					open.result.close();
+					resolve();
+				};
+				transaction.onerror = () => reject(transaction.error);
+			};
+		});
+	});
+	await page.reload();
+	await expect(rows.nth(2)).toHaveAttribute("aria-current", "step");
+	await expect(main).not.toContainText(offer);
+	await checkCourse(page, "course-plus");
+	await main.getByText("Start Lesson 3").press("Enter");
+	const start = page.getByTestId("drill-start");
+	await expect(start).toBeEnabled();
+	await expect(main).toContainText("220 WPM");
+	await checkCourse(page, "lesson-3");
+	await page.clock.install();
+	await page.clock.pauseAt(new Date(Date.now() + 5000));
+	await start.press("Enter");
+	const first = await shownPassage(page);
+	await playThrough(page);
+	await answer(page, "drill", first, 3);
+	await expect(start).toBeEnabled();
+	await expect(main).toContainText("264 WPM");
+	await start.press("Enter");
+	const second = await shownPassage(page);
+	expect(second.id).not.toBe(first.id);
+	await playThrough(page);
+	await answer(page, "drill", second, 2);
+	await expect(main.getByText("What to remember")).toBeVisible();
+	await page.clock.resume();
+	const results = await stored(page);
+	const runs = results
+		.filter((r) => r.kind === "sprints")
+		.sort((a, b) => a.scores.setWpm - b.scores.setWpm);
+	expect(runs).toHaveLength(2);
+	const held = runs[0].scores.wpm,
+		missed = runs[1].scores.wpm;
+	await expect(main).toContainText(
+		`at ${held} WPM and fewer than three at ${missed} WPM`,
+	);
+	expect(results.find((r) => r.scores.lesson === 3)?.scores).toMatchObject({
+		heldWpm: held,
+		missedWpm: missed,
+		wpm: missed,
+		comprehension: 40,
+	});
+	await checkCourse(page, "lesson-3-result");
+	await main.getByText("Start Lesson 4").press("Enter");
+	await expect(start).toBeEnabled();
+	await expect(main).toContainText("200 WPM");
+	await checkCourse(page, "lesson-4");
+	plan = planSnapshot({ entitlement: { plan: "plus", status: "ended" } });
+	await page.clock.pauseAt(new Date(Date.now() + 300_000));
+	await start.press("Enter");
+	const pairs = await shownPassage(page);
+	await expect(page.getByTestId("word")).toHaveText(
+		pairs.text.split(/\s+/).slice(0, 2).join(" "),
+	);
+	await playThrough(page);
+	await answer(page, "drill", pairs, 3);
+	await expect(main).toContainText("60% right, down from 70% in Lesson 1");
+	await page.clock.resume();
+	await checkCourse(page, "lesson-4-result");
+	const all = await stored(page);
+	expect(all.find((r) => r.kind === "chunk-width")?.scores).toMatchObject({
+		chunkWidth: 2,
+		setWpm: 200,
+		ramp: 0,
+	});
+	expect(all.find((r) => r.scores.lesson === 4)?.scores).toMatchObject({
+		baseline: 70,
+		comprehension: 60,
+	});
+	expect(
+		await page.evaluate(() =>
+			JSON.parse(localStorage.getItem("speeedy.training") ?? "null"),
+		),
+	).toEqual({ chunkWidth: 4, wpm: 600, ramp: true });
+	await main.getByText("Back to the Course").press("Enter");
+	await expect(main).toContainText(offer);
+	await expect(rows.nth(2)).toContainText("40% right");
+	await expect(rows.nth(3)).toContainText("60% right");
+	for (const row of [2, 3])
+		await expect(rows.nth(row).getByText(/Do it again/)).toHaveCount(0);
+	await expect(main.locator("[aria-current=step]")).toHaveCount(0);
+	await checkCourse(page, "course-ended");
+	await page.goto("/training/course/4");
+	await expect(main).toContainText(offer);
+	await expect(start).toHaveCount(0);
 });
 
 test.describe("speed sprints", () => {

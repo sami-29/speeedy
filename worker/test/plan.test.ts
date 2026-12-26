@@ -8,7 +8,12 @@ import worker from "../src";
 
 const FREE = {
 	plan: "free",
-	features: { sync: false, serverVoices: false, customThemes: false },
+	features: {
+		sync: false,
+		serverVoices: false,
+		customThemes: false,
+		course: false,
+	},
 	limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
 };
 

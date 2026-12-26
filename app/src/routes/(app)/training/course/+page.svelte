@@ -1,12 +1,19 @@
 <script lang="ts">
 import { formatNumber } from "@speeedy/engine";
+import { onMount } from "svelte";
 import { SOURCES } from "#lib/learn/sources.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
+import CourseNotice from "#lib/training/course/CourseNotice.svelte";
 import { lessons } from "#lib/training/course/lessons.ts";
+import { CoursePlan } from "#lib/training/course/plan.svelte.ts";
 import { trainingHistory } from "#lib/training/results.svelte.ts";
 
 const training = trainingHistory();
+const plan = new CoursePlan();
+onMount(() => {
+	void plan.check();
+});
 </script>
 
 <svelte:head>
@@ -21,10 +28,14 @@ const training = trainingHistory();
 	{/if}
 	<ol class="rule-heavy border-b-(length:--rule-heavy) border-ink">
 		{#each lessons as lesson (lesson.number)}
-			{@const current = lesson.number === training.progress?.next}
+			{@const allowed = plan.allows(lesson)}
+			{@const current = allowed && lesson.number === training.progress?.next}
 			{@const scores = training.progress?.latest.get(lesson.number)?.scores}
 			{@const href = localizeHref(`/training/course/${lesson.number}`)}
 			<li class="lesson" aria-current={current ? "step" : undefined}>
+				{#if lesson.number === 3}
+					<div class="col-span-full" class:mb-s-2={plan.access === false || plan.access === null}><CourseNotice {plan} /></div>
+				{/if}
 				<span class="number" aria-hidden="true">{lesson.number}</span>
 				<div>
 					<h2 class={current ? "title" : "text-lg leading-snug font-bold"}
@@ -41,7 +52,7 @@ const training = trainingHistory();
 						</div>
 					{/if}
 				</div>
-				{#if scores || (!current && lesson.content)}
+				{#if scores || (!current && allowed && lesson.content)}
 					<div class="actions flex flex-wrap items-center gap-x-s-2">
 						{#if scores}
 							<span class="caption text-ink-2">
@@ -54,7 +65,7 @@ const training = trainingHistory();
 								{/if}
 							</span>
 						{/if}
-						{#if lesson.content}
+						{#if allowed && lesson.content}
 							<a class="label inline-flex min-h-11 items-center underline" {href}>
 								{#if scores}
 									{m.course_again()}<span class="sr-only"> {lesson.name()}</span>
