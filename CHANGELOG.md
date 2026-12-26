@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The on-device voice is free for everyone again.** Download Kokoro once to listen offline. Every feature that is or has been free in Speeedy 2.0 stays free.
 
 ### Added
+- **The Course**: seven short Lessons in Training on choosing a pace that suits what you're reading. It starts with a reading test, then has you go back when your mind wanders, look for the speed where you start missing things, read two words at a time, skim and then read a text of your own, and follow along with a voice. The last Lesson repeats the test on a new passage and shows both results side by side. Lessons 1 and 2 are free and need no account; the other five are part of Plus.
 - **Custom Themes**: pick four colours (Background, Text, Buttons and You are here) on top of Speeedy, Editorial or Cozy, for the light and dark side, and the whole app changes as you pick. Trying the editor is free. Saving up to 20 themes is part of Plus, and Sync puts them on every device. If Plus ends, the themes you saved still work.
 - **Reader controls on phones**: the paused controls no longer overlap on small screens, and the reader's icon buttons (Go to, Feedback, the rewinds and skips) carry flat tooltips that stay out of the way while a text plays.
 - **Presets by group and a Steady preset**: save a preset for just pacing, display, sound or Reading Mode and WPM and apply it without touching the rest, or pick Steady to turn off punctuation pauses, Smart Speed and Speed Ramp for one steady speed.

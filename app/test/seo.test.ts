@@ -217,6 +217,13 @@ const noindexFor = (url: string): boolean =>
 	);
 
 describe("noindex headers", () => {
+	it("treats the Course and its Lessons as app pages", () => {
+		for (const path of ["/training/course", "/training/course/1"]) {
+			expect(isAppPath(path)).toBe(true);
+			expect(noindexFor(`https://example.test${path}`)).toBe(true);
+		}
+	});
+
 	it("covers every app route", () => {
 		for (const path of [
 			"/reader",

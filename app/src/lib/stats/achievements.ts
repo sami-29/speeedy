@@ -10,7 +10,7 @@ import {
 	type StoredSession,
 	type TrainingResult,
 } from "#lib/library/store.ts";
-import { BENCHMARK_KIND } from "#lib/training/benchmark/results.ts";
+import type { DrillKind } from "#lib/training/drills/pacing.ts";
 
 export type AchievementState = {
 	id: string;
@@ -52,6 +52,10 @@ const FINISHED_GOALS = [1, 10];
 const SPEED_MIN_WORDS = 500;
 const LONG_HAUL_MINUTES = 60;
 const DRILL_GOAL = 10;
+const DRILL_KINDS: readonly string[] = [
+	"sprints",
+	"chunk-width",
+] satisfies DrillKind[];
 
 /** A running value, read after the record dated `at`. */
 type Step = { at: number; have: number };
@@ -230,7 +234,7 @@ export function buildAchievements({
 	let drilled = 0;
 	const drills = climb(
 		inOrder(
-			trainingResults.filter((each) => each.kind !== BENCHMARK_KIND),
+			trainingResults.filter((each) => DRILL_KINDS.includes(each.kind)),
 			completed,
 		),
 		completed,

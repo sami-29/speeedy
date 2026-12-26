@@ -361,7 +361,25 @@ describe("achievements", () => {
 		);
 	});
 
-	it("earns Ten drills at the tenth completed non-Benchmark Training result", () => {
+	it("leaves every badge unchanged when unknown Training results arrive", () => {
+		const nine = Array.from({ length: 9 }, (_, i) => ({
+			id: `sprint-${i}`,
+			completedAt: i,
+			kind: "sprints",
+			scores: {},
+		}));
+		const other = ["lesson", "quiz", "typing"].map((kind, i) => ({
+			id: kind,
+			completedAt: 9 + i,
+			kind,
+			scores: {},
+		}));
+		expect(build([], { trainingResults: [...nine, ...other] })).toEqual(
+			build([], { trainingResults: nine }),
+		);
+	});
+
+	it("earns Ten drills at the tenth sprint or chunk-width practice", () => {
 		const drill = (completedAt: number, kind = "sprints"): TrainingResult => ({
 			id: `drill-${completedAt}`,
 			completedAt,
@@ -375,7 +393,7 @@ describe("achievements", () => {
 		locked(achievement("ten-drills", [], { trainingResults: nine }), 9, 10);
 		earned(
 			achievement("ten-drills", [], {
-				trainingResults: [drill(11), drill(10), ...nine],
+				trainingResults: [drill(11), drill(10, "chunk-width"), ...nine],
 			}),
 			10,
 		);

@@ -12,6 +12,7 @@ import { progressSeeker } from "#lib/library/progress.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { profile } from "#lib/profile/state.svelte.ts";
 import Tooltip from "#lib/Tooltip.svelte";
+import PracticeStrip from "#lib/training/course/PracticeStrip.svelte";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
 import ChapterList from "./ChapterList.svelte";
 import {
@@ -23,6 +24,7 @@ import {
 } from "./copy.ts";
 import { createCountdown } from "./countdown.ts";
 import GoTo from "./GoTo.svelte";
+import type { PracticeHandoff } from "./handoff.ts";
 import "./display/display.css";
 import { loadFocusOnPlay, saveFocusOnPlay } from "./focus.ts";
 import {
@@ -77,6 +79,7 @@ let {
 	hints,
 	failed = false,
 	onNewText,
+	practice,
 	moved,
 }: {
 	reading: Reading;
@@ -96,6 +99,7 @@ let {
 	hints?: UrlHints;
 	failed?: boolean;
 	onNewText: () => void;
+	practice?: PracticeHandoff["practice"];
 	/** Sync moved this text's Position: the reader can go back to where they were. */
 	moved?: { onback: () => void };
 } = $props();
@@ -512,9 +516,11 @@ function previewSettings(change: Partial<ReaderSettings>) {
  */
 function setSettings(change: Partial<ReaderSettings>) {
 	if (previewBase) cancelPreview();
+	// Lesson 5's speeds apply to this visit alone: they never enter the saved settings.
 	const next = editVisit(
 		{ saved, active: settings, overridden, mode: modeHint },
 		change,
+		practice?.visitSpeed ? ["wpm"] : [],
 	);
 	saved = next.saved;
 	settings = next.active;
@@ -793,9 +799,10 @@ const pauseView = $derived(
 {/if}
 
 <div class="bar px-gutter" data-chrome data-testid="reader-bar">
-	<button type="button" class="segment border-2 border-ink new" onclick={onNewText}>
+	<button type="button" class="segment border-2 border-ink new"
+		aria-label={practice ? m.lesson_back() : undefined} onclick={onNewText}>
 		<Icon name="back" size={18} />
-		{m.reader_new_text()}
+		{practice ? m.lesson_back_short() : m.reader_new_text()}
 	</button>
 	<div class="tools">
 		<button
@@ -832,6 +839,11 @@ const pauseView = $derived(
 			/></button
 		>
 	</div>
+	{#if practice}
+		<div class="practice basis-full" data-held={running ? "" : undefined}>
+			<PracticeStrip {practice} wpm={settings.wpm} />
+		</div>
+	{/if}
 	{#if source === "share"}
 		<!-- Anyone can craft a Share Link, so its text is marked as not ours. -->
 		<p class="caption shared text-ink-2" data-testid="shared-notice">{m.reader_shared_notice()}</p>
@@ -843,7 +855,7 @@ const pauseView = $derived(
 			<button type="button" class="segment" onclick={moved.onback}>{m.sync_moved_back()}</button>
 		</p>
 	{/if}
-	{#if urlHintsActive}
+	{#if urlHintsActive && !practice}
 		<p class="caption hints text-ink-2" data-testid="url-hints-cue">
 			<span role="status">{m.reader_link_hints({ hints: hintSummary })}</span>
 			<span aria-hidden="true">·</span>
@@ -1235,6 +1247,23 @@ const pauseView = $derived(
 		align-items: center;
 		gap: var(--spacing-s-1) var(--spacing-s-2);
 		padding-block: var(--spacing-s-2) max(var(--spacing-s-2), env(safe-area-inset-bottom));
+	}
+
+	/* Leave room for the word on short phones, even with the extra Lesson row. */
+	@media (max-height: 640px) {
+		.bar:has(.practice) {
+			padding-block: 0 4px;
+			row-gap: 4px;
+		}
+
+		.bar:has(.practice) ~ .strip {
+			padding-block: 4px;
+		}
+
+		.bar:has(.practice) ~ .controls {
+			padding-block: 4px max(4px, env(safe-area-inset-bottom));
+			row-gap: 4px;
+		}
 	}
 
 	@container reader (max-width: 860px) {

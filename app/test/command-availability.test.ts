@@ -47,11 +47,21 @@ describe("global commands", () => {
 			"route-reader",
 			"route-stats",
 			"route-training",
+			"route-training-course",
 			"route-account",
 			"route-changelog",
 		]) {
 			expect(commandIds).toContain(id);
 		}
+	});
+
+	it("opens the Course without listing individual Lessons", () => {
+		const course = buildCommands(base).filter((command) =>
+			command.id.startsWith("route-training-course"),
+		);
+		expect(course.map((command) => command.action)).toEqual([
+			{ kind: "route", path: "/training/course" },
+		]);
 	});
 
 	it("keeps the built-in Steady preset and the saved presets applying through preset actions", () => {

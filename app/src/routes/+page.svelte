@@ -502,6 +502,7 @@ onDestroy(() => {
 							<li><strong>{figures.sync} Cloud Sync:</strong> Resume the exact word &amp; stats across desktop, phone &amp; tablet</li>
 							<li><strong>{figures.hours} hrs/mo Server Voices:</strong> Natural neural voices in Listen mode</li>
 							<li><strong>Custom Themes:</strong> Your own four colours on a built-in Theme, up to 20, on every device with Sync</li>
+							<li><strong>The full Course:</strong> Lessons 3 to 7 on choosing a pace that suits the text. Lessons 1 and 2 are free</li>
 							<li><strong>Priority feedback:</strong> Plus readers' bug reports &amp; feature requests jump to the front of the roadmap</li>
 						</ul>
 					</div>

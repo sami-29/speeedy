@@ -18,7 +18,8 @@ describe("reader handoff", () => {
 		handOff({ file, source: "own" });
 		expect(takeHandoff()).toEqual({ file, source: "own" });
 		handOff({ text: "shared", source: "share" });
-		expect(takeHandoff()?.source).toBe("share");
+		const handed = takeHandoff();
+		expect(handed && "source" in handed && handed.source).toBe("share");
 	});
 
 	it("keeps only the latest source", () => {
