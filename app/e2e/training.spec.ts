@@ -945,7 +945,7 @@ test("Lesson 5 on a Library text keeps its Position and the reader's own speed",
 	await page.goto("/training/course/5");
 	const main = page.locator("main");
 	await expect(
-		main.getByRole("radio", { name: /\(700 words\)$/ }),
+		main.getByRole("radio", { name: /\(\d+ words to read\)$/ }),
 	).toBeChecked();
 	await checkCourse(page, "lesson-5-own-text");
 	await main.getByRole("button", { name: "Open in reader" }).click();

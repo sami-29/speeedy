@@ -7,6 +7,7 @@ export const OWN_TEXT_MIN_WORDS = 600;
 const LOOKED_AT = 10;
 const OFFERED = 3;
 
+/** `words` is what is left to read: a finished text starts over, so all of it counts. */
 export type OwnText = { id: string; title: string; words: number };
 
 /**
@@ -23,7 +24,8 @@ export async function ownTexts(
 		if (offered.length === OFFERED) break;
 		if (meta.awaitingText) continue;
 		const loaded = await store.load(meta.id);
-		const words = loaded ? wordCount(loaded.document) : 0;
+		const left = meta.progress >= 1 ? 1 : 1 - meta.progress;
+		const words = loaded ? Math.round(wordCount(loaded.document) * left) : 0;
 		if (words >= minWords)
 			offered.push({ id: meta.id, title: meta.title, words });
 	}

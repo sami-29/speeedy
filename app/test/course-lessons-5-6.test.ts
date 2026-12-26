@@ -23,7 +23,7 @@ const textOf = (words: number): Document => ({
 });
 
 type Row = {
-	meta: Pick<DocumentMeta, "id" | "title" | "awaitingText">;
+	meta: Pick<DocumentMeta, "id" | "title" | "awaitingText" | "progress">;
 	words: number;
 };
 function fakeLibrary(rows: Row[]) {
@@ -38,8 +38,18 @@ function fakeLibrary(rows: Row[]) {
 		list: async () => rows.map((row) => row.meta as DocumentMeta),
 	};
 }
-const doc = (id: string, words: number, awaitingText?: true): Row => ({
-	meta: { id, title: `Text ${id}`, ...(awaitingText && { awaitingText }) },
+const doc = (
+	id: string,
+	words: number,
+	awaitingText?: true,
+	progress = 0,
+): Row => ({
+	meta: {
+		id,
+		title: `Text ${id}`,
+		progress,
+		...(awaitingText && { awaitingText }),
+	},
 	words,
 });
 
@@ -51,6 +61,18 @@ describe("Lesson 5's own texts", () => {
 	it("offers texts that are long enough, newest first, and not short ones", async () => {
 		const store = fakeLibrary([doc("a", 599), doc("b", 600), doc("c", 5000)]);
 		expect((await ownTexts(store)).map((text) => text.id)).toEqual(["b", "c"]);
+	});
+
+	it("counts the words still to read, and all of them again once finished", async () => {
+		const store = fakeLibrary([
+			doc("nearly done", 1000, undefined, 0.95),
+			doc("half read", 2000, undefined, 0.5),
+			doc("finished", 700, undefined, 1),
+		]);
+		expect(await ownTexts(store)).toMatchObject([
+			{ id: "half read", words: 1000 },
+			{ id: "finished", words: 700 },
+		]);
 	});
 
 	it("skips a text that is not downloaded, without fetching it", async () => {
