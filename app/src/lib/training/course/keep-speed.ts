@@ -22,6 +22,8 @@ export async function keepSpeed(
 ): Promise<void> {
 	const before = loadReaderSettings(storage);
 	const change = { wpm: clampWpm(wpm) };
-	saveReaderSettings(storage, { ...before, ...change });
+	// The Library first: if it fails, the saved speed is still the old one, so trying again
+	// still finds a change to record for Sync.
 	await recordReaderSettings(store, before, change);
+	saveReaderSettings(storage, { ...before, ...change });
 }

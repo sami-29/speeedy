@@ -36,9 +36,10 @@ let finished = $state.raw<{
 // A Lesson that returns to this page carries the numbers it saved, and nothing else.
 function returnedScores(state: object): Record<string, number> {
 	const { skimWpm, readWpm } = state as Record<string, unknown>;
-	return typeof skimWpm === "number" && typeof readWpm === "number"
-		? { skimWpm, readWpm }
-		: {};
+	return {
+		...(typeof skimWpm === "number" && { skimWpm }),
+		...(typeof readWpm === "number" && { readWpm }),
+	};
 }
 
 async function finish(number: number, scores: Record<string, number>) {
@@ -76,30 +77,31 @@ async function finish(number: number, scores: Record<string, number>) {
 					{/if}
 				</div>
 			{/key}
-			{@const returned = content.practice.kind === "reader" && "finishedLesson" in page.state && page.state.finishedLesson === number}
-			{@const scores = finished?.visit === plan ? finished.scores : returned ? returnedScores(page.state) : undefined}
-			{#if scores}
-				<section class="rule-2 pt-s-3">
-					<h2 class="title">{m.lesson_takeaway()}</h2>
-					<p class="mt-s-2 max-w-[60ch]">{content.takeaway(scores)}</p>
-					{#if scores.readWpm !== undefined}
-						<KeepSpeed wpm={scores.readWpm} />
-					{/if}
-					<h3 class="label mt-s-3">{m.lesson_sources()}</h3>
-					<div class="label flex flex-wrap gap-x-s-3">
-						{#each content.sources as id (id)}
-							{@const source = SOURCES[id]}
-							<a class="inline-flex min-h-11 items-center underline" href="https://doi.org/{source.doi}">
-								{source.short} ({source.year})
-							</a>
-						{/each}
-					</div>
-				</section>
-				{#if next?.content && plan.allows(next)}
-					<a class="button-primary justify-self-start" href={localizeHref(`/training/course/${next.number}`)}>
-						{m.course_start({ number: next.number })}
-					</a>
+		{/if}
+		<!-- What a finished Lesson saved shows at once, even when the plan can't be checked again. -->
+		{@const returned = content.practice.kind === "reader" && "finishedLesson" in page.state && page.state.finishedLesson === number}
+		{@const scores = finished?.visit === plan ? finished.scores : returned ? returnedScores(page.state) : undefined}
+		{#if scores}
+			<section class="rule-2 pt-s-3">
+				<h2 class="title">{m.lesson_takeaway()}</h2>
+				<p class="mt-s-2 max-w-[60ch]">{content.takeaway(scores)}</p>
+				{#if scores.readWpm !== undefined}
+					<KeepSpeed wpm={scores.readWpm} />
 				{/if}
+				<h3 class="label mt-s-3">{m.lesson_sources()}</h3>
+				<div class="label flex flex-wrap gap-x-s-3">
+					{#each content.sources as id (id)}
+						{@const source = SOURCES[id]}
+						<a class="inline-flex min-h-11 items-center underline" href="https://doi.org/{source.doi}">
+							{source.short} ({source.year})
+						</a>
+					{/each}
+				</div>
+			</section>
+			{#if next?.content && plan.allows(next)}
+				<a class="button-primary justify-self-start" href={localizeHref(`/training/course/${next.number}`)}>
+					{m.course_start({ number: next.number })}
+				</a>
 			{/if}
 		{/if}
 	{/if}

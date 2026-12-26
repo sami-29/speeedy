@@ -18,6 +18,8 @@ const voice = $derived(practice.voice);
 // Undefined while the Library, or the device's voices, are being looked at.
 let texts = $state.raw<OwnText[]>();
 let chosen = $state<string>();
+let unreadable = $state(false);
+let live = true;
 let speaks = $state<boolean>();
 const ready = $derived(
 	own ? texts !== undefined : voice ? speaks !== undefined : true,
@@ -26,16 +28,24 @@ const text = $derived(
 	own && texts ? texts.find((entry) => entry.id === chosen) : undefined,
 );
 
+async function look() {
+	texts = undefined;
+	unreadable = false;
+	let found: OwnText[] = [];
+	let failed = false;
+	try {
+		found = await ownTexts(library());
+	} catch {
+		failed = true;
+	}
+	if (!live) return;
+	texts = found;
+	unreadable = failed;
+	chosen = found[0]?.id;
+}
+
 onMount(() => {
-	let live = true;
-	if (own)
-		void ownTexts(library())
-			.catch(() => [])
-			.then((found) => {
-				if (!live) return;
-				texts = found;
-				chosen = found[0]?.id;
-			});
+	if (own) void look();
 	if (voice)
 		void listenVoice("en")
 			.catch(() => false)
@@ -89,6 +99,11 @@ function start() {
 				{/each}
 			</fieldset>
 			<p class="caption max-w-[60ch] text-ink-2">{own.ownNote()}</p>
+		{:else if unreadable}
+			<div class="label max-w-[60ch]" role="alert">
+				{m.lesson_5_unreadable()}
+				<button type="button" class="min-h-11 underline" onclick={look}>{m.theme_retry()}</button>
+			</div>
 		{:else}
 			<p class="caption max-w-[60ch] text-ink-2" role="status">{own.builtInNote()}</p>
 		{/if}

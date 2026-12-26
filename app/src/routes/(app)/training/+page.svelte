@@ -3,6 +3,7 @@ import { formatNumber } from "@speeedy/engine";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { lessons } from "#lib/training/course/lessons.ts";
+import { CoursePlan } from "#lib/training/course/plan.svelte.ts";
 import { dayLabel } from "#lib/training/date.ts";
 import { trainingDrills } from "#lib/training/registry.ts";
 import { trainingHistory } from "#lib/training/results.svelte.ts";
@@ -44,6 +45,10 @@ const results = $derived(training.results);
 const next = $derived(
 	lessons.find((row) => row.number === training.progress?.next),
 );
+const plan = new CoursePlan();
+$effect(() => {
+	if (next?.needsPlus) void plan.check();
+});
 
 const latest = $derived(
 	new Map(
@@ -67,9 +72,15 @@ const latest = $derived(
 
 	<h2 class="title mt-s-3">{m.course_title()}</h2>
 	<div class="rule-heavy pt-s-2" data-testid="hub-course">
-		{#if training.progress}
+		{#if training.progress && !(next?.needsPlus && plan.access === undefined)}
 			<p class="label max-w-[52ch]">
-				{next ? m.course_next({ number: next.number, name: next.name() }) : m.course_complete()}
+				{#if !next}
+					{m.course_complete()}
+				{:else if next.needsPlus && plan.access === false}
+					{m.course_plus()}
+				{:else}
+					{m.course_next({ number: next.number, name: next.name() })}
+				{/if}
 			</p>
 		{/if}
 		<a class="segment open mt-s-3 border-2 border-ink" href={localizeHref("/training/course")}>

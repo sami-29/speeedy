@@ -333,7 +333,7 @@ async function restore(practice?: Practice) {
 				? undefined
 				: (unreachableText(await store.get(id)) ?? "missing");
 		}
-		if (!loaded || session) return;
+		if (!loaded || session || gone) return;
 		const { meta, document } = loaded;
 		const startAt = resumeAt(meta.position, meta.progress);
 		const built = await loader.build(
@@ -341,7 +341,7 @@ async function restore(practice?: Practice) {
 			{ language: effectiveLanguage(meta), anchor: startAt },
 			settings,
 		);
-		if (!built || session) return;
+		if (!built || session || gone) return;
 		show(
 			built,
 			document,

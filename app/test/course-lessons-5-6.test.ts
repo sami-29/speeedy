@@ -135,6 +135,21 @@ describe("Lesson 5's speeds", () => {
 		expect(store.setSetting).toHaveBeenCalledExactlyOnceWith("wpm", 420);
 	});
 
+	it("reaches Sync on a second try when the Library failed the first", async () => {
+		const items = new Map<string, string>();
+		const storage = {
+			getItem: (key: string) => items.get(key) ?? null,
+			setItem: (key: string, value: string) => void items.set(key, value),
+		};
+		const setSetting = vi
+			.fn(async () => undefined)
+			.mockRejectedValueOnce(new Error("full"));
+		await expect(keepSpeed(420, storage, { setSetting })).rejects.toThrow();
+		await keepSpeed(420, storage, { setSetting });
+		expect(setSetting).toHaveBeenCalledTimes(2);
+		expect(loadReaderSettings(storage).wpm).toBe(420);
+	});
+
 	it("keeping a speed leaves the reader's other settings as they were", async () => {
 		const items = new Map<string, string>();
 		const storage = {

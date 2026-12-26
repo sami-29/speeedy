@@ -382,6 +382,18 @@ test("the Course checks before offering Plus and guards a Lesson opened by addre
 	await expect(main.locator('a[href="/plus"]')).toHaveCount(1);
 	await expect(main.getByText(/Start Lesson [3-7]/)).toHaveCount(0);
 	await checkCourse(page, "course-free");
+	// With both free Lessons done, Training doesn't name a locked one as next.
+	await saveLessons(page, [
+		{
+			id: "one",
+			completedAt: 100,
+			scores: { lesson: 1, wpm: 200, comprehension: 70, passage: 0 },
+		},
+		{ id: "two", completedAt: 200, scores: { lesson: 2 } },
+	]);
+	await page.goto("/training");
+	await expect(page.getByTestId("hub-course")).toContainText(offer);
+	await expect(page.getByTestId("hub-course")).not.toContainText("Next is");
 	await page.goto("/training/course/3");
 	await expect(main).toContainText(offer);
 	await expect(phase(page)).toHaveCount(0);
@@ -590,7 +602,7 @@ test("Lesson 7 draws the other passage and sets the first and last results side 
 	await expect(main.getByTestId("course-verdict")).toContainText(
 		"about the same",
 	);
-	await expect(main).toContainText("Two short tests can’t prove much");
+	await expect(main).toContainText("Two short passages can’t prove much");
 	await checkCourse(page, "course-compare");
 
 	// The saved Lesson 7 used passage 3, so this run reads passage 4, then the next reads 3.
@@ -970,27 +982,77 @@ test("Lesson 5 on a Library text keeps its Position and the reader's own speed",
 	expect(await savedWpm(page)).toBe(300);
 	await main.getByRole("button", { name: "Open in reader" }).click();
 	await expect(word).toHaveText("s4w0");
+	// Read a little, so there is a Session to look at.
+	await page.keyboard.press("Space");
+	await expect(word).toHaveText(/^s[5-9]w/);
+	await page.keyboard.press("Space");
 	await page.getByRole("button", { name: "Next", exact: true }).click();
+	const reached = await word.textContent();
+	// Listen has no WPM setting, so the second part has no speed to report. The plan can't be
+	// checked on the way back either, and the finished Lesson still shows what to remember.
+	await page
+		.getByRole("button", { name: "Listen", exact: true })
+		.first()
+		.click();
+	await page.unroute("**/api/plan");
+	await page.route("**/api/plan", (route) => route.abort());
 	await page.getByRole("button", { name: "Done", exact: true }).click();
 	await expect(page).toHaveURL(/\/training\/course\/5$/);
+	await expect(main).toContainText(connect);
+	await expect(main).toContainText(
+		"Skimming and reading closely can suit different speeds.",
+	);
+	await expect(main.getByRole("button", { name: /^Keep/ })).toHaveCount(0);
 	const results = await stored(page);
 	expect(results).toHaveLength(1);
+	expect(results[0]?.scores).toEqual({ lesson: 5, skimWpm: 300 });
 	expect(JSON.stringify(results)).not.toMatch(/s0w0|documentId|title/);
 	expect(await savedWpm(page)).toBe(300);
 	expect(await rowsIn(page, "settings")).toEqual([]);
-	// The text is the current document, read from its Position, as from the Library.
+	// The text is the current document, read from its Position, as from the Library. Listen
+	// shows no single word, so go back to the first mode.
+	await page.evaluate(() => localStorage.removeItem("speeedy.reader.mode"));
 	await page.goto("/reader");
-	await expect(word).toHaveText("s4w0");
+	await expect(word).toHaveText(reached ?? "");
 	await expect(
 		page.getByRole("button", { name: "Done", exact: true }),
 	).toHaveCount(0);
-	expect(await rowsIn(page, "documents")).toHaveLength(1);
+	const documents = await rowsIn<{ id: string }>(page, "documents");
+	expect(documents).toHaveLength(1);
 	const sessions = await rowsIn<{ documentId: string | null }>(
 		page,
 		"sessions",
 	);
-	expect(sessions.length).toBeLessThanOrEqual(1);
-	for (const session of sessions) expect(session.documentId).not.toBeNull();
+	expect(sessions.map((session) => session.documentId)).toEqual([
+		documents[0]?.id,
+	]);
+});
+
+test("Lesson 5 says when the Library can't be read, and looks again", async ({
+	page,
+}) => {
+	await plusCourse(page);
+	await page.addInitScript(() => {
+		const { open } = IDBFactory.prototype;
+		IDBFactory.prototype.open = function (...args) {
+			if (!("libraryWorks" in window)) throw new Error("storage is off");
+			return open.apply(this, args);
+		};
+	});
+	await page.goto("/training/course/5");
+	const main = page.locator("main");
+	await expect(main.getByRole("alert")).toContainText(
+		"Couldn’t open your Library, so this Lesson uses a practice text.",
+	);
+	await expect(
+		main.getByRole("button", { name: "Open in reader" }),
+	).toBeEnabled();
+	await checkCourse(page, "lesson-5-unreadable");
+	await page.evaluate(() => Object.assign(window, { libraryWorks: true }));
+	await main.getByRole("button", { name: "Try again" }).click();
+	await expect(
+		main.getByText(/^No recent text in your Library is long enough/),
+	).toBeVisible();
 });
 
 const stubVoices = (page: Page, voices: object[], appearAfterMs = 0) =>

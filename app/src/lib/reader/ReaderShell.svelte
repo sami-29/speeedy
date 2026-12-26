@@ -841,7 +841,7 @@ const pauseView = $derived(
 	</div>
 	{#if practice}
 		<div class="practice basis-full" data-held={running ? "" : undefined}>
-			<PracticeStrip {practice} wpm={settings.wpm} />
+			<PracticeStrip {practice} wpm={usesWpm ? settings.wpm : undefined} />
 		</div>
 	{/if}
 	{#if source === "share"}
