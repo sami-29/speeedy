@@ -29,7 +29,8 @@ export function trainingHistory() {
 				void refresh();
 		});
 	});
-	const progress = $derived(courseProgress(results ?? []));
+	// Undefined until the results load, so no page names a next Lesson before it knows.
+	const progress = $derived(results && courseProgress(results));
 	return {
 		get results() {
 			return results;

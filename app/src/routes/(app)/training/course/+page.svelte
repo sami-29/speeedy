@@ -21,8 +21,8 @@ const training = trainingHistory();
 	{/if}
 	<ol class="rule-heavy border-b-(length:--rule-heavy) border-ink">
 		{#each lessons as lesson (lesson.number)}
-			{@const current = lesson.number === training.progress.next}
-			{@const scores = training.progress.latest.get(lesson.number)?.scores}
+			{@const current = lesson.number === training.progress?.next}
+			{@const scores = training.progress?.latest.get(lesson.number)?.scores}
 			{@const href = localizeHref(`/training/course/${lesson.number}`)}
 			<li class="lesson" aria-current={current ? "step" : undefined}>
 				<span class="number" aria-hidden="true">{lesson.number}</span>

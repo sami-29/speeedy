@@ -42,7 +42,7 @@ const drills = trainingDrills.drills().flatMap(({ id }) => {
 const training = trainingHistory();
 const results = $derived(training.results);
 const next = $derived(
-	lessons.find((row) => row.number === training.progress.next),
+	lessons.find((row) => row.number === training.progress?.next),
 );
 
 const latest = $derived(
@@ -67,9 +67,11 @@ const latest = $derived(
 
 	<h2 class="title mt-s-3">{m.course_title()}</h2>
 	<div class="rule-heavy pt-s-2" data-testid="hub-course">
-		<p class="label max-w-[52ch]">
-			{next ? m.course_next({ number: next.number, name: next.name() }) : m.course_complete()}
-		</p>
+		{#if training.progress}
+			<p class="label max-w-[52ch]">
+				{next ? m.course_next({ number: next.number, name: next.name() }) : m.course_complete()}
+			</p>
+		{/if}
 		<a class="segment open mt-s-3 border-2 border-ink" href={localizeHref("/training/course")}>
 			{m.course_open()}
 		</a>
