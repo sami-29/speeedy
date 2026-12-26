@@ -1,6 +1,8 @@
+import { planSnapshot } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import {
 	deploySettings,
+	missingFromPlan,
 	originsMissingFrom,
 } from "../scripts/deploy-settings.ts";
 
@@ -109,5 +111,40 @@ describe("originsMissingFrom", () => {
 				chunks,
 			),
 		).toEqual(["chrome-extension://def"]);
+	});
+});
+
+describe("missingFromPlan", () => {
+	const plan = planSnapshot(null);
+
+	it("finds nothing missing in the answer this build's own Worker gives", () => {
+		expect(missingFromPlan(plan)).toEqual([]);
+	});
+
+	it("names a feature and a limit that an older Worker does not know", () => {
+		const { customThemes: _feature, ...features } = plan.features;
+		const { syncBytes: _limit, ...limits } = plan.limits;
+		expect(missingFromPlan({ ...plan, features, limits })).toEqual([
+			"features.customThemes",
+			"limits.syncBytes",
+		]);
+	});
+
+	it("counts a value of the wrong type as missing, as the app does", () => {
+		expect(
+			missingFromPlan({ ...plan, features: { ...plan.features, sync: "no" } }),
+		).toEqual(["features.sync"]);
+	});
+
+	it("allows a feature a newer Worker added", () => {
+		expect(
+			missingFromPlan({ ...plan, features: { ...plan.features, later: true } }),
+		).toEqual([]);
+	});
+
+	it("refuses an answer that is not a plan", () => {
+		for (const answer of [null, "<!doctype html>", [], {}]) {
+			expect(missingFromPlan(answer)).toContain("features.sync");
+		}
 	});
 });

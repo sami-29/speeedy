@@ -10,9 +10,13 @@ export default defineConfig({
 	testDir: "e2e",
 	// One persistent browser profile per test, so tests may run in parallel.
 	fullyParallel: true,
+	// The same limit as the app's own e2e run (app/playwright.config.ts).
+	workers: 4,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
-	reporter: process.env.CI ? [["github"], ["list"]] : "list",
+	reporter: process.env.CI
+		? [["github"], ["list"], ["../test/flaky-reporter.mjs"]]
+		: "list",
 	// Three browsers load the app at once, so a cold page can take a while.
 	expect: { timeout: 15_000 },
 	timeout: 60_000,

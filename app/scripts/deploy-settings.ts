@@ -1,6 +1,7 @@
 // The settings `pnpm deploy:app` builds with, read from the root `.env.deploy`.
 import { parseEnv } from "node:util";
-// config.ts has no imports, so Node can load it straight from the app's source.
+// plans.ts and config.ts have no imports, so Node can load them straight from source.
+import { FEATURES, LIMIT_NAMES } from "../../packages/contracts/src/plans.ts";
 import { parseTrustedOrigins } from "../src/lib/launcher/config.ts";
 
 const ORIGINS = "SPEEEDY_EXTENSION_ORIGINS";
@@ -69,4 +70,23 @@ export function originsMissingFrom(
 	return origins.filter(
 		(origin) => !chunks.some((chunk) => chunk.includes(origin)),
 	);
+}
+
+/**
+ * What this build needs from the live Worker's `/api/plan` answer and does not find there.
+ * The app refuses an answer that lacks any of it, so uploading ahead of the Worker would put
+ * every Plus reader on the free plan.
+ */
+export function missingFromPlan(answer: unknown): string[] {
+	const { features, limits } = (answer ?? {}) as Partial<
+		Record<"features" | "limits", Record<string, unknown>>
+	>;
+	return [
+		...FEATURES.filter((name) => typeof features?.[name] !== "boolean").map(
+			(name) => `features.${name}`,
+		),
+		...LIMIT_NAMES.filter((name) => typeof limits?.[name] !== "number").map(
+			(name) => `limits.${name}`,
+		),
+	];
 }
