@@ -19,6 +19,7 @@ export const SHELL_PAGES = [
 	"/library",
 	"/stats",
 	"/training",
+	"/training/course",
 	"/training/sprints",
 	"/training/chunk-width",
 	"/s",
@@ -86,6 +87,9 @@ export function precacheList(build: BuildFiles): string[] {
 		if (STATIC_FILES.test(path)) wanted.add(path);
 	// The shell pages are part of the app whether or not the build reported them.
 	for (const page of SHELL_PAGES) wanted.add(page);
+	// Only Lessons with a practice have a prerendered page.
+	for (const page of build.prerendered.map(slashed))
+		if (/^\/training\/course\/[1-7]$/.test(page)) wanted.add(page);
 	wanted.add(FALLBACK_PAGE);
 	return [...wanted].sort();
 }

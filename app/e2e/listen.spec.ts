@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { planSnapshot } from "@speeedy/contracts";
 import { chooseTheme } from "./theme.ts";
 
 // Headless Chromium has no browser voices, so these tests replace speechSynthesis with a
@@ -531,15 +532,7 @@ test("Server Voices ask once, continue on this device and return with word timin
 	await stubSpeech(page, { msPerWord: 180 });
 	await page.route("**/api/plan", (route) =>
 		route.fulfill({
-			json: {
-				plan: "plus",
-				features: { sync: true, serverVoices: true, customThemes: true },
-				limits: {
-					voiceHoursPerMonth: 20,
-					syncBytes: 1000000000,
-					syncDocumentBytes: 100000000,
-				},
-			},
+			json: planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
 		}),
 	);
 	await page.route("**/api/voice/usage", (route) =>

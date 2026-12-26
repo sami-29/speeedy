@@ -6,7 +6,12 @@
 export const PLAN_IDS = ["free", "plus"] as const;
 export type PlanId = (typeof PLAN_IDS)[number];
 
-export const FEATURES = ["sync", "serverVoices", "customThemes"] as const;
+export const FEATURES = [
+	"sync",
+	"serverVoices",
+	"customThemes",
+	"course",
+] as const;
 export type Feature = (typeof FEATURES)[number];
 
 export const LIMIT_NAMES = [
@@ -53,12 +58,22 @@ export interface Plan {
 
 export const PLANS = {
 	free: {
-		features: { sync: false, serverVoices: false, customThemes: false },
+		features: {
+			sync: false,
+			serverVoices: false,
+			customThemes: false,
+			course: false,
+		},
 		limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
 		prices: {},
 	},
 	plus: {
-		features: { sync: true, serverVoices: true, customThemes: true },
+		features: {
+			sync: true,
+			serverVoices: true,
+			customThemes: true,
+			course: true,
+		},
 		limits: {
 			voiceHoursPerMonth: 20,
 			syncBytes: 1_000_000_000,

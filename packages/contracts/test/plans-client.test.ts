@@ -13,12 +13,22 @@ import {
 
 const FREE = {
 	plan: "free",
-	features: { sync: false, serverVoices: false, customThemes: false },
+	features: {
+		sync: false,
+		serverVoices: false,
+		customThemes: false,
+		course: false,
+	},
 	limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
 };
 const PLUS = {
 	plan: "plus",
-	features: { sync: true, serverVoices: true, customThemes: true },
+	features: {
+		sync: true,
+		serverVoices: true,
+		customThemes: true,
+		course: true,
+	},
 	limits: {
 		voiceHoursPerMonth: 20,
 		syncBytes: 1_000_000_000,
@@ -94,7 +104,12 @@ describe("readPlan", () => {
 			{ plan: "plus" },
 			{
 				...PLUS,
-				features: { sync: "yes", serverVoices: true, customThemes: true },
+				features: {
+					sync: "yes",
+					serverVoices: true,
+					customThemes: true,
+					course: true,
+				},
 			},
 			{ ...PLUS, limits: { ...PLUS.limits, voiceHoursPerMonth: -1 } },
 			{ ...PLUS, plan: "gold" },
@@ -105,30 +120,35 @@ describe("readPlan", () => {
 	});
 });
 
-it("allows saving Custom Themes only with active Plus and distinguishes a failed check", async () => {
-	const check = (body: unknown) =>
-		readFeature(fetchReturning(body).fetch, "customThemes");
-	assert.equal(
-		await check(
-			planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
-		),
-		true,
-	);
-	assert.equal(await check(planSnapshot(null)), false);
-	assert.equal(
-		await check(
-			planSnapshot({ entitlement: { plan: "plus", status: "ended" } }),
-		),
-		false,
-	);
-	assert.equal(
-		await check({ ...PLUS, features: { sync: true, serverVoices: true } }),
-		null,
-	);
-	assert.equal(
-		await readFeature(async () => {
-			throw new TypeError("offline");
-		}, "customThemes"),
-		null,
-	);
-});
+for (const feature of ["course", "customThemes"] as const) {
+	it(`allows ${feature} only with active Plus and distinguishes a failed check`, async () => {
+		const check = (body: unknown) =>
+			readFeature(fetchReturning(body).fetch, feature);
+		assert.equal(
+			await check(
+				planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+			),
+			true,
+		);
+		assert.equal(await check(planSnapshot(null)), false);
+		assert.equal(
+			await check(
+				planSnapshot({ entitlement: { plan: "plus", status: "ended" } }),
+			),
+			false,
+		);
+		assert.equal(
+			await check({
+				...PLUS,
+				features: { ...PLUS.features, [feature]: undefined },
+			}),
+			null,
+		);
+		assert.equal(
+			await readFeature(async () => {
+				throw new TypeError("offline");
+			}, feature),
+			null,
+		);
+	});
+}

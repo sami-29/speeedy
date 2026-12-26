@@ -1,6 +1,6 @@
 <script lang="ts">
 import { createTimerClock } from "@speeedy/engine";
-import { onMount, tick } from "svelte";
+import { onMount, tick, untrack } from "svelte";
 import { deviceStorage } from "#lib/device-storage.ts";
 import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -14,9 +14,9 @@ import { DEFAULT_READER_SETTINGS } from "#lib/reader/settings.ts";
 import { applyTint } from "#lib/reader/tint/apply.ts";
 import "#lib/reader/tint/tint.css";
 import { WPM_MAX, WPM_MIN, WPM_STEP } from "#lib/reader/wpm.ts";
-import { createDrill } from "./drills/controller.ts";
+import { createDrill, type DrillResult } from "./drills/controller.ts";
 import type { DrillKind } from "./drills/pacing.ts";
-import { DRILL_PASSAGES } from "./drills/passages.ts";
+import { DRILL_PASSAGES, type Passage } from "./drills/passages.ts";
 import {
 	CHUNK_WIDTH_RANGE,
 	DEFAULT_TRAINING_SETTINGS,
@@ -31,7 +31,18 @@ import { buildTrend, saveDrillResult, type Trend } from "./trend.ts";
 
 // The page of a paced drill: its settings, the passage on the RSVP stage, the questions, the
 // result and the drill's trend. The passage is not on the page until the reader presses Start.
-let { drill }: { drill: DrillKind } = $props();
+let {
+	drill,
+	practice,
+}: {
+	drill: DrillKind;
+	practice?: {
+		settings: TrainingSettings;
+		passages: readonly Passage[];
+		start: () => void;
+		finish: (result: DrillResult, passage: string) => Promise<void>;
+	};
+} = $props();
 
 // A page shows one drill for as long as it is mounted.
 // svelte-ignore state_referenced_locally
@@ -43,7 +54,7 @@ const lead = chunks ? m.drill_chunk_lead() : m.drill_sprints_lead();
 const clock = createTimerClock();
 const runner = createDrill({
 	drill: kind,
-	passages: DRILL_PASSAGES,
+	passages: untrack(() => practice?.passages ?? DRILL_PASSAGES),
 	clock,
 	random: Math.random,
 	onChange: () => {
@@ -87,10 +98,10 @@ async function loadTrend() {
 }
 
 onMount(() => {
-	settings = loadTrainingSettings(deviceStorage());
+	settings = practice?.settings ?? loadTrainingSettings(deviceStorage());
 	reader = loadReaderSettings(deviceStorage());
 	ready = true;
-	void loadTrend();
+	if (!practice) void loadTrend();
 	return () => {
 		leaveRun();
 		runner.stop();
@@ -112,7 +123,7 @@ $effect(() => {
 
 function change(patch: Partial<TrainingSettings>) {
 	settings = { ...settings, ...patch };
-	saveTrainingSettings(deviceStorage(), settings);
+	if (!practice) saveTrainingSettings(deviceStorage(), settings);
 }
 
 /** Moves keyboard and screen-reader focus to the new step. */
@@ -122,7 +133,12 @@ async function advance() {
 	if (snap.phase === "intro") startButton?.focus();
 	else if (snap.phase === "playing") toggle?.focus();
 	else heading?.focus();
-	window.scrollTo({ top: 0 });
+	if (practice) {
+		const target = snap.phase === "playing" ? toggle : (heading ?? startButton);
+		target?.scrollIntoView({
+			block: snap.phase === "playing" ? "end" : "start",
+		});
+	} else window.scrollTo({ top: 0 });
 }
 
 /**
@@ -142,6 +158,7 @@ function start() {
 	runner.start(settings);
 	const open = runner.run();
 	if (!open) return;
+	practice?.start();
 	const { engine } = open;
 	stops = [
 		engine.on("play", () => {
@@ -191,8 +208,10 @@ async function submit() {
 	void advance();
 	try {
 		await saveDrillResult(library(), result);
+		if (practice && snap.passage)
+			await practice.finish(result, snap.passage.id);
 		saved = true;
-		await loadTrend();
+		if (!practice) await loadTrend();
 	} catch {
 		error = m.library_error_storage();
 	}
@@ -206,8 +225,8 @@ function again() {
 
 <div data-testid="drill" data-phase={snap.phase} data-ready={ready}>
 	{#if snap.phase === "playing" && run && snap.passage}
-		<div class="page-column pt-s-4">
-			<h1 class="headline">{title}</h1>
+		<div class={practice ? "" : "page-column pt-s-4"}>
+			{#if !practice}<h1 class="headline">{title}</h1>{/if}
 			<div>
 				<h2 class="sr-only">{m.drill_running_title()}</h2>
 				<p class="caption text-ink-2" data-testid="drill-passage">
@@ -223,7 +242,7 @@ function again() {
 			{count}
 			aids={reader}
 		/>
-		<div class="page-column pt-s-3">
+		<div class={practice ? "pt-s-3" : "page-column pt-s-3"}>
 			<div class="flex flex-wrap items-center gap-s-2">
 				<button
 					type="button"
@@ -240,41 +259,45 @@ function again() {
 			</div>
 		</div>
 	{:else}
-		<div class="page-column pt-s-4">
-			<h1 class="headline">{title}</h1>
+		<div class={practice ? "" : "page-column pt-s-4"}>
+			{#if !practice}<h1 class="headline">{title}</h1>{/if}
 			<div>
 				{#if snap.phase === "intro"}
-					<p class="lead max-w-[46ch]">{lead}</p>
-					<fieldset class="rule-heavy mt-s-3 max-w-[32rem]" disabled={!ready}>
-						<legend class="sr-only">{m.reader_settings_open()}</legend>
-						<NumberRow
-							id="drill-wpm-field"
-							label={m.drill_speed()}
-							unit={m.reader_wpm_unit()}
-							value={settings.wpm}
-							range={{ min: WPM_MIN, max: WPM_MAX, step: WPM_STEP, decimals: 0 }}
-							onchange={(wpm) => change({ wpm })}
-						/>
-						{#if chunks}
+					{#if practice}
+						<p class="label">{m.lesson_drill_speed({wpm: practice.settings.wpm})}</p>
+					{:else}
+						<p class="lead max-w-[46ch]">{lead}</p>
+						<fieldset class="rule-heavy mt-s-3 max-w-[32rem]" disabled={!ready}>
+							<legend class="sr-only">{m.reader_settings_open()}</legend>
 							<NumberRow
-								id="drill-width-field"
-								label={m.reader_chunk_label()}
-								value={settings.chunkWidth}
-								range={CHUNK_WIDTH_RANGE}
-								onchange={(chunkWidth) => change({ chunkWidth })}
+								id="drill-wpm-field"
+								label={m.drill_speed()}
+								unit={m.reader_wpm_unit()}
+								value={settings.wpm}
+								range={{ min: WPM_MIN, max: WPM_MAX, step: WPM_STEP, decimals: 0 }}
+								onchange={(wpm) => change({ wpm })}
 							/>
-						{/if}
-						<label class="ramp label">
-							<input
-								type="checkbox"
-								checked={settings.ramp}
-								aria-describedby="drill-ramp-note"
-								onchange={(event) => change({ ramp: event.currentTarget.checked })}
-							/>
-							{m.drill_ramp()}
-						</label>
-						<p id="drill-ramp-note" class="caption text-ink-2">{m.drill_ramp_note()}</p>
-					</fieldset>
+							{#if chunks}
+								<NumberRow
+									id="drill-width-field"
+									label={m.reader_chunk_label()}
+									value={settings.chunkWidth}
+									range={CHUNK_WIDTH_RANGE}
+									onchange={(chunkWidth) => change({ chunkWidth })}
+								/>
+							{/if}
+							<label class="ramp label">
+								<input
+									type="checkbox"
+									checked={settings.ramp}
+									aria-describedby="drill-ramp-note"
+									onchange={(event) => change({ ramp: event.currentTarget.checked })}
+								/>
+								{m.drill_ramp()}
+							</label>
+							<p id="drill-ramp-note" class="caption text-ink-2">{m.drill_ramp_note()}</p>
+						</fieldset>
+					{/if}
 					<div class="mt-s-3 grid justify-items-start gap-s-1">
 						<button
 							type="button"
@@ -318,14 +341,16 @@ function again() {
 					{:else if saved}
 						<p class="caption mt-s-2 text-ink-2" data-testid="drill-saved">{m.benchmark_saved()}</p>
 					{/if}
-					<div class="mt-s-3">
-						<button type="button" class="button-primary" data-testid="drill-again" onclick={again}>
-							{m.drill_again()}
-						</button>
-					</div>
+					{#if !practice}
+						<div class="mt-s-3">
+							<button type="button" class="button-primary" data-testid="drill-again" onclick={again}>
+								{m.drill_again()}
+							</button>
+						</div>
+					{/if}
 				{/if}
 
-				{#if snap.phase !== "quiz"}
+				{#if !practice && snap.phase !== "quiz"}
 					<TrendSection
 						testid="drill"
 						{trend}

@@ -12,7 +12,7 @@ Sent by: the app. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
-| `route` | one of `/`, `/reader`, `/library`, `/stats`, `/training`, `/training/sprints`, `/training/chunk-width`, `/s`, `/account/[page]`, `/reading-speed-test`, `/pdf-speed-reader`, `/epub-speed-reader`, `/adhd-reading-tool`, `/text-to-speech-reader`, `/spreeder-alternative`, `/learn`, `/learn/[slug]`, `/share-link`, `/support`, `/plus`, `/privacy`, `/privacy/events`, `/terms`, `/changelog`, `/classic`, `other` | yes |
+| `route` | one of `/`, `/reader`, `/library`, `/stats`, `/training`, `/training/course`, `/training/course/[lesson]`, `/training/sprints`, `/training/chunk-width`, `/s`, `/account/[page]`, `/reading-speed-test`, `/pdf-speed-reader`, `/epub-speed-reader`, `/adhd-reading-tool`, `/text-to-speech-reader`, `/spreeder-alternative`, `/learn`, `/learn/[slug]`, `/share-link`, `/support`, `/plus`, `/privacy`, `/privacy/events`, `/terms`, `/changelog`, `/classic`, `other` | yes |
 | `exp_pipeline_check` | one of `off`, `on` | no |
 
 ## `feature_survey_answered`
@@ -105,7 +105,7 @@ Sent by: the app. Schema version 1.
 | `area` | one of `reading`, `files`, `listen`, `library`, `other` | yes |
 | `message` | free text, up to 2000 characters (typed into a survey or feedback form only) | yes |
 | `app_version` | free text, up to 32 characters (typed into a survey or feedback form only) | yes |
-| `route` | one of `/`, `/reader`, `/library`, `/stats`, `/training`, `/training/sprints`, `/training/chunk-width`, `/s`, `/account/[page]`, `/reading-speed-test`, `/pdf-speed-reader`, `/epub-speed-reader`, `/adhd-reading-tool`, `/text-to-speech-reader`, `/spreeder-alternative`, `/learn`, `/learn/[slug]`, `/share-link`, `/support`, `/plus`, `/privacy`, `/privacy/events`, `/terms`, `/changelog`, `/classic`, `other` | yes |
+| `route` | one of `/`, `/reader`, `/library`, `/stats`, `/training`, `/training/course`, `/training/course/[lesson]`, `/training/sprints`, `/training/chunk-width`, `/s`, `/account/[page]`, `/reading-speed-test`, `/pdf-speed-reader`, `/epub-speed-reader`, `/adhd-reading-tool`, `/text-to-speech-reader`, `/spreeder-alternative`, `/learn`, `/learn/[slug]`, `/share-link`, `/support`, `/plus`, `/privacy`, `/privacy/events`, `/terms`, `/changelog`, `/classic`, `other` | yes |
 | `surface` | one of `web`, `pwa`, `twa`, `share-link` | yes |
 | `exp_pipeline_check` | one of `off`, `on` | no |
 
@@ -119,6 +119,28 @@ Sent by: the app. Schema version 1.
 | --- | --- | --- |
 | `goal_minutes` | one of `1-5`, `6-10`, `11-20`, `21-30`, `31-60`, `61-plus` | yes |
 | `streak_days` | one of `1`, `2-3`, `4-7`, `8-14`, `15-30`, `31-plus` | yes |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `lesson_started`
+
+A reader started a Lesson. Only the Lesson number is sent.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `lesson` | whole number from 1 to 7 | yes |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `lesson_finished`
+
+A reader finished a Lesson. Only the Lesson number is sent.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `lesson` | whole number from 1 to 7 | yes |
 | `exp_pipeline_check` | one of `off`, `on` | no |
 
 ## `listen_start`

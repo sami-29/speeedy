@@ -176,6 +176,8 @@ describe("pageviews carry the route only", () => {
 		["/classic/assets/index.js", "other"],
 		["/account/email", "/account/[page]"],
 		["/training/sprints", "/training/sprints"],
+		["/training/course", "/training/course"],
+		["/training/course/1?private", "/training/course/[lesson]"],
 		["/training/chunk-width/", "/training/chunk-width"],
 		["https://speeedy.app/library?utm=x#y", "/library"],
 		["/aGVsbG8gd29ybGQ", "other"],

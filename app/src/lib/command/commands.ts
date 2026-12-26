@@ -303,6 +303,7 @@ export function buildCommands(ctx: CommandCatalogContext): CommandItem[] {
 		route("/reader", m.nav_reader()),
 		route("/stats", m.nav_stats()),
 		route("/training", m.nav_training()),
+		route("/training/course", m.course_name()),
 		route("/account", m.nav_account()),
 		route("/changelog", m.command_route_changelog()),
 	);

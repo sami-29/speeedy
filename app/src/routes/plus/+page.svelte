@@ -40,6 +40,12 @@ const rows = [
 		text: m.plus_themes_text(),
 	},
 	{
+		id: "course",
+		figure: m.plus_course_figure(),
+		title: m.plus_course_title(),
+		text: m.plus_course_text(),
+	},
+	{
 		id: "priority",
 		figure: "First",
 		title: "Priority feedback & roadmap",
@@ -53,6 +59,7 @@ const free = [
 	m.plus_free_themes(),
 	m.plus_free_library(),
 	m.plus_free_stats(),
+	m.plus_free_course(),
 	m.plus_free_ads(),
 ];
 </script>

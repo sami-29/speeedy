@@ -59,6 +59,8 @@ const build = {
 		"/library",
 		"/stats",
 		"/training",
+		"/training/course",
+		"/training/course/1",
 		"/s",
 		"/account",
 		"/learn",
@@ -82,6 +84,9 @@ describe("precacheList", () => {
 	});
 
 	it("holds the drill pages, so practice works offline", () => {
+		expect(list).toContain("/training/course");
+		expect(list).toContain("/training/course/1");
+		expect(list).not.toContain("/training/course/2");
 		expect(list).toContain("/training/sprints");
 		expect(list).toContain("/training/chunk-width");
 	});
