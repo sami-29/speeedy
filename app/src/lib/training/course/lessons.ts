@@ -5,6 +5,7 @@ import { lesson1 } from "./lesson-1.ts";
 import { lesson2 } from "./lesson-2.ts";
 import { lesson3 } from "./lesson-3.ts";
 import { lesson4 } from "./lesson-4.ts";
+import { lesson7 } from "./lesson-7.ts";
 import type { ReaderPractice } from "./practice.ts";
 
 export type Lesson = {
@@ -15,7 +16,7 @@ export type Lesson = {
 	content?: {
 		explanation: () => string;
 		practice:
-			| { kind: "benchmark"; passages: readonly number[] }
+			| { kind: "benchmark"; passages: readonly number[]; rotate?: true }
 			| ReaderPractice
 			| { kind: DrillKind };
 		takeaway: (scores: Record<string, number>) => string;
@@ -31,5 +32,5 @@ export const lessons: readonly Lesson[] = [
 	lesson4,
 	{ number: 5, needsPlus: true, name: m.lesson_5_name, goal: m.lesson_5_goal },
 	{ number: 6, needsPlus: true, name: m.lesson_6_name, goal: m.lesson_6_goal },
-	{ number: 7, needsPlus: true, name: m.lesson_7_name, goal: m.lesson_7_goal },
+	lesson7,
 ];

@@ -44,16 +44,39 @@ function validLesson({
 /** Sync can deliver repeats out of order. Equal timestamps break ties the same way on both devices. */
 export function courseProgress(results: readonly TrainingResult[]) {
 	const latest = new Map<number, TrainingResult>();
+	const first = new Map<number, TrainingResult>();
 	for (const result of results) {
 		if (!validLesson(result)) continue;
 		const number = result.scores.lesson;
-		const prior = latest.get(number);
+		const newest = latest.get(number);
 		if (
-			!prior ||
-			result.completedAt > prior.completedAt ||
-			(result.completedAt === prior.completedAt && result.id > prior.id)
+			!newest ||
+			result.completedAt > newest.completedAt ||
+			(result.completedAt === newest.completedAt && result.id > newest.id)
 		)
 			latest.set(number, result);
+		const oldest = first.get(number);
+		if (
+			!oldest ||
+			result.completedAt < oldest.completedAt ||
+			(result.completedAt === oldest.completedAt && result.id < oldest.id)
+		)
+			first.set(number, result);
 	}
-	return { latest, next: LESSON_NUMBERS.find((number) => !latest.has(number)) };
+	return {
+		latest,
+		first,
+		next: LESSON_NUMBERS.find((number) => !latest.has(number)),
+	};
+}
+
+/** The passages a repeat of a Lesson may draw: not the one its latest saved result used. */
+export function unusedPassages(
+	results: readonly TrainingResult[],
+	lesson: number,
+	passages: readonly number[],
+): readonly number[] {
+	const used = courseProgress(results).latest.get(lesson)?.scores.passage;
+	const rest = passages.filter((passage) => passage !== used);
+	return rest.length > 0 ? rest : passages;
 }

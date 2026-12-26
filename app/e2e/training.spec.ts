@@ -518,6 +518,124 @@ test("Plus Lessons keep both Drill and Lesson scores after Plus ends", async ({
 	await expect(start).toHaveCount(0);
 });
 
+async function saveLessons(
+	page: Page,
+	rows: { id: string; completedAt: number; scores: Record<string, number> }[],
+) {
+	await page.evaluate(async (saved) => {
+		const open = indexedDB.open("speeedy-library");
+		await new Promise<void>((resolve, reject) => {
+			open.onerror = () => reject(open.error);
+			open.onsuccess = () => {
+				const transaction = open.result.transaction(
+					"trainingResults",
+					"readwrite",
+				);
+				for (const row of saved)
+					transaction
+						.objectStore("trainingResults")
+						.put({ kind: "lesson", ...row });
+				transaction.oncomplete = () => {
+					open.result.close();
+					resolve();
+				};
+				transaction.onerror = () => reject(transaction.error);
+			};
+		});
+	}, rows);
+}
+
+test("Lesson 7 draws the other passage and sets the first and last results side by side", async ({
+	page,
+}) => {
+	test.setTimeout(180_000);
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({ json: coursePlus }),
+	);
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await page.setViewportSize({ width: 320, height: 800 });
+	const main = page.locator("main");
+	const rows = main.locator("ol > li");
+	const compare = main.getByTestId("course-compare");
+	const lesson7 = {
+		id: "seven",
+		completedAt: 200,
+		scores: { lesson: 7, wpm: 200, comprehension: 70, passage: 3 },
+	};
+	await page.goto("/training/course");
+	await expect(main.getByText("Start Lesson 1")).toBeVisible();
+
+	// Lesson 7 first: no comparison, and Lesson 1 stays open.
+	await saveLessons(page, [lesson7]);
+	await page.reload();
+	await expect(main.getByTestId("course-compare-note")).toContainText(
+		"no Lesson 1 result",
+	);
+	await expect(rows.first()).toHaveAttribute("aria-current", "step");
+	await expect(compare).toHaveCount(0);
+	await checkCourse(page, "course-compare-needs-lesson-1");
+
+	await saveLessons(page, [
+		{
+			id: "one",
+			completedAt: 100,
+			scores: { lesson: 1, wpm: 200, comprehension: 70, passage: 0 },
+		},
+	]);
+	await page.reload();
+	await expect(compare).toBeVisible();
+	await expect(main.getByTestId("course-compare-1")).toContainText("200 WPM");
+	await expect(main.getByTestId("course-compare-1")).toContainText("70% right");
+	await expect(main.getByTestId("course-compare-1")).toContainText("Lesson 1,");
+	await expect(main.getByTestId("course-verdict")).toContainText(
+		"about the same",
+	);
+	await expect(main).toContainText("Two short tests can’t prove much");
+	await checkCourse(page, "course-compare");
+
+	// The saved Lesson 7 used passage 3, so this run reads passage 4, then the next reads 3.
+	await rows
+		.nth(6)
+		.getByRole("link", { name: /Do it again/ })
+		.press("Enter");
+	await expect(page).toHaveURL(/\/training\/course\/7$/);
+	await page.clock.install();
+	await page.reload();
+	const start = page.getByTestId("benchmark-start");
+	await expect(start).toBeEnabled();
+	const shown = async () => {
+		const text =
+			(await page.getByTestId("benchmark-passage").textContent())?.trim() ?? "";
+		return BENCHMARK_PASSAGES.findIndex((each) =>
+			text.startsWith(each.text.slice(0, 40)),
+		);
+	};
+	await start.press("Enter");
+	expect(await shown()).toBe(4);
+	await page.clock.fastForward(60_000);
+	await page.getByTestId("benchmark-done").press("Enter");
+	await answer(page, "benchmark", BENCHMARK_PASSAGES[4], 3);
+	await expect(page.getByTestId("benchmark-saved")).toBeVisible();
+	const latest = (await stored(page)).find(
+		(row) => row.scores.lesson === 7 && row.scores.passage === 4,
+	);
+	expect(latest?.scores.comprehension).toBe(30);
+	await page.getByRole("link", { name: "Back to the Course" }).press("Enter");
+	await expect(main.getByTestId("course-compare-7")).toContainText(
+		`${latest?.scores.wpm} WPM`,
+	);
+	await expect(main.getByTestId("course-compare-7")).toContainText("30% right");
+	await expect(main.getByTestId("course-verdict")).toHaveText(
+		"Your last result is faster than your first, but you understood less.",
+	);
+	await checkCourse(page, "course-compare-faster-less");
+
+	await page.goto("/training/course/7");
+	await expect(start).toBeEnabled();
+	await start.press("Enter");
+	expect(await shown()).toBe(3);
+});
+
 test.describe("speed sprints", () => {
 	test("runs a passage on the stage, asks questions, saves the result and plots it", async ({
 		page,

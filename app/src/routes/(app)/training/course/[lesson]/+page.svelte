@@ -3,7 +3,7 @@ import { SOURCES } from "#lib/learn/sources.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { trackEvent } from "#lib/telemetry.ts";
-import BenchmarkTest from "#lib/training/BenchmarkTest.svelte";
+import BenchmarkPractice from "#lib/training/course/BenchmarkPractice.svelte";
 import CourseNotice from "#lib/training/course/CourseNotice.svelte";
 import DrillPractice from "#lib/training/course/DrillPractice.svelte";
 import { finishLesson } from "#lib/training/course/finish.ts";
@@ -55,11 +55,9 @@ async function finish(number: number, scores: Record<string, number>) {
 			{#key number}
 				<div class="rule-heavy pt-s-3">
 					{#if content.practice.kind === "benchmark"}
-						<BenchmarkTest practice={{
-							passages: content.practice.passages,
-							start: () => trackEvent("lesson_started", { lesson: number }),
-							finish: ({ wpm, comprehension }, passage) => finish(number, { wpm, comprehension, passage }),
-						}} />
+						<BenchmarkPractice lesson={number} practice={content.practice}
+							start={() => trackEvent("lesson_started", { lesson: number })}
+							finish={(scores) => finish(number, scores)} />
 					{:else if content.practice.kind === "reader"}
 						<ReaderPractice lesson={number} practice={content.practice} />
 					{:else}
