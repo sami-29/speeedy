@@ -1,12 +1,14 @@
 <script lang="ts">
-import { formatNumber } from "@speeedy/engine";
+import { formatNumber, localDate } from "@speeedy/engine";
 import { onMount } from "svelte";
 import { SOURCES } from "#lib/learn/sources.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import CourseNotice from "#lib/training/course/CourseNotice.svelte";
+import { courseComparison } from "#lib/training/course/comparison.ts";
 import { lessons } from "#lib/training/course/lessons.ts";
 import { CoursePlan } from "#lib/training/course/plan.svelte.ts";
+import { dayLabel } from "#lib/training/date.ts";
 import { trainingHistory } from "#lib/training/results.svelte.ts";
 
 const training = trainingHistory();
@@ -14,6 +16,16 @@ const plan = new CoursePlan();
 onMount(() => {
 	void plan.check();
 });
+// Nothing until the results load. It does not depend on the plan, so it stays after Plus ends.
+const comparison = $derived(
+	training.progress && courseComparison(training.progress),
+);
+const verdicts = {
+	better: m.course_compare_better,
+	same: m.course_compare_same,
+	lower: m.course_compare_lower,
+	"faster-less": m.course_compare_faster_less,
+};
 </script>
 
 <svelte:head>
@@ -25,6 +37,31 @@ onMount(() => {
 	<p class="lead max-w-[52ch]">{m.course_lead()}</p>
 	{#if training.error}
 		<p role="alert" class="label text-red-ink">{training.error}</p>
+	{/if}
+	{#if comparison?.state === "ready"}
+		<section class="compare" data-testid="course-compare" aria-labelledby="compare-title">
+			<h2 class="title" id="compare-title">{m.course_compare_title()}</h2>
+			<div class="figures">
+				{#each [[1, comparison.first], [7, comparison.latest]] as const as [number, result] (number)}
+					<div data-testid="course-compare-{number}">
+						<p class="caption text-ink-2">
+							{m.course_compare_label({ number, date: dayLabel(localDate(result.completedAt)) })}
+						</p>
+						<p class="figure">
+							{formatNumber(result.scores.wpm ?? 0)}
+							<span class="figure-unit">{m.benchmark_wpm_unit()}</span>
+						</p>
+						<p class="label">{m.course_compare_right({ score: result.scores.comprehension ?? 0 })}</p>
+					</div>
+				{/each}
+			</div>
+			<p class="lead max-w-[52ch]" data-testid="course-verdict">{verdicts[comparison.verdict]()}</p>
+			<p class="caption max-w-[52ch] text-ink-2">{m.course_compare_caveat()}</p>
+		</section>
+	{:else if comparison}
+		<p class="max-w-[52ch]" data-testid="course-compare-note">
+			{comparison.state === "needs-lesson-1" ? m.course_compare_needs_1() : m.course_compare_needs_7()}
+		</p>
 	{/if}
 	<ol class="rule-heavy border-b-(length:--rule-heavy) border-ink">
 		{#each lessons as lesson (lesson.number)}
@@ -90,6 +127,38 @@ onMount(() => {
 </div>
 
 <style>
+	.compare {
+		display: grid;
+		gap: var(--spacing-s-2);
+	}
+
+	.figures {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+		gap: var(--spacing-s-2) var(--spacing-s-3);
+	}
+
+	/* The same display type as the Training page's latest speed. */
+	.figure {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		column-gap: var(--spacing-s-1);
+		margin: 0;
+		font-size: clamp(3.5rem, 2.5rem + 3vw, 5.5rem);
+		font-weight: 830;
+		line-height: 1;
+		letter-spacing: -0.04em;
+		font-variation-settings: "wdth" 112;
+	}
+
+	.figure-unit {
+		font-size: clamp(1.25rem, 1rem + 1vw, 1.75rem);
+		font-weight: 650;
+		letter-spacing: 0;
+		font-variation-settings: "wdth" 100;
+	}
+
 	.lesson {
 		display: grid;
 		grid-template-columns: 2.25rem minmax(0, 1fr);
