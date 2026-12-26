@@ -236,7 +236,7 @@ describe("a run left or repeated", () => {
 	});
 });
 
-// Ten drills counts every non-Benchmark Training result, so a result must be written only
+// Ten drills counts every paced drill result, so a result must be written only
 // when a drill is finished. PacedDrill.svelte saves in its submit(), and only what the
 // drill's own submit() returns; this runs the same steps against a store that keeps them.
 describe("what Ten drills counts", () => {
