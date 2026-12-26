@@ -90,6 +90,20 @@ async function signIn(email: string, withPlus = true) {
 	return { cookie, accountId: session.account.id };
 }
 
+async function setPeriodEnd(accountId: string, end: number | null) {
+	await env.DB.prepare(
+		"UPDATE billing_entitlements SET period_end = ?2 WHERE account_id = ?1",
+	)
+		.bind(accountId, end)
+		.run();
+}
+
+async function voiceUsage(cookie: string) {
+	const res = await call("/api/voice/usage", { cookie });
+	expect(res.status).toBe(200);
+	return res.json();
+}
+
 beforeEach(async () => {
 	mail = [];
 	events = [];
@@ -115,6 +129,83 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Worker voice module: /api/voice/* (ticket 58)", () => {
+	it("lets a yearly Plus reader use a Server Voice again the instant the next month starts", async () => {
+		const { cookie, accountId } = await signIn("yearly@example.com");
+		await setPeriodEnd(accountId, Date.UTC(2027, 10, 10, 12));
+		network.use(
+			http.post(
+				MODAL,
+				() =>
+					new HttpResponse(new Uint8Array([1]), {
+						headers: { "x-audio-seconds": "3" },
+					}),
+			),
+		);
+		const speak = () =>
+			call("/api/voice/speak", {
+				method: "POST",
+				cookie,
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ text: "Hello.", voice: "af_heart" }),
+			});
+		expect((await speak()).status).toBe(200);
+		await env.DB.prepare(
+			"UPDATE voice_usage SET used_seconds = ?2 WHERE account_id = ?1",
+		)
+			.bind(accountId, 20 * 3600)
+			.run();
+
+		const reset = Date.UTC(2026, 11, 10, 12);
+		vi.mocked(clock.now).mockReturnValue(reset - 1);
+		const exhausted = await speak();
+		expect(exhausted.status).toBe(429);
+		expect(await exhausted.json()).toEqual({ error: "voice_hours_exhausted" });
+		vi.mocked(clock.now).mockReturnValue(reset);
+		expect((await speak()).status).toBe(200);
+		expect(await voiceUsage(cookie)).toEqual({
+			periodKey: `sub:${Date.UTC(2027, 0, 10, 12)}`,
+			usedSeconds: 3,
+			limitSeconds: 20 * 3600,
+		});
+	});
+
+	it("keeps the existing monthly count through grace and resets only on renewal", async () => {
+		const { cookie, accountId } = await signIn("monthly@example.com");
+		await env.DB.prepare(
+			"INSERT INTO voice_usage (account_id, period_key, used_seconds) VALUES (?1, ?2, 72000)",
+		)
+			.bind(accountId, `sub:${PERIOD_END}`)
+			.run();
+		for (const now of [NOW, PERIOD_END, PERIOD_END + 3 * 86_400_000 - 1]) {
+			vi.mocked(clock.now).mockReturnValue(now);
+			expect(await voiceUsage(cookie)).toEqual({
+				periodKey: `sub:${PERIOD_END}`,
+				usedSeconds: 72000,
+				limitSeconds: 72000,
+			});
+		}
+
+		const renewedEnd = Date.UTC(2027, 1, 9, 12);
+		await setPeriodEnd(accountId, renewedEnd);
+		expect(await voiceUsage(cookie)).toEqual({
+			periodKey: `sub:${renewedEnd}`,
+			usedSeconds: 0,
+			limitSeconds: 72000,
+		});
+	});
+
+	it("falls back to the UTC calendar month without a period end", async () => {
+		const { cookie, accountId } = await signIn("calendar@example.com");
+		await setPeriodEnd(accountId, null);
+		expect(await voiceUsage(cookie)).toMatchObject({
+			periodKey: "cal:2026-12",
+		});
+		vi.mocked(clock.now).mockReturnValue(Date.UTC(2027, 0, 1));
+		expect(await voiceUsage(cookie)).toMatchObject({
+			periodKey: "cal:2027-01",
+		});
+	});
+
 	it("requires session and active Plus entitlement", async () => {
 		expect(
 			(

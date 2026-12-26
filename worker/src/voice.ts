@@ -1,6 +1,7 @@
 import { hasFeature, limit } from "@speeedy/contracts";
 import { clock, requireSession } from "./auth";
 import { entitlementOf } from "./billing/entitlement";
+import { monthlyPeriodKey } from "./billing/monthly-period";
 import { readJson } from "./body";
 import { sendMail } from "./mail";
 import { json, notFound } from "./respond";
@@ -54,7 +55,6 @@ export function estimateAudioSeconds(text: string, speed: number): number {
 	return Math.max(1, Math.ceil(text.length / 12 / speed));
 }
 
-/** Subscription billing period key, falling back to the calendar month. */
 async function periodKeyFor(
 	env: Env,
 	accountId: string,
@@ -65,7 +65,7 @@ async function periodKeyFor(
 	)
 		.bind(accountId)
 		.first<{ period_end: number }>();
-	return row ? `sub:${row.period_end}` : `cal:${calendarMonth(now)}`;
+	return monthlyPeriodKey(row?.period_end ?? null, now);
 }
 
 async function notifyGlobalBudgetThresholds(
@@ -497,7 +497,7 @@ async function warm(
 	});
 }
 
-/** `GET /api/voice/usage`: Account's Voice Hours used and cap for the current billing period. */
+/** `GET /api/voice/usage`: Account's Voice Hours used and cap for the current month. */
 async function usage(request: Request, env: VoiceEnv): Promise<Response> {
 	const signedIn = await requireSession(request);
 	if (!signedIn) return json(401, { error: "signed_out" });
