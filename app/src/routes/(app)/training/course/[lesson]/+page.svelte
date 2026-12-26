@@ -1,14 +1,15 @@
 <script lang="ts">
 import { SOURCES } from "#lib/learn/sources.ts";
-import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { trackEvent } from "#lib/telemetry.ts";
 import BenchmarkTest from "#lib/training/BenchmarkTest.svelte";
 import CourseNotice from "#lib/training/course/CourseNotice.svelte";
 import DrillPractice from "#lib/training/course/DrillPractice.svelte";
+import { finishLesson } from "#lib/training/course/finish.ts";
 import { lessons } from "#lib/training/course/lessons.ts";
 import { CoursePlan } from "#lib/training/course/plan.svelte.ts";
+import ReaderPractice from "#lib/training/course/ReaderPractice.svelte";
 import { page } from "$app/state";
 
 const { lesson, plan } = $derived({
@@ -33,12 +34,8 @@ let finished = $state.raw<{
 
 async function finish(number: number, scores: Record<string, number>) {
 	const visit = plan;
-	await library().addTrainingResult({
-		kind: "lesson",
-		scores: { lesson: number, ...scores },
-	});
+	await finishLesson(number, scores);
 	finished = { visit, scores };
-	trackEvent("lesson_finished", { lesson: number });
 }
 </script>
 
@@ -63,6 +60,8 @@ async function finish(number: number, scores: Record<string, number>) {
 							start: () => trackEvent("lesson_started", { lesson: number }),
 							finish: ({ wpm, comprehension }, passage) => finish(number, { wpm, comprehension, passage }),
 						}} />
+					{:else if content.practice.kind === "reader"}
+						<ReaderPractice lesson={number} practice={content.practice} />
 					{:else}
 						<DrillPractice drill={content.practice.kind}
 							start={() => trackEvent("lesson_started", { lesson: number })}
@@ -70,10 +69,12 @@ async function finish(number: number, scores: Record<string, number>) {
 					{/if}
 				</div>
 			{/key}
-			{#if finished?.visit === plan}
+			{@const returned = content.practice.kind === "reader" && "finishedLesson" in page.state && page.state.finishedLesson === number}
+			{@const scores = finished?.visit === plan ? finished.scores : returned ? {} : undefined}
+			{#if scores}
 				<section class="rule-2 pt-s-3">
 					<h2 class="title">{m.lesson_takeaway()}</h2>
-					<p class="mt-s-2 max-w-[60ch]">{content.takeaway(finished.scores)}</p>
+					<p class="mt-s-2 max-w-[60ch]">{content.takeaway(scores)}</p>
 					<h3 class="label mt-s-3">{m.lesson_sources()}</h3>
 					<div class="label flex flex-wrap gap-x-s-3">
 						{#each content.sources as id (id)}
