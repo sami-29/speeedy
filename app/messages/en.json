@@ -1651,7 +1651,7 @@
 	"check_stop_offering": "Don't offer this again",
 	"check_stopped": "Check yourself is off on this device. To turn it back on, open the reader's settings and look under Reading features.",
 	"check_setting": "Offer Check yourself",
-	"check_setting_note": "A quiet button when you pause after a few minutes of reading, and when you finish a text.",
+	"check_setting_note": "Shows a button when you pause after a few minutes of reading, and when you finish a longer text.",
 	"sync_moved": "Moved to where you left off on another device",
 	"sync_moved_back": "Go back"
 }
