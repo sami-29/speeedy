@@ -7,6 +7,9 @@ import { asTable } from "./library-view.ts";
 const TITLE = "Speeedy: Free Online Speed Reader, No Account";
 const DESCRIPTION =
 	"Paste text or open a PDF, EPUB or DOCX and read it word by word at a pace you choose. Free, open source, no account, nothing uploaded.";
+const LINK = "https://example.com/some-article";
+const LINK_MESSAGE =
+	"Speeedy can't open links. Open the page, copy its text and paste it here.";
 const TEXT =
 	`one two three four five six seven eight nine ten eleven twelve ${"more ".repeat(60)}`.trim();
 
@@ -131,6 +134,52 @@ test.describe("paste or drop box", () => {
 		await openHydrated(page, "/");
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page.getByRole("alert")).toHaveText("Paste some text first.");
+		await expect(page).toHaveURL(/\/$/);
+	});
+
+	test("a pasted link alone says Speeedy can't open links, keeps the text and stays", async ({
+		page,
+	}) => {
+		await openHydrated(page, "/");
+		const box = page.getByRole("textbox", { name: "Text to read" });
+		await box.fill(`${LINK}\n`);
+		const start = page.getByRole("button", { name: "Start" });
+		await start.click();
+		await expect(page.getByRole("alert")).toHaveText(LINK_MESSAGE);
+		await expect(box).toHaveValue(`${LINK}\n`);
+		await expect(page).toHaveURL(/\/$/);
+		// Editing the text takes the message away, and text with links still opens.
+		await box.fill(`Read ${LINK} and then ${TEXT}`);
+		await expect(page.getByRole("alert")).toHaveCount(0);
+		await start.click();
+		await expect(page).toHaveURL(/\/reader$/);
+	});
+
+	test("an address without a scheme opens as text", async ({ page }) => {
+		await openHydrated(page, "/");
+		await page
+			.getByRole("textbox", { name: "Text to read" })
+			.fill("example.com/article");
+		await page.getByRole("button", { name: "Start" }).click();
+		await expect(page).toHaveURL(/\/reader$/);
+	});
+
+	test("a link dropped alone lands in the box with the same message", async ({
+		page,
+	}) => {
+		await openHydrated(page, "/");
+		const box = page.getByTestId("paste-box");
+		const data = await page.evaluateHandle((link) => {
+			const transfer = new DataTransfer();
+			transfer.setData("text/plain", link);
+			return transfer;
+		}, LINK);
+		await box.dispatchEvent("dragover", { dataTransfer: data });
+		await box.dispatchEvent("drop", { dataTransfer: data });
+		await expect(page.getByRole("alert")).toHaveText(LINK_MESSAGE);
+		await expect(
+			page.getByRole("textbox", { name: "Text to read" }),
+		).toHaveValue(LINK);
 		await expect(page).toHaveURL(/\/$/);
 	});
 

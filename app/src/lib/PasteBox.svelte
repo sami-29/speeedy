@@ -1,6 +1,7 @@
 <script lang="ts">
 import { onMount } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { isLoneWebAddress } from "#lib/reader/lone-link.ts";
 import type { ReaderSource } from "#lib/reader/open.ts";
 
 // The paste and drop box for public pages. It only collects a source; the page decides what
@@ -30,6 +31,11 @@ function onSubmit(event: SubmitEvent) {
 		error = m.reader_empty();
 		return;
 	}
+	// Nothing is fetched, so a lone address has no text to read: say so, and keep it.
+	if (isLoneWebAddress(text)) {
+		error = m.reader_link_only();
+		return;
+	}
 	error = "";
 	onstart({ kind: "text", text });
 }
@@ -43,7 +49,13 @@ function onDrop(event: DragEvent) {
 		return;
 	}
 	const dropped = event.dataTransfer?.getData("text/plain") ?? "";
-	if (dropped.trim() !== "") onstart({ kind: "text", text: dropped });
+	if (dropped.trim() === "") return;
+	if (isLoneWebAddress(dropped)) {
+		text = dropped;
+		error = m.reader_link_only();
+		return;
+	}
+	onstart({ kind: "text", text: dropped });
 }
 
 function onDragLeave(event: DragEvent) {
@@ -82,6 +94,7 @@ onMount(() => {
 			class="mt-s-1 block min-h-40 w-full border-2 border-ink bg-paper p-s-2 text-ink placeholder:text-ink-3"
 			placeholder={m.reader_text_placeholder()}
 			bind:value={text}
+			oninput={() => (error = "")}
 		></textarea>
 		{#if error}
 			<p role="alert" class="label mt-s-2 text-red-ink">{error}</p>

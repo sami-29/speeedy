@@ -1,6 +1,7 @@
 <script lang="ts">
 import Icon from "#lib/Icon.svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { isLoneWebAddress } from "#lib/reader/lone-link.ts";
 import type { ReaderSource } from "#lib/reader/open.ts";
 
 // The Library's one input row: a paste box, a file picker and the demo.
@@ -27,6 +28,7 @@ let start = $state<HTMLButtonElement>();
 
 /** Puts the keyboard on Start, so a text pasted anywhere is one key from being read. */
 export function focusStart(): void {
+	problem = "";
 	start?.focus();
 }
 
@@ -34,6 +36,11 @@ function onSubmit(event: SubmitEvent) {
 	event.preventDefault();
 	if (text.trim() === "") {
 		problem = m.reader_empty();
+		return;
+	}
+	// Nothing is fetched, so a lone address has no text to read: say so, and keep it.
+	if (isLoneWebAddress(text)) {
+		problem = m.reader_link_only();
 		return;
 	}
 	problem = "";
@@ -49,7 +56,13 @@ function onDrop(event: DragEvent) {
 		return;
 	}
 	const dropped = event.dataTransfer?.getData("text/plain") ?? "";
-	if (dropped.trim() !== "") onadd({ kind: "text", text: dropped });
+	if (dropped.trim() === "") return;
+	if (isLoneWebAddress(dropped)) {
+		text = dropped;
+		problem = m.reader_link_only();
+		return;
+	}
+	onadd({ kind: "text", text: dropped });
 }
 
 function onDragLeave(event: DragEvent) {
@@ -105,7 +118,7 @@ function onPick(event: Event) {
 			<p role="alert" class="label text-red-ink">{problem || error}</p>
 		{/if}
 		<p class="caption text-ink-2" role="status">
-			{dragging ? m.reader_drop_active() : busy ? m.library_adding() : notice}
+			{dragging ? m.reader_drop_active() : busy ? m.library_adding() : problem ? "" : notice}
 		</p>
 	</form>
 </div>

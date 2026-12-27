@@ -125,6 +125,7 @@
 	"reader_file": "Choose a file",
 	"reader_drop_active": "Drop the file to read it.",
 	"reader_empty": "Paste some text first.",
+	"reader_link_only": "Speeedy can't open links. Open the page, copy its text and paste it here.",
 	"reader_opening": "Opening your text.",
 	"reader_getting_document": "Getting this document…",
 	"reader_not_downloaded": "This document hasn't downloaded yet. It will when you're online.",
