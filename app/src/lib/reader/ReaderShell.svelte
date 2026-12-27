@@ -15,6 +15,8 @@ import Tooltip from "#lib/Tooltip.svelte";
 import PracticeStrip from "#lib/training/course/PracticeStrip.svelte";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
 import ChapterList from "./ChapterList.svelte";
+import CheckPanel from "./CheckPanel.svelte";
+import { loadCheckOffered, saveCheckOffered } from "./check-prefs.ts";
 import {
 	backWordsName,
 	modeName,
@@ -35,6 +37,11 @@ import {
 } from "./modes.ts";
 import type { Chapter } from "./navigation.ts";
 import { pauseWhenHidden } from "./pacer/hidden.ts";
+import {
+	createPassageTracker,
+	type Offer,
+	type PassageTracker,
+} from "./passage.ts";
 import { pointerWakes } from "./pointer-wake.ts";
 import { followPomodoro } from "./pomodoro/follow.ts";
 import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
@@ -184,6 +191,57 @@ let settingsButton: HTMLButtonElement | undefined = $state();
 let awake = $state(false);
 let tabPaused = $state(false);
 let toggle: HTMLButtonElement | undefined;
+
+// Check yourself: the stretch just read, and the button it earns on a pause or at the end.
+// The offer is worked out when the reader pauses, jumps or finishes, never while words play.
+let passages: PassageTracker | undefined;
+let checkOffered = $state(true);
+let offer = $state.raw<Offer>();
+/** What the open panel is about. The panel covers the text and the playback controls. */
+let checking = $state.raw<Offer>();
+let checkButton: HTMLButtonElement | undefined = $state();
+
+function refreshOffer() {
+	offer = checkOffered ? passages?.offer() : undefined;
+}
+
+$effect(() => {
+	checkOffered;
+	untrack(refreshOffer);
+});
+
+function setCheckOffered(on: boolean) {
+	checkOffered = on;
+	saveCheckOffered(deviceStorage(), on);
+}
+
+function openCheck() {
+	if (!offer) return;
+	// The 3 minutes start over from here, whatever the reader does in the panel.
+	passages?.checked();
+	checking = offer;
+}
+
+/** Close the panel: back to the button, or to Play when the button is gone or reading goes on. */
+async function closeCheck(to: "button" | "play" = "button") {
+	checking = undefined;
+	await tick();
+	(to === "button" && checkButton ? checkButton : toggle)?.focus();
+}
+
+async function keepReading() {
+	await closeCheck("play");
+	togglePlay();
+}
+
+async function readAgain() {
+	const at = checking?.passage.start;
+	await closeCheck("play");
+	if (!at) return;
+	beforeSeek();
+	reading.engine.seek(at);
+	togglePlay();
+}
 
 // The speaker button mirrors the sound's mute, which the settings can change too. The
 // status line says what a press or Shift+S did, for a reader who does not see the icon.
@@ -353,9 +411,15 @@ onMount(() => {
 	focusOnPlay = loadFocusOnPlay(deviceStorage());
 	// A mode view plays the Engine from its own effect, which runs these handlers inside it;
 	// untrack keeps that effect from depending on the focus state it reads here.
+	passages = createPassageTracker({ engine, doc: untrack(() => doc) });
+	checkOffered = loadCheckOffered(deviceStorage());
 	const stops = [
+		() => passages?.dispose(),
 		engine.on("play", () =>
 			untrack(() => {
+				offer = undefined;
+				// A headset's play key or the command palette: no words play behind the panel.
+				if (checking) void closeCheck("play");
 				playing = true;
 				tabPaused = false;
 				sessionFinish.close();
@@ -367,6 +431,7 @@ onMount(() => {
 			untrack(() => {
 				playing = false;
 				measurePlace();
+				refreshOffer();
 				void leaveFocus();
 			}),
 		),
@@ -374,13 +439,17 @@ onMount(() => {
 			untrack(() => {
 				playing = false;
 				measurePlace();
+				refreshOffer();
 				void leaveFocus();
 			}),
 		),
 		// A seek while paused moves the place on screen; while playing it is not shown.
 		engine.on("seek", () =>
 			untrack(() => {
-				if (!engine.playing) measurePlace();
+				if (!engine.playing) {
+					measurePlace();
+					refreshOffer();
+				}
 			}),
 		),
 	];
@@ -711,6 +780,14 @@ function onKeydown(event: KeyboardEvent) {
 	wake();
 	// A break takes the screen: the reader's keys wait behind it.
 	if (event.defaultPrevented || onBreak) return;
+	// Check yourself takes the whole reader: its own keys, and no shortcut of the reader's.
+	if (checking) {
+		if (event.key === "Escape") {
+			event.preventDefault();
+			void closeCheck();
+		}
+		return;
+	}
 	if (event.key === "Escape" && focused) {
 		event.preventDefault();
 		void leaveFocus();
@@ -897,7 +974,7 @@ const pauseView = $derived(
 		class="keytips caption text-ink-2"
 		data-chrome
 		data-testid="reader-keytips"
-		data-held={running ? "" : undefined}
+		data-held={running || checking ? "" : undefined}
 	>
 		{m.reader_keytips()}
 	</p>
@@ -918,9 +995,11 @@ const pauseView = $derived(
 	<PomodoroTimer remainingMs={timer.remainingMs} />
 {/if}
 
+<!-- The reading area and the playback controls: the room Check yourself fills. -->
+<div class="stage" data-stage>
 <!-- Space and K play and pause from the keyboard; this is the same for a tap. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="reading" data-reading-area onclick={onReadingTap}>
+<div class="reading" data-reading-area inert={checking !== undefined} onclick={onReadingTap}>
 	{#if mode}
 		{#await mode.view() then view}
 			<view.default
@@ -944,11 +1023,12 @@ const pauseView = $derived(
 				sessionFinish.close();
 				toggle?.focus();
 			}}
+			check={offer?.kind === "finish" ? checkButtonView : undefined}
 		/>
 	{/if}
 </div>
 
-<section class="controls px-gutter" data-testid="controls" data-chrome>
+<section class="controls px-gutter" data-testid="controls" data-chrome inert={checking !== undefined}>
 	<div class="speed">
 		{#if usesWpm}
 			<WpmSlider wpm={settings.wpm} onchange={setWpm} />
@@ -1041,6 +1121,16 @@ const pauseView = $derived(
 	<!-- Go to and its undo sit here, not in the strip: four modes already fill a 320 px
 	     strip, and a second strip row takes the room Listen's settings need. -->
 	<div class="more" data-held={running ? "" : undefined}>
+		<!-- Before Go to, so that showing it moves nothing: the row is packed to the end, and
+		     while there is nothing to offer an unseen copy holds its width, so the row wraps
+		     the same way (with Undo jump beside it, say) whether the button is there or not. -->
+		{#if checkOffered}
+			{#if offer && !(offer.kind === "finish" && finish)}
+				{@render checkButtonView()}
+			{:else}
+				<span class="text-button check-open" aria-hidden="true" data-held>{m.check_open()}</span>
+			{/if}
+		{/if}
 		<GoTo engine={reading.engine} {doc} {beforeSeek} words={place.words} />
 		{#if previous}
 			<button type="button" class="segment" onclick={undoJump}>{m.reader_undo_jump()}</button>
@@ -1052,6 +1142,19 @@ const pauseView = $derived(
 	</div>
 </section>
 
+{#if checking}
+	<CheckPanel
+		passage={checking.passage}
+		finished={checking.kind === "finish"}
+		{language}
+		onclose={() => closeCheck()}
+		oncontinue={keepReading}
+		onagain={readAgain}
+		onstop={() => setCheckOffered(false)}
+	/>
+{/if}
+</div>
+
 {#if timer && onBreak}
 	<PomodoroBreak
 		{timer}
@@ -1061,6 +1164,16 @@ const pauseView = $derived(
 		onclose={endBreak}
 	/>
 {/if}
+
+{#snippet checkButtonView()}
+	<button
+		type="button"
+		class="text-button check-open"
+		data-testid="check-open"
+		bind:this={checkButton}
+		onclick={openCheck}>{m.check_open()}</button
+	>
+{/snippet}
 
 <div id="reader-settings">
 	<SettingsPanel
@@ -1075,6 +1188,8 @@ const pauseView = $derived(
 		silent={mode?.clock === "timer"}
 		{focusOnPlay}
 		onfocusonplay={setFocusOnPlay}
+		{checkOffered}
+		oncheckoffered={setCheckOffered}
 		snapshot={() => ({
 			settings: saved,
 			sound: audio().prefs,
@@ -1237,6 +1352,7 @@ const pauseView = $derived(
 	   and the place. The room is the reader's, less the settings sidebar when it is open. It
 	   is the same size playing or paused, so it never moves. */
 	.controls {
+		flex-shrink: 0;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
 		grid-template-areas:
@@ -1260,7 +1376,7 @@ const pauseView = $derived(
 			padding-block: 4px;
 		}
 
-		.bar:has(.practice) ~ .controls {
+		.bar:has(.practice) ~ .stage > .controls {
 			padding-block: 4px max(4px, env(safe-area-inset-bottom));
 			row-gap: 4px;
 		}
@@ -1471,8 +1587,21 @@ const pauseView = $derived(
 		}
 	}
 
-	/* The reading area takes the room the bars leave; app.css sizes it. The Session-end
-	   panel sits inside it. */
+	/* The stage is the room the bars leave, which the reading area and the controls share.
+	   app.css sizes it; Check yourself fills it and covers both. */
+	.stage {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+	}
+
+	/* What the open panel covers is also kept from the screen reader and the keyboard
+	   (inert), and not drawn, so nothing shows through. */
+	.stage > [inert] {
+		visibility: hidden;
+	}
+
+	/* The reading area fills the stage; the Session-end panel sits inside it. */
 	.reading {
 		position: relative;
 		display: flex;

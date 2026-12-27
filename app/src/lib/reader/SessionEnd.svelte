@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { SessionRecord } from "@speeedy/engine";
-import { onDestroy } from "svelte";
+import { onDestroy, type Snippet } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
 import { UNLOCK_HERO_S } from "#lib/audio/sets.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -13,12 +13,15 @@ let {
 	record,
 	unlocks,
 	onclose,
+	check,
 }: {
 	/** The Session that reached the last word. */
 	record: SessionRecord;
 	/** What it newly earned, each unlocked here in turn. Empty with achievements hidden. */
 	unlocks: readonly Described[];
 	onclose: () => void;
+	/** The button to check what was read, under the numbers. Absent when none is offered. */
+	check?: Snippet;
 } = $props();
 
 /** One unlock lasts about a second; the next starts once it has settled. */
@@ -76,6 +79,9 @@ onDestroy(() => {
 		<span aria-hidden="true">·</span>
 		<span data-testid="session-wpm">{m.session_end_wpm({ wpm: record.wpm })}</span>
 	</p>
+	{#if check}
+		<div class="check">{@render check()}</div>
+	{/if}
 	<div role="status">
 	{#if started > 0}
 		<ul class="unlocks">
@@ -163,6 +169,10 @@ onDestroy(() => {
 		gap: 0 var(--spacing-s-1);
 		color: var(--color-ink-2);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.check {
+		justify-self: start;
 	}
 
 	.numbers span {
