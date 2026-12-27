@@ -229,18 +229,19 @@ function remove(preset: Preset) {
 	hidden={!open}
 >
 	<div class="head">
-		<h2 id="settings-title" class="title">{m.reader_settings_title()}</h2>
+		<h2 id="settings-title" class="headline">{m.reader_settings_title()}</h2>
 		<button
 			type="button"
 			class="segment border-2 border-ink"
+			aria-label={m.reader_settings_close()}
 			bind:this={close}
-			onclick={() => (open = false)}>{m.reader_settings_close()}</button
+			onclick={() => (open = false)}>{m.reader_settings_close_button()}</button
 		>
 	</div>
 	<p class="caption text-ink-2">{m.reader_settings_note()}</p>
 
 	<section aria-labelledby="group-modes">
-		<h3 id="group-modes" class="group label">{m.reader_group_modes()}</h3>
+		<h3 id="group-modes" class="group title">{m.reader_group_modes()}</h3>
 		<div role="group" aria-labelledby="group-modes" class="segment-group">
 			{#each modes as entry (entry.id)}
 				<button
@@ -255,7 +256,7 @@ function remove(preset: Preset) {
 
 	{#if usesWpm || pacing.length > 0}
 		<section aria-labelledby="group-pacing">
-			<h3 id="group-pacing" class="group label">{m.reader_group_pacing()}</h3>
+			<h3 id="group-pacing" class="group title">{m.reader_group_pacing()}</h3>
 			{#if usesWpm}
 				<SpeedZones wpm={settings.wpm} onpick={onwpm} />
 			{/if}
@@ -281,7 +282,7 @@ function remove(preset: Preset) {
 
 	{#if words.length > 0 || wordAids.length > 0}
 		<section aria-labelledby="group-words">
-			<h3 id="group-words" class="group label">{m.reader_group_words()}</h3>
+			<h3 id="group-words" class="group title">{m.reader_group_words()}</h3>
 			<ReadingSettings {settings} {onchange} used={words} label={m.reader_group_words()} />
 			{#if wordAids.length > 0}
 				<WordSettings {settings} {onchange} used={wordAids} />
@@ -291,14 +292,14 @@ function remove(preset: Preset) {
 
 	{#if display.length > 0}
 		<section aria-labelledby="group-display">
-			<h3 id="group-display" class="group label">{m.reader_group_display()}</h3>
+			<h3 id="group-display" class="group title">{m.reader_group_display()}</h3>
 			<DisplaySettings {settings} {onchange} used={display} />
 		</section>
 	{/if}
 
 	{#if used.includes("pauseView")}
 		<section aria-labelledby="group-paused">
-			<h3 id="group-paused" class="group label">{m.reader_group_paused()}</h3>
+			<h3 id="group-paused" class="group title">{m.reader_group_paused()}</h3>
 			<fieldset class="choices" aria-describedby="paused-note">
 				<legend class="sr-only">{m.reader_group_paused()}</legend>
 				{#each PAUSE_VIEWS as view (view)}
@@ -319,7 +320,7 @@ function remove(preset: Preset) {
 	{/if}
 
 	<section aria-labelledby="group-features">
-		<h3 id="group-features" class="group label">{m.reader_group_features()}</h3>
+		<h3 id="group-features" class="group title">{m.reader_group_features()}</h3>
 		<div class="rows">
 			<label class="check label">
 				<input
@@ -374,7 +375,7 @@ function remove(preset: Preset) {
 	</section>
 
 	<section aria-labelledby="group-pomodoro">
-		<h3 id="group-pomodoro" class="group label">{m.reader_group_pomodoro()}</h3>
+		<h3 id="group-pomodoro" class="group title">{m.reader_group_pomodoro()}</h3>
 		<ReadingSettings
 			{settings}
 			{onchange}
@@ -384,7 +385,7 @@ function remove(preset: Preset) {
 	</section>
 
 	<section aria-labelledby="group-audio">
-		<h3 id="group-audio" class="group label">{m.reader_group_audio()}</h3>
+		<h3 id="group-audio" class="group title">{m.reader_group_audio()}</h3>
 		<SoundSettings {silent} />
 		{#if !silent}
 			<p class="caption text-ink-2">{m.reader_voices_note()}</p>
@@ -394,7 +395,7 @@ function remove(preset: Preset) {
 	<TintSettings {settings} {onchange} />
 
 	<section aria-labelledby="group-presets">
-		<h3 id="group-presets" class="group label">{m.reader_group_presets()}</h3>
+		<h3 id="group-presets" class="group title">{m.reader_group_presets()}</h3>
 		<form class="save" onsubmit={save}>
 			<label class="label" for="preset-name">{m.preset_name_label()}</label>
 			<input
@@ -475,7 +476,7 @@ function remove(preset: Preset) {
 	</section>
 
 	<section aria-labelledby="group-reset">
-		<h3 id="group-reset" class="group label">{m.reader_group_reset()}</h3>
+		<h3 id="group-reset" class="group title">{m.reader_group_reset()}</h3>
 		<p class="caption text-ink-2">{m.reader_reset_all_note()}</p>
 		<button
 			type="button"
@@ -486,7 +487,7 @@ function remove(preset: Preset) {
 	</section>
 
 	<section aria-labelledby="group-classic">
-		<h3 id="group-classic" class="group label">{m.reader_group_classic()}</h3>
+		<h3 id="group-classic" class="group title">{m.reader_group_classic()}</h3>
 		<p class="caption text-ink-2">{m.reader_classic_note()}</p>
 		<!-- Classic is its own build, not a route of this app: a full page load, never the client router. -->
 		<a class="classic label underline" href="/classic/" data-sveltekit-reload>{m.reader_classic_link()}</a>
@@ -562,16 +563,13 @@ function remove(preset: Preset) {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--spacing-s-2);
+		gap: var(--spacing-s-1);
 	}
 
-	.title {
+	/* The panel is narrow at every viewport, so its headline does not grow with the page. */
+	.head .headline {
 		margin: 0;
-		font-size: 1.5rem;
-		font-weight: 830;
-		line-height: 1;
-		letter-spacing: -0.02em;
-		font-variation-settings: "wdth" 82;
+		font-size: 1.875rem;
 	}
 
 	section {
@@ -582,8 +580,14 @@ function remove(preset: Preset) {
 
 	.group {
 		margin: 0;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
+		padding-bottom: var(--spacing-s-1);
+		border-bottom: var(--rule-heavy) solid var(--color-ink);
+	}
+
+	/* The heading's rule already opens the group. */
+	.group + :global(.settings),
+	.group + :global(div > .zones) {
+		border-top: 0;
 	}
 
 	.caption {

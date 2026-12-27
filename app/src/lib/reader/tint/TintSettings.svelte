@@ -24,7 +24,7 @@ const tintName = (tint: Tint) =>
 </script>
 
 <section aria-labelledby="group-comfort">
-	<h3 id="group-comfort" class="group label">{m.reader_group_comfort()}</h3>
+	<h3 id="group-comfort" class="group title">{m.reader_group_comfort()}</h3>
 	<fieldset class="choices" aria-describedby="tint-note">
 		<legend class="sr-only">{m.reader_tint()}</legend>
 		{#each TINTS as tint (tint)}
@@ -64,8 +64,8 @@ const tintName = (tint: Tint) =>
 
 	.group {
 		margin: 0;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
+		padding-bottom: var(--spacing-s-1);
+		border-bottom: var(--rule-heavy) solid var(--color-ink);
 	}
 
 	.choices {

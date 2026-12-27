@@ -67,16 +67,19 @@ test.describe("the settings panel", () => {
 
 		await openSettings(page);
 		await expect(settingsButton(page)).toHaveAttribute("aria-expanded", "true");
-		await expect(
-			panel(page).getByRole("button", { name: "Close settings" }),
-		).toBeFocused();
+		const close = panel(page).getByRole("button", {
+			name: "Close settings",
+			exact: true,
+		});
+		await expect(close).toBeFocused();
+		await expect(close).toHaveText("Close");
 
 		await page.keyboard.press("Escape");
 		await expect(panel(page)).toBeHidden();
 		await expect(settingsButton(page)).toBeFocused();
 
 		await openSettings(page);
-		await panel(page).getByRole("button", { name: "Close settings" }).click();
+		await close.click();
 		await expect(panel(page)).toBeHidden();
 	});
 
