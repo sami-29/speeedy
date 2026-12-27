@@ -42,6 +42,8 @@ export type Offer = { kind: "pause" | "finish"; passage: Passage };
 export type PassageTracker = {
 	/** The offer to make now, or nothing: never while words play. */
 	offer(): Offer | undefined;
+	/** Whether the passage on offer has not been counted yet: true once per stretch. */
+	countOffer(): boolean;
 	/** The passage as it stands, whether or not it is time to offer it. */
 	passage(): Passage | undefined;
 	/** The reader opened a check: the 3 minutes start over, from where they are. */
@@ -55,6 +57,8 @@ type Stretch = {
 	reached: Position;
 	/** Playing time before `playingSince`. */
 	playedMs: number;
+	/** Whether its offer has been counted. */
+	counted: boolean;
 };
 
 /** Index of the last Frame that starts at or before `position`. */
@@ -96,7 +100,7 @@ export function createPassageTracker({
 		(playingSince === undefined ? 0 : now() - playingSince);
 
 	const begin = (at: Position) => {
-		stretch = { start: at, reached: at, playedMs: 0 };
+		stretch = { start: at, reached: at, playedMs: 0, counted: false };
 		playingSince = engine.playing ? now() : undefined;
 	};
 
@@ -204,19 +208,26 @@ export function createPassageTracker({
 		};
 	}
 
-	return {
-		offer() {
-			if (engine.playing) return undefined;
-			const found = passage();
-			if (!found) return undefined;
-			if (ended) {
-				return found.words >= FINISH_MIN_WORDS
-					? { kind: "finish", passage: found }
-					: undefined;
-			}
-			return playedMs() >= OFFER_AFTER_MS
-				? { kind: "pause", passage: found }
+	function offer(): Offer | undefined {
+		if (engine.playing) return undefined;
+		const found = passage();
+		if (!found) return undefined;
+		if (ended) {
+			return found.words >= FINISH_MIN_WORDS
+				? { kind: "finish", passage: found }
 				: undefined;
+		}
+		return playedMs() >= OFFER_AFTER_MS
+			? { kind: "pause", passage: found }
+			: undefined;
+	}
+
+	return {
+		offer,
+		countOffer() {
+			if (!stretch || stretch.counted || !offer()) return false;
+			stretch.counted = true;
+			return true;
 		},
 		passage,
 		checked() {

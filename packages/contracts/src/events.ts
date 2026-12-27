@@ -211,6 +211,30 @@ const DECLARED_EVENTS = {
 		description: "A reader finished a Lesson. Only the Lesson number is sent.",
 		props: { lesson: { kind: "int", min: 1, max: 7 } },
 	},
+	check_shown: {
+		origin: "client",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"The Check yourself button was offered, counted once for each part read. Nothing else is sent.",
+		props: {},
+	},
+	check_opened: {
+		origin: "client",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"A reader opened Check yourself, counted once for each part read. Nothing else is sent.",
+		props: {},
+	},
+	check_finished: {
+		origin: "client",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"A reader showed the text again in Check yourself, counted once for each part read. Carries which way they chose (typing, filling in blanks or just thinking) and nothing about what they wrote, how much, or how it compared.",
+		props: { way: { kind: "enum", values: ["type", "blanks", "think"] } },
+	},
 	listen_start: {
 		origin: "client",
 		kind: "product",

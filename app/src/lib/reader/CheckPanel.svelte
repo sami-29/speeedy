@@ -18,6 +18,7 @@ let {
 	frequencies,
 	finished,
 	language,
+	onfinish,
 	onclose,
 	oncontinue,
 	onagain,
@@ -30,6 +31,8 @@ let {
 	finished: boolean;
 	/** BCP 47 tag of the text, `und` when it is not known. */
 	language: string;
+	/** "Show the text": the check is done, this way. */
+	onfinish: (way: CheckWay) => void;
 	/** Close and Escape: back to the button. */
 	onclose: () => void;
 	/** "Keep reading": the panel is done and reading goes on. */
@@ -137,6 +140,7 @@ onMount(() => heading?.focus());
 async function show() {
 	preferred = way;
 	shown = true;
+	onfinish(way);
 	await tick();
 	panel?.scrollTo(0, 0);
 	(answerHeading ?? textHeading)?.focus();

@@ -12,12 +12,17 @@ import { progressSeeker } from "#lib/library/progress.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { profile } from "#lib/profile/state.svelte.ts";
 import Tooltip from "#lib/Tooltip.svelte";
+import { trackEvent } from "#lib/telemetry.ts";
 import PracticeStrip from "#lib/training/course/PracticeStrip.svelte";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
 import { countWords } from "./blanks.ts";
 import ChapterList from "./ChapterList.svelte";
 import CheckPanel from "./CheckPanel.svelte";
-import { loadCheckOffered, saveCheckOffered } from "./check-prefs.ts";
+import {
+	type CheckWay,
+	loadCheckOffered,
+	saveCheckOffered,
+} from "./check-prefs.ts";
 import {
 	backWordsName,
 	modeName,
@@ -200,11 +205,15 @@ let checkOffered = $state(true);
 let offer = $state.raw<Offer>();
 let frequencies = $state.raw<ReadonlyMap<string, number>>();
 let checking = $state.raw<Offer>();
+// The offers already counted, so opening the same passage again adds nothing.
+let openedOffer: Offer | undefined;
+let finishedOffer: Offer | undefined;
 let checkPanel = $state<ReturnType<typeof CheckPanel>>();
 let checkButton: HTMLButtonElement | undefined = $state();
 
 function refreshOffer() {
 	offer = checkOffered ? passages?.offer() : undefined;
+	if (offer && passages?.countOffer()) trackEvent("check_shown", {});
 }
 
 $effect(() => {
@@ -222,6 +231,13 @@ function openCheck() {
 	// The 3 minutes start over from here, whatever the reader does in the panel.
 	passages?.checked();
 	checking = offer;
+	if (openedOffer !== offer) trackEvent("check_opened", {});
+	openedOffer = offer;
+}
+
+function finishCheck(way: CheckWay) {
+	if (finishedOffer !== checking) trackEvent("check_finished", { way });
+	finishedOffer = checking;
 }
 
 /** Close the panel: back to the button, or to Play when the button is gone or reading goes on. */
@@ -1166,6 +1182,7 @@ const pauseView = $derived(
 		{frequencies}
 		finished={checking.kind === "finish"}
 		{language}
+		onfinish={finishCheck}
 		onclose={() => closeCheck()}
 		oncontinue={keepReading}
 		onagain={readAgain}

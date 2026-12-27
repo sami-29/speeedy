@@ -344,6 +344,49 @@ describe("two checks in a row", () => {
 	});
 });
 
+describe("counting the offer", () => {
+	it("counts a passage once, however often the reader pauses in it", () => {
+		const { engine, tracker, read } = setup(big());
+		read(MINUTE);
+		engine.pause();
+		expect(tracker.countOffer()).toBe(false); // nothing on offer yet
+		read(OFFER_AFTER_MS);
+		expect(tracker.countOffer()).toBe(false); // never while words play
+		engine.pause();
+		expect(tracker.countOffer()).toBe(true);
+		expect(tracker.countOffer()).toBe(false);
+		read(MINUTE);
+		engine.pause();
+		expect(tracker.offer()).toBeDefined();
+		expect(tracker.countOffer()).toBe(false);
+	});
+
+	it("does not count the finish screen after a pause in the same passage", () => {
+		const { engine, tracker, read } = setup(documentOf(...Array(25).fill(100)));
+		read(OFFER_AFTER_MS);
+		engine.pause();
+		expect(tracker.countOffer()).toBe(true);
+		read(5 * MINUTE);
+		expect(tracker.offer()?.kind).toBe("finish");
+		expect(tracker.countOffer()).toBe(false);
+	});
+
+	it("counts again after a check and after a jump away", () => {
+		const { engine, tracker, read } = setup(big());
+		read(OFFER_AFTER_MS);
+		engine.pause();
+		expect(tracker.countOffer()).toBe(true);
+		tracker.checked();
+		read(OFFER_AFTER_MS);
+		engine.pause();
+		expect(tracker.countOffer()).toBe(true);
+		engine.seek(startOf(engine, 0, 0));
+		read(OFFER_AFTER_MS);
+		engine.pause();
+		expect(tracker.countOffer()).toBe(true);
+	});
+});
+
 describe("what the tracker follows", () => {
 	it("stops following when disposed", () => {
 		const { engine, tracker, read } = setup(big());

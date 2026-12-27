@@ -536,6 +536,46 @@ test.describe("Check yourself", () => {
 		await expect(check(page)).toBeVisible();
 	});
 
+	test("counts a passage once as shown, opened and finished, with the way and nothing else", async ({
+		page,
+	}) => {
+		const sent: { event: string; properties: Record<string, unknown> }[] = [];
+		await page.route("**/api/e", async (route) => {
+			sent.push(...route.request().postDataJSON().events);
+			await route.fulfill({ status: 204 });
+		});
+		const checks = () =>
+			sent
+				.filter(({ event }) => event.startsWith("check_"))
+				.map(({ event, properties }) => [
+					event,
+					Object.fromEntries(
+						Object.entries(properties).filter(
+							([key]) => !key.startsWith("exp_"),
+						),
+					),
+				]);
+		await open(page);
+		await readFor(page, "03:10");
+		await expect(check(page)).toBeVisible();
+		await readFor(page, "00:10");
+		await check(page).click();
+		await panel(page).getByRole("textbox").fill("p0w8 secret");
+		await button(page, "Show the text").click();
+		await panel(page).getByRole("button", { name: "Close" }).click();
+		// The same passage again, another way: nothing more is counted.
+		await check(page).click();
+		await button(page, "Just think").click();
+		await button(page, "Show the text").click();
+		await panel(page).getByRole("button", { name: "Close" }).click();
+		await page.clock.runFor(30_000);
+		await expect.poll(checks).toEqual([
+			["check_shown", {}],
+			["check_opened", {}],
+			["check_finished", { way: "type" }],
+		]);
+	});
+
 	test("leaves Sessions, goals, stats and storage alone when the choice stays the same", async ({
 		page,
 	}) => {
