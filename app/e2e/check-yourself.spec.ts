@@ -88,7 +88,16 @@ test.describe("Check yourself", () => {
 		await expect(page.getByTestId("check-amount")).toHaveText(
 			/^The last (3|4) minutes you read, [\d,]+ words$/,
 		);
-		await expect(page.getByTestId("check-way")).toHaveText("Just think");
+		await expect(button(page, "Type it")).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		await button(page, "Just think").click();
+		await expect(button(page, "Just think")).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		await expect(panel(page).getByRole("textbox")).toHaveCount(0);
 		// Not a modal, and the text, the paused sentence and Play are out of reach.
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await expect(page.getByTestId("word")).toBeHidden();
@@ -199,9 +208,7 @@ test.describe("Check yourself", () => {
 		await expect(check(page)).toBeFocused();
 	});
 
-	test("closes when a headset's play key starts Listen behind it", async ({
-		page,
-	}) => {
+	async function playFromHeadset(page: Page, draft = "") {
 		// Keep the handler Listen gives the device, to press play as a headset would.
 		await page.addInitScript(() => {
 			const set = navigator.mediaSession.setActionHandler.bind(
@@ -217,6 +224,7 @@ test.describe("Check yourself", () => {
 		await open(page);
 		await readFor(page, "03:10");
 		await check(page).click();
+		if (draft) await panel(page).getByRole("textbox").fill(draft);
 		await button(page, "Listen").click();
 		await page.waitForFunction(() => "pressPlay" in window);
 		await expect(panel(page)).toBeVisible();
@@ -224,7 +232,132 @@ test.describe("Check yourself", () => {
 		await page.evaluate(() =>
 			(window as unknown as { pressPlay: () => void }).pressPlay(),
 		);
+	}
+
+	test("pauses a headset start and keeps the draft", async ({ page }) => {
+		await playFromHeadset(page, "Still writing");
+		await expect(panel(page).getByRole("textbox")).toHaveValue("Still writing");
+		expect(
+			await page.evaluate(() => navigator.mediaSession.playbackState),
+		).toBe("paused");
+		await page.keyboard.press("Escape");
+		await expect(check(page)).toBeFocused();
+		await expect(button(page, "Play")).toBeVisible();
+	});
+
+	test("closes when a headset's play key starts Listen behind it", async ({
+		page,
+	}) => {
+		await playFromHeadset(page);
 		await expect(panel(page)).toHaveCount(0);
+	});
+
+	test("compares plain text without storing or sending the answer, then forgets it", async ({
+		page,
+	}) => {
+		await open(page);
+		await readFor(page, "03:10");
+		await check(page).click();
+		const marker = "privateNote83174";
+		const draft = `P0W8\n<img src="/${marker}"> &`;
+		const leaks: string[] = [];
+		page.on("request", (request) => {
+			if (
+				[
+					request.url(),
+					request.postData(),
+					JSON.stringify(request.headers()),
+				].some((value) => value?.includes(marker))
+			)
+				leaks.push("request");
+		});
+		page.on("console", (message) => {
+			if (message.text().includes(marker)) leaks.push("console");
+		});
+		const field = panel(page).getByRole("textbox", {
+			name: /What do you remember/,
+		});
+		await field.fill(draft);
+		await button(page, "Show the text").click();
+		const answer = page.getByRole("region", { name: "What you wrote" });
+		const original = page.getByRole("region", { name: "What you read" });
+		await expect(answer.getByRole("heading")).toBeFocused();
+		expect(await answer.locator("p").first().textContent()).toBe(draft);
+		await expect(answer.locator("img")).toHaveCount(0);
+		await expect(original.locator("mark")).toHaveText(["p0w8"]);
+		await expect(original.locator("p").first()).toHaveText(paragraphs(1));
+		await expect(original.locator("mark")).toHaveCSS(
+			"text-decoration-line",
+			"underline",
+		);
+		await expect(original.locator("mark")).toHaveCSS("font-weight", "800");
+		const privateState = async () => {
+			const state = await page.context().storageState({ indexedDB: true });
+			expect(JSON.stringify(state)).not.toContain(marker);
+			expect(
+				await page.evaluate(() =>
+					JSON.stringify([sessionStorage, location.href]),
+				),
+			).not.toContain(marker);
+		};
+		await privateState();
+		await panel(page).getByRole("button", { name: "Close" }).click();
+		await check(page).click();
+		await expect(field).toHaveValue("");
+		await button(page, "Show the text").click();
+		await expect(original).toBeVisible();
+		await expect(original.locator("mark")).toHaveCount(0);
+		await privateState();
+		expect(leaks).toEqual([]);
+	});
+
+	test("remembers the choice and leaves the field on the first Escape", async ({
+		page,
+	}) => {
+		await open(page);
+		await readFor(page, "03:10");
+		await check(page).focus();
+		await page.keyboard.press("Enter");
+		for (const name of ["Close", "Type it", "Just think"]) {
+			await page.keyboard.press("Tab");
+			await expect(
+				panel(page).getByRole("button", { name, exact: true }),
+			).toBeFocused();
+		}
+		await page.keyboard.press("Enter");
+		await page.keyboard.press("Escape");
+		await page.keyboard.press("Enter");
+		await expect(button(page, "Just think")).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Enter");
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Tab");
+		const field = panel(page).getByRole("textbox");
+		await expect(field).toBeFocused();
+		await page.keyboard.type("p0w10");
+		await page.keyboard.press("Escape");
+		await expect(button(page, "Show the text")).toBeFocused();
+		await expect(field).toHaveValue("p0w10");
+		await page.keyboard.press("Escape");
+		await expect(check(page)).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(field).toHaveValue("");
+		await expect(button(page, "Type it")).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+		await expect(field).toBeFocused();
+		await page.keyboard.type("p0w10");
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Enter");
+		await expect(panel(page).locator("mark")).toHaveText(["p0w10"]);
+		await page.keyboard.press("Tab");
+		await expect(button(page, "Keep reading")).toBeFocused();
 	});
 
 	test("works by keyboard alone", async ({ page }) => {
@@ -232,11 +365,16 @@ test.describe("Check yourself", () => {
 		await readFor(page, "03:10");
 		await check(page).focus();
 		await page.keyboard.press("Enter");
-		// Tab walks the panel in order: Close, Show the text, then the foot.
+		// Choose Just think, then walk the actions in order.
 		const named = () =>
 			page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
 		await page.keyboard.press("Tab");
 		expect(await named()).toBe("Close");
+		await page.keyboard.press("Tab");
+		expect(await named()).toBe("Type it");
+		await page.keyboard.press("Tab");
+		expect(await named()).toBe("Just think");
+		await page.keyboard.press("Enter");
 		await page.keyboard.press("Tab");
 		expect(await named()).toBe("Show the text");
 		await page.keyboard.press("Tab");
@@ -427,6 +565,51 @@ test.describe("Check yourself", () => {
 	});
 });
 
+test("compares at 320px with a Custom Theme and reduced motion", async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 320, height: 640 });
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await saveTheme(page, "cozy", "light");
+	await page.addInitScript(() => {
+		const theme = {
+			id: "held-1",
+			name: "Cream",
+			family: "cozy",
+			picks: { light: { paper: "#fffbee" }, dark: {} },
+		};
+		localStorage.setItem(
+			"speeedy.customThemes",
+			JSON.stringify({ activeId: theme.id, saved: [theme] }),
+		);
+	});
+	await open(page);
+	await readFor(page, "03:10");
+	await check(page).click();
+	await expect(panel(page)).toHaveCSS("background-color", "rgb(255, 251, 238)");
+	await panel(page)
+		.getByRole("textbox")
+		.fill(`p0w8 ${"notes".repeat(50)}`);
+	await button(page, "Show the text").click();
+	const answer = page.getByRole("region", { name: "What you wrote" });
+	const original = page.getByRole("region", { name: "What you read" });
+	await expect(original.locator("mark")).toHaveText(["p0w8"]);
+	expect((await original.boundingBox())?.y).toBeGreaterThan(
+		(await answer.boundingBox())?.y ?? 0,
+	);
+	expect(
+		await panel(page).evaluate((el) => el.scrollWidth - el.clientWidth),
+	).toBe(0);
+	expect(
+		await panel(page).evaluate(
+			(el) => el.getAnimations({ subtree: true }).length,
+		),
+	).toBe(0);
+	expect(
+		(await new AxeBuilder({ page }).withTags(TAGS).analyze()).violations,
+	).toEqual([]);
+});
+
 const families: Family[] = ["speeedy", "editorial", "cozy"];
 for (const family of families) {
 	for (const appearance of ["light", "dark"] as const) {
@@ -452,7 +635,9 @@ for (const family of families) {
 					(await new AxeBuilder({ page }).withTags(TAGS).analyze()).violations,
 					`panel, ${width}px`,
 				).toEqual([]);
+				await panel(page).getByRole("textbox").fill("P0W8");
 				await button(page, "Show the text").click();
+				await expect(panel(page).locator("mark")).toHaveText(["p0w8"]);
 				await settled(page);
 				expect(
 					(await new AxeBuilder({ page }).withTags(TAGS).analyze()).violations,

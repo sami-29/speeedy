@@ -199,6 +199,7 @@ let checkOffered = $state(true);
 let offer = $state.raw<Offer>();
 /** What the open panel is about. The panel covers the text and the playback controls. */
 let checking = $state.raw<Offer>();
+let checkPanel = $state<ReturnType<typeof CheckPanel>>();
 let checkButton: HTMLButtonElement | undefined = $state();
 
 function refreshOffer() {
@@ -417,8 +418,13 @@ onMount(() => {
 		() => passages?.dispose(),
 		engine.on("play", () =>
 			untrack(() => {
+				// Let every play listener (including Listen) start before sending them a pause.
+				// A headset key or command must never discard a draft.
+				if (checking && checkPanel?.hasAnswer()) {
+					queueMicrotask(() => engine.pause());
+					return;
+				}
 				offer = undefined;
-				// A headset's play key or the command palette: no words play behind the panel.
 				if (checking) void closeCheck("play");
 				playing = true;
 				tabPaused = false;
@@ -431,7 +437,7 @@ onMount(() => {
 			untrack(() => {
 				playing = false;
 				measurePlace();
-				refreshOffer();
+				if (!checking) refreshOffer();
 				void leaveFocus();
 			}),
 		),
@@ -1144,6 +1150,7 @@ const pauseView = $derived(
 
 {#if checking}
 	<CheckPanel
+		bind:this={checkPanel}
 		passage={checking.passage}
 		finished={checking.kind === "finish"}
 		{language}

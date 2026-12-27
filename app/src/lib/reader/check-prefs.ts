@@ -21,3 +21,22 @@ export function saveCheckOffered(
 ): void {
 	writeJson(storage, CHECK_PREFS_KEY, { offered });
 }
+
+export const CHECK_WAYS = ["type", "think"] as const;
+export type CheckWay = (typeof CHECK_WAYS)[number];
+
+const WAY_KEY = "speeedy.check.way";
+
+export function loadCheckWay(
+	storage: Pick<Storage, "getItem"> | undefined,
+): CheckWay {
+	const saved = readJson(storage, WAY_KEY);
+	return CHECK_WAYS.find((way) => way === saved) ?? "type";
+}
+
+export function saveCheckWay(
+	storage: Pick<Storage, "setItem"> | undefined,
+	way: CheckWay,
+) {
+	writeJson(storage, WAY_KEY, way);
+}
