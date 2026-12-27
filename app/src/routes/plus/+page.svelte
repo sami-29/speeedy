@@ -1,5 +1,6 @@
 <script lang="ts">
 import { onMount } from "svelte";
+import { markLaunchOffer, watchLaunchOffer } from "#lib/launch-offer.ts";
 import { plusFigures } from "#lib/legal/figures.ts";
 import { PLUS_ON_SALE } from "#lib/legal/status.ts";
 import NewsletterForm from "#lib/NewsletterForm.svelte";
@@ -18,6 +19,8 @@ const figures = plusFigures();
 let offer = $state(plusOffer("web", PLUS_ON_SALE));
 onMount(() => {
 	offer = plusOffer(visitContext().surface, PLUS_ON_SALE);
+	// The launch offer leaves the price at its end if the page stays open.
+	return watchLaunchOffer(markLaunchOffer);
 });
 
 const rows = [
@@ -89,19 +92,25 @@ const free = [
 		</li>
 		{#if offer.price}
 			<li class="row paid" id="price">
+				<!-- Both prices are in the built page; app.css shows the launch one only while it
+				     runs (src/lib/launch-offer.ts), so no page promises it after the end. -->
 				<div>
-					<p class="figure numeral">
+					<p class="figure numeral" data-offer="launch">
 						<span class="strike">{figures.annual}</span>
 						{figures.launch}<span class="unit label">first year · launch offer</span>
 					</p>
-					<p class="promo-pill mt-s-2">Save $20 · Until Jan 16, 2027</p>
+					<p class="promo-pill mt-s-2" data-offer="launch">Save $20 · Until {figures.launchEnds}</p>
+					<p class="figure numeral" data-offer="normal">
+						{figures.annual}<span class="unit label">a year</span>
+					</p>
 				</div>
 				<div class="space-y-s-1">
 					<h2 class="title max-w-[22ch]">{m.plus_pays()}</h2>
-					<p>
-						Then {figures.annual}/yr, or {figures.monthly} a month. Discount applies automatically at
-						checkout for your first year.
+					<p data-offer="launch">
+						Then {figures.annual}/yr, or {figures.monthly} a month. For an Account that has never had
+						Plus, the discount applies automatically at checkout for its first year.
 					</p>
+					<p data-offer="normal">Or {figures.monthly} a month.</p>
 				</div>
 			</li>
 		{/if}

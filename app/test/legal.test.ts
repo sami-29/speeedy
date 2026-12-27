@@ -385,15 +385,31 @@ describe("the terms follow the ticket 56 draft", () => {
 			monthly: "$6",
 			annual: "$60",
 			launch: "$40",
+			launchEnds: "16 January 2027, 23:59 UTC",
 			hours: "20",
 			sync: "1 GB",
 		});
 		const plus = joined("terms_plus");
-		for (const placeholder of ["monthly", "annual", "launch", "hours"]) {
+		for (const placeholder of [
+			"monthly",
+			"annual",
+			"launch",
+			"launchEnds",
+			"hours",
+		]) {
 			expect(plus).toContain(`{${placeholder}}`);
 		}
 		expect(plus).not.toMatch(/\$\d/);
 		expect(plus).not.toMatch(/\b20 hours\b/);
+	});
+
+	it("dates the launch offer from the moment checkout ends it, and names its time zone (ticket 136)", () => {
+		const price = text("terms_plus_price");
+		expect(price).toContain(
+			"{launch} first-year offer until {launchEnds} for an Account that has never had Plus.",
+		);
+		expect(price).not.toMatch(/announce day/);
+		expect(plusFigures().launchEnds).toMatch(/UTC$/);
 	});
 
 	it("keeps the 14-day refund, 18+ for Plus, Delaware law and the controller", () => {

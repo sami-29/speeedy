@@ -44,6 +44,26 @@ export interface LaunchDiscount {
 	usdCents: number;
 }
 
+/**
+ * The last moment of the launch price, in UTC. Checkout gives it only before this moment, and
+ * the home page, `/plus` and the Terms read their dates from here. `worker/wrangler.jsonc`
+ * carries the same value as `LAUNCH_DISCOUNT_UNTIL`, and a test fails if the two differ.
+ */
+export const LAUNCH_DISCOUNT_UNTIL = "2027-01-16T23:59:59Z";
+
+/**
+ * Whether the launch price is on at `now`: `until` is a moment still to come. At the moment
+ * itself it is off, on the pages as at checkout. An empty or unreadable `until` means no
+ * launch price. The Worker passes its own `env.LAUNCH_DISCOUNT_UNTIL`.
+ */
+export function launchOfferOpen(
+	now: number,
+	until: string = LAUNCH_DISCOUNT_UNTIL,
+): boolean {
+	const end = Date.parse(until);
+	return Number.isFinite(end) && now < end;
+}
+
 export interface ProviderPrices {
 	monthly: Price;
 	annual: Price;

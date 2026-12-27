@@ -5,6 +5,13 @@ html[data-surface="twa"] a[href="/plus"] {
 	display: none;
 }
 
+/* The launch offer (src/lib/launch-offer.ts): the normal price unless app.html marked the
+   offer as running before first paint. With no mark, no script or a past end, no discount. */
+html:not([data-launch="open"]) [data-offer="launch"],
+html[data-launch="open"] [data-offer="normal"] {
+	display: none;
+}
+
 /* Archivo variable, self-hosted (SIL OFL 1.1, see static/fonts/OFL.txt). One file covers
    weight 100-900 and width 62-125%, so headlines go condensed and numerals go wide. */
 @font-face {

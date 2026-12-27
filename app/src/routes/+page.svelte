@@ -1,5 +1,6 @@
 <script lang="ts">
 import { onDestroy, onMount } from "svelte";
+import { markLaunchOffer, watchLaunchOffer } from "#lib/launch-offer.ts";
 import { startLegacyImport } from "#lib/legacy-import/start.ts";
 import { plusFigures } from "#lib/legal/figures.ts";
 import { PLUS_ON_SALE } from "#lib/legal/status.ts";
@@ -225,7 +226,12 @@ onMount(() => {
 	mounted = true;
 	less.addEventListener("change", follow);
 	void findLatest();
-	return () => less.removeEventListener("change", follow);
+	// The launch offer leaves the Plus card at its end if the page stays open.
+	const stopOffer = watchLaunchOffer(markLaunchOffer);
+	return () => {
+		less.removeEventListener("change", follow);
+		stopOffer();
+	};
 });
 
 onDestroy(() => {
@@ -487,15 +493,21 @@ onDestroy(() => {
 				<div class="plan-plus paid">
 					<div>
 						<h3 class="plan-title">Speeedy Plus</h3>
-						<div class="plan-price-row">
+						<!-- Both prices are in the built page; app.css shows the launch one only while
+						     it runs (src/lib/launch-offer.ts), so no page promises it after the end. -->
+						<div class="plan-price-row" data-offer="launch">
 							<span class="price-strike">{figures.annual}</span>
 							<span class="price-main">{figures.launch}</span>
 							<span class="price-unit">first year · then {figures.annual}/yr (or {figures.monthly}/mo)</span>
 						</div>
+						<div class="plan-price-row" data-offer="normal">
+							<span class="price-main">{figures.annual}</span>
+							<span class="price-unit">a year · or {figures.monthly}/mo</span>
+						</div>
 
-						<div class="promo-strip">
+						<div class="promo-strip" data-offer="launch">
 							<span>Launch offer · Save $20</span>
-							<span>Until Jan 16, 2027</span>
+							<span>Until {figures.launchEnds}</span>
 						</div>
 
 						<ul class="plan-list">
@@ -512,10 +524,15 @@ onDestroy(() => {
 							href={localizeHref(offer.checkout ? "/account/checkout" : "/plus")}
 							class="btn-plus"
 						>
-							Get Plus · {figures.launch} first year
+							<span data-offer="launch">Get Plus · {figures.launch} first year</span>
+							<span data-offer="normal">Get Plus · {figures.annual} a year</span>
 						</a>
 						<p class="plan-footnote">
-							Discount applies automatically at checkout until Jan 16, 2027. Cancel any time.
+							<span data-offer="launch">
+								Discount applies automatically at checkout, for an Account that has never had
+								Plus.
+							</span>
+							Cancel any time.
 						</p>
 					</div>
 				</div>
