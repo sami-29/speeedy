@@ -26,6 +26,17 @@ const button = (page: Page, name: string) =>
 const check = (page: Page) => page.getByTestId("check-open");
 const panel = (page: Page) => page.getByTestId("check-panel");
 
+/** How many animations a reader could see. Reduced motion cuts transitions to 0.01 ms, and one
+ * of those can still be listed for a frame. */
+const visibleMotion = (page: Page) =>
+	panel(page).evaluate(
+		(el) =>
+			el
+				.getAnimations({ subtree: true })
+				.filter((each) => Number(each.effect?.getComputedTiming().duration) > 1)
+				.length,
+	);
+
 /** Opens the reader on `text`, with the page's own clock so minutes pass in a moment. */
 async function open(page: Page, text = LONG) {
 	await page.clock.install();
@@ -753,13 +764,9 @@ test.describe("Check yourself", () => {
 				across:
 					document.documentElement.scrollWidth -
 					document.documentElement.clientWidth,
-				animations:
-					document
-						.querySelector("[data-testid=check-panel]")
-						?.getAnimations({ subtree: true }).length ?? -1,
 			}));
 			expect(overflow.across).toBeLessThanOrEqual(0);
-			expect(overflow.animations).toBe(0);
+			expect(await visibleMotion(page)).toBe(0);
 			const box = await panel(page).boundingBox();
 			expect(box?.width ?? 0).toBeLessThanOrEqual(320);
 			const buttons = panel(page).getByRole("button");
@@ -816,11 +823,7 @@ test("compares at 320px with a Custom Theme and reduced motion", async ({
 	expect(
 		await panel(page).evaluate((el) => el.scrollWidth - el.clientWidth),
 	).toBe(0);
-	expect(
-		await panel(page).evaluate(
-			(el) => el.getAnimations({ subtree: true }).length,
-		),
-	).toBe(0);
+	expect(await visibleMotion(page)).toBe(0);
 	expect(
 		(await new AxeBuilder({ page }).withTags(TAGS).analyze()).violations,
 	).toEqual([]);
@@ -830,11 +833,7 @@ async function expectBlankLayout(page: Page) {
 	expect(
 		await panel(page).evaluate((el) => el.scrollWidth - el.clientWidth),
 	).toBe(0);
-	expect(
-		await panel(page).evaluate(
-			(el) => el.getAnimations({ subtree: true }).length,
-		),
-	).toBe(0);
+	expect(await visibleMotion(page)).toBe(0);
 	expect(
 		(await new AxeBuilder({ page }).withTags(TAGS).analyze()).violations,
 	).toEqual([]);
