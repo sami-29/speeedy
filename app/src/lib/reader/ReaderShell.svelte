@@ -14,6 +14,7 @@ import { profile } from "#lib/profile/state.svelte.ts";
 import Tooltip from "#lib/Tooltip.svelte";
 import PracticeStrip from "#lib/training/course/PracticeStrip.svelte";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
+import { countWords } from "./blanks.ts";
 import ChapterList from "./ChapterList.svelte";
 import CheckPanel from "./CheckPanel.svelte";
 import { loadCheckOffered, saveCheckOffered } from "./check-prefs.ts";
@@ -197,7 +198,7 @@ let toggle: HTMLButtonElement | undefined;
 let passages: PassageTracker | undefined;
 let checkOffered = $state(true);
 let offer = $state.raw<Offer>();
-/** What the open panel is about. The panel covers the text and the playback controls. */
+let frequencies = $state.raw<ReadonlyMap<string, number>>();
 let checking = $state.raw<Offer>();
 let checkPanel = $state<ReturnType<typeof CheckPanel>>();
 let checkButton: HTMLButtonElement | undefined = $state();
@@ -414,7 +415,17 @@ onMount(() => {
 	// untrack keeps that effect from depending on the focus state it reads here.
 	passages = createPassageTracker({ engine, doc: untrack(() => doc) });
 	checkOffered = loadCheckOffered(deviceStorage());
+	// Index once, between frames. Opening a check only scans the passage.
+	const batches = countWords(doc.blocks, language);
+	let indexTimer: ReturnType<typeof setTimeout>;
+	function indexBatch() {
+		const next = batches.next();
+		if (next.done) frequencies = next.value;
+		else indexTimer = setTimeout(indexBatch, 0);
+	}
+	indexTimer = setTimeout(indexBatch, 0);
 	const stops = [
+		() => clearTimeout(indexTimer),
 		() => passages?.dispose(),
 		engine.on("play", () =>
 			untrack(() => {
@@ -1152,6 +1163,7 @@ const pauseView = $derived(
 	<CheckPanel
 		bind:this={checkPanel}
 		passage={checking.passage}
+		{frequencies}
 		finished={checking.kind === "finish"}
 		{language}
 		onclose={() => closeCheck()}

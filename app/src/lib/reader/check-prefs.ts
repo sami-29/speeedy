@@ -22,7 +22,7 @@ export function saveCheckOffered(
 	writeJson(storage, CHECK_PREFS_KEY, { offered });
 }
 
-export const CHECK_WAYS = ["type", "think"] as const;
+export const CHECK_WAYS = ["type", "blanks", "think"] as const;
 export type CheckWay = (typeof CHECK_WAYS)[number];
 
 const WAY_KEY = "speeedy.check.way";

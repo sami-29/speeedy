@@ -2,6 +2,8 @@
 import { onMount, tick } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { deviceStorage } from "../device-storage.ts";
+import { acceptsAnswer } from "./blank-answer.ts";
+import { pickBlanks } from "./blanks.ts";
 import {
 	CHECK_WAYS,
 	type CheckWay,
@@ -9,10 +11,11 @@ import {
 	saveCheckWay,
 } from "./check-prefs.ts";
 import type { Passage } from "./passage.ts";
-import { sharedWords } from "./shared-words.ts";
+import { markedParts, sharedWords } from "./shared-words.ts";
 
 let {
 	passage,
+	frequencies,
 	finished,
 	language,
 	onclose,
@@ -22,6 +25,7 @@ let {
 }: {
 	/** The text just read, for the amount and for showing it again. */
 	passage: Passage;
+	frequencies: ReadonlyMap<string, number> | undefined;
 	/** Whether the reader reached the end: there is nothing left to keep reading. */
 	finished: boolean;
 	/** BCP 47 tag of the text, `und` when it is not known. */
@@ -36,18 +40,23 @@ let {
 	onstop: () => void;
 } = $props();
 
-const names = { type: m.check_type_name, think: m.check_think_name };
-let way = $state(loadCheckWay(deviceStorage()));
+const names = {
+	type: m.check_type_name,
+	blanks: m.check_blanks_name,
+	think: m.check_think_name,
+};
+let preferred = $state(loadCheckWay(deviceStorage()));
+let guesses = $state<string[]>([]);
 let answer = $state("");
 let answerHeading = $state<HTMLHeadingElement>();
 
 /** The shell can protect a draft from external playback without seeing the text. */
 export function hasAnswer() {
-	return answer.length > 0;
+	return answer.length > 0 || guesses.some(Boolean);
 }
 
 function choose(choice: CheckWay) {
-	way = choice;
+	preferred = choice;
 	saveCheckWay(deviceStorage(), choice);
 }
 
@@ -75,9 +84,58 @@ const amount = $derived(
 );
 const tag = $derived(language === "und" ? undefined : language);
 
+// Exclude answers printed on the panel itself, including the amount read.
+const blanks = $derived(
+	frequencies
+		? pickBlanks(
+				passage.blocks,
+				frequencies,
+				language,
+				[
+					m.check_title(),
+					m.check_close(),
+					...CHECK_WAYS.map((choice) => names[choice]()),
+					amount,
+					m.check_blanks_task(),
+					m.check_blank_gap(),
+					m.check_show(),
+					m.check_private(),
+					m.check_stop_offering(),
+					m.check_stopped(),
+				].join(" "),
+			)
+		: [],
+);
+const ways = $derived(
+	CHECK_WAYS.filter((choice) => choice !== "blanks" || blanks.length),
+);
+// If indexing finishes late, typing or showing the text has already locked in the choice.
+const way = $derived(ways.includes(preferred) ? preferred : "type");
+const accepted = $derived(
+	blanks.map(({ word }, i) => acceptsAnswer(word, guesses[i] ?? "", language)),
+);
+
+const matches = $derived.by(() => {
+	if (way === "type" && answer.trim())
+		return sharedWords(passage.blocks, answer, language);
+	if (way === "blanks")
+		return passage.blocks.map(({ text }, i) =>
+			markedParts(
+				text,
+				blanks
+					.filter((blank, j) => blank.block === i && accepted[j])
+					.map(({ start, word }) => ({
+						index: start,
+						end: start + word.length,
+					})),
+			),
+		);
+});
+
 onMount(() => heading?.focus());
 
 async function show() {
+	preferred = way;
 	shown = true;
 	await tick();
 	panel?.scrollTo(0, 0);
@@ -94,7 +152,7 @@ async function stop() {
 </script>
 
 <section bind:this={panel} class="check" aria-labelledby="check-title" data-testid="check-panel">
-	<div class="column" class:wide={shown && way === "type"}>
+	<div class="column" class:wide={shown && way !== "think"}>
 		<div class="head">
 			<h2 id="check-title" class="headline" tabindex="-1" bind:this={heading}>{m.check_title()}</h2>
 			<button type="button" class="segment border-2 border-ink" onclick={onclose}>{m.check_close()}</button>
@@ -103,7 +161,7 @@ async function stop() {
 
 		{#if !shown}
 			<div class="segment-group ways" role="group" aria-label={m.check_ways()}>
-				{#each CHECK_WAYS as choice (choice)}
+				{#each ways as choice (choice)}
 					<button type="button" class="segment" aria-pressed={way === choice}
 						onclick={() => choose(choice)}>{names[choice]()}</button>
 				{/each}
@@ -114,14 +172,28 @@ async function stop() {
 					<label class="label" for="check-notes">{m.check_type_task()}</label>
 					<textarea id="check-notes" rows="5" lang={tag} dir="auto" bind:value={answer}
 						autocomplete="off" spellcheck="false" onkeydown={leaveField}
+						oninput={() => { preferred = "type"; }}
 						aria-describedby="check-private"></textarea>
+				</div>
+			{:else if way === "blanks"}
+				<div class="way">
+					<p class="label">{m.check_blanks_task()}</p>
+					<div class="passage prompts" lang={tag}>
+						{#each blanks as blank, i (i)}
+							<p dir="auto">{blank.before}<input type="text" dir="auto" bind:value={guesses[i]}
+								autocomplete="off" spellcheck="false" onkeydown={leaveField}
+								aria-label={m.check_blank_label({number:i+1})}
+								aria-describedby={`check-sentence-${i} check-private`} />{blank.after}</p>
+							<span hidden id={`check-sentence-${i}`}>{blank.before} {m.check_blank_gap()} {blank.after}</span>
+						{/each}
+					</div>
 				</div>
 			{:else}
 				<p class="lead text-ink-2">{m.check_think_task()}</p>
 			{/if}
 			<div class="actions">
 				<button type="button" class="button-primary" bind:this={showButton} onclick={show}>{m.check_show()}</button>
-				{#if way === "type"}
+				{#if way !== "think"}
 					<p class="caption text-ink-2" id="check-private">{m.check_private()}</p>
 				{/if}
 			</div>
@@ -132,12 +204,24 @@ async function stop() {
 				{/if}
 			</div>
 		{:else}
-			{@const matches = way === "type" && answer.trim() ? sharedWords(passage.blocks, answer, language) : undefined}
 			<div class="comparison">
-				{#if way === "type"}
+				{#if way !== "think"}
 					<section class="answer" aria-labelledby="check-answer-title">
 						<h3 class="title" tabindex="-1" id="check-answer-title" bind:this={answerHeading}>{m.check_answer_title()}</h3>
-						{#if matches}
+						{#if way === "blanks"}
+							{#each blanks as blank, i (i)}
+								{@const guess = guesses[i] ?? ""}
+								<div>
+									<p class="notes" lang={tag} dir="auto">{blank.before}<strong><bdi>{guess.trim() ? guess : "____"}</bdi></strong>{blank.after}</p>
+									{#if !accepted[i]}
+										<p class="correction text-ink-2">
+											{#if !guess.trim()}{m.check_empty()} {/if}
+											{m.check_blank_was()} <bdi lang={tag}>{blank.word}</bdi>.
+										</p>
+									{/if}
+								</div>
+							{/each}
+						{:else if matches}
 							<p class="notes" lang={tag} dir="auto">{answer}</p>
 							<p class="caption text-ink-2">{m.check_shared()}</p>
 						{:else}
@@ -191,6 +275,7 @@ async function stop() {
 
 	.column {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--spacing-s-3);
 		align-content: start;
 		max-width: calc(44rem + 2 * var(--spacing-gutter));
@@ -219,7 +304,31 @@ async function stop() {
 
 	.ways {
 		justify-self: start;
-		flex-wrap: wrap;
+		max-width: 100%;
+	}
+
+	@container (max-width: 24rem) {
+		.ways button {
+			padding-inline: var(--spacing-s-1);
+		}
+	}
+
+	.prompts {
+		line-height: 1.9;
+	}
+
+	input {
+		width: 10ch;
+		max-width: 100%;
+		min-height: 44px;
+		background: var(--color-paper);
+		border: 2px solid var(--color-ink);
+		border-radius: var(--radius-control);
+		padding-inline: var(--spacing-s-1);
+	}
+
+	.correction {
+		overflow-wrap: anywhere;
 	}
 
 	textarea {
@@ -234,6 +343,7 @@ async function stop() {
 		line-height: 1.5;
 	}
 
+	input:focus,
 	textarea:focus {
 		border-color: var(--color-accent-ink);
 		outline: 2px solid var(--color-accent-ink);

@@ -8,12 +8,34 @@ const ACCENTS =
 
 type Part = { text: string; shared: boolean };
 
-function localeFor(language: string) {
+export function localeFor(language: string) {
 	try {
 		return new Intl.Locale(language);
 	} catch {
 		return new Intl.Locale("und");
 	}
+}
+
+export function comparisonKey(base: string) {
+	return (word: string) =>
+		word
+			.toLocaleLowerCase(base)
+			.normalize("NFD")
+			.replace(ACCENTS, "")
+			.replaceAll("’", "'")
+			.replaceAll("ß", "ss")
+			.replaceAll("ς", "σ");
+}
+
+export function commonWords(base: string) {
+	const key = comparisonKey(base);
+	const list = stopwords(base);
+	const common = new Set(Array.from(list ?? [], key));
+	if (base === "en") {
+		common.add("a");
+		common.add("i");
+	}
+	return { common, list };
 }
 
 /** Keep the original spelling and punctuation in each block. Only the comparison keys
@@ -26,21 +48,8 @@ export function sharedWords(
 	const locale = localeFor(language);
 	const base = locale.language || "en";
 	const splitter = new Intl.Segmenter(locale, { granularity: "word" });
-	const key = (word: string) =>
-		word
-			.toLocaleLowerCase(base)
-			.normalize("NFD")
-			.replace(ACCENTS, "")
-			.replaceAll("’", "'")
-			.replaceAll("ß", "ss")
-			.replaceAll("ς", "σ");
-	const list = stopwords(base);
-	const common = new Set(Array.from(list ?? [], key));
-	if (base === "en") {
-		common.add("a");
-		common.add("i");
-	}
-
+	const key = comparisonKey(base);
+	const { common, list } = commonWords(base);
 	const counts = new Map<string, number>();
 	let total = 0;
 	const words = blocks.map(({ text }) => {
@@ -78,18 +87,27 @@ export function sharedWords(
 		}
 	}
 
-	return blocks.map(({ text }, i) => {
-		const parts: Part[] = [];
-		let from = 0;
-		for (const { word, index, end } of words[i] ?? []) {
-			if (!shared.has(word)) continue;
-			if (from < index)
-				parts.push({ text: text.slice(from, index), shared: false });
-			parts.push({ text: text.slice(index, end), shared: true });
-			from = end;
-		}
-		if (from < text.length)
-			parts.push({ text: text.slice(from), shared: false });
-		return parts;
-	});
+	return blocks.map(({ text }, i) =>
+		markedParts(
+			text,
+			(words[i] ?? []).filter(({ word }) => shared.has(word)),
+		),
+	);
+}
+
+/** Mark only the supplied ranges, leaving the rest of the original intact. */
+export function markedParts(
+	text: string,
+	spans: readonly { index: number; end: number }[],
+) {
+	const parts: Part[] = [];
+	let from = 0;
+	for (const { index, end } of spans) {
+		if (from < index)
+			parts.push({ text: text.slice(from, index), shared: false });
+		parts.push({ text: text.slice(index, end), shared: true });
+		from = end;
+	}
+	if (from < text.length) parts.push({ text: text.slice(from), shared: false });
+	return parts;
 }

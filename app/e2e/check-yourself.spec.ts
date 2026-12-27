@@ -17,6 +17,9 @@ function paragraphs(count: number, size = 100): string {
 
 // At 250 WPM, 3,000 words are 12 minutes of reading: room for every flow below.
 const LONG = paragraphs(30);
+const PROMPTS =
+	"We carried 17 lanterns. The path ran for 42 miles. The boat held 26 people.";
+const BLANKS = `${PROMPTS}\n\n${"the ".repeat(3000)}`;
 
 const button = (page: Page, name: string) =>
 	page.getByRole("button", { name, exact: true });
@@ -208,7 +211,7 @@ test.describe("Check yourself", () => {
 		await expect(check(page)).toBeFocused();
 	});
 
-	async function playFromHeadset(page: Page, draft = "") {
+	async function playFromHeadset(page: Page, draft = "", blanks = false) {
 		// Keep the handler Listen gives the device, to press play as a headset would.
 		await page.addInitScript(() => {
 			const set = navigator.mediaSession.setActionHandler.bind(
@@ -224,7 +227,9 @@ test.describe("Check yourself", () => {
 		await open(page);
 		await readFor(page, "03:10");
 		await check(page).click();
-		if (draft) await panel(page).getByRole("textbox").fill(draft);
+		if (blanks) await button(page, "Fill in blanks").click();
+		if (draft) await panel(page).getByRole("textbox").first().fill(draft);
+		if (blanks) await button(page, "Just think").click();
 		await button(page, "Listen").click();
 		await page.waitForFunction(() => "pressPlay" in window);
 		await expect(panel(page)).toBeVisible();
@@ -252,14 +257,7 @@ test.describe("Check yourself", () => {
 		await expect(panel(page)).toHaveCount(0);
 	});
 
-	test("compares plain text without storing or sending the answer, then forgets it", async ({
-		page,
-	}) => {
-		await open(page);
-		await readFor(page, "03:10");
-		await check(page).click();
-		const marker = "privateNote83174";
-		const draft = `P0W8\n<img src="/${marker}"> &`;
+	function watchDraft(page: Page, marker: string) {
 		const leaks: string[] = [];
 		page.on("request", (request) => {
 			if (
@@ -274,6 +272,133 @@ test.describe("Check yourself", () => {
 		page.on("console", (message) => {
 			if (message.text().includes(marker)) leaks.push("console");
 		});
+		const privateState = async () => {
+			const state = await page.context().storageState({ indexedDB: true });
+			expect(JSON.stringify(state)).not.toContain(marker);
+			expect(
+				await page.evaluate(() =>
+					JSON.stringify([sessionStorage, location.href]),
+				),
+			).not.toContain(marker);
+		};
+		return { leaks, privateState };
+	}
+
+	test("keeps even a hidden blank when a headset starts playback", async ({
+		page,
+	}) => {
+		await playFromHeadset(page, "still here", true);
+		await button(page, "Fill in blanks").click();
+		await expect(panel(page).getByRole("textbox").first()).toHaveValue(
+			"still here",
+		);
+		expect(
+			await page.evaluate(() => navigator.mediaSession.playbackState),
+		).toBe("paused");
+	});
+
+	test("fills blanks by keyboard, leaves one empty and compares without saving or sending answers", async ({
+		page,
+	}) => {
+		await open(page, BLANKS);
+		await readFor(page, "03:10");
+		await check(page).focus();
+		await page.keyboard.press("Enter");
+		for (const name of ["Close", "Type it", "Fill in blanks"]) {
+			await page.keyboard.press("Tab");
+			await expect(
+				panel(page).getByRole("button", { name, exact: true }),
+			).toBeFocused();
+		}
+		await page.keyboard.press("Enter");
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Tab");
+		const fields = panel(page).getByRole("textbox");
+		await expect(fields).toHaveCount(3);
+		for (const [i, sentence] of [
+			"We carried blank lanterns.",
+			"The path ran for blank miles.",
+			"The boat held blank people.",
+		].entries()) {
+			await expect(fields.nth(i)).toHaveAccessibleName(`Blank ${i + 1}`);
+			await expect(fields.nth(i)).toHaveAccessibleDescription(
+				`${sentence} Nothing you write here is saved.`,
+			);
+		}
+		await expect(fields.first()).toBeFocused();
+		await expect(panel(page).locator(".prompts")).not.toContainText(/17|42|26/);
+		const marker = "privateBlank63418";
+		const { leaks, privateState } = watchDraft(page, marker);
+		const draft = `<img src="/${marker}">`;
+		await page.keyboard.type("17");
+		await page.keyboard.press("Tab");
+		await page.keyboard.type(draft);
+		await page.keyboard.press("Escape");
+		await expect(button(page, "Show the text")).toBeFocused();
+		await page.keyboard.press("Enter");
+		const answer = page.getByRole("region", { name: "What you wrote" });
+		await expect(answer.getByRole("heading")).toBeFocused();
+		await expect(answer.locator("img")).toHaveCount(0);
+		await expect(answer.locator("p")).toHaveText([
+			"We carried 17 lanterns.",
+			`The path ran for ${draft} miles.`,
+			"The word was 42.",
+			"The boat held ____ people.",
+			"You left this empty. The word was 26.",
+		]);
+		await expect(page.getByTestId("check-text").locator("mark")).toHaveText([
+			"17",
+		]);
+		await expect(
+			page.getByTestId("check-text").locator("p").first(),
+		).toHaveText(PROMPTS);
+		await privateState();
+		await page.keyboard.press("Escape");
+		await expect(check(page)).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(button(page, "Fill in blanks")).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		await expect(fields.nth(1)).toHaveValue("");
+		for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
+		await expect(fields.first()).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(button(page, "Show the text")).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(check(page)).toBeFocused();
+		await privateState();
+		expect(leaks).toEqual([]);
+	});
+
+	test("leaves out blanks on plain text without changing the saved choice", async ({
+		page,
+	}) => {
+		await page.addInitScript(() =>
+			localStorage.setItem("speeedy.check.way", JSON.stringify("blanks")),
+		);
+		await open(page, "the ".repeat(3000));
+		await readFor(page, "03:10");
+		await check(page).click();
+		await expect(button(page, "Fill in blanks")).toHaveCount(0);
+		await expect(button(page, "Type it")).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		expect(
+			await page.evaluate(() => localStorage.getItem("speeedy.check.way")),
+		).toBe(JSON.stringify("blanks"));
+	});
+
+	test("compares plain text without storing or sending the answer, then forgets it", async ({
+		page,
+	}) => {
+		await open(page);
+		await readFor(page, "03:10");
+		await check(page).click();
+		const marker = "privateNote83174";
+		const draft = `P0W8\n<img src="/${marker}"> &`;
+		const { leaks, privateState } = watchDraft(page, marker);
 		const field = panel(page).getByRole("textbox", {
 			name: /What do you remember/,
 		});
@@ -291,15 +416,6 @@ test.describe("Check yourself", () => {
 			"underline",
 		);
 		await expect(original.locator("mark")).toHaveCSS("font-weight", "800");
-		const privateState = async () => {
-			const state = await page.context().storageState({ indexedDB: true });
-			expect(JSON.stringify(state)).not.toContain(marker);
-			expect(
-				await page.evaluate(() =>
-					JSON.stringify([sessionStorage, location.href]),
-				),
-			).not.toContain(marker);
-		};
 		await privateState();
 		await panel(page).getByRole("button", { name: "Close" }).click();
 		await check(page).click();
@@ -318,7 +434,7 @@ test.describe("Check yourself", () => {
 		await readFor(page, "03:10");
 		await check(page).focus();
 		await page.keyboard.press("Enter");
-		for (const name of ["Close", "Type it", "Just think"]) {
+		for (const name of ["Close", "Type it", "Fill in blanks", "Just think"]) {
 			await page.keyboard.press("Tab");
 			await expect(
 				panel(page).getByRole("button", { name, exact: true }),
@@ -336,6 +452,7 @@ test.describe("Check yourself", () => {
 		await page.keyboard.press("Enter");
 		await page.keyboard.press("Tab");
 		await page.keyboard.press("Tab");
+		await page.keyboard.press("Tab");
 		const field = panel(page).getByRole("textbox");
 		await expect(field).toBeFocused();
 		await page.keyboard.type("p0w10");
@@ -350,7 +467,7 @@ test.describe("Check yourself", () => {
 			"aria-pressed",
 			"true",
 		);
-		for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+		for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
 		await expect(field).toBeFocused();
 		await page.keyboard.type("p0w10");
 		await page.keyboard.press("Tab");
@@ -372,6 +489,8 @@ test.describe("Check yourself", () => {
 		expect(await named()).toBe("Close");
 		await page.keyboard.press("Tab");
 		expect(await named()).toBe("Type it");
+		await page.keyboard.press("Tab");
+		expect(await named()).toBe("Fill in blanks");
 		await page.keyboard.press("Tab");
 		expect(await named()).toBe("Just think");
 		await page.keyboard.press("Enter");
@@ -417,7 +536,7 @@ test.describe("Check yourself", () => {
 		await expect(check(page)).toBeVisible();
 	});
 
-	test("changes no Session, goal or stats, and saves nothing but the switch", async ({
+	test("leaves Sessions, goals, stats and storage alone when the choice stays the same", async ({
 		page,
 	}) => {
 		await open(page);
@@ -516,7 +635,16 @@ test.describe("Check yourself", () => {
 		await page.clock.fastForward("01:30");
 		const done = page.getByRole("region", { name: "Session done" });
 		await done.getByRole("button", { name: "Check yourself" }).click();
+		await button(page, "Fill in blanks").click();
+		const field = panel(page).getByRole("textbox").first();
+		await field.fill("نهر");
+		expect(await field.evaluate((el) => getComputedStyle(el).direction)).toBe(
+			"rtl",
+		);
 		await button(page, "Show the text").click();
+		await expect(
+			page.getByRole("region", { name: "What you wrote" }),
+		).toContainText("نهر");
 		const text = page.getByTestId("check-text");
 		await expect(text).toContainText("مرحبا0");
 		await expect(text.locator("p").first()).toHaveAttribute("dir", "auto");
@@ -587,6 +715,14 @@ test("compares at 320px with a Custom Theme and reduced motion", async ({
 	await readFor(page, "03:10");
 	await check(page).click();
 	await expect(panel(page)).toHaveCSS("background-color", "rgb(255, 251, 238)");
+	await button(page, "Fill in blanks").click();
+	await panel(page).getByRole("textbox").first().fill("notes".repeat(50));
+	await expectBlankLayout(page);
+	await button(page, "Show the text").click();
+	await expectBlankLayout(page);
+	await page.keyboard.press("Escape");
+	await check(page).click();
+	await button(page, "Type it").click();
 	await panel(page)
 		.getByRole("textbox")
 		.fill(`p0w8 ${"notes".repeat(50)}`);
@@ -610,9 +746,50 @@ test("compares at 320px with a Custom Theme and reduced motion", async ({
 	).toEqual([]);
 });
 
+async function expectBlankLayout(page: Page) {
+	expect(
+		await panel(page).evaluate((el) => el.scrollWidth - el.clientWidth),
+	).toBe(0);
+	expect(
+		await panel(page).evaluate(
+			(el) => el.getAnimations({ subtree: true }).length,
+		),
+	).toBe(0);
+	expect(
+		(await new AxeBuilder({ page }).withTags(TAGS).analyze()).violations,
+	).toEqual([]);
+}
+
 const families: Family[] = ["speeedy", "editorial", "cozy"];
 for (const family of families) {
 	for (const appearance of ["light", "dark"] as const) {
+		test(`blanks fit one row at 320px in ${family} ${appearance}`, async ({
+			page,
+		}) => {
+			await page.setViewportSize({ width: 320, height: 640 });
+			await page.emulateMedia({ reducedMotion: "reduce" });
+			await saveTheme(page, family, appearance);
+			await open(page, BLANKS);
+			await readFor(page, "03:10");
+			await check(page).click();
+			await button(page, "Fill in blanks").click();
+			const choices = panel(page).getByRole("group").getByRole("button");
+			await expect(choices).toHaveText([
+				"Type it",
+				"Fill in blanks",
+				"Just think",
+			]);
+			const tops = await choices.evaluateAll((buttons) =>
+				buttons.map((el) => el.getBoundingClientRect().top),
+			);
+			expect(new Set(tops).size).toBe(1);
+			for (const field of await panel(page).getByRole("textbox").all())
+				expect((await field.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+			await expectBlankLayout(page);
+			await panel(page).getByRole("textbox").first().fill("17");
+			await button(page, "Show the text").click();
+			await expectBlankLayout(page);
+		});
 		test(`passes axe at 390px and 1440px in ${family} ${appearance}`, async ({
 			page,
 		}) => {
