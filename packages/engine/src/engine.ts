@@ -134,7 +134,10 @@ function frameAtTime(frames: readonly Frame[], time: number): number {
 }
 
 /** Last Frame that starts at or before `position`, or the first Frame. */
-function frameAtPosition(frames: readonly Frame[], position: Position): number {
+export function frameAtPosition(
+	frames: readonly Frame[],
+	position: Position,
+): number {
 	let low = 0;
 	let high = frames.length - 1;
 	while (low < high) {

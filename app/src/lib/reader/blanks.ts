@@ -81,19 +81,6 @@ export function pickBlanks(
 	const base = locale.language || "en";
 	const key = comparisonKey(base);
 	const { common } = commonWords(base);
-	// The detector's short list distinguishes languages. Also leave frequent
-	// function words and transitions in place as clues.
-	if (base === "en") {
-		for (const word of [
-			"after afterwards again against all am any around away back before being between both can did do does down",
-			"each either even every few first has here how if its just last like may me might more most much my myself",
-			"neither no nor now off once only other our out over own should so some somewhere soon still such then these",
-			"those through too under until up us very where while why without your yours yourself",
-		]
-			.join(" ")
-			.split(" "))
-			common.add(word);
-	}
 	const words = new Intl.Segmenter(locale, { granularity: "word" });
 	const splitter = new Intl.Segmenter(locale, { granularity: "sentence" });
 	const seen = new Set<string>();

@@ -239,6 +239,46 @@ test.describe("Check yourself", () => {
 		);
 	}
 
+	test("Escape closes the settings first and keeps the draft", async ({
+		page,
+	}) => {
+		await open(page);
+		await readFor(page, "03:10");
+		await check(page).click();
+		const field = panel(page).getByRole("textbox");
+		await field.fill("a draft");
+		const menu = await settings(page);
+		await page.keyboard.press("Escape");
+		await expect(menu).toBeHidden();
+		await expect(field).toHaveValue("a draft");
+		await page.keyboard.press("Escape");
+		await expect(panel(page)).toHaveCount(0);
+	});
+
+	test("keeps the field a reader is in when the blanks arrive late", async ({
+		page,
+	}) => {
+		await page.addInitScript(() =>
+			localStorage.setItem("speeedy.check.way", JSON.stringify("blanks")),
+		);
+		await open(page, BLANKS);
+		await button(page, "Play").click();
+		await expect(button(page, "Pause")).toBeVisible();
+		await page.clock.fastForward("03:10");
+		// Hold the clock, so the words are still uncounted when the panel opens.
+		const now = await page.evaluate(() => Date.now());
+		await page.clock.pauseAt(now + 1_000);
+		await button(page, "Pause").click();
+		await check(page).click();
+		const field = panel(page).getByRole("textbox", {
+			name: /What do you remember/,
+		});
+		await field.focus();
+		await page.clock.runFor(10_000);
+		await expect(button(page, "Fill in blanks")).toBeVisible();
+		await expect(field).toBeFocused();
+	});
+
 	test("pauses a headset start and keeps the draft", async ({ page }) => {
 		await playFromHeadset(page, "Still writing");
 		await expect(panel(page).getByRole("textbox")).toHaveValue("Still writing");
@@ -342,9 +382,9 @@ test.describe("Check yourself", () => {
 		await expect(answer.locator("p")).toHaveText([
 			"We carried 17 lanterns.",
 			`The path ran for ${draft} miles.`,
-			"The word was 42.",
+			"The word was: 42",
 			"The boat held ____ people.",
-			"You left this empty. The word was 26.",
+			"You left this empty. The word was: 26",
 		]);
 		await expect(page.getByTestId("check-text").locator("mark")).toHaveText([
 			"17",

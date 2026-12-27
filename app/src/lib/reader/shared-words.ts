@@ -27,13 +27,21 @@ export function comparisonKey(base: string) {
 			.replaceAll("ς", "σ");
 }
 
+/** English function words and transitions. The detector's own list is short: it only has to
+ * tell languages apart. */
+const ENGLISH = [
+	"a after afterwards again against all also am any around away back because before being between both can did do does down",
+	"each either even every few first has here how i if its just last like may me might more most much my myself",
+	"neither no nor now off once one only other our out over own should so some somewhere soon still such them then these",
+	"those through too under until up us very where while why without your yours yourself",
+].join(" ");
+
 export function commonWords(base: string) {
 	const key = comparisonKey(base);
 	const list = stopwords(base);
 	const common = new Set(Array.from(list ?? [], key));
 	if (base === "en") {
-		common.add("a");
-		common.add("i");
+		for (const word of ENGLISH.split(" ")) common.add(word);
 	}
 	return { common, list };
 }

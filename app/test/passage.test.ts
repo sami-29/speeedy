@@ -127,7 +127,7 @@ describe("a jump elsewhere", () => {
 		// 3 minutes is more than 1,500 words here, so the passage is the last of them.
 		expect(offer?.passage.start.block).toBeGreaterThanOrEqual(20);
 		expect(offer?.passage.start.offset).toBe(0);
-		expect(offer?.passage.text).not.toContain("p19w");
+		expect(JSON.stringify(offer?.passage.blocks)).not.toContain("p19w");
 	});
 
 	it("starts a new stretch when the reader skips ahead past what was read", () => {
@@ -230,6 +230,15 @@ describe("the passage", () => {
 		expect(passage?.end).toEqual(shown?.end);
 	});
 
+	it("counts only the time its own words took when the stretch was longer", () => {
+		const { engine, tracker, read } = setup(documentOf(...Array(80).fill(100)));
+		read(10 * MINUTE); // 6,000 words, of which the last 1,500 took 2.5 minutes
+		engine.pause();
+		const played = tracker.offer()?.passage.playedMs ?? 0;
+		expect(played / MINUTE).toBeGreaterThan(2.2);
+		expect(played / MINUTE).toBeLessThanOrEqual(2.51);
+	});
+
 	it("falls back to a sentence start inside one very long paragraph", () => {
 		const { engine, tracker, read } = setup(documentOf(5_000));
 		read(OFFER_AFTER_MS + 5 * MINUTE); // 4,800 words
@@ -255,7 +264,10 @@ describe("the passage", () => {
 		read(5_000);
 		expect(engine.playing).toBe(false); // the text is over
 		const offer = tracker.passage();
-		expect(offer?.text).toBe("A  title\n\nHello   there, world.");
+		expect(offer?.blocks.map((block) => block.text)).toEqual([
+			"A  title",
+			"Hello   there, world.",
+		]);
 	});
 });
 
@@ -413,6 +425,8 @@ describe("what the tracker follows", () => {
 		const offer = tracker.offer();
 		expect(offer?.kind).toBe("finish");
 		expect(offer?.passage.words).toBe(500);
-		expect(offer?.passage.text.startsWith("مرحبا بالعالم")).toBe(true);
+		expect(offer?.passage.blocks[0]?.text.startsWith("مرحبا بالعالم")).toBe(
+			true,
+		);
 	});
 });

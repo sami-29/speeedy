@@ -1635,7 +1635,7 @@
 	"check_blanks_task": "Fill in the missing words.",
 	"check_blank_label": "Blank {number}",
 	"check_blank_gap": "blank",
-	"check_blank_was": "The word was",
+	"check_blank_was": "The word was:",
 	"check_type_name": "Type it",
 	"check_type_task": "What do you remember? Notes are fine.",
 	"check_private": "Nothing you write here is saved.",

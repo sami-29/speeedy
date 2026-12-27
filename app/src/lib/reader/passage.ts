@@ -5,7 +5,12 @@ import {
 	type Document,
 	type Position,
 } from "@speeedy/contracts";
-import { type Engine, type Frame, isSentenceEnd } from "@speeedy/engine";
+import {
+	type Engine,
+	type Frame,
+	frameAtPosition,
+	isSentenceEnd,
+} from "@speeedy/engine";
 
 /** Playing time since a stretch began, or since it was last checked, before a pause offers a check. */
 export const OFFER_AFTER_MS = 3 * 60_000;
@@ -28,12 +33,10 @@ export type Passage = {
 	end: Position;
 	/** How many words it holds, at most `MAX_PASSAGE_WORDS`. */
 	words: number;
-	/** How long the reader played since the stretch began or was last checked. */
+	/** How long the reader played for these words: their share of the stretch's time. */
 	playedMs: number;
 	/** The text block by block, as written, so a paragraph can be shown as one. */
 	blocks: readonly { kind: BlockKind; text: string }[];
-	/** The same text, blocks apart by a blank line. */
-	text: string;
 };
 
 /** A passage the reader may check right now: on a pause, or on the finish screen. */
@@ -60,21 +63,6 @@ type Stretch = {
 	/** Whether its offer has been counted. */
 	counted: boolean;
 };
-
-/** Index of the last Frame that starts at or before `position`. */
-function frameAt(frames: readonly Frame[], position: Position): number {
-	let low = 0;
-	let high = frames.length - 1;
-	while (low < high) {
-		const middle = (low + high + 1) >> 1;
-		if (comparePositions((frames[middle] as Frame).position, position) <= 0) {
-			low = middle;
-		} else {
-			high = middle - 1;
-		}
-	}
-	return low;
-}
 
 /**
  * Follows the reading Engine and keeps the stretch just read: the playing time, and how far
@@ -152,8 +140,8 @@ export function createPassageTracker({
 	function passage(): Passage | undefined {
 		const frames = engine.timeline.frames;
 		if (!stretch || frames.length === 0) return undefined;
-		const last = frameAt(frames, stretch.reached);
-		const first = frameAt(frames, stretch.start);
+		const last = frameAtPosition(frames, stretch.reached);
+		const first = frameAtPosition(frames, stretch.start);
 		// The last words of the stretch, up to the limit.
 		let from = last;
 		let words = (frames[last] as Frame).words;
@@ -185,7 +173,12 @@ export function createPassageTracker({
 			}
 		}
 		let count = 0;
-		for (let i = start; i <= last; i++) count += (frames[i] as Frame).words;
+		let read = 0;
+		for (let i = first; i <= last; i++) {
+			const { words } = frames[i] as Frame;
+			read += words;
+			if (i >= start) count += words;
+		}
 		const begins = (frames[start] as Frame).position;
 		const ends = (frames[last] as Frame).end;
 		const blocks: { kind: BlockKind; text: string }[] = [];
@@ -202,9 +195,8 @@ export function createPassageTracker({
 			start: begins,
 			end: ends,
 			words: count,
-			playedMs: playedMs(),
+			playedMs: read === 0 ? 0 : (playedMs() * count) / read,
 			blocks,
-			text: blocks.map((each) => each.text).join("\n\n"),
 		};
 	}
 

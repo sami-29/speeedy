@@ -112,7 +112,7 @@ const blanks = $derived(
 const ways = $derived(
 	CHECK_WAYS.filter((choice) => choice !== "blanks" || blanks.length),
 );
-// If indexing finishes late, typing or showing the text has already locked in the choice.
+// If counting finishes late, being in the field or showing the text has already locked in the choice.
 const way = $derived(ways.includes(preferred) ? preferred : "type");
 const accepted = $derived(
 	blanks.map(({ word }, i) => acceptsAnswer(word, guesses[i] ?? "", language)),
@@ -176,7 +176,7 @@ async function stop() {
 					<label class="label" for="check-notes">{m.check_type_task()}</label>
 					<textarea id="check-notes" rows="5" lang={tag} dir="auto" bind:value={answer}
 						autocomplete="off" spellcheck="false" onkeydown={leaveField}
-						oninput={() => { preferred = "type"; }}
+						onfocus={() => { preferred = "type"; }}
 						aria-describedby="check-private"></textarea>
 				</div>
 			{:else if way === "blanks"}
@@ -220,7 +220,7 @@ async function stop() {
 									{#if !accepted[i]}
 										<p class="correction text-ink-2">
 											{#if !guess.trim()}{m.check_empty()} {/if}
-											{m.check_blank_was()} <bdi lang={tag}>{blank.word}</bdi>.
+											{m.check_blank_was()} <bdi lang={tag}>{blank.word}</bdi>
 										</p>
 									{/if}
 								</div>
@@ -342,7 +342,7 @@ async function stop() {
 		resize: vertical;
 		background: var(--color-paper);
 		border: 2px solid var(--color-ink);
-		border-radius: var(--radius-card);
+		border-radius: var(--radius-control);
 		font-size: 1.125rem;
 		line-height: 1.5;
 	}

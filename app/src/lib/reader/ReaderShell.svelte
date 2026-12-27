@@ -213,7 +213,21 @@ let checkButton: HTMLButtonElement | undefined = $state();
 
 function refreshOffer() {
 	offer = checkOffered ? passages?.offer() : undefined;
-	if (offer && passages?.countOffer()) trackEvent("check_shown", {});
+	if (!offer) return;
+	if (passages?.countOffer()) trackEvent("check_shown", {});
+	counting ??= countWords(doc.blocks, language);
+	if (!frequencies && !countTimer) countBatch();
+}
+
+// Count the document's words once, in small batches, and only when a check is first offered.
+let counting: ReturnType<typeof countWords> | undefined;
+let countTimer: ReturnType<typeof setTimeout> | undefined;
+function countBatch() {
+	countTimer = setTimeout(() => {
+		const next = counting?.next();
+		if (next?.done) frequencies = next.value;
+		else countBatch();
+	}, 0);
 }
 
 $effect(() => {
@@ -429,19 +443,12 @@ onMount(() => {
 	focusOnPlay = loadFocusOnPlay(deviceStorage());
 	// A mode view plays the Engine from its own effect, which runs these handlers inside it;
 	// untrack keeps that effect from depending on the focus state it reads here.
-	passages = createPassageTracker({ engine, doc: untrack(() => doc) });
+	// Practice reads a built-in text, not one of the reader's own.
+	if (!practice)
+		passages = createPassageTracker({ engine, doc: untrack(() => doc) });
 	checkOffered = loadCheckOffered(deviceStorage());
-	// Index once, between frames. Opening a check only scans the passage.
-	const batches = countWords(doc.blocks, language);
-	let indexTimer: ReturnType<typeof setTimeout>;
-	function indexBatch() {
-		const next = batches.next();
-		if (next.done) frequencies = next.value;
-		else indexTimer = setTimeout(indexBatch, 0);
-	}
-	indexTimer = setTimeout(indexBatch, 0);
 	const stops = [
-		() => clearTimeout(indexTimer),
+		() => clearTimeout(countTimer),
 		() => passages?.dispose(),
 		engine.on("play", () =>
 			untrack(() => {
@@ -817,7 +824,10 @@ function onKeydown(event: KeyboardEvent) {
 	if (checking) {
 		if (event.key === "Escape") {
 			event.preventDefault();
-			void closeCheck();
+			// What opened over the panel closes first, so a draft outlives it.
+			if (settingsOpen) closeSettings();
+			else if (helpOpen) helpOpen = false;
+			else void closeCheck();
 		}
 		return;
 	}
@@ -1157,7 +1167,7 @@ const pauseView = $derived(
 		<!-- Before Go to, so that showing it moves nothing: the row is packed to the end, and
 		     while there is nothing to offer an unseen copy holds its width, so the row wraps
 		     the same way (with Undo jump beside it, say) whether the button is there or not. -->
-		{#if checkOffered}
+		{#if checkOffered && !practice}
 			{#if offer && !(offer.kind === "finish" && finish)}
 				{@render checkButtonView()}
 			{:else}

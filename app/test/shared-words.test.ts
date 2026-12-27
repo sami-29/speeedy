@@ -24,6 +24,15 @@ describe("shared words", () => {
 		expect(marked("κόσμοσ", "ΚΟΣΜΟΣ", "el")).toEqual(["κόσμοσ"]);
 	});
 
+	it("never marks English function words the detector's list leaves out", () => {
+		expect(
+			marked(
+				"So they all went up to meet them, and one of my boats can do it.",
+				"so all up them one my can do boats",
+			),
+		).toEqual(["boats"]);
+	});
+
 	it("keeps short repeated content words when there is a word list", () => {
 		expect(marked("cat ".repeat(6), "cat")).toEqual(Array(6).fill("cat"));
 		expect(marked("le café et la lune", "le cafe et la lune", "fr-CA")).toEqual(
