@@ -1,14 +1,15 @@
-import { comparisonKey, localeFor } from "./shared-words.ts";
+import { comparisonKey, localeFor, visible } from "./shared-words.ts";
 
 const letter = (text: string) => /^\p{L}/u.test(text);
 
 /** Only a letter may change. Skip the first difference, then the tails must match. */
 export function acceptsAnswer(
-	word: string,
+	printed: string,
 	answer: string,
 	language: string,
 ): boolean {
-	const guess = answer.trim();
+	const word = visible(printed);
+	const guess = visible(answer).trim();
 	if (!guess) return false;
 	const locale = localeFor(language);
 	const key = comparisonKey(locale.language || "en");

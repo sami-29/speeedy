@@ -5,6 +5,7 @@ import {
 	createManualClock,
 	type Engine,
 } from "@speeedy/engine";
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
 	createPassageTracker,
@@ -428,5 +429,220 @@ describe("what the tracker follows", () => {
 		expect(offer?.passage.blocks[0]?.text.startsWith("مرحبا بالعالم")).toBe(
 			true,
 		);
+	});
+});
+
+describe("the passage after any sequence of reading, jumps and checks", () => {
+	const kinds = [
+		"paragraph",
+		"paragraph",
+		"quote",
+		"list-item",
+		"heading",
+		"code",
+		"table-text",
+		"caption",
+		"image-placeholder",
+	] as const;
+	// Tokens with attached punctuation, other scripts, emoji and a dash on its own.
+	const tokens = [
+		"alpha",
+		"beta.",
+		"gamma,",
+		"δ",
+		"北京。",
+		"—",
+		"🐋",
+		"سَفَرٌ",
+		"Dr.",
+		"“q”",
+		"co-op",
+		"ฉัน",
+	];
+	const blockArb = fc.record({
+		kind: fc.constantFrom(...kinds),
+		count: fc.integer({ min: 1, max: 160 }),
+		offset: fc.integer({ min: 0, max: tokens.length - 1 }),
+	});
+	const stepArb = fc.oneof(
+		fc.record({
+			op: fc.constant("read" as const),
+			ms: fc.integer({ min: 1, max: 90_000 }),
+		}),
+		fc.record({ op: fc.constant("pause" as const) }),
+		fc.record({
+			op: fc.constant("seek" as const),
+			at: fc.double({ min: 0, max: 1, noNaN: true }),
+		}),
+		fc.record({
+			op: fc.constant("back" as const),
+			unit: fc.constantFrom("sentence", "paragraph"),
+		}),
+		fc.record({
+			op: fc.constant("skip" as const),
+			unit: fc.constantFrom("sentence", "paragraph"),
+		}),
+		fc.record({ op: fc.constant("check" as const) }),
+		fc.record({
+			op: fc.constant("rest" as const),
+			ms: fc.integer({ min: 1, max: 600_000 }),
+		}),
+	);
+
+	function blockOf(spec: {
+		kind: (typeof kinds)[number];
+		count: number;
+		offset: number;
+	}): Document["blocks"][number] {
+		if (spec.kind === "image-placeholder")
+			return { kind: "image-placeholder", alt: "a picture" };
+		const text = Array.from(
+			{ length: spec.count },
+			(_, i) => tokens[(spec.offset + i * 7) % tokens.length],
+		).join(" ");
+		if (spec.kind === "heading")
+			return { kind: "heading", level: 2, text, spans: [] };
+		if (spec.kind === "list-item")
+			return { kind: "list-item", depth: 0, ordered: false, text, spans: [] };
+		return { kind: spec.kind, text, spans: [] };
+	}
+
+	it("never holds over 1,500 words, never goes past what was shown, and its text is the words it counts", () => {
+		fc.assert(
+			fc.property(
+				fc.array(blockArb, { minLength: 1, maxLength: 14 }),
+				fc.integer({ min: 1, max: 4 }),
+				fc.array(stepArb, { minLength: 1, maxLength: 25 }),
+				(specs, chunkSize, steps) => {
+					const doc: Document = { version: 1, blocks: specs.map(blockOf) };
+					const settings = { ...STEADY, chunkSize };
+					const timeline = buildTimeline(doc, settings);
+					const frames = timeline.frames;
+					if (frames.length === 0) return true;
+					const clock = createManualClock();
+					const engine = createEngine({ clock, timeline, settings });
+					let wall = 0;
+					const tracker = createPassageTracker({
+						engine,
+						doc,
+						now: () => wall,
+					});
+					const indexOf = (at: { block: number; offset: number }) =>
+						frames.findLastIndex(
+							(frame) =>
+								frame.position.block < at.block ||
+								(frame.position.block === at.block &&
+									frame.position.offset <= at.offset),
+						);
+					// The furthest Frame the reader was shown, or stood on.
+					let furthest = -1;
+					engine.on("frameShown", ({ position }) => {
+						furthest = Math.max(furthest, indexOf(position));
+					});
+					engine.on("end", () => {
+						furthest = frames.length - 1;
+					});
+					for (const step of steps) {
+						if (step.op === "read") {
+							engine.play();
+							for (let left = step.ms; left > 0; left -= 1_000) {
+								const slice = Math.min(left, 1_000);
+								wall += slice;
+								clock.advance(slice);
+							}
+						} else if (step.op === "pause") engine.pause();
+						else if (step.op === "seek") {
+							const frame =
+								frames[
+									Math.min(
+										frames.length - 1,
+										Math.floor(step.at * frames.length),
+									)
+								];
+							if (frame) engine.seek(frame.position);
+						} else if (step.op === "back") engine.back(step.unit);
+						else if (step.op === "skip") engine.skip(step.unit);
+						else if (step.op === "check") {
+							engine.pause();
+							tracker.checked();
+						} else wall += step.ms;
+
+						if (engine.position)
+							furthest = Math.max(furthest, indexOf(engine.position));
+						if (engine.playing && tracker.offer()) return false;
+						const passage = tracker.passage();
+						if (!passage) continue;
+						const last = frames[furthest]?.end;
+						// Hand calculation: the words of its Frames, and the words of its own text
+						// read one at a time, both equal `words`, which is at most 1,500.
+						const first = indexOf(passage.start);
+						const final = indexOf({
+							block: passage.end.block,
+							offset: passage.end.offset - 1,
+						});
+						let words = 0;
+						for (let i = first; i <= final; i++) words += frames[i]?.words ?? 0;
+						const reread = buildTimeline(
+							{
+								version: 1,
+								blocks: passage.blocks.map((block) => {
+									if (block.kind === "heading")
+										return {
+											kind: "heading",
+											level: 1,
+											text: block.text,
+											spans: [],
+										};
+									if (block.kind === "list-item")
+										return {
+											kind: "list-item",
+											depth: 0,
+											ordered: false,
+											text: block.text,
+											spans: [],
+										};
+									return {
+										kind: block.kind,
+										text: block.text,
+										spans: [],
+									} as Document["blocks"][number];
+								}),
+							},
+							{ ...STEADY, chunkSize: 1 },
+						);
+						if (
+							passage.words < 1 ||
+							passage.words > MAX_PASSAGE_WORDS ||
+							words !== passage.words ||
+							reread.frames.length !== passage.words ||
+							(last &&
+								(passage.end.block > last.block ||
+									(passage.end.block === last.block &&
+										passage.end.offset > last.offset)))
+						)
+							return false;
+					}
+					return true;
+				},
+			),
+			{ seed: 51, numRuns: 300 },
+		);
+	});
+
+	it("holds exactly 1,500 words from the paragraph start, and 1,491 from a sentence when one more word is read", () => {
+		// Sentences of ten words: p0w10., p0w20., ... A paragraph of 1,500 words fits whole.
+		const whole = setup(documentOf(1_500));
+		whole.read(200_000);
+		const fits = whole.tracker.passage();
+		expect(fits?.words).toBe(1_500);
+		expect(fits?.start).toEqual({ block: 0, offset: 0 });
+		// With 1,501 words the first word drops. The first sentence start after it is word 11
+		// (the one after p0w10.), so 1,501 - 10 = 1,491 words remain.
+		const over = setup(documentOf(1_501));
+		over.read(200_000);
+		const passage = over.tracker.passage();
+		expect(passage?.words).toBe(1_491);
+		expect(passage?.blocks[0]?.text.startsWith("p0w11 ")).toBe(true);
+		expect(passage?.blocks.at(-1)?.text.endsWith("p0w1501.")).toBe(true);
 	});
 });

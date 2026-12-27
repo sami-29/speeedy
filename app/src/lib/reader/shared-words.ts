@@ -6,6 +6,12 @@ import { stopwords } from "@speeedy/parsers/language";
 const ACCENTS =
 	/[\u0300-\u036f\u0591-\u05bd\u05bf-\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed]/g;
 
+/** Characters nobody sees or types: the soft hyphen, zero-width marks and joiners, and the
+ * marks that set a direction. */
+const INVISIBLE = /[\u00ad\u200b-\u200f\u2060\ufeff]/g;
+
+export const visible = (text: string) => text.replace(INVISIBLE, "");
+
 type Part = { text: string; shared: boolean };
 
 export function localeFor(language: string) {
@@ -18,11 +24,11 @@ export function localeFor(language: string) {
 
 export function comparisonKey(base: string) {
 	return (word: string) =>
-		word
+		visible(word)
 			.toLocaleLowerCase(base)
 			.normalize("NFD")
 			.replace(ACCENTS, "")
-			.replaceAll("’", "'")
+			.replace(/[’\u02bc]/g, "'")
 			.replaceAll("ß", "ss")
 			.replaceAll("ς", "σ");
 }
@@ -76,7 +82,7 @@ export function sharedWords(
 	// Keep numbers and rare one-character words (e.g. 猫).
 	const needed = new Set<string>();
 	for (const [word, count] of counts) {
-		if (!word || common.has(word)) continue;
+		if (!/[\p{L}\p{N}]/u.test(word) || common.has(word)) continue;
 		if (
 			(!locale.language || !list) &&
 			count >= 5 &&

@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { sharedWords } from "../src/lib/reader/shared-words.ts";
 
@@ -105,5 +106,145 @@ describe("shared words", () => {
 		expect(marked(original, `${"other ".repeat(100_000)}item1499`)).toEqual([
 			"item1499",
 		]);
+	});
+});
+
+describe("shared words: gate properties", () => {
+	const languages = [
+		"en",
+		"tr",
+		"und",
+		"ja",
+		"th",
+		"ar",
+		"he",
+		"hi",
+		"ko",
+		"bad tag",
+		"en_US",
+		"",
+	];
+	const joined = (blocks: { text: string }[][]) =>
+		blocks.map((parts) => parts.map((part) => part.text).join(""));
+
+	it("gives back each block exactly, whatever the text, answer and language tag", () => {
+		fc.assert(
+			fc.property(
+				fc.array(fc.string({ unit: "binary", maxLength: 40 }), {
+					maxLength: 3,
+				}),
+				fc.oneof(
+					fc.constantFrom("", "   ", "!!!"),
+					fc.string({ unit: "binary", maxLength: 40 }),
+				),
+				fc.constantFrom(...languages),
+				(texts, answer, language) => {
+					const parts = sharedWords(
+						texts.map((text) => ({ text })),
+						answer,
+						language,
+					);
+					return (
+						JSON.stringify(joined(parts)) === JSON.stringify(texts) &&
+						parts.every((block) => block.every((part) => part.text !== ""))
+					);
+				},
+			),
+			{ seed: 31, numRuns: 1500 },
+		);
+	});
+
+	it("marks nothing for an answer made only of spaces and punctuation", () => {
+		const punctuation = [..." .,;:!?-–—…()[]{}'\"“”‘’«»¿¡/\\|*#&@%$+=<>~^`·"];
+		fc.assert(
+			fc.property(
+				fc.string({ unit: "binary", maxLength: 40 }),
+				fc.array(fc.constantFrom(...punctuation), { maxLength: 12 }),
+				fc.constantFrom(...languages),
+				(text, marks, language) => {
+					const original = `${text} ${marks.join(" ")} ${marks.join("")}`;
+					const parts = sharedWords(
+						[{ text: original }],
+						marks.join(" "),
+						language,
+					);
+					return parts.every((block) => block.every((part) => !part.shared));
+				},
+			),
+			{ seed: 32, numRuns: 1500 },
+		);
+	});
+
+	it("marks a word only if the reader wrote it, ignoring case and accents", () => {
+		// Hand-folded: lower case, accents off. "7.5" and "12" are different numbers.
+		const fold = (word: string) =>
+			word
+				.toLowerCase()
+				.normalize("NFD")
+				.replace(/[\u0300-\u036f]/g, "");
+		const original = [
+			"zorp",
+			"Qux",
+			"bläh",
+			"BLÄH",
+			"blah",
+			"zor",
+			"7",
+			"7.5",
+			"12",
+			"北",
+			"猫",
+		];
+		const written = [
+			"zorp",
+			"qux",
+			"blah",
+			"bläh",
+			"zor",
+			"7",
+			"7.5",
+			"北",
+			"猫",
+		];
+		fc.assert(
+			fc.property(
+				fc.array(fc.constantFrom(...original), { minLength: 1, maxLength: 12 }),
+				fc.array(fc.constantFrom(...written), { maxLength: 6 }),
+				(text, answer) => {
+					const wrote = new Set(answer.map(fold));
+					const parts = sharedWords(
+						[{ text: text.join(" ") }],
+						answer.join(" "),
+						"und",
+					);
+					return parts
+						.flat()
+						.filter((part) => part.shared)
+						.every((part) => wrote.has(fold(part.text)));
+				},
+			),
+			{ seed: 33, numRuns: 2000 },
+		);
+	});
+});
+
+describe("gate findings: shared words that are wrong", () => {
+	it("marks a word the reader wrote even when the book has a soft hyphen in it", () => {
+		// U+00AD is invisible except at a line break (Unicode Standard, section 23.2).
+		expect(marked("An ex\u00adample here", "example")).toEqual([
+			"ex\u00adample",
+		]);
+	});
+
+	it("marks nothing for an answer of underscores, which is punctuation", () => {
+		// "Name: ____" is a blank line in a form or Markdown rule, never a word.
+		expect(marked("Name: ____ Date: ____", "____")).toEqual([]);
+		expect(marked("Name: __ Date: __", "__")).toEqual([]);
+	});
+
+	it("marks the Ukrainian apostrophe whichever of its forms was typed", () => {
+		// U+02BC is the apostrophe of Ukrainian books; keyboards type U+0027 or U+2019.
+		expect(marked("м\u02bcяч", "м'яч", "uk")).toEqual(["м\u02bcяч"]);
+		expect(marked("п\u02bcять", "п\u2019ять", "uk")).toEqual(["п\u02bcять"]);
 	});
 });

@@ -96,16 +96,21 @@ export function pickBlanks(
 			const sentence = { block, text, start, keys: new Set<string>() };
 			const repeated = new Set<string>();
 			const candidates: Candidate[] = [];
+			const whole = new Set<string>();
 			for (const { segment: word, index, isWordLike } of words.segment(text)) {
 				if (!isWordLike) continue;
 				const id = key(word);
-				if (sentence.keys.has(id)) repeated.add(id);
-				sentence.keys.add(id);
+				whole.add(id);
+				// "Marta's" and "O'Connor" show the reader "Marta" and "Connor" too.
+				for (const shown of new Set([id, ...id.split("'")])) {
+					if (sentence.keys.has(shown)) repeated.add(shown);
+					sentence.keys.add(shown);
+				}
 				if (common.has(id) || seen.has(id) || !/[\p{L}\p{N}]/u.test(id))
 					continue;
 				const rank = /^\p{N}/u.test(word)
 					? 2
-					: sentence.keys.size > 1 && /^\p{Lu}/u.test(word)
+					: whole.size > 1 && /^\p{Lu}/u.test(word)
 						? 1
 						: 0;
 				candidates.push({
@@ -117,7 +122,7 @@ export function pickBlanks(
 					frequency: counts.get(id) ?? 0,
 				});
 			}
-			if (sentence.keys.size < 2) continue;
+			if (whole.size < 2) continue;
 			const unique = candidates.filter((c) => !repeated.has(c.id));
 			if (unique.length) choices.push(unique);
 		}
