@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - The reader's settings panel now uses larger headings in sentence case. The Close button fits on one line.
+- **Listen** keeps more of the text on screen. Open Voice to change the voice or speed, download a voice or set a sleep timer.
 - Speeedy may now show small promotions for other projects I make. There are still no third-party ads. Plus turns these promotions off unless you choose to see them.
 - **Punctuation pauses**: dashes and the first word of a list item now hold like commas and paragraphs, and turning on the comma pause holds commas and semicolons more strongly than before.
 - **Reading starts in the Library**: the Speeedy name inside the app opens it, and so does the reader when it has nothing open. One box takes pasted text, a file or "Try the demo", and pasting anywhere on the page fills it. Your recent texts are cards that resume in one tap, with the table a click away. On your first visit, one line offers the dyslexia-friendly font.

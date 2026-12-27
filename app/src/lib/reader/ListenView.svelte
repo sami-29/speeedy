@@ -532,6 +532,7 @@ function changeRate(direction: 1 | -1) {
 >
 	{#snippet below()}
 		<ListenControls
+			{canSpeak}
 			voices={offered}
 			servers={sample ? sampleVoices : plus ? serverVoices : []}
 			english={code === "en"}

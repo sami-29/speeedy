@@ -102,6 +102,7 @@ async function openListen(page: Page, text: string) {
 	await expect(word(page)).toHaveText(/\S/, { timeout: 15_000 });
 	await listenButton(page).click();
 	await expect(pane(page)).toBeVisible();
+	await page.getByRole("button", { name: /^Voice / }).click();
 }
 
 test.describe("Listen sleep timer", () => {
@@ -119,6 +120,27 @@ test.describe("Listen sleep timer", () => {
 			"End of chapter",
 		]);
 		await expect(sleepTimer(page)).toHaveValue("off");
+	});
+
+	test("a running timer shows while Voice is closed", async ({ page }) => {
+		await stubSpeech(page);
+		await openListen(page, sentences(3));
+		const voice = page.getByRole("button", { name: /^Voice / });
+		const note = page.getByTestId("listen-sleep-note");
+
+		await sleepTimer(page).selectOption({ label: "15 minutes" });
+		await voice.click();
+		await expect(note).toHaveText("Stops in 15 min");
+
+		await voice.click();
+		await sleepTimer(page).selectOption({ label: "End of chapter" });
+		await voice.click();
+		await expect(note).toHaveText("Stops at the end of the chapter");
+
+		await voice.click();
+		await sleepTimer(page).selectOption({ label: "Off" });
+		await voice.click();
+		await expect(note).toHaveCount(0);
 	});
 
 	test("after 15 minutes it pauses on the current word and keeps the Position", async ({
@@ -159,6 +181,7 @@ test.describe("Listen sleep timer", () => {
 		});
 		await expect(word(page)).toHaveText("Alpha");
 		await listenButton(page).click();
+		await page.getByRole("button", { name: /^Voice / }).click();
 		await sleepTimer(page).selectOption({ label: "End of chapter" });
 		await play(page).click();
 		await expect(pause(page)).toBeVisible();
@@ -200,6 +223,7 @@ test.describe("Listen sleep timer", () => {
 		await page.getByRole("button", { name: /Welcome to Speeedy/ }).click();
 		await expect(word(page)).toHaveText(/\S/);
 		await listenButton(page).click();
+		await page.getByRole("button", { name: /^Voice / }).click();
 		await sleepTimer(page).selectOption({ label: "15 minutes" });
 
 		await page.clock.fastForward("14:30");

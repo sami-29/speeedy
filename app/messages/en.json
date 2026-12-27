@@ -723,6 +723,7 @@
 	"listen_sleep_hour": "1 hour",
 	"listen_sleep_chapter": "End of chapter",
 	"listen_sleep_left": "Stops in {minutes} min",
+	"listen_sleep_left_chapter": "Stops at the end of the chapter",
 	"listen_note_voice": "This text is in {language}. The voice is {voice}.",
 	"listen_note_no_voice": "This browser has no voice for {language}. Its default voice reads the text.",
 	"listen_note_sentence": "This voice highlights the sentence being read.",

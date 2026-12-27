@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from "#lib/Icon.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import type { OnDeviceState } from "#lib/voice/on-device.ts";
 import VoiceHours from "#lib/voice/VoiceHours.svelte";
@@ -8,6 +9,7 @@ import { SLEEP_MINUTES, type SleepChoice } from "./listen/sleep.ts";
 import type { VoiceLike } from "./listen/voices.ts";
 
 let {
+	canSpeak,
 	voices,
 	servers,
 	english,
@@ -30,6 +32,7 @@ let {
 	ondownload = () => {},
 	deviceNote = null,
 }: {
+	canSpeak: boolean;
 	/** The voices to choose from. */
 	voices: readonly VoiceLike[];
 	servers: readonly VoiceLike[];
@@ -63,16 +66,23 @@ let {
 	deviceNote?: string | null;
 } = $props();
 
+let open = $derived(!canSpeak);
+
 const asChoice = (value: string): SleepChoice =>
 	value === "chapter"
 		? value
 		: (SLEEP_MINUTES.find((minutes) => String(minutes) === value) ?? "off");
 
-const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
-/** Offered for download until it is downloaded; while the cache is read, nothing shows. */
-const offerDownload = $derived(
-	device?.phase === "absent" || device?.phase === "downloading",
+/** What stops the voice, for the closed Voice row: a running timer must never be out of sight. */
+const sleepNote = $derived(
+	sleepMinutes !== null
+		? m.listen_sleep_left({ minutes: sleepMinutes })
+		: sleep === "chapter"
+			? m.listen_sleep_left_chapter()
+			: null,
 );
+
+const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
 const downloading = $derived(device?.phase === "downloading");
 const share = $derived(
 	device && device.totalBytes > 0
@@ -81,11 +91,10 @@ const share = $derived(
 );
 </script>
 
-<div role="group" aria-label={m.listen_settings_label()} class="settings" data-testid="listen-settings">
-	<div class="row pick">
-		<label class="label" for="listen-voice">{m.listen_voice()}</label>
+{#snippet options()}
+	<div class="row voice">
 		<select
-			id="listen-voice"
+			aria-label={m.listen_voice()}
 			class="select border-2 border-ink bg-paper text-ink"
 			value={pending ?? selected?.voiceURI ?? ""}
 			onchange={(event) => onvoice(event.currentTarget.value || undefined)}
@@ -124,39 +133,13 @@ const share = $derived(
 	{#if hours}
 		<div class="row"><VoiceHours {hours} /></div>
 	{/if}
-	{#if device && offerDownload}
+	{#if device?.phase === "absent"}
 		<div class="row device" data-testid="listen-device">
-			<span id="listen-device-label" class="label">{m.listen_on_device()}</span>
-			{#if downloading}
-				<div
-					class="track"
-					role="progressbar"
-					aria-labelledby="listen-device-label"
-					aria-valuemin={0}
-					aria-valuemax={100}
-					aria-valuenow={Math.round(share * 100)}
-					aria-valuetext={m.listen_on_device_progress({
-						loaded: megabytes(device.loaded),
-						size: device.totalLabel,
-					})}
-				>
-					<div class="fill" style:transform="scaleX({share})"></div>
-				</div>
-			{:else}
-				<button type="button" class="ghost" onclick={() => ondownload()}>
-					{m.listen_on_device_download({ size: device.totalLabel })}
-				</button>
-			{/if}
-			<p class="caption about text-ink-2">
-				{#if downloading}
-					{m.listen_on_device_progress({
-						loaded: megabytes(device.loaded),
-						size: device.totalLabel,
-					})}
-				{:else}
-					{m.listen_on_device_about({ size: device.totalLabel })}
-				{/if}
-			</p>
+			<span class="label">{m.listen_on_device()}</span>
+			<button type="button" class="ghost" onclick={() => ondownload()}>
+				{m.listen_on_device_download({ size: device.totalLabel })}
+			</button>
+			<p class="caption about text-ink-2">{m.listen_on_device_about({ size: device.totalLabel })}</p>
 		</div>
 	{/if}
 	<div class="row">
@@ -208,6 +191,46 @@ const share = $derived(
 			{/if}
 		</div>
 	{/if}
+{/snippet}
+
+<div role="group" aria-label={m.listen_settings_label()} class="settings" data-testid="listen-settings">
+	<button
+		type="button"
+		class="row disclosure"
+		aria-expanded={open}
+		aria-controls="listen-options"
+		onclick={() => (open = !open)}
+	>
+		<span class="label">{m.listen_voice()}</span>
+		<span class="caption text-ink-2">
+			{selected?.name ?? m.listen_voice_default()}
+			{#if sleepNote && !open}
+				<span class="block" data-testid="listen-sleep-note">{sleepNote}</span>
+			{/if}
+		</span>
+		<Icon name={open ? "minus" : "plus"} size={20} />
+	</button>
+	{#if device && downloading}
+		{@const progress = m.listen_on_device_progress({ loaded: megabytes(device.loaded), size: device.totalLabel })}
+		<div class="row device" data-testid="listen-device">
+			<span id="listen-device-label" class="label">{m.listen_on_device()}</span>
+			<div
+				class="track"
+				role="progressbar"
+				aria-labelledby="listen-device-label"
+				aria-valuemin={0}
+				aria-valuemax={100}
+				aria-valuenow={Math.round(share * 100)}
+				aria-valuetext={progress}
+			>
+				<div class="fill" style:transform="scaleX({share})"></div>
+			</div>
+			<p class="caption about text-ink-2">{progress}</p>
+		</div>
+	{/if}
+	<div id="listen-options" hidden={!open}>
+		{@render options()}
+	</div>
 	<div class="notes" role="status">
 		{#if serverNote}
 			<p class="caption note text-ink-2">{serverNote}</p>
@@ -235,7 +258,29 @@ const share = $derived(
 <style>
 	.settings {
 		display: grid;
-		border-top: var(--rule-heavy) solid var(--color-ink);
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.row.disclosure {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		column-gap: var(--spacing-s-1);
+		text-align: start;
+		cursor: pointer;
+		overflow-wrap: anywhere;
+	}
+
+	.disclosure:hover {
+		background: var(--color-paper-2);
+	}
+
+	.row.voice {
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: var(--spacing-s-1);
+	}
+
+	.voice .select {
+		width: 100%;
+		font-size: 1rem;
 	}
 
 	.row {

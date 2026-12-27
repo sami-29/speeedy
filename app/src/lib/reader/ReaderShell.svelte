@@ -1437,6 +1437,7 @@ const pauseView = $derived(
 		/* No Speed Zones (Listen): drop their row, so its gap does not take room from the
 		   text above on a small phone. */
 		.controls:has(> .zones:empty) {
+			padding-block: var(--spacing-s-1) max(var(--spacing-s-1), env(safe-area-inset-bottom));
 			grid-template-areas:
 				"transport transport"
 				"speed place"
