@@ -2,9 +2,9 @@
 
 **Open-source speed reader in your browser: one word at a time, at a pace you choose.**
 
-Paste text or open a file and read it with RSVP (Rapid Serial Visual Presentation): each word appears in the same spot, lined up on its ORP (Optimal Recognition Point) letter. Free, with no third-party ads and no account. Files and pasted text are read in your browser and never uploaded. Anonymous usage events and crash reports go through Speeedy's server without your IP address and never include what you read; the [privacy policy](https://speeedy.app/privacy) says what is collected and [the event list](https://speeedy.app/privacy/events) names every event.
+Paste text or open a file and read it with RSVP (Rapid Serial Visual Presentation): each word appears in the same spot, lined up on its ORP (Optimal Recognition Point) letter. Free, with no third-party ads and no account. Files and pasted text are read in your browser and stay on your device, unless you have Plus and turn on Sync or a server voice, which send text to Speeedy's server. Anonymous usage events and crash reports go through Speeedy's server without your IP address and never include what you read; the [privacy policy](https://speeedy.app/privacy) says what is collected and [the event list](https://speeedy.app/privacy/events) names every event.
 
-→ **[speeedy.app](https://speeedy.app)**
+**[speeedy.app](https://speeedy.app)**
 
 > **Support the project:** if Speeedy helps you read, see [the ways to help](https://speeedy.app/support).
 
@@ -27,13 +27,15 @@ PDF, EPUB, DOCX, DOC, ODT, RTF, MOBI, AZW3, FB2, HTML, Markdown, CSV and plain t
 - The theme's font, five monospace fonts or OpenDyslexic, with text size, weight, letter spacing and ORP offset and colour
 - Bionic emphasis, peripheral context words, and colours for quotes and asides
 - Colour tints (peach, mint, parchment), offered for comfort only: the evidence that tints help reading is weak
-- Three Themes (Speeedy, Editorial, Cozy), each in light and dark
+- Three Themes (Speeedy, Editorial, Cozy), each in light and dark, and an editor for your own colours (saving them is part of Plus)
 - Focus mode, a Pomodoro timer, interface sounds, a per-word tick and ambient noise (white, pink, brown, rain, café, fire)
 
 ### Progress
 - A [reading speed test](https://speeedy.app/reading-speed-test) with comprehension questions
 - Stats, Streaks, a daily goal and achievements
 - Training drills: speed sprints and chunk-width practice
+- The Course: seven short Lessons on choosing a pace that suits the text (the first two are free)
+- Check yourself: after a few minutes of reading, type what you remember or fill in missing words, then compare with the text
 - A Library that keeps your place in every text, with backup and restore as one file
 
 ### Also
@@ -41,7 +43,7 @@ PDF, EPUB, DOCX, DOC, ODT, RTF, MOBI, AZW3, FB2, HTML, Markdown, CSV and plain t
 - An installable PWA that works offline
 - A browser extension that sends the current page to the reader
 - [Learn](https://speeedy.app/learn): short articles on what the reading research says, with sources
-- **Plus** (paid, optional, checkout not open yet): syncs your Library, Positions and stats between devices and adds server voices. Everything that runs on your device stays free.
+- **[Plus](https://speeedy.app/plus)** (paid, optional): syncs your Library, your place in each text and your stats between devices, and adds server voices, saved Custom Themes and Lessons 3 to 7 of the Course. Every feature that is or has been free in Speeedy 2.0 stays free.
 - Speeedy 1.x stays available at [`/classic`](https://speeedy.app/classic/), and a returning reader's 1.x Library is carried over to 2.0
 
 Speed reading has limits: comprehension tends to fall as speed rises well above your normal pace. The [Learn](https://speeedy.app/learn) articles cover what the studies found.
@@ -104,6 +106,6 @@ This project follows [Semantic Versioning](https://semver.org). See [CHANGELOG.m
 
 ## License
 
-[MIT](LICENSE) — free to use, modify, and distribute.
+[MIT](LICENSE): free to use, modify and distribute.
 
 The licence does not cover the Speeedy name or logo. Self-hosting is tolerated, not supported: there is no setup guide and no help running your own copy.

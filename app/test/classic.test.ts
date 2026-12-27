@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	CLASSIC_STATIC_DIRECTORY,
 	classicNeedsBuild,
@@ -8,6 +8,9 @@ import {
 import { sourcemapPlan } from "../scripts/sourcemaps-plan.ts";
 import { headersFor, parseHeaders } from "../scripts/static-headers.ts";
 import { precacheList } from "../src/lib/pwa/precache.ts";
+
+// These read whole source trees, which takes over 5 s on a busy disk.
+vi.setConfig({ testTimeout: 60_000 });
 
 const root = join(import.meta.dirname, "../..");
 const classic = join(root, "classic");

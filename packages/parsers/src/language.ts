@@ -104,6 +104,11 @@ const LATIN_STOPWORDS: Record<string, ReadonlySet<string>> = {
 	),
 };
 
+/** Common words for a base language code, where the detector has a list. */
+export function stopwords(language: string): ReadonlySet<string> | undefined {
+	return LATIN_STOPWORDS[language] ?? CYRILLIC_STOPWORDS[language];
+}
+
 /** Letters that point at one language, used to settle close stopword scores. */
 const MARKER_LETTERS: Record<string, RegExp> = {
 	tr: /[ıİğĞşŞ]/g,

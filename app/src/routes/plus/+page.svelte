@@ -57,6 +57,7 @@ const free = [
 	m.plus_free_modes(),
 	m.plus_free_listen(),
 	m.plus_free_themes(),
+	m.plus_free_check(),
 	m.plus_free_library(),
 	m.plus_free_stats(),
 	m.plus_free_course(),

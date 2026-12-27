@@ -143,6 +143,37 @@ Sent by: the app. Schema version 1.
 | `lesson` | whole number from 1 to 7 | yes |
 | `exp_pipeline_check` | one of `off`, `on` | no |
 
+## `check_shown`
+
+The Check yourself button was offered, counted once for each part read. Nothing else is sent.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `check_opened`
+
+A reader opened Check yourself, counted once for each part read. Nothing else is sent.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `check_finished`
+
+A reader showed the text again in Check yourself, counted once for each part read. Carries which way they chose (typing, filling in blanks or just thinking) and nothing about what they wrote, how much, or how it compared.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `way` | one of `type`, `blanks`, `think` | yes |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
 ## `listen_start`
 
 A reader started Listen on a text. Carries the text's language as one of a fixed list (`other` for the rest) and nothing else: no voice, no title, no text.

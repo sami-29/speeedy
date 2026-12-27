@@ -46,6 +46,8 @@ let {
 	silent,
 	focusOnPlay,
 	onfocusonplay,
+	checkOffered,
+	oncheckoffered,
 	snapshot,
 	onapply,
 }: {
@@ -62,6 +64,9 @@ let {
 	silent: boolean;
 	focusOnPlay: boolean;
 	onfocusonplay: (on: boolean) => void;
+	/** Whether Check yourself is offered, kept on this device. */
+	checkOffered: boolean;
+	oncheckoffered: (on: boolean) => void;
 	/** Everything a preset keeps, as it is now. */
 	snapshot: () => PresetSnapshot;
 	onapply: (preset: PresetSource) => void;
@@ -81,6 +86,7 @@ function closeResetDialog() {
 function confirmResetAll() {
 	onchange({ ...DEFAULT_READER_SETTINGS });
 	onfocusonplay(false);
+	oncheckoffered(true);
 	status = m.reader_reset_done();
 	resetDialog?.close();
 }
@@ -341,6 +347,16 @@ function remove(preset: Preset) {
 				/>
 				{m.reader_focus_on_play()}
 			</label>
+			<label class="check label">
+				<input
+					type="checkbox"
+					checked={checkOffered}
+					aria-describedby="check-offer-note"
+					onchange={(event) => oncheckoffered(event.currentTarget.checked)}
+				/>
+				{m.check_setting()}
+			</label>
+			<p id="check-offer-note" class="caption text-ink-2">{m.check_setting_note()}</p>
 			<label class="check label">
 				<input
 					type="checkbox"

@@ -24,6 +24,7 @@ export {
 	type EngineEventName,
 	type EngineEvents,
 	type EngineOptions,
+	frameAtPosition,
 } from "./engine";
 export { localDate, shiftDate } from "./local-date";
 export {

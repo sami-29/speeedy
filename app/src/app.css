@@ -576,6 +576,23 @@ main[data-enter] {
 	}
 }
 
+/* A button that reads as a link: underlined at 2px, hover turns red-ink (DESIGN.md, Buttons). */
+@utility text-button {
+	display: inline-flex;
+	align-items: center;
+	min-height: 44px;
+	font-size: 0.9375rem;
+	font-weight: 650;
+	text-decoration: underline;
+	text-decoration-thickness: 2px;
+	text-underline-offset: 0.2em;
+	cursor: pointer;
+
+	&:hover {
+		color: var(--color-red-ink);
+	}
+}
+
 /* A bordered row of segments. The row takes the theme's rounding; inside it only the outer
    corners of the end segments follow, so a pressed segment fills the row cleanly. Nothing
    is clipped, so focus rings stay whole. */
@@ -759,7 +776,12 @@ header,
 	flex-shrink: 0;
 }
 
-:root[data-reader] main > [data-reading-area] {
+:root[data-reader] main > [data-stage] {
+	flex: 1 1 0;
+	min-height: 0;
+}
+
+:root[data-reader] main > [data-stage] > [data-reading-area] {
 	flex: 1 1 0;
 	min-height: 0;
 }
