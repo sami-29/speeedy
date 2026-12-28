@@ -114,6 +114,38 @@ test.describe("front door: prerendered HTML", () => {
 	});
 });
 
+test.describe("Free and Plus", () => {
+	test("Start reading free takes the keyboard to the paste box", async ({
+		page,
+	}) => {
+		await openHydrated(page, "/");
+		const link = page.getByRole("link", { name: "Start reading free" });
+		await link.focus();
+		await page.keyboard.press("Enter");
+		await expect(
+			page.getByRole("textbox", { name: "Text to read" }),
+		).toBeFocused();
+		await page.keyboard.press("Tab");
+		await expect(
+			page.getByRole("button", { name: "Start", exact: true }),
+		).toBeFocused();
+	});
+
+	test("the Android app offers Free without any payment copy", async ({
+		page,
+	}) => {
+		await openHydrated(page, "/?ref=twa");
+		const plans = page.locator("#plus");
+		await expect(plans).toContainText("on-device Kokoro voice");
+		await expect(
+			plans.getByRole("link", { name: "Start reading free" }),
+		).toBeVisible();
+		await expect(plans).not.toContainText(/\$|Plus|checkout|launch offer/i, {
+			useInnerText: true,
+		});
+	});
+});
+
 test.describe("paste or drop box", () => {
 	test("paste, Start opens the reader and reads the text", async ({ page }) => {
 		await openHydrated(page, "/");

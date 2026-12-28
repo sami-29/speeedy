@@ -5,6 +5,7 @@ import { plusFigures } from "#lib/legal/figures.ts";
 import { PLUS_ON_SALE } from "#lib/legal/status.ts";
 import NewsletterForm from "#lib/NewsletterForm.svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { freeFeatures, plusFeatures } from "#lib/plus-features.ts";
 import Seo from "#lib/Seo.svelte";
 import { plusOffer } from "#lib/support.ts";
 import { visitContext } from "#lib/visit.ts";
@@ -23,49 +24,8 @@ onMount(() => {
 	return watchLaunchOffer(markLaunchOffer);
 });
 
-const rows = [
-	{
-		id: "sync",
-		figure: figures.sync,
-		title: m.plus_sync_title(),
-		text: m.plus_sync_text({ sync: figures.sync }),
-	},
-	{
-		id: "voices",
-		figure: m.plus_voices_figure({ hours: figures.hours }),
-		title: m.plus_voices_title(),
-		text: m.plus_voices_text({ hours: figures.hours }),
-	},
-	{
-		id: "themes",
-		figure: m.plus_themes_figure(),
-		title: m.plus_themes_title(),
-		text: m.plus_themes_text(),
-	},
-	{
-		id: "course",
-		figure: m.plus_course_figure(),
-		title: m.plus_course_title(),
-		text: m.plus_course_text(),
-	},
-	{
-		id: "priority",
-		figure: "First",
-		title: "Priority feedback & roadmap",
-		text: "Bug reports and feature requests from Plus readers jump to the front of the queue and directly shape what ships next.",
-	},
-];
-
-const free = [
-	m.plus_free_modes(),
-	m.plus_free_listen(),
-	m.plus_free_themes(),
-	m.plus_free_check(),
-	m.plus_free_library(),
-	m.plus_free_stats(),
-	m.plus_free_course(),
-	m.plus_free_ads(),
-];
+const rows = plusFeatures(figures);
+const free = freeFeatures();
 </script>
 
 <Seo title={m.plus_title()} description={m.plus_description()} path="/plus" />

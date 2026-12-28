@@ -15,14 +15,14 @@ async function openAt(page: Page, path: string, time: number) {
 	await page.goto(path);
 }
 
-/** The part of the card a reader sees, without the hidden other price. */
+/** The part of the comparison a reader sees, without the hidden other price. */
 const seen = (card: Locator) =>
 	// biome-ignore lint/performance/useDomNodeTextContent: textContent would include the hidden price.
 	card.evaluate((el) => (el as HTMLElement).innerText);
 
 test.describe("the launch offer (ticket 136)", () => {
-	for (const [path, card, pill] of [
-		["/", homePlus, "Launch offer · Save $20"],
+	for (const [path, card, offer] of [
+		["/", homePlus, "Launch offer"],
 		["/plus", plusPrice, "Save $20 · Until 16 January 2027, 23:59 UTC"],
 	] as const) {
 		test(`${path} shows it one second before the end and drops it at the end while left open`, async ({
@@ -31,7 +31,11 @@ test.describe("the launch offer (ticket 136)", () => {
 			// A minute's margin for the page to load before the clock stops.
 			await openAt(page, path, END - 60_000);
 			await page.clock.pauseAt(END - 1000);
-			await expect(card(page)).toContainText(pill, { useInnerText: true });
+			await expect(card(page)).toContainText(offer, { useInnerText: true });
+			await expect(card(page)).toContainText("$40", { useInnerText: true });
+			await expect(card(page)).toContainText("first year", {
+				useInnerText: true,
+			});
 			await expect(card(page)).toContainText(
 				"Until 16 January 2027, 23:59 UTC",
 				{
@@ -52,7 +56,9 @@ test.describe("the launch offer (ticket 136)", () => {
 	}) => {
 		await openAt(page, "/", END);
 		expect(await seen(homePlus(page))).not.toMatch(OFFER);
-		await expect(homePlus(page)).toContainText("$6/mo");
+		await expect(homePlus(page)).toContainText("$6 a month", {
+			useInnerText: true,
+		});
 		await page.goto("/plus");
 		expect(await seen(plusPrice(page))).not.toMatch(OFFER);
 		await expect(plusPrice(page)).toContainText("$6 a month");

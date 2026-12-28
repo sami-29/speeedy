@@ -8,6 +8,7 @@ import type { DocumentMeta } from "#lib/library/store.ts";
 import PasteBox from "#lib/PasteBox.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
+import { freeFeatures, plusFeatures } from "#lib/plus-features.ts";
 import { startDemo, startReader } from "#lib/reader/start.ts";
 import Seo from "#lib/Seo.svelte";
 import { SITE_ORIGIN } from "#lib/seo/site.ts";
@@ -17,6 +18,8 @@ import { visitContext } from "#lib/visit.ts";
 import { goto } from "$app/navigation";
 
 const figures = plusFigures();
+const rows = plusFeatures(figures);
+const free = freeFeatures();
 let offer = $state(plusOffer("web", PLUS_ON_SALE));
 
 // A reader who already has a document in their local Library gets one link back to it.
@@ -226,7 +229,7 @@ onMount(() => {
 	mounted = true;
 	less.addEventListener("change", follow);
 	void findLatest();
-	// The launch offer leaves the Plus card at its end if the page stays open.
+	// The launch offer leaves the comparison at its end if the page stays open.
 	const stopOffer = watchLaunchOffer(markLaunchOffer);
 	return () => {
 		less.removeEventListener("change", follow);
@@ -446,86 +449,66 @@ onDestroy(() => {
 	</div>
 </section>
 
-<!-- 5. Free vs. Plus Architectural Split -->
 <section class="section-paper" id="plus">
 	<div class="page-column">
-		<h2 class="headline">Free to read. Plus for sync, server voices, and what's next.</h2>
-		<p class="lead mt-s-2 max-w-[50ch]">
-			You never need an account to read. What's free stays free.
-			Plus pays for servers and new features, and Plus readers help choose what we build next.
+		<h2 class="headline">
+			{m.home_free_heading()} <span class="paid">{m.home_plus_heading()}</span>
+		</h2>
+		<p class="lead max-w-[50ch]">
+			{m.home_free_lead()} <span class="paid">{m.home_plus_lead()}</span>
 		</p>
 
-		<div class="pricing-grid mt-s-4" class:single-col={!offer.price}>
-			<div class="plan-free">
+		<div class="plans rule-heavy">
+			<div class="plan">
+				<h3 class="title">{m.home_free()}</h3>
 				<div>
-					<h3 class="plan-title">Free</h3>
-					<div class="plan-price-row">
-						<span class="price-main paid">$0</span>
-						<span class="price-unit">No account needed</span>
-					</div>
-					<ul class="plan-list">
-						<li><strong>All four modes:</strong> RSVP, Pacer, Ticker &amp; Listen</li>
-						<li><strong>Listen:</strong> Browser voices and the on-device Kokoro voice</li>
-						<li><strong>Unlimited local imports:</strong> PDF, EPUB, DOCX, TXT, URLs</li>
-						<li><strong>Display aids:</strong> Bionic, OpenDyslexic, color tints &amp; 3 themes</li>
-						<li><strong>Training &amp; stats:</strong> Benchmarks, speed ramps, streaks &amp; Pomodoro</li>
-						<li><strong>Local-first privacy:</strong> Your library stays in your browser</li>
+					<ul>
+						{#each free as item (item)}
+							<li>{item}</li>
+						{/each}
 					</ul>
+					<a href="#paste-text" class="mt-s-2 inline-flex min-h-11 items-center font-bold underline">{m.home_start_free()}</a>
 				</div>
-				<a href="#intake" class="button-ghost w-full justify-center">Start reading free</a>
 			</div>
 
 			{#if offer.price}
-				<div class="plan-plus paid">
+				<div class="plan plan-plus paid rule-2">
 					<div>
-						<h3 class="plan-title">Speeedy Plus</h3>
-						<!-- Both prices are in the built page; app.css shows the launch one only while
-						     it runs (src/lib/launch-offer.ts), so no page promises it after the end. -->
-						<div class="plan-price-row" data-offer="launch">
-							<span class="price-strike">{figures.annual}</span>
-							<span class="price-main">{figures.launch}</span>
-							<span class="price-unit">first year · then {figures.annual}/yr (or {figures.monthly}/mo)</span>
-						</div>
-						<div class="plan-price-row" data-offer="normal">
-							<span class="price-main">{figures.annual}</span>
-							<span class="price-unit">a year · or {figures.monthly}/mo</span>
-						</div>
-
-						<div class="promo-strip" data-offer="launch">
-							<span>Launch offer · Save $20</span>
-							<span>Until {figures.launchEnds}</span>
-						</div>
-
-						<ul class="plan-list">
-							<li><strong>{figures.sync} Cloud Sync:</strong> Resume the exact word &amp; stats across desktop, phone &amp; tablet</li>
-							<li><strong>{figures.hours} hrs/mo Server Voices:</strong> Natural neural voices in Listen mode</li>
-							<li><strong>Custom Themes:</strong> Your own four colours on a built-in Theme, up to 20, on every device with Sync</li>
-							<li><strong>The full Course:</strong> Lessons 3 to 7 on choosing a pace that suits the text. Lessons 1 and 2 are free</li>
-							<li><strong>Priority feedback:</strong> Plus readers' bug reports &amp; feature requests jump to the front of the roadmap</li>
-						</ul>
-					</div>
-
-					<div>
-						<a
-							href={localizeHref(offer.checkout ? "/account/checkout" : "/plus")}
-							class="btn-plus"
-						>
-							<span data-offer="launch">Get Plus · {figures.launch} first year</span>
-							<span data-offer="normal">Get Plus · {figures.annual} a year</span>
-						</a>
-						<p class="plan-footnote">
-							<span data-offer="launch">
-								Discount applies automatically at checkout, for an Account that has never had
-								Plus.
-							</span>
-							Cancel any time.
+						<h3 class="title">{m.home_plus()}</h3>
+						<p class="price" data-offer="normal">
+							<span class="numeral">{figures.annual}</span> {m.plus_price_unit()}
 						</p>
+						<p class="price" data-offer="launch">
+							<span class="numeral">{figures.launch}</span> {m.home_first_year()}
+						</p>
+						<p class="label" data-offer="launch">{m.home_then_annual({ annual: figures.annual })}</p>
+						<p class="label">{m.plus_monthly({ monthly: figures.monthly })}</p>
+					</div>
+					<div>
+						<p class="mb-s-3 font-semibold" data-offer="launch">
+							{m.home_launch_offer({ end: figures.launchEnds })}
+						</p>
+						<ul>
+							{#each rows as row (row.id)}
+								<li><strong>{row.title}:</strong> {row.short}</li>
+							{/each}
+							<li><strong>{m.plus_promotions()}</strong></li>
+						</ul>
+						<div class="mt-s-3 flex flex-wrap items-center gap-x-s-3 gap-y-s-1">
+							<a
+								href={localizeHref(offer.checkout ? "/account/checkout" : "/plus")}
+								class="button-primary"
+							>{m.plus_get()}</a>
+							{#if offer.checkout}
+								<a href={localizeHref("/plus")} class="inline-flex min-h-11 items-center font-bold underline">{m.home_plus_more()}</a>
+							{/if}
+						</div>
 					</div>
 				</div>
 			{/if}
 		</div>
 
-		<p class="caption mt-s-4 text-ink-2">
+		<p class="caption rule-heavy pt-s-3 text-ink-2">
 			{m.home_fact_open()}
 			<a class="underline text-ink" href="https://github.com/sami-29/speeedy">{m.home_source_link()}</a>
 			· {m.home_fact_account()}
@@ -542,6 +525,11 @@ onDestroy(() => {
 	#intake :global(form) {
 		display: block;
 		max-width: none;
+	}
+
+	/* "Start reading free" lands here: leave its label in view. */
+	#intake :global(#paste-text) {
+		scroll-margin-top: var(--spacing-s-4);
 	}
 
 	.rsvp-progress-track {
@@ -883,146 +871,40 @@ onDestroy(() => {
 	.zone-desc { color: var(--color-ink-2); }
 	.zone-desc strong { color: var(--color-ink); font-weight: 750; }
 
-	/* Free vs Plus Split */
-	.pricing-grid {
+	.plans {
+		container-type: inline-size;
+	}
+	.plan {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
-		border: 2px solid var(--color-ink);
-	}
-	.pricing-grid.single-col {
 		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.plan-free {
-		background: var(--color-paper);
-		color: var(--color-ink);
-		padding: var(--spacing-s-3);
-		border-right: 2px solid var(--color-ink);
-		display: flex;
-		flex-direction: column;
-		justify-content: space-between;
 		gap: var(--spacing-s-3);
+		padding-block: var(--spacing-s-4);
+		overflow-wrap: anywhere;
 	}
-	.pricing-grid.single-col .plan-free { border-right: none; }
-
-	.plan-plus {
-		background: var(--color-paper-2);
-		color: var(--color-ink);
-		padding: var(--spacing-s-3);
-		display: flex;
-		flex-direction: column;
-		justify-content: space-between;
-		gap: var(--spacing-s-3);
-	}
-
-	.plan-title {
-		font-size: 1.75rem;
-		font-weight: 830;
-		line-height: 1;
-		letter-spacing: -0.025em;
-		font-variation-settings: "wdth" 86;
-		margin-bottom: var(--spacing-s-1);
-	}
-
-	.plan-price-row {
-		display: flex;
-		align-items: baseline;
-		gap: 10px;
-		flex-wrap: wrap;
-		padding-bottom: var(--spacing-s-2);
-		border-bottom: 2px solid var(--color-rule);
-	}
-
-	.price-main {
-		font-size: 3rem;
-		font-weight: 840;
-		line-height: 0.9;
-		letter-spacing: -0.04em;
-		font-variation-settings: "wdth" 110;
-		font-feature-settings: "tnum";
-	}
-
-	.price-strike {
-		font-size: 1.5rem;
-		font-weight: 700;
-		color: var(--color-ink-3);
-		text-decoration: line-through;
-		text-decoration-thickness: 2px;
-		font-feature-settings: "tnum";
-	}
-
-	.price-unit {
-		font-size: 0.875rem;
-		font-weight: 600;
-		color: var(--color-ink-2);
-	}
-
-	.promo-strip {
-		background: var(--color-ink);
-		color: var(--color-paper);
-		padding: 8px 12px;
+	.plan li + li {
+		border-top: 1px solid var(--color-rule);
 		margin-top: var(--spacing-s-2);
-		font-size: 0.8125rem;
-		font-weight: 800;
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		gap: 8px;
-		flex-wrap: wrap;
+		padding-top: var(--spacing-s-2);
 	}
-
-	.plan-list {
-		list-style: none;
-		margin-top: var(--spacing-s-1);
+	.price {
+		margin-top: var(--spacing-s-2);
+		font-weight: 650;
 	}
-	.plan-list li {
-		padding-block: 10px;
-		border-bottom: 1px solid var(--color-rule);
-		font-size: 0.9375rem;
-		line-height: 1.4;
-		color: var(--color-ink-2);
+	.price .numeral {
+		display: block;
+		font-size: clamp(3rem, 2.25rem + 3vw, 5rem);
+		line-height: 1;
 	}
-	.plan-list li strong { color: var(--color-ink); font-weight: 750; }
-	.plan-list li:last-child { border-bottom: none; }
-
-	.btn-plus {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 100%;
-		min-height: 52px;
-		background: var(--color-accent);
-		color: var(--color-on-accent);
-		border: 2px solid var(--color-accent);
-		padding: 0 24px;
-		font-size: 1.125rem;
-		font-weight: 820;
-		text-decoration: none;
-	}
-	.btn-plus:hover {
-		background: var(--color-accent-hover);
-		border-color: var(--color-accent-hover);
-		color: var(--color-on-accent);
-	}
-
-	.plan-footnote {
-		font-size: 0.8125rem;
-		color: var(--color-ink-3);
-		margin-top: 8px;
-		line-height: 1.4;
+	@container (min-width: 37rem) {
+		.plan {
+			grid-template-columns: 16rem minmax(0, 1fr);
+		}
 	}
 
 	@media (max-width: 720px) {
 		.speed-grid {
 			grid-template-columns: minmax(0, 1fr);
 			gap: var(--spacing-s-2);
-		}
-		.pricing-grid {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.plan-free {
-			border-right: none;
-			border-bottom: 2px solid var(--color-ink);
 		}
 		.mode-tabs {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
