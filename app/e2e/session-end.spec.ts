@@ -20,8 +20,8 @@ async function open(page: Page, text: string) {
 	await expect(page.getByTestId("word")).toHaveText(/\S/);
 }
 
-async function readToTheEnd(page: Page) {
-	await open(page, SHORT);
+async function readToTheEnd(page: Page, text = SHORT) {
+	await open(page, text);
 	await page.getByRole("button", { name: "Play", exact: true }).click();
 	const panel = page.getByRole("region", { name: "Session done" });
 	await expect(panel).toBeVisible({ timeout: 15_000 });
@@ -41,13 +41,14 @@ const animations = (page: Page) =>
 		);
 
 test.describe("the Session-end panel", () => {
-	test("shows the Session's words, time and WPM inline at the last word, and saves the Session as finished", async ({
+	test("shows the Session's words and time inline at the last word, and saves the Session as finished", async ({
 		page,
 	}) => {
 		const panel = await readToTheEnd(page);
 		await expect(panel.getByTestId("session-words")).toHaveText("12 words");
 		await expect(panel.getByTestId("session-time")).toHaveText(/^\d+ s$/);
-		await expect(panel.getByTestId("session-wpm")).toHaveText(/^\d+ WPM$/);
+		// Too few words for a speed that means anything.
+		await expect(panel.getByTestId("session-wpm")).toHaveCount(0);
 		// Inline in the reading space, never a modal.
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await expect(
@@ -64,6 +65,18 @@ test.describe("the Session-end panel", () => {
 
 		await panel.getByRole("button", { name: "Close" }).click();
 		await expect(panel).toHaveCount(0);
+	});
+
+	test("shows the WPM from 20 words read, and not at 19", async ({ page }) => {
+		const words = (count: number) => LONG.split(" ").slice(0, count).join(" ");
+		const twenty = await readToTheEnd(page, words(20));
+		await expect(twenty.getByTestId("session-words")).toHaveText("20 words");
+		await expect(twenty.getByTestId("session-wpm")).toHaveText(/^\d+ WPM$/);
+
+		await page.getByRole("button", { name: "New text" }).click();
+		const nineteen = await readToTheEnd(page, words(19));
+		await expect(nineteen.getByTestId("session-words")).toHaveText("19 words");
+		await expect(nineteen.getByTestId("session-wpm")).toHaveCount(0);
 	});
 
 	test("unlocks what the Session earned, with motion and the chime", async ({

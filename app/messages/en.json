@@ -1604,7 +1604,6 @@
 	"session_end_word": "1 word",
 	"session_end_seconds": "{seconds} s",
 	"session_end_minutes": "{minutes} min {seconds} s",
-	"session_end_wpm": "{wpm} WPM",
 	"session_end_unlocked": "Unlocked",
 	"session_end_profile": "See it on your profile",
 	"session_end_close": "Close",

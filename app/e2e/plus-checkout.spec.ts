@@ -44,7 +44,7 @@ const sendButton = (page: Page) =>
 	page.getByRole("button", { name: "Send code" });
 
 async function sendCodeTo(page: Page, email = EMAIL) {
-	await main(page).getByLabel("Email address").fill(email);
+	await page.getByLabel("Email address").fill(email);
 	await sendButton(page).click();
 }
 

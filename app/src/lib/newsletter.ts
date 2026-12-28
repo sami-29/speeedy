@@ -30,14 +30,22 @@ export const FULL_BLOCK_ROUTES = [
 	"/changelog",
 ] as const;
 
+/** Account pages with one job (signing in, paying, deleting), which carry no form at all. */
+const FOCUSED_ACCOUNT_ROUTES = [
+	"/account/sign-in",
+	"/account/checkout",
+	"/account/delete",
+	"/account/email-revert",
+] as const;
+
 const under = (pathname: string, route: string): boolean =>
 	pathname === route || pathname.startsWith(`${route}/`);
 
 /** Whether the layout shows the compact footer form on this path (no locale prefix). */
 export const showsFooterForm = (pathname: string): boolean =>
 	NEWSLETTER_OPEN &&
-	![...READING_ROUTES, ...FULL_BLOCK_ROUTES].some((route) =>
-		under(pathname, route),
+	![...READING_ROUTES, ...FULL_BLOCK_ROUTES, ...FOCUSED_ACCOUNT_ROUTES].some(
+		(route) => under(pathname, route),
 	);
 
 /** The `page` value a signup sent from this path carries. Never the path itself. */

@@ -105,7 +105,7 @@ const inApp = $derived(page.route.id?.startsWith("/(app)") ?? false);
 const path = $derived(
 	deLocalizeUrl(page.url).pathname.replace(/(.)\/+$/, "$1"),
 );
-// Not on a reading surface, and not where the page carries the full block itself.
+// Not on a reading surface, and not where the page carries the full block itself or has one Account job to do.
 const showForm = $derived(showsFooterForm(path));
 
 // Inside the app, follow the reader's saved Theme and appearance. Public marketing pages

@@ -13,6 +13,17 @@ describe("where the footer form shows", () => {
 			assert.equal(showsFooterForm(path), NEWSLETTER_OPEN, path);
 	});
 
+	it("stays out of focused Account flows", () => {
+		for (const path of [
+			"/account/sign-in",
+			"/account/checkout",
+			"/account/checkout/return",
+			"/account/delete",
+			"/account/email-revert",
+		])
+			assert.equal(showsFooterForm(path), false, path);
+	});
+
 	it("never shows on a reading surface", () => {
 		for (const path of [
 			"/reader",
