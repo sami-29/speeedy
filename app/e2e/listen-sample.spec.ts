@@ -99,6 +99,12 @@ test.describe("Listen on pre-generated sample audio", () => {
 			await expect(voice).toHaveAccessibleName("Voice Local English");
 			await expect(voiceSelect(page)).toBeHidden();
 			expect(await height()).toBeGreaterThanOrEqual(viewport.height * 0.4);
+
+			await voice.press("Enter");
+			await page.getByLabel("Sleep timer", { exact: true }).selectOption("15");
+			await voice.press("Enter");
+			await expect(page.getByTestId("listen-sleep-note")).toBeVisible();
+			expect(await height()).toBeGreaterThanOrEqual(viewport.height * 0.4);
 		});
 	}
 

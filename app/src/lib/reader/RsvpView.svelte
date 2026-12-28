@@ -342,9 +342,9 @@ $effect(() => {
 	}
 
 	/* In the reader the stage fills the reading area and gives up height before the bars
-	   around it do, down to room for the word and a word above and below it. */
+	   around it do, never covering the controls on a short phone. */
 	:global(:root[data-reader]) .stage {
-		min-height: 7rem;
+		min-height: min(7rem, 100%);
 	}
 
 	.track {

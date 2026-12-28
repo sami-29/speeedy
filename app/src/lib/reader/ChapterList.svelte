@@ -73,6 +73,13 @@ $effect(() => {
 		color: var(--color-accent-ink);
 	}
 
+	@container reader (width < 861px) {
+		/* Leave room for Chapters and the gap beside it, even for a long title. */
+		.current {
+			max-width: min(24ch, 100% - 8rem);
+		}
+	}
+
 	.list {
 		grid-column: 1 / -1;
 		flex-basis: 100%;

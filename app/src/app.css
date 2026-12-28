@@ -769,6 +769,12 @@ header,
 	overflow: hidden;
 }
 
+@media (width < 861px) and (max-height: 640px) {
+	:root[data-reader] header {
+		padding-block: 4px;
+	}
+}
+
 :root[data-reader] main {
 	display: flex;
 	flex-direction: column;

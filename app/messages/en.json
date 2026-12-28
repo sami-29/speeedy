@@ -605,6 +605,8 @@
 	"reader_show_progress": "Progress bar",
 	"reader_show_keytips": "Keyboard hints",
 	"reader_show_keytips_note": "A line of key reminders under the reader on wide screens while paused.",
+	"reader_first_cue": "Tap Play and focus on the highlighted letter.",
+	"reader_first_cue_unmarked": "Tap Play and keep your eyes on one spot.",
 	"reader_keytips": "Space play · ←/→ skip · F focus · ? shortcuts",
 	"reader_tab_paused": "Paused when you switched tabs — Space or tap to resume",
 	"reader_remove_citations": "Remove citations",

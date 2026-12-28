@@ -188,7 +188,8 @@ const starts = $derived(
 	.bar::before {
 		content: "";
 		position: absolute;
-		inset: -6px 0 -10px;
+		inset: -10px 0 auto;
+		height: 24px;
 	}
 
 	.bar:hover,

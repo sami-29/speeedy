@@ -77,9 +77,8 @@ function endDrag(event: PointerEvent) {
 			onpointerdown={onPointerDown}
 			onpointermove={onPointerMove}
 			onpointerup={endDrag}
-			onpointercancel={endDrag}>{wpm}</span
+			onpointercancel={endDrag}>{wpm} <span class="unit">{m.reader_wpm_unit()}</span></span
 		>
-		<span class="unit">{m.reader_wpm_unit()}</span>
 	</div>
 	<button
 		type="button"
@@ -101,8 +100,6 @@ function endDrag(event: PointerEvent) {
 
 	.readout {
 		display: flex;
-		align-items: baseline;
-		gap: 0.25em;
 		min-width: 5.5rem;
 		justify-content: center;
 		font-weight: 600;
@@ -126,7 +123,21 @@ function endDrag(event: PointerEvent) {
 
 	.unit {
 		font-size: 0.8125rem;
+		line-height: normal;
 		color: var(--color-ink-2);
+	}
+
+	@container reader (width < 861px) {
+		.stepper {
+			width: 44px;
+			height: 44px;
+		}
+
+		.value {
+			min-width: 44px;
+			line-height: 44px;
+			text-align: center;
+		}
 	}
 
 	@media (max-width: 399px) {

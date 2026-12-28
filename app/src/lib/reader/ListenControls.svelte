@@ -324,6 +324,11 @@ const share = $derived(
 		gap: var(--spacing-s-1);
 	}
 
+	.stepper {
+		width: 44px;
+		height: 44px;
+	}
+
 	.value {
 		min-width: 3.5ch;
 		text-align: center;
