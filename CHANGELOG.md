@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The home page now has a light background. You can paste text or open a file before you reach the speed demo.
 - Your reading speed now stands out when you finish a text. It is left out when you read fewer than 20 words. You won't see the newsletter form when you sign in, check out, delete your Account or undo an email change.
 - On phones, the speed and skip buttons and the progress bar are easier to tap. A short hint shows you where to look when you first try RSVP.
 - **Reader settings** opens with font, text size, Pause on punctuation, Theme and mute. Open any other group with one press. Speeedy remembers which groups you leave open on this device.

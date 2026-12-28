@@ -563,7 +563,7 @@ test.describe("the live word demo", () => {
 	}
 
 	for (const width of [390, 1440]) {
-		test(`/ stacks it above the paste box, in one column, at ${width}px`, async ({
+		test(`/ puts the paste box before the demo in one column at ${width}px`, async ({
 			page,
 		}) => {
 			await page.setViewportSize({ width, height: 844 });
@@ -573,11 +573,34 @@ test.describe("the live word demo", () => {
 			const box = await page.getByTestId("paste-box").boundingBox();
 			expect(box && live).toBeTruthy();
 			if (!box || !live) return;
-			expect(live.y + live.height).toBeLessThanOrEqual(box.y);
+			expect(box.y + box.height).toBeLessThanOrEqual(live.y);
 			expect(box.x).toBeGreaterThanOrEqual(live.x);
 			expect(box.x + box.width).toBeLessThanOrEqual(live.x + live.width);
+			if (width === 390) expect(box.y + box.height).toBeLessThanOrEqual(844);
 		});
 	}
+
+	test("/ lets you tab from the paste box to Pause before the speeds", async ({
+		page,
+	}) => {
+		await openHydrated(page, "/");
+		await page.getByRole("button", { name: "Try the demo" }).focus();
+		await page.keyboard.press("Tab");
+		await expect(
+			demo(page).getByRole("button", { name: "Pause speed demonstration" }),
+		).toBeFocused();
+		await page.keyboard.press("Enter");
+		await page.keyboard.press("Tab");
+		await expect(
+			demo(page).getByRole("button", { name: "Resume", exact: true }),
+		).toBeFocused();
+		for (const speed of ["250", "450", "650", "900 WPM"]) {
+			await page.keyboard.press("Tab");
+			await expect(
+				demo(page).getByRole("button", { name: speed, exact: true }),
+			).toBeFocused();
+		}
+	});
 
 	test("/ holds still when the reader asks for less motion while it plays", async ({
 		page,

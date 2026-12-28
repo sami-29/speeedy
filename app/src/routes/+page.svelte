@@ -251,102 +251,88 @@ onDestroy(() => {
 	)}
 </svelte:head>
 
-<!-- 1. Full-Bleed Editorial Dark Kinetic Hero -->
-<section class="hero-band">
-	<div class="hero-axis" aria-hidden="true"></div>
-	<div class="page-column hero-inner">
-		<div class="hero-head">
-			<h1 class="hero-claim enter">
-				Read anything <span class="accent-word">faster.</span>
-			</h1>
-			<p class="hero-lead">{m.home_lead()}</p>
+<section class="page-column pt-s-4 pb-s-4 sm:pt-s-5">
+	<h1 class="headline enter max-[360px]:max-w-[8em]">Read anything faster.</h1>
+	<p class="lead max-w-[44ch]">{m.home_lead()}</p>
+
+	<div id="intake">
+		<PasteBox
+			onstart={(source) => startReader(source)}
+			ondemo={startDemo}
+		/>
+		{#if latest}
+			{@const id = latest.id}
+			<p class="mt-s-2 break-words text-ink">
+				<a
+					class="underline"
+					href={localizeHref("/reader")}
+					onclick={(event) => resume(event, id)}
+				>
+					{m.home_continue()} <em>{latest.title}</em>
+				</a>
+			</p>
+		{/if}
+	</div>
+
+	<div class="rule-heavy mt-s-3" role="group" aria-label="Interactive RSVP speed demonstration" data-testid="live-demo">
+		<div class="rsvp-progress-track">
+			<div class="rsvp-progress-fill" style="width: {heroProgress.toFixed(1)}%"></div>
 		</div>
 
-		<!-- Live Interactive RSVP Stage -->
-		<div class="rsvp-stage" role="group" aria-label="Interactive RSVP speed demonstration" data-testid="live-demo">
-			<div class="rsvp-progress-track">
-				<div class="rsvp-progress-fill" style="width: {heroProgress.toFixed(1)}%"></div>
-			</div>
+		<div class="rsvp-window" data-testid="demo-stage">
+			<span class="orp-tick-top" aria-hidden="true"></span>
+			<span class="orp-tick-bottom" aria-hidden="true"></span>
+			<span class="rsvp-word" aria-hidden="true" data-testid="demo-word">
+				<span class="rsvp-left">{currentWord.left}</span><span class="rsvp-pivot" data-part="pivot">{currentWord.pivot}</span><span class="rsvp-right">{currentWord.right}</span>
+			</span>
+			<!-- Over the word, not around it: a button's name has to include the text inside it,
+			     and this text changes several times a second. -->
+			{#if mounted && !reducedMotion}
+				<button
+					type="button"
+					class="rsvp-toggle"
+					onclick={togglePlay}
+					aria-label={playing ? "Pause speed demonstration" : "Resume speed demonstration"}
+				></button>
+			{/if}
+		</div>
 
-			<div class="rsvp-window" data-testid="demo-stage">
-				<span class="orp-tick-top" aria-hidden="true"></span>
-				<span class="orp-tick-bottom" aria-hidden="true"></span>
-				<span class="rsvp-word" aria-hidden="true" data-testid="demo-word">
-					<span class="rsvp-left">{currentWord.left}</span><span class="rsvp-pivot" data-part="pivot">{currentWord.pivot}</span><span class="rsvp-right">{currentWord.right}</span>
-				</span>
-				<!-- Over the word, not around it: a button's name has to include the text inside it,
-				     and this text changes several times a second. -->
-				{#if mounted && !reducedMotion}
+		<div class="rsvp-controls">
+			<div class="stage-meta">
+				<span class="zone-readout">{wpm} WPM · {zoneLabel}</span>
+				{#if !reducedMotion}
+					<!-- Keeps its room until it works, so the row does not shift. -->
 					<button
 						type="button"
-						class="rsvp-toggle"
+						class="segment play-btn"
+						style:visibility={mounted ? undefined : "hidden"}
 						onclick={togglePlay}
-						aria-label={playing ? "Pause speed demonstration" : "Resume speed demonstration"}
-					></button>
+					>
+						{playing ? "Pause" : "Resume"}
+					</button>
 				{/if}
 			</div>
 
-			<div class="rsvp-controls">
-				<div class="speed-group" role="group" aria-label="Reading speed in words per minute">
-					{#each [250, 450, 650, 900] as preset (preset)}
-						<button
-							type="button"
-							class="speed-btn"
-							aria-pressed={wpm === preset}
-							onclick={() => setSpeed(preset)}
-						>
-							{preset === 900 ? "900 WPM" : preset}
-						</button>
-					{/each}
-				</div>
-
-				<div class="stage-meta">
-					<span class="zone-readout">
-						<span class="zone-swatch" aria-hidden="true"></span>
-						<span>{wpm} WPM · {zoneLabel}</span>
-					</span>
-					{#if !reducedMotion}
-						<!-- Keeps its room until it works, so the row does not shift. -->
-						<button
-							type="button"
-							class="play-btn"
-							style:visibility={mounted ? undefined : "hidden"}
-							onclick={togglePlay}
-						>
-							{playing ? "Pause" : "Resume"}
-						</button>
-					{/if}
-				</div>
-			</div>
-		</div>
-
-		<!-- Direct Zero-Friction Intake (real PasteBox, file drop, demo, resume) -->
-		<div class="intake-shell" id="intake">
-			<PasteBox
-				onstart={(source) => startReader(source)}
-				ondemo={startDemo}
-			/>
-			{#if latest}
-				{@const id = latest.id}
-				<p class="mt-s-2 break-words text-ink">
-					<a
-						class="underline"
-						href={localizeHref("/reader")}
-						onclick={(event) => resume(event, id)}
+			<div class="segment-group speed-group" role="group" aria-label="Reading speed in words per minute">
+				{#each [250, 450, 650, 900] as preset (preset)}
+					<button
+						type="button"
+						class="segment"
+						aria-pressed={wpm === preset}
+						onclick={() => setSpeed(preset)}
 					>
-						{m.home_continue()} <em>{latest.title}</em>
-					</a>
-				</p>
-			{/if}
+						{preset === 900 ? "900 WPM" : preset}
+					</button>
+				{/each}
+			</div>
 		</div>
 	</div>
 </section>
 
-<!-- 2. Full-Bleed Vermilion Poster Band -->
-<section class="vermilion-band" aria-label="Why RSVP works">
-	<div class="page-column vermilion-grid">
+<section class="section-sheet rule-heavy speed-band" aria-label="Why RSVP works">
+	<div class="page-column speed-grid">
 		<p class="big-numeral">{wpm}</p>
-		<div class="vermilion-copy">
+		<div class="speed-copy">
 			<h2>Stop moving your eyes across lines.</h2>
 			<p>
 				In normal reading, your eyes spend most of their time jumping and refixing. RSVP locks every
@@ -552,81 +538,13 @@ onDestroy(() => {
 		display: none;
 	}
 
-	/* 1. Editorial Dark Hero */
-	.hero-band {
-		position: relative;
-		background: #111314;
-		color: #ecece6;
-		padding-block: var(--spacing-s-5) var(--spacing-s-5);
-		border-top: 2px solid #33383a;
-		border-bottom: 4px solid var(--color-ink);
-		overflow: hidden;
-	}
-
-	.hero-axis {
-		position: absolute;
-		left: 50%;
-		top: 0;
-		bottom: 0;
-		width: 1px;
-		background: #33383a;
-		pointer-events: none;
-	}
-
-	.hero-inner {
-		position: relative;
-		z-index: 1;
-	}
-
-	.hero-head {
-		display: flex;
-		justify-content: space-between;
-		align-items: flex-end;
-		gap: var(--spacing-s-3);
-		flex-wrap: wrap;
-		padding-bottom: var(--spacing-s-3);
-		margin-bottom: var(--spacing-s-3);
-		border-bottom: 2px solid #33383a;
-	}
-
-	.hero-claim {
-		font-size: clamp(2.25rem, 1.5rem + 3vw, 3.6rem);
-		font-weight: 840;
-		line-height: 0.98;
-		letter-spacing: -0.03em;
-		font-variation-settings: "wdth" 84;
-		color: #ecece6;
-		max-width: 14ch;
-	}
-
-	.accent-word {
-		color: #ff5a3c;
-	}
-
-	.hero-lead {
-		font-size: 1.0625rem;
-		line-height: 1.4;
-		color: #b9b9b2;
-		max-width: 30ch;
-	}
-
-	/* Live RSVP Stage */
-	.rsvp-stage {
-		background: #1b1e1f;
-		border: 2px solid #ecece6;
-		margin-bottom: var(--spacing-s-3);
-	}
-
 	.rsvp-progress-track {
 		height: 4px;
-		background: #33383a;
-		width: 100%;
-		overflow: hidden;
 	}
 
 	.rsvp-progress-fill {
 		height: 100%;
-		background: #ff5a3c;
+		background: var(--color-red);
 		transition: width 80ms linear;
 	}
 
@@ -636,20 +554,18 @@ onDestroy(() => {
 		align-items: center;
 		justify-content: center;
 		width: 100%;
-		height: 164px;
+		height: clamp(112px, 20vw, 164px);
 		overflow: hidden;
 	}
 
 	.rsvp-toggle {
 		position: absolute;
 		inset: 0;
-		background: transparent;
 		border: none;
 		cursor: pointer;
 	}
 
 	.rsvp-toggle:focus-visible {
-		outline: 3px solid #ff5a3c;
 		outline-offset: -3px;
 	}
 
@@ -660,7 +576,7 @@ onDestroy(() => {
 		transform: translateX(-50%);
 		width: 3px;
 		height: 18px;
-		background: #ff5a3c;
+		background: var(--color-red);
 		pointer-events: none;
 	}
 	.orp-tick-top { top: 14px; }
@@ -668,109 +584,70 @@ onDestroy(() => {
 
 	.rsvp-word {
 		display: grid;
-		grid-template-columns: 1fr auto 1fr;
+		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 		align-items: baseline;
 		width: 100%;
-		padding-inline: var(--spacing-s-3);
-		font-size: clamp(2.5rem, 1.5rem + 4.5vw, 4.5rem);
+		font-size: min(10vw, 4.5rem);
 		font-weight: 780;
 		line-height: 1;
 		letter-spacing: -0.025em;
 		font-variation-settings: "wdth" 100;
-		color: #ecece6;
 	}
 
 	.rsvp-left { text-align: right; white-space: pre; }
-	.rsvp-pivot { color: #ff5a3c; }
+	.rsvp-pivot { color: var(--color-red); }
 	.rsvp-right { text-align: left; white-space: pre; }
 
-	.rsvp-controls {
+	.rsvp-controls,
+	.stage-meta {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--spacing-s-2);
+	}
+
+	.rsvp-controls {
 		flex-wrap: wrap;
-		padding: 12px 16px;
-		border-top: 2px solid #33383a;
-		background: #111314;
+		padding-top: var(--spacing-s-2);
+		border-top: 2px solid var(--color-ink);
 	}
 
-	.speed-group {
-		display: inline-flex;
-		border: 2px solid #ecece6;
-	}
-
-	.speed-btn {
-		background: transparent;
-		color: #ecece6;
-		border: none;
-		border-right: 2px solid #ecece6;
-		padding: 8px 14px;
-		font-size: 0.875rem;
-		font-weight: 750;
-		font-feature-settings: "tnum";
-		cursor: pointer;
-	}
-	.speed-btn:last-child { border-right: none; }
-	.speed-btn:hover { background: #1b1e1f; }
-	.speed-btn[aria-pressed="true"] {
-		background: #ecece6;
-		color: #111314;
-	}
-
+	/* As tall as Pause, which leaves the row under reduced motion. */
 	.stage-meta {
-		display: flex;
-		align-items: center;
-		gap: var(--spacing-s-2);
+		flex: 1 1 18rem;
+		min-height: 44px;
 	}
 
 	.zone-readout {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
 		font-size: 0.875rem;
 		font-weight: 650;
-		color: #b9b9b2;
-	}
-
-	.zone-swatch {
-		width: 12px;
-		height: 12px;
-		background: #ff5a3c;
-		display: inline-block;
+		color: var(--color-ink-2);
 	}
 
 	.play-btn {
-		background: transparent;
-		color: #ecece6;
-		border: 2px solid #ecece6;
-		padding: 8px 14px;
-		font-size: 0.875rem;
-		font-weight: 750;
-		cursor: pointer;
-	}
-	.play-btn:hover {
-		background: #ecece6;
-		color: #111314;
+		min-width: 6.5rem;
+		border: 2px solid var(--color-ink);
 	}
 
-	/* Paper Intake Shell inside Dark Hero */
-	.intake-shell {
-		background: var(--color-paper);
-		color: var(--color-ink);
-		border: 2px solid #ecece6;
-		padding: var(--spacing-s-3);
+	.speed-group {
+		flex: 1 1 20rem;
+		font-variant-numeric: tabular-nums;
 	}
 
-	/* 2. Vermilion Poster Band */
-	.vermilion-band {
-		background: var(--color-red);
-		color: var(--color-on-red);
+	.speed-group button {
+		flex: auto;
+		padding-inline: var(--spacing-s-1);
+	}
+
+	.speed-group button + button {
+		border-left: 2px solid var(--color-ink);
+	}
+
+	.section-sheet.speed-band {
 		padding-block: var(--spacing-s-4);
-		border-bottom: 4px solid var(--color-ink);
 	}
 
-	.vermilion-grid {
+	.speed-grid {
 		display: grid;
 		grid-template-columns: auto minmax(0, 1fr);
 		gap: var(--spacing-s-4);
@@ -786,7 +663,7 @@ onDestroy(() => {
 		font-feature-settings: "tnum";
 	}
 
-	.vermilion-copy h2 {
+	.speed-copy h2 {
 		font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem);
 		font-weight: 820;
 		line-height: 1.08;
@@ -795,10 +672,10 @@ onDestroy(() => {
 		margin-bottom: var(--spacing-s-1);
 	}
 
-	.vermilion-copy p {
+	.speed-copy p {
 		max-width: 48ch;
 		line-height: 1.45;
-		color: var(--color-on-red);
+		color: var(--color-ink-2);
 	}
 
 	/* 3 & 4. Paper & Sheet Bands */
@@ -1023,8 +900,8 @@ onDestroy(() => {
 	.pricing-grid.single-col .plan-free { border-right: none; }
 
 	.plan-plus {
-		background: #111314;
-		color: #ecece6;
+		background: var(--color-paper-2);
+		color: var(--color-ink);
 		padding: var(--spacing-s-3);
 		display: flex;
 		flex-direction: column;
@@ -1049,7 +926,6 @@ onDestroy(() => {
 		padding-bottom: var(--spacing-s-2);
 		border-bottom: 2px solid var(--color-rule);
 	}
-	.plan-plus .plan-price-row { border-bottom-color: #33383a; }
 
 	.price-main {
 		font-size: 3rem;
@@ -1063,10 +939,9 @@ onDestroy(() => {
 	.price-strike {
 		font-size: 1.5rem;
 		font-weight: 700;
-		color: #8f8f88;
+		color: var(--color-ink-3);
 		text-decoration: line-through;
 		text-decoration-thickness: 2px;
-		text-decoration-color: #ff5a3c;
 		font-feature-settings: "tnum";
 	}
 
@@ -1075,11 +950,10 @@ onDestroy(() => {
 		font-weight: 600;
 		color: var(--color-ink-2);
 	}
-	.plan-plus .price-unit { color: #b9b9b2; }
 
 	.promo-strip {
-		background: #ff5a3c;
-		color: #1a0703;
+		background: var(--color-ink);
+		color: var(--color-paper);
 		padding: 8px 12px;
 		margin-top: var(--spacing-s-2);
 		font-size: 0.8125rem;
@@ -1105,41 +979,35 @@ onDestroy(() => {
 	.plan-list li strong { color: var(--color-ink); font-weight: 750; }
 	.plan-list li:last-child { border-bottom: none; }
 
-	.plan-plus .plan-list li {
-		border-bottom-color: #33383a;
-		color: #b9b9b2;
-	}
-	.plan-plus .plan-list li strong { color: #ecece6; }
-
 	.btn-plus {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		width: 100%;
 		min-height: 52px;
-		background: #ff5a3c;
-		color: #1a0703;
-		border: 2px solid #ff5a3c;
+		background: var(--color-accent);
+		color: var(--color-on-accent);
+		border: 2px solid var(--color-accent);
 		padding: 0 24px;
 		font-size: 1.125rem;
 		font-weight: 820;
 		text-decoration: none;
 	}
 	.btn-plus:hover {
-		background: #ecece6;
-		border-color: #ecece6;
-		color: #111314;
+		background: var(--color-accent-hover);
+		border-color: var(--color-accent-hover);
+		color: var(--color-on-accent);
 	}
 
 	.plan-footnote {
 		font-size: 0.8125rem;
-		color: #8f8f88;
+		color: var(--color-ink-3);
 		margin-top: 8px;
 		line-height: 1.4;
 	}
 
 	@media (max-width: 720px) {
-		.vermilion-grid {
+		.speed-grid {
 			grid-template-columns: minmax(0, 1fr);
 			gap: var(--spacing-s-2);
 		}
