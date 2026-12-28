@@ -151,7 +151,7 @@ $effect(() => {
 });
 </script>
 
-<div class="page-column pacer" class:with-controls={below !== undefined}>
+<div class="page-column pacer" data-page class:with-controls={below !== undefined}>
 	<!-- The pane scrolls, so the keyboard has to reach it (axe: scrollable-region-focusable). -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<section

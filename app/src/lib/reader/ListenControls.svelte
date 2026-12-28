@@ -280,7 +280,7 @@ const share = $derived(
 
 	.voice .select {
 		width: 100%;
-		font-size: 1rem;
+		font-size: var(--type-body);
 	}
 
 	.row {
@@ -353,7 +353,7 @@ const share = $derived(
 		padding-inline: var(--spacing-s-2);
 		box-shadow: inset 0 0 0 2px var(--color-ink);
 		color: var(--color-ink);
-		font-size: 1rem;
+		font-size: var(--type-label);
 		font-weight: 750;
 		cursor: pointer;
 		transition:

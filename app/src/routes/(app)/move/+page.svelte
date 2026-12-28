@@ -36,13 +36,13 @@ onMount(() => {
 	<h1 class="text-2xl font-semibold tracking-tight">Moving your Library</h1>
 
 	{#if status.state === "waiting" || status.state === "importing"}
-		<p class="mt-4 text-sm opacity-80">
+		<p class="mt-4 text-(length:--type-label) opacity-80">
 			{status.state === "waiting"
 				? "Waiting for your Library from speeedy.pages.dev…"
 				: "Importing your documents and reading settings…"}
 		</p>
 	{:else if status.state === "done"}
-		<p class="mt-4 text-sm">
+		<p class="mt-4 text-(length:--type-label)">
 			{#if status.result.documents.imported > 0}
 				Moved {status.result.documents.imported}
 				{status.result.documents.imported === 1 ? "document" : "documents"} to Speeedy.
@@ -56,14 +56,14 @@ onMount(() => {
 			<a class="underline font-medium" href="/library">Open your Library</a>
 		</p>
 	{:else if status.state === "error"}
-		<p class="mt-4 text-sm">
+		<p class="mt-4 text-(length:--type-label)">
 			Could not complete the transfer. Nothing on speeedy.pages.dev was removed — you can close this tab and try again.
 		</p>
 		<p class="mt-6">
 			<a class="underline font-medium" href="/library">Open Speeedy</a>
 		</p>
 	{:else}
-		<p class="mt-4 text-sm opacity-80">
+		<p class="mt-4 text-(length:--type-label) opacity-80">
 			This page receives a Library transfer opened from speeedy.pages.dev.
 		</p>
 		<p class="mt-6">

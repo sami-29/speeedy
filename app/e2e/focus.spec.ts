@@ -65,6 +65,75 @@ async function pageScroll(page: Page) {
 }
 
 test.describe("focus state", () => {
+	for (const [width, height] of [
+		[1440, 900],
+		[1024, 768],
+		[390, 844],
+	] as const) {
+		test(`F keeps the word centred while playing and paused at ${width}px`, async ({
+			page,
+		}) => {
+			await page.setViewportSize({ width, height });
+			await page.emulateMedia({ reducedMotion: "reduce" });
+			await start(page);
+			await pause(page);
+			const panel = await settings(page, "Paused view");
+			await panel.getByRole("radio", { name: "The word" }).check();
+			await page.keyboard.press("Escape");
+			await expect(panel).toBeHidden();
+			await page.evaluate(() => document.fonts.ready);
+			// Closing the sidebar changes the space available to the reader. Wait for
+			// the word's box to be stable before taking the baseline for F.
+			await word(page).scrollIntoViewIfNeeded();
+			const centre = () =>
+				word(page).evaluate((el) => {
+					const box = el.getBoundingClientRect();
+					return box.y + box.height / 2;
+				});
+			for (const state of ["paused", "playing"]) {
+				if (state === "playing")
+					await page.getByRole("button", { name: "Play", exact: true }).click();
+				await expect(word(page)).toBeVisible();
+				const before = await centre();
+				await page.keyboard.press("f");
+				await expectFocused(page);
+				expect(Math.abs((await centre()) - before), state).toBeLessThanOrEqual(
+					1,
+				);
+				await page.keyboard.press("Escape");
+				await expectChrome(page);
+			}
+		});
+	}
+
+	for (const mode of ["Pacer", "Listen"]) {
+		test(`${mode} keeps its top edge and fills the screen below it`, async ({
+			page,
+		}) => {
+			await page.setViewportSize({ width: 390, height: 844 });
+			await start(page);
+			await pause(page);
+			await modeButton(page, mode).click();
+			const surface = page.getByTestId(mode.toLowerCase());
+			const edges = () =>
+				surface.evaluate((el) => {
+					const box = el.getBoundingClientRect();
+					return { top: box.top, bottom: box.bottom };
+				});
+			await expect(surface).toBeVisible();
+			const before = await edges();
+			await page.keyboard.press("f");
+			await expectFocused(page);
+			await expect
+				.poll(async () => (await edges()).bottom)
+				.toBeGreaterThan(780);
+			expect(Math.abs((await edges()).top - before.top)).toBeLessThanOrEqual(1);
+			await page.keyboard.press("Escape");
+			await expectChrome(page);
+			await expect.poll(edges).toEqual(before);
+		});
+	}
+
 	test("the button, F and Escape enter and leave it; only the word stays", async ({
 		page,
 	}) => {
@@ -195,7 +264,7 @@ test.describe("focus state", () => {
 		await expectChrome(page);
 		await expect(word(page)).toHaveText(held ?? "");
 
-		// The Pacer page grows to the whole screen in focus; what it marks stays the same.
+		// The Pacer page grows down the screen in focus; what it marks stays the same.
 		// Listen shows the same page under its own name.
 		for (const [mode, id] of [
 			["Pacer", "pacer"],

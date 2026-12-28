@@ -715,7 +715,7 @@ function remove(preset: Preset) {
 	/* The panel is narrow at every viewport, so its headline does not grow with the page. */
 	.head .headline {
 		margin: 0;
-		font-size: 1.875rem;
+		font-size: var(--type-title);
 	}
 
 	.head + .caption {
@@ -731,6 +731,8 @@ function remove(preset: Preset) {
 
 	.group {
 		margin: 0;
+		font-size: var(--type-lead);
+		font-weight: 700;
 	}
 
 	.group button {

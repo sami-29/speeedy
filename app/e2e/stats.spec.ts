@@ -185,6 +185,9 @@ test.describe("/stats", () => {
 	}) => {
 		await page.goto("/stats");
 		await expect(page.getByTestId("stats-empty")).toBeVisible();
+		await expect(page.getByRole("table")).toHaveCount(0);
+		await expect(page.getByTestId("stats-current-streak")).toHaveCount(0);
+		await expect(page.getByLabel("Daily Goal (minutes)")).toBeVisible();
 		await expect(page.getByTestId("speed-point")).toHaveCount(0);
 	});
 
@@ -228,6 +231,9 @@ test.describe("reading", () => {
 		await expect.poll(async () => (await storedSessions(page)).length).toBe(1);
 		await page.goto("/stats");
 		await expect(page.getByTestId("session-row")).toHaveCount(1);
+		await expect(page.getByTestId("stats-empty")).toHaveCount(0);
+		await expect(page.getByTestId("stats-current-streak")).toBeVisible();
+		await expect(page.getByTestId(/^day-/)).toHaveCount(7);
 		await expect(page.getByTestId("stats-today-minutes")).toHaveText("0");
 	});
 

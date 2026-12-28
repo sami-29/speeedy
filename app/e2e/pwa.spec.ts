@@ -386,7 +386,9 @@ test.describe("Web Share Target", () => {
 			url: "https://news.example/story",
 		});
 		await page.goto(`/reader?${query}`);
-		await expect(page.getByRole("alert")).toContainText(/link/i);
+		await expect(page.getByRole("alert")).toHaveText(
+			"Speeedy can't open links. Open the page, copy its text and paste it here.",
+		);
 		await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
 		await expect.poll(() => new URL(page.url()).search).toBe("");
 		await page.goto("/library");

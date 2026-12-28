@@ -404,47 +404,38 @@ test("the Course checks before offering Plus and guards a Lesson opened by addre
 	await checkCourse(page, "course-android");
 });
 
-test("Plus Lessons keep both Drill and Lesson scores after Plus ends", async ({
-	page,
-}) => {
+type LessonRow = {
+	id: string;
+	completedAt: number;
+	scores: Record<string, number>;
+};
+
+// Lessons 1 and 2 as done, with a comprehension score only in the first.
+const FIRST_LESSONS: LessonRow[] = [
+	{
+		id: "1",
+		completedAt: 100,
+		scores: { lesson: 1, wpm: 200, comprehension: 70, passage: 0 },
+	},
+	{ id: "2", completedAt: 100, scores: { lesson: 2 } },
+];
+
+test("Lesson 3 keeps both Drill scores and its own", async ({ page }) => {
 	test.setTimeout(180_000);
-	let plan = coursePlus;
-	await page.route("**/api/plan", (route) => route.fulfill({ json: plan }));
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({ json: coursePlus }),
+	);
 	await page.goto("/training/course");
 	const main = page.locator("main");
 	const rows = main.locator("ol > li");
 	await expect(main.getByText("Start Lesson 3")).toBeVisible();
-	await page.evaluate(async () => {
+	await page.evaluate(() =>
 		localStorage.setItem(
 			"speeedy.training",
 			JSON.stringify({ chunkWidth: 4, wpm: 600, ramp: true }),
-		);
-		const open = indexedDB.open("speeedy-library");
-		await new Promise<void>((resolve, reject) => {
-			open.onerror = () => reject(open.error);
-			open.onsuccess = () => {
-				const transaction = open.result.transaction(
-					"trainingResults",
-					"readwrite",
-				);
-				for (const lesson of [1, 2])
-					transaction.objectStore("trainingResults").put({
-						id: String(lesson),
-						kind: "lesson",
-						completedAt: 100,
-						scores:
-							lesson === 1
-								? { lesson, wpm: 200, comprehension: 70, passage: 0 }
-								: { lesson },
-					});
-				transaction.oncomplete = () => {
-					open.result.close();
-					resolve();
-				};
-				transaction.onerror = () => reject(transaction.error);
-			};
-		});
-	});
+		),
+	);
+	await saveLessons(page, FIRST_LESSONS);
 	await page.reload();
 	await expect(rows.nth(2)).toHaveAttribute("aria-current", "step");
 	await expect(main).not.toContainText(offer);
@@ -489,9 +480,47 @@ test("Plus Lessons keep both Drill and Lesson scores after Plus ends", async ({
 	await main.getByText("Start Lesson 4").press("Enter");
 	await expect(start).toBeEnabled();
 	await expect(main).toContainText("200 WPM");
+});
+
+test("Lesson 4 keeps its Drill and Lesson scores after Plus ends", async ({
+	page,
+}) => {
+	test.setTimeout(180_000);
+	let plan = coursePlus;
+	await page.route("**/api/plan", (route) => route.fulfill({ json: plan }));
+	await page.goto("/training/course");
+	const main = page.locator("main");
+	const rows = main.locator("ol > li");
+	const start = page.getByTestId("drill-start");
+	await expect(main.getByText("Start Lesson 3")).toBeVisible();
+	await page.evaluate(() =>
+		localStorage.setItem(
+			"speeedy.training",
+			JSON.stringify({ chunkWidth: 4, wpm: 600, ramp: true }),
+		),
+	);
+	await saveLessons(page, [
+		...FIRST_LESSONS,
+		{
+			id: "3",
+			completedAt: 200,
+			scores: {
+				lesson: 3,
+				heldWpm: 220,
+				missedWpm: 264,
+				wpm: 264,
+				comprehension: 40,
+			},
+		},
+	]);
+	await page.reload();
+	await main.getByText("Start Lesson 4").press("Enter");
+	await expect(start).toBeEnabled();
+	await expect(main).toContainText("200 WPM");
 	await checkCourse(page, "lesson-4");
 	plan = planSnapshot({ entitlement: { plan: "plus", status: "ended" } });
-	await page.clock.pauseAt(new Date(Date.now() + 300_000));
+	await page.clock.install();
+	await page.clock.pauseAt(new Date(Date.now() + 5000));
 	await start.press("Enter");
 	const pairs = await shownPassage(page);
 	await expect(page.getByTestId("word")).toHaveText(
@@ -530,10 +559,7 @@ test("Plus Lessons keep both Drill and Lesson scores after Plus ends", async ({
 	await expect(start).toHaveCount(0);
 });
 
-async function saveLessons(
-	page: Page,
-	rows: { id: string; completedAt: number; scores: Record<string, number> }[],
-) {
+async function saveLessons(page: Page, rows: LessonRow[]) {
 	await page.evaluate(async (saved) => {
 		const open = indexedDB.open("speeedy-library");
 		await new Promise<void>((resolve, reject) => {

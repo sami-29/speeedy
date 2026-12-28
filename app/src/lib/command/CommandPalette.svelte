@@ -694,7 +694,7 @@ onMount(() => {
 		background: var(--color-paper);
 		color: var(--color-ink);
 		font: inherit;
-		font-size: 1.0625rem;
+		font-size: var(--type-body);
 		font-weight: 650;
 	}
 

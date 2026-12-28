@@ -161,7 +161,7 @@ function closePanel() {
 		padding: 1px 6px;
 		border: 1px solid var(--color-ink);
 		border-radius: min(var(--radius-control), 4px);
-		font-size: 0.75rem;
+		font-size: var(--type-caption);
 		font-weight: 650;
 		line-height: 1.4;
 		text-decoration: none;

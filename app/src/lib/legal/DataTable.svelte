@@ -74,7 +74,7 @@ let {
 	}
 	code {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		font-size: 0.875em;
+		font-size: var(--type-caption);
 		overflow-wrap: anywhere;
 	}
 	@media (max-width: 640px) {

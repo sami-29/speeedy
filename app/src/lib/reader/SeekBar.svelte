@@ -212,6 +212,12 @@ const starts = $derived(
 		pointer-events: none;
 	}
 
+	/* Hidden in the focus state but still in layout: a moving fill would lay out the page
+	   again and again behind the words. */
+	:global(:root[data-focus="on"]) .fill {
+		display: none;
+	}
+
 	/* Where a chapter starts: a notch of the ground in the line. */
 	.start {
 		position: absolute;

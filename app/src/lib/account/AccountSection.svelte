@@ -750,7 +750,7 @@ async function manageBilling() {
 	}
 
 	h3 {
-		font-size: 1rem;
+		font-size: var(--type-label);
 		font-weight: 700;
 	}
 

@@ -69,6 +69,10 @@ async function startEdit() {
 async function saveName(event: SubmitEvent) {
 	event.preventDefault();
 	profile.setName(draft);
+	await stopEdit();
+}
+
+async function stopEdit() {
 	editing = false;
 	await tick();
 	document.getElementById("profile-name-edit")?.focus();
@@ -120,7 +124,7 @@ function pick(id: string) {
 						placeholder={m.profile_name_label()}
 					/>
 					<button type="submit" class="primary">{m.profile_name_save()}</button>
-					<button type="button" class="secondary" onclick={() => (editing = false)}
+					<button type="button" class="secondary" onclick={stopEdit}
 						>{m.profile_name_cancel()}</button
 					>
 				</form>
@@ -136,14 +140,15 @@ function pick(id: string) {
 					>
 				</h1>
 			{:else}
-				<h1>
-					<button type="button" id="profile-name-edit" class="add-name" onclick={startEdit}
-						>{m.profile_add_name()}</button
-					>
-				</h1>
+				<h1>{m.profile_title()}</h1>
 			{/if}
 			<p class="meta" data-testid="profile-since">{since}</p>
 			<div class="actions">
+				{#if !profile.prefs.name && !editing}
+					<button type="button" id="profile-name-edit" class="link" onclick={startEdit}
+						>{m.profile_add_name()}</button
+					>
+				{/if}
 				<label class="secondary small">
 					<input type="file" accept="image/*" class="sr-only" onchange={choosePhoto} />
 					{profile.prefs.photo ? m.profile_change_photo() : m.profile_add_photo()}
@@ -329,7 +334,7 @@ function pick(id: string) {
 		overflow: hidden;
 		background: var(--color-accent);
 		color: var(--color-on-accent);
-		font-size: 2rem;
+		font-size: var(--type-title);
 		font-weight: 650;
 		letter-spacing: -0.02em;
 	}
@@ -354,7 +359,7 @@ function pick(id: string) {
 		display: flex;
 		align-items: center;
 		gap: 0.25rem;
-		font-size: clamp(1.5rem, 1.2rem + 1.5vw, 2.25rem);
+		font-size: var(--type-headline);
 		font-weight: 700;
 		letter-spacing: -0.025em;
 		line-height: 1.15;
@@ -397,20 +402,6 @@ function pick(id: string) {
 		font: 600 1.125rem/1 var(--font-sans);
 	}
 
-	.add-name {
-		min-height: 2.75rem;
-		padding: 0;
-		border: 0;
-		background: none;
-		color: var(--color-accent-ink);
-		font: inherit;
-		text-align: start;
-		cursor: pointer;
-		text-decoration: underline;
-		text-decoration-thickness: 2px;
-		text-underline-offset: 0.2em;
-	}
-
 	/* Controls */
 	.primary,
 	.secondary {
@@ -419,7 +410,7 @@ function pick(id: string) {
 		min-height: 2.75rem;
 		padding: 0 1rem;
 		border-radius: var(--radius-control);
-		font: 600 0.875rem/1 var(--font-sans);
+		font: 600 var(--type-label)/1 var(--font-sans);
 		cursor: pointer;
 	}
 
@@ -548,7 +539,7 @@ function pick(id: string) {
 
 	.next-name {
 		font-weight: 650;
-		font-size: 1.0625rem;
+		font-size: var(--type-body);
 	}
 
 	.sofar {
@@ -568,7 +559,7 @@ function pick(id: string) {
 
 	.count {
 		color: var(--color-ink-2);
-		font-size: 0.875rem;
+		font-size: var(--type-caption);
 		font-variant-numeric: tabular-nums;
 	}
 
@@ -585,7 +576,7 @@ function pick(id: string) {
 		align-content: start;
 		gap: 0.25rem;
 		padding: 0.625rem 0.25rem;
-		border-radius: 12px;
+		border-radius: var(--radius-card);
 		text-align: center;
 		transition: background-color var(--motion-quick) var(--motion-ease);
 	}
@@ -602,7 +593,7 @@ function pick(id: string) {
 		border: 0;
 		background: none;
 		color: var(--color-ink);
-		font: 600 0.875rem/1.25 var(--font-sans);
+		font: 600 var(--type-label)/1.25 var(--font-sans);
 		cursor: pointer;
 	}
 
@@ -610,7 +601,7 @@ function pick(id: string) {
 		content: "";
 		position: absolute;
 		inset: 0;
-		border-radius: 12px;
+		border-radius: var(--radius-card);
 	}
 
 	.badge:focus-visible {
@@ -707,7 +698,7 @@ function pick(id: string) {
 
 	h3 {
 		color: var(--color-ink-2);
-		font-size: 0.875rem;
+		font-size: var(--type-label);
 		font-weight: 600;
 	}
 
@@ -733,7 +724,7 @@ function pick(id: string) {
 
 	.series li b {
 		color: var(--color-ink);
-		font-size: 0.875rem;
+		font-size: var(--type-label);
 		font-weight: 600;
 	}
 
@@ -769,7 +760,7 @@ function pick(id: string) {
 		flex: none;
 		width: 2.5rem;
 		height: 1.5rem;
-		border-radius: 999px;
+		border-radius: var(--radius-control);
 		background: var(--color-ink-3);
 		/* The input under it takes the press. */
 		pointer-events: none;
@@ -783,7 +774,7 @@ function pick(id: string) {
 		left: 3px;
 		width: 1.125rem;
 		height: 1.125rem;
-		border-radius: 50%;
+		border-radius: var(--radius-control);
 		background: var(--color-paper);
 		transition: translate var(--motion-quick) var(--motion-ease);
 	}
@@ -824,7 +815,6 @@ function pick(id: string) {
 		.avatar {
 			width: 4.5rem;
 			height: 4.5rem;
-			font-size: 1.625rem;
 		}
 	}
 </style>

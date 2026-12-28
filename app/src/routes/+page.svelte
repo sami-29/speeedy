@@ -95,7 +95,7 @@ let mounted = $state(false);
 let heroTimer: ReturnType<typeof setTimeout> | undefined;
 
 const currentWord = $derived(splitOrp(DEMO_WORDS[wordIdx] ?? "reading"));
-const heroProgress = $derived(((wordIdx + 1) / DEMO_WORDS.length) * 100);
+const heroProgress = $derived((wordIdx + 1) / DEMO_WORDS.length);
 const activeZoneIdx = $derived(
 	wpm <= 300 ? 0 : wpm <= 500 ? 1 : wpm <= 700 ? 2 : 3,
 );
@@ -279,7 +279,7 @@ onDestroy(() => {
 
 	<div class="rule-heavy mt-s-3" role="group" aria-label="Interactive RSVP speed demonstration" data-testid="live-demo">
 		<div class="rsvp-progress-track">
-			<div class="rsvp-progress-fill" style="width: {heroProgress.toFixed(1)}%"></div>
+			<div class="rsvp-progress-fill" style="transform: scaleX({heroProgress.toFixed(3)})"></div>
 		</div>
 
 		<div class="rsvp-window" data-testid="demo-stage">
@@ -389,7 +389,7 @@ onDestroy(() => {
 								<span
 									class="listen-bar"
 									class:active={i === modeIdx % 18 || i === (modeIdx + 5) % 18}
-									style="height: {h}px"
+									style="transform: scaleY({h})"
 								></span>
 							{/each}
 						</div>
@@ -426,7 +426,7 @@ onDestroy(() => {
 <!-- 4. Honest Speed Zones -->
 <section class="section-sheet" id="zones">
 	<div class="page-column">
-		<h2 class="headline">Honest about speed and comprehension.</h2>
+		<h2 class="headline wrap-anywhere">Honest about speed and comprehension.</h2>
 		<p class="lead mt-s-2 max-w-[48ch]">
 			No "3× faster with 100% retention" hype. Speeedy starts at 250 WPM and shows what comprehension
 			to expect at every pace.
@@ -539,7 +539,8 @@ onDestroy(() => {
 	.rsvp-progress-fill {
 		height: 100%;
 		background: var(--color-red);
-		transition: width 80ms linear;
+		transform-origin: left;
+		transition: transform 80ms linear;
 	}
 
 	.rsvp-window {
@@ -608,12 +609,13 @@ onDestroy(() => {
 
 	/* As tall as Pause, which leaves the row under reduced motion. */
 	.stage-meta {
+		flex-wrap: wrap;
 		flex: 1 1 18rem;
 		min-height: 44px;
 	}
 
 	.zone-readout {
-		font-size: 0.875rem;
+		font-size: var(--type-label);
 		font-weight: 650;
 		color: var(--color-ink-2);
 	}
@@ -649,7 +651,7 @@ onDestroy(() => {
 	}
 
 	.big-numeral {
-		font-size: clamp(4.5rem, 3rem + 6vw, 7rem);
+		font-size: var(--type-result);
 		font-weight: 840;
 		line-height: 0.8;
 		letter-spacing: -0.04em;
@@ -658,7 +660,7 @@ onDestroy(() => {
 	}
 
 	.speed-copy h2 {
-		font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem);
+		font-size: var(--type-title);
 		font-weight: 820;
 		line-height: 1.08;
 		letter-spacing: -0.02em;
@@ -712,6 +714,7 @@ onDestroy(() => {
 	}
 
 	.mode-specimen {
+		overflow-wrap: anywhere;
 		border: 2px solid var(--color-ink);
 		border-top: none;
 		background: var(--color-paper-2);
@@ -751,7 +754,7 @@ onDestroy(() => {
 	.spec-rsvp-word {
 		display: grid;
 		grid-template-columns: 1fr auto 1fr;
-		font-size: 2.5rem;
+		font-size: min(10vw, var(--type-claim));
 		font-weight: 800;
 		line-height: 1;
 		letter-spacing: -0.025em;
@@ -786,7 +789,9 @@ onDestroy(() => {
 	.listen-bar {
 		width: 5px;
 		background: var(--color-ink);
-		transition: height 120ms linear;
+		height: 1px;
+		transform-origin: bottom;
+		transition: transform 120ms linear;
 	}
 	.listen-bar.active { background: var(--color-red); }
 	.listen-line {
@@ -811,7 +816,7 @@ onDestroy(() => {
 	.spec-ticker-track {
 		display: inline-block;
 		white-space: nowrap;
-		font-size: 1.65rem;
+		font-size: var(--type-title);
 		font-weight: 780;
 		letter-spacing: -0.02em;
 		animation: tickerSlide 14s linear infinite;
@@ -830,18 +835,24 @@ onDestroy(() => {
 		flex-wrap: wrap;
 		padding-top: var(--spacing-s-2);
 		border-top: 1px solid var(--color-rule);
-		font-size: 0.875rem;
+		font-size: var(--type-caption);
 		color: var(--color-ink-2);
 	}
 	.specimen-foot strong { color: var(--color-ink); font-weight: 750; }
 
 	/* Speed Zones */
+	.rsvp-controls,
+	.zones-list {
+		container-type: inline-size;
+	}
+
 	.zones-list {
 		list-style: none;
 		border-top: 4px solid var(--color-ink);
 	}
 
 	.zone-row {
+		overflow-wrap: anywhere;
 		display: grid;
 		grid-template-columns: 18px 9.5rem minmax(0, 1fr);
 		gap: var(--spacing-s-2);
@@ -892,7 +903,7 @@ onDestroy(() => {
 	}
 	.price .numeral {
 		display: block;
-		font-size: clamp(3rem, 2.25rem + 3vw, 5rem);
+		font-size: var(--type-row-numeral);
 		line-height: 1;
 	}
 	@container (min-width: 37rem) {
@@ -915,6 +926,27 @@ onDestroy(() => {
 		.zone-row {
 			grid-template-columns: 16px 7.5rem minmax(0, 1fr);
 			gap: 10px;
+		}
+	}
+
+	/* When the text is large relative to the available width, give the description
+	   a full line and split the speed presets into two pairs. */
+	@container (width < 18rem) {
+		.zone-row {
+			grid-template-columns: 16px minmax(0, 1fr);
+		}
+		.zone-desc {
+			grid-column: 1 / -1;
+		}
+		.speed-group {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.speed-group button:nth-child(3) {
+			border-left: 0;
+		}
+		.speed-group button:nth-child(n + 3) {
+			border-top: 2px solid var(--color-ink);
 		}
 	}
 

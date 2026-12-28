@@ -1607,7 +1607,6 @@ const pauseView = $derived(
 		pointer-events: auto;
 		min-height: 2.25rem;
 		padding: 0 var(--spacing-s-2);
-		font-size: 0.875rem;
 		white-space: nowrap;
 	}
 

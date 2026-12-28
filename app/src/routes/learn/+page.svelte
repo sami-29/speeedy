@@ -17,7 +17,7 @@ import Seo from "#lib/Seo.svelte";
 
 {#each ARTICLES as article (article.slug)}
 	<section class="page-column pb-s-4">
-		<h2 class="title rule-heavy pt-s-4">
+		<h2 class="title rule-heavy pt-s-4 wrap-anywhere">
 			<a class="underline" href={localizeHref(article.path)}>{say(`${article.prefix}_headline`)}</a>
 		</h2>
 		<div class="max-w-[60ch]">

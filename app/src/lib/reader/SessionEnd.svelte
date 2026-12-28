@@ -77,7 +77,7 @@ onDestroy(() => {
 	<p class="numbers">
 		{#if record.wpm > 0 && record.wordsRead >= WPM_MIN_WORDS}
 			<span class="speed label" data-testid="session-wpm">
-				<span class="numeral text-4xl sm:text-5xl">{record.wpm}</span> {m.reader_wpm_unit()}
+				<span class="numeral text-(length:--type-claim)">{record.wpm}</span> {m.reader_wpm_unit()}
 			</span>
 		{/if}
 		<span class="details">
@@ -161,7 +161,7 @@ onDestroy(() => {
 		border-radius: var(--radius-control);
 		background: transparent;
 		color: var(--color-ink-2);
-		font: 500 0.875rem/1 var(--font-sans);
+		font: 500 var(--type-label)/1 var(--font-sans);
 		cursor: pointer;
 	}
 
@@ -184,7 +184,7 @@ onDestroy(() => {
 	.details {
 		display: grid;
 		color: var(--color-ink-2);
-		font-size: 1rem;
+		font-size: var(--type-label);
 		line-height: 1.35;
 	}
 

@@ -117,6 +117,7 @@ const free = freeFeatures();
 		display: none;
 	}
 	.rows {
+		overflow-wrap: anywhere;
 		display: grid;
 	}
 	.row {
@@ -129,16 +130,15 @@ const free = freeFeatures();
 	}
 	/* A row's figure is display type, scaled for a row rather than a whole screen. */
 	.figure {
-		font-size: clamp(3rem, 2.25rem + 3vw, 5rem);
+		font-size: var(--type-row-numeral);
 		line-height: 0.9;
-		white-space: nowrap;
 	}
 	.row h2 {
 		line-height: 1.1;
 		text-wrap: balance;
 	}
 	.strike {
-		font-size: 0.52em;
+		font-size: var(--type-title);
 		color: var(--color-ink-3);
 		text-decoration: line-through;
 		text-decoration-thickness: 3px;

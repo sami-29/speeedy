@@ -110,10 +110,12 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 	{#if view}
 		<h2 class="title mt-s-3">{m.stats_today_title()}</h2>
 		<div class="rule-heavy pt-s-2">
-			<p class="figure">
-				<span data-testid="stats-today-minutes">{view.today.minutes}</span>
-				<span class="figure-unit">{m.stats_today_unit()}</span>
-			</p>
+			{#if view.totals.sessions > 0}
+				<p class="figure">
+					<span data-testid="stats-today-minutes">{view.today.minutes}</span>
+					<span class="figure-unit">{m.stats_today_unit()}</span>
+				</p>
+			{/if}
 			<p class="label mt-s-2">
 				{m.stats_goal_current()}: <span data-testid="stats-goal">{view.today.goalMinutes}</span>
 				{m.stats_unit_min()}
@@ -139,7 +141,9 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 				<p class="caption text-ink-2">{m.stats_goal_note()}</p>
 			</form>
 		</div>
+	{/if}
 
+	{#if view && view.totals.sessions > 0}
 		<h2 class="title mt-s-3">{m.stats_streak_title()}</h2>
 		<div class="rule-heavy pt-s-2">
 			<p class="figure">
@@ -167,7 +171,7 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 		{/if}
 
 		<h2 class="title mt-s-3">{m.stats_days_title()}</h2>
-		<div class="rule-heavy">
+		<div class="rule-heavy overflow-x-auto">
 			<table class="w-full border-collapse text-left">
 				<caption class="sr-only">{m.stats_days_title()}</caption>
 				<thead>
@@ -193,7 +197,7 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 
 		{#if view.recent.length > 0}
 			<h2 class="title mt-s-3">{m.stats_sessions_title()}</h2>
-			<div class="rule-heavy">
+			<div class="rule-heavy overflow-x-auto">
 				<table class="w-full border-collapse text-left">
 					<caption class="sr-only">{m.stats_sessions_title()}</caption>
 					<thead>
@@ -217,7 +221,9 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 				</table>
 			</div>
 		{/if}
+	{/if}
 
+	{#if view}
 		<div class="rule-heavy pt-s-2">
 			<label class="flex items-start gap-s-1 label">
 				<input type="checkbox" class="mt-1" checked={!lineHidden} onchange={toggleLine} />
@@ -232,14 +238,14 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 </div>
 
 <style>
-	/* The stats numeral: display type one step under the Benchmark's, set wide. */
+	/* Stats and Benchmark results share the same wide numerals. */
 	.figure {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: baseline;
 		column-gap: var(--spacing-s-1);
 		margin: 0;
-		font-size: clamp(5rem, 3.5rem + 5vw, 9rem);
+		font-size: var(--type-result);
 		font-weight: 830;
 		line-height: 0.9;
 		letter-spacing: -0.05em;
@@ -247,7 +253,7 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 	}
 
 	.figure-unit {
-		font-size: clamp(1.25rem, 1rem + 1vw, 1.75rem);
+		font-size: var(--type-lead);
 		font-weight: 650;
 		letter-spacing: 0;
 		font-variation-settings: "wdth" 100;

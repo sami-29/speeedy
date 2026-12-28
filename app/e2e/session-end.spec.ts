@@ -74,6 +74,10 @@ test.describe("the Session-end panel", () => {
 		await expect(twenty.getByTestId("session-wpm")).toHaveText(/^\d+ WPM$/);
 
 		await page.getByRole("button", { name: "New text" }).click();
+		// The old text has gone once there is a box for a new one.
+		await expect(
+			page.getByRole("textbox", { name: "Text to read" }),
+		).toBeVisible();
 		const nineteen = await readToTheEnd(page, words(19));
 		await expect(nineteen.getByTestId("session-words")).toHaveText("19 words");
 		await expect(nineteen.getByTestId("session-wpm")).toHaveCount(0);

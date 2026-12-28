@@ -301,6 +301,20 @@ test.describe("paste or drop box", () => {
 	});
 });
 
+for (const width of [320, 390]) {
+	test(`home fits at 200% text on a ${width}px phone`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 844 });
+		await openHydrated(page, "/");
+		await page.evaluate(async () => {
+			document.documentElement.style.fontSize = "200%";
+			await document.fonts.ready;
+		});
+		expect(
+			await page.evaluate(() => document.documentElement.scrollWidth),
+		).toBe(width);
+	});
+}
+
 test.describe("robots.txt", () => {
 	test("allows every crawler and points to the sitemap", async ({
 		request,
