@@ -489,7 +489,7 @@ async function manageBilling() {
 								class="button-primary"
 								bind:this={retryButton}
 								disabled={busy}
-								onclick={() => leave(request)}>{m.account_sign_out_retry()}</button
+								onclick={() => leave(request)}>{m.account_try_again()}</button
 							>
 							<button
 								type="button"
@@ -702,7 +702,7 @@ async function manageBilling() {
 					type="button"
 					class="text-button"
 					bind:this={retryLoad}
-					onclick={() => void loadAccount()}>{m.account_sign_out_retry()}</button
+					onclick={() => void loadAccount()}>{m.account_try_again()}</button
 				>
 			{/if}
 		</p>

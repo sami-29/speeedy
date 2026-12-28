@@ -273,6 +273,9 @@ const share = $derived(
 		background: var(--color-paper-2);
 	}
 
+	/* A voice's name can be long ("Microsoft Aria Online (Natural) - English (United States)"),
+	   and a select is as wide as its longest option. The picker takes the row's width and no
+	   more, so a narrow screen never scrolls across. */
 	.row.voice {
 		grid-template-columns: minmax(0, 1fr);
 		row-gap: var(--spacing-s-1);
@@ -293,9 +296,7 @@ const share = $derived(
 		border-bottom: 2px solid var(--color-ink);
 	}
 
-	/* A voice's name can be long ("Microsoft Aria Online (Natural) - English (United States)"),
-	   and a select is as wide as its longest option. The picker takes what the label leaves and
-	   no more, so a narrow screen never scrolls across. */
+	/* The sleep timer's select takes what its label leaves and no more. */
 	.pick {
 		grid-template-columns: auto minmax(0, 1fr);
 		row-gap: var(--spacing-s-1);

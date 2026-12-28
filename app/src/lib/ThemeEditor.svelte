@@ -111,7 +111,7 @@ onMount(() => {
 
 	<label class="label grid gap-s-1">
 		{m.theme_start_from()}
-		<select class="min-h-11 min-w-0 border-2 border-ink bg-paper px-s-1 text-lg" bind:value={draft.family}>
+		<select class="min-h-11 min-w-0 border-2 border-ink bg-paper px-s-1 text-(length:--type-body)" bind:value={draft.family}>
 			{#each families as family (family.id)}
 				<option value={family.id}>{family.label}</option>
 			{/each}
@@ -154,7 +154,7 @@ onMount(() => {
 	<form class="grid gap-s-1 border-t-2 border-rule pt-s-2" onsubmit={(event) => {event.preventDefault(); void save();}}>
 		<label class="label grid gap-s-1">
 			{m.theme_name()}
-			<input type="text" class="min-h-11 min-w-0 border-2 border-ink bg-paper px-s-1 text-lg"
+			<input type="text" class="min-h-11 min-w-0 border-2 border-ink bg-paper px-s-1 text-(length:--type-body)"
 				maxlength={MAX_THEME_NAME} autocomplete="off" bind:value={draft.name}
 				aria-invalid={error === "blank" || error === "taken"}
 				aria-describedby="theme-save-note" oninput={() => (error = undefined)} />

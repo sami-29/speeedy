@@ -135,7 +135,6 @@ const free = freeFeatures();
 	}
 	.row h2 {
 		line-height: 1.1;
-		text-wrap: balance;
 	}
 	.strike {
 		font-size: var(--type-title);

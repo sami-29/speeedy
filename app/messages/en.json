@@ -365,7 +365,7 @@
 	"account_signed_out_removed": "Signed out. Your synced Library is removed from this device and stays in your account.",
 	"account_sign_out_kept_unsynced": "Some changes hadn't synced yet, so they and their documents stay on this device.",
 	"account_sign_out_remove_failed": "Couldn't reach Speeedy, so you're still signed in and your synced Library is still on this device.",
-	"account_sign_out_retry": "Try again",
+	"account_try_again": "Try again",
 	"account_sign_out_anyway": "Sign out anyway",
 	"account_sign_out_remove_unreachable": "Couldn't reach Speeedy, so your synced Library stays on this device.",
 	"account_delete_link": "Delete Account",

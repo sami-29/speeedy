@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Pressing F keeps the word in place. Ticker marks where each word starts with two short ticks. Stats shows your reading history after your first Session, and the Theme editor shows the exact colour it uses for contrast.
-- The home page fits narrow phones with text set to 200%. When you share a link, Speeedy explains how to paste the text.
+- The home page fits narrow phones with text set to 200%. When you send Speeedy a page from your phone's share menu and it holds only a link, Speeedy says how to paste the text instead.
 - The home page compares Free and Plus in plain rows. It now lists the same free features as the Plus page, and both name more of them.
 - In the Speeedy Theme, a large word (text size above about 120% on a wide screen) now appears at once instead of fading in. Words at the default size still fade in.
 - The home page now has a light background. You can paste text or open a file before you reach the speed demo.
@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Session-end panel**: reading a text to its last word shows the Session's words, time and speed, and anything it unlocked, with a link to your profile. An unlock plays a short chime you can choose in Sound settings, or turn off with "Chime on unlock"; it stays silent whenever interface sounds are off or muted.
 - **Live word demo**: the home page and the search pages show a short sample playing one word at a time, with no sound, and holding still if you ask your device for less motion. The home page also has "Try the demo" and a "Continue" link to your latest text.
 - **Your 1.x Library comes with you**: on your first visit to 2.0 on the same site, your 1.x documents, your place in each, your reader settings and a daily goal set in minutes are carried over, and a notice says so once. Stats and Streaks start fresh. The Library has no limit now: 1.x quietly removed the oldest document past 20, so some documents may already be gone. 1.x itself stays at `/classic`.
-- **Reader settings panel**: a sidebar on desktop and a sheet on phones, where every change applies at once. It holds Reading Mode, pacing, words, the paused view, the progress bar, remove-citations and sound, and your settings stay on this device.
+- **Reader settings panel**: a sidebar on desktop and a sheet on phones, where every change applies at once. It holds pacing, words, the paused view, the progress bar, remove-citations and sound, and your settings stay on this device.
 - **Colour tints**: peach, mint or parchment behind the reading text, with an intensity, on any theme. They are for comfort only, since the evidence that tints help reading is weak. Each theme caps the strength so the text keeps WCAG AA contrast.
 - **Presets**: save the current reader settings, sound and Reading Mode under a name, and apply them again in one step.
 - **Ticker mode**: a Reading Mode where one line of the text scrolls sideways at your speed, slowing for punctuation and paragraphs. Switching to or from it keeps your place.

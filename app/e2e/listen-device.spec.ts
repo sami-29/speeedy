@@ -168,7 +168,10 @@ async function openListen(page: Page) {
 		.getByRole("button", { name: "Listen" })
 		.click();
 	await expect(pane(page)).toBeVisible();
-	await page.getByRole("button", { name: /^Voice / }).click();
+	const voice = page.getByRole("button", { name: /^Voice / });
+	if ((await voice.getAttribute("aria-expanded")) !== "true")
+		await voice.click();
+	await expect(voice).toHaveAttribute("aria-expanded", "true");
 }
 
 async function download(page: Page) {

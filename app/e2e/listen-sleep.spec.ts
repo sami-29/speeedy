@@ -102,7 +102,10 @@ async function openListen(page: Page, text: string) {
 	await expect(word(page)).toHaveText(/\S/, { timeout: 15_000 });
 	await listenButton(page).click();
 	await expect(pane(page)).toBeVisible();
-	await page.getByRole("button", { name: /^Voice / }).click();
+	const voice = page.getByRole("button", { name: /^Voice / });
+	if ((await voice.getAttribute("aria-expanded")) !== "true")
+		await voice.click();
+	await expect(voice).toHaveAttribute("aria-expanded", "true");
 }
 
 test.describe("Listen sleep timer", () => {

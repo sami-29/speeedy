@@ -14,10 +14,14 @@ export async function settings(page: Page, group?: string) {
 		name: group,
 		exact: true,
 	});
+	await expect(headings.first()).toBeVisible();
 	await headings
 		.getByRole("button", { expanded: false })
 		.evaluateAll((buttons) => {
 			for (const button of buttons) (button as HTMLButtonElement).click();
 		});
+	await expect(headings.getByRole("button", { expanded: false })).toHaveCount(
+		0,
+	);
 	return panel;
 }

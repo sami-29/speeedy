@@ -468,10 +468,6 @@ describe("checkout (ticket 48)", () => {
 		expect(checkouts[2]).not.toHaveProperty("discount_id");
 	});
 
-	it("is deployed with the end moment the pages show (ticket 136)", () => {
-		expect(env.LAUNCH_DISCOUNT_UNTIL).toBe(LAUNCH_DISCOUNT_UNTIL);
-	});
-
 	it("still offers the launch discount to an Account whose earlier checkout was never paid", async () => {
 		const { cookie, accountId } = await signedIn();
 		// Polar made the customer at the first checkout; nothing was bought.

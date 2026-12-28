@@ -122,7 +122,7 @@ function endDrag(event: PointerEvent) {
 	}
 
 	.unit {
-		font-size: 0.8125rem;
+		font-size: var(--type-caption);
 		line-height: normal;
 		color: var(--color-ink-2);
 	}

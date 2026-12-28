@@ -180,6 +180,30 @@ test.describe("colour tints", () => {
 		}
 	});
 
+	test("reach every edge of the screen in focus, where the hidden bars were", async ({
+		page,
+	}) => {
+		await start(page);
+		await pause(page);
+		await (await settings(page)).getByRole("radio", { name: "Peach" }).check();
+		await page.keyboard.press("Escape");
+		await page.keyboard.press("f");
+		await expect(page.locator("html")).toHaveAttribute("data-focus", "on");
+
+		const height = page.viewportSize()?.height ?? 0;
+		const corner = async (y: number) =>
+			darkest(
+				page,
+				await page.screenshot({
+					animations: "disabled",
+					clip: { x: 0, y, width: 60, height: 60 },
+				}),
+			);
+		const middle = await corner(Math.round(height / 3));
+		expect(await corner(0)).toEqual(middle);
+		expect(await corner(height - 60)).toEqual(middle);
+	});
+
 	test("tint RSVP's paused full text", async ({ page }) => {
 		await start(page);
 		await pause(page);
