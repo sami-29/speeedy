@@ -138,6 +138,42 @@ test.describe("the Account section (ticket 47)", () => {
 		expect(confirmed).toEqual([{ email: NEW, code: "123456" }]);
 	});
 
+	// Ticket 137: the change went through, and only the read after it failed.
+	test("keeps the page after signing a device out when the next read fails", async ({
+		page,
+	}) => {
+		await fakeApi(page, "/api/auth/sign-ins", account(), [500, {}]);
+		await fakeApi(page, "/api/auth/sign-out", OK);
+		await openHydrated(page, "/account");
+		await signInItem(page, "Android app")
+			.getByRole("button", { name: "Sign out" })
+			.click();
+		await expect(signInItem(page, "Android app")).toHaveCount(0);
+		await expect(signInItem(page, "Browser")).toBeVisible();
+		await expect(page.getByTestId("account-state")).toHaveCount(0);
+	});
+
+	test("shows the new email address when the next read fails", async ({
+		page,
+	}) => {
+		const NEW = "moved.reader@example.com";
+		await fakeApi(page, "/api/auth/sign-ins", account(), [500, {}]);
+		await fakeApi(page, "/api/auth/email-code", OK);
+		await fakeApi(page, "/api/auth/email-verify", OK);
+		await openHydrated(page, "/account");
+		await section(page).getByText("Change email").click();
+		await section(page).getByLabel("New email address").fill(NEW);
+		await section(page).getByRole("button", { name: "Send code" }).click();
+		await section(page).getByLabel("6-digit code").fill("123456");
+		await section(page)
+			.getByRole("button", { name: "Confirm new email" })
+			.click();
+		await expect(section(page)).toContainText(`Signed in as ${NEW}.`);
+		// The server signs every other device out with the change.
+		await expect(signInItem(page, "Android app")).toHaveCount(0);
+		await expect(signInItem(page, "Browser")).toBeVisible();
+	});
+
 	test("says when another Account took the new address before the code was entered", async ({
 		page,
 	}) => {
@@ -202,6 +238,159 @@ test.describe("the Account section (ticket 47)", () => {
 		await openHydrated(page, "/account");
 		await expect(section(page)).toBeVisible();
 		await section(page).getByText("Change email").click();
+		const results = await new AxeBuilder({ page }).analyze();
+		expect(results.violations).toEqual([]);
+	});
+});
+
+test.describe("the Account when the server fails (ticket 137)", () => {
+	const state = (page: Page) => page.getByTestId("account-state");
+	const tryAgain = (page: Page) =>
+		state(page).getByRole("button", { name: "Try again" });
+	const FAILED = "Couldn't reach Speeedy to show your Account.";
+	const signInLink = (page: Page) =>
+		page.getByRole("main").getByRole("link", { name: "Sign in", exact: true });
+
+	/** Answers `path` in turn; an answer with `wait` is held that long first. */
+	async function answerInTurn(
+		page: Page,
+		path: string,
+		answers: { status: number; body: unknown; wait?: number }[],
+	) {
+		let calls = 0;
+		await page.route(`**${path}`, async (route) => {
+			const answer = answers[Math.min(calls++, answers.length - 1)];
+			if (answer?.wait) await page.waitForTimeout(answer.wait);
+			// A newer read aborts this one: its answer has nowhere to go.
+			await route
+				.fulfill({
+					status: answer?.status ?? 500,
+					contentType: "application/json",
+					body: JSON.stringify(answer?.body ?? {}),
+				})
+				.catch(() => undefined);
+		});
+		return () => calls;
+	}
+
+	test("says so with Try again, never as signed out, then recovers", async ({
+		page,
+	}) => {
+		const [status, body] = account();
+		await answerInTurn(page, "/api/auth/sign-ins", [
+			{ status: 500, body: {} },
+			{ status, body },
+		]);
+		const usage = await fakeApi(page, "/api/voice/usage", [
+			200,
+			{ usedSeconds: 0, limitSeconds: 72000, periodKey: "sub:1796256000000" },
+		]);
+		await openHydrated(page, "/account");
+		await expect(state(page)).toContainText(FAILED);
+		await expect(signInLink(page)).toHaveCount(0);
+		await expect(section(page)).toHaveCount(0);
+		// The Profile above is drawn as before.
+		await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+		await tryAgain(page).focus();
+		await page.keyboard.press("Enter");
+		await expect(section(page)).toContainText(EMAIL);
+		await expect(state(page)).toHaveCount(0);
+		await expect(
+			section(page).getByRole("heading", { name: "Account" }),
+		).toBeFocused();
+		await expect.poll(() => usage.length).toBe(1);
+	});
+
+	test("keeps focus on Try again when it fails again, and drops a slow older answer", async ({
+		page,
+	}) => {
+		const [status, body] = account();
+		const calls = await answerInTurn(page, "/api/auth/sign-ins", [
+			{ status: 500, body: {} },
+			// The second read is overtaken by the third and would land after it, signed in.
+			{ status, body, wait: 1500 },
+			{ status: 429, body: { error: "rate_limited" } },
+			{ status, body },
+		]);
+		await openHydrated(page, "/account");
+		await tryAgain(page).focus();
+		await page.keyboard.press("Enter");
+		await expect.poll(calls).toBe(2);
+		await page.keyboard.press("Enter");
+		await expect.poll(calls).toBe(3);
+		await expect(state(page)).toContainText(FAILED);
+		await expect(tryAgain(page)).toBeFocused();
+		await page.waitForTimeout(1700);
+		await expect(state(page)).toContainText(FAILED);
+		await expect(tryAgain(page)).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(section(page)).toContainText(EMAIL);
+	});
+
+	test("says it is loading only when the answer is slow", async ({ page }) => {
+		await page.addInitScript(() => {
+			new MutationObserver(() => {
+				if (document.body?.textContent?.includes("Loading your Account"))
+					(window as never as { sawLoading: boolean }).sawLoading = true;
+			}).observe(document, {
+				childList: true,
+				subtree: true,
+				characterData: true,
+			});
+		});
+		const [status, body] = account();
+		const calls = await answerInTurn(page, "/api/auth/sign-ins", [
+			{ status, body },
+		]);
+		await openHydrated(page, "/account");
+		await expect(section(page)).toContainText(EMAIL);
+		expect(calls()).toBe(1);
+		expect(
+			await page.evaluate(
+				() => (window as never as { sawLoading?: boolean }).sawLoading,
+			),
+		).toBeFalsy();
+
+		await page.unrouteAll();
+		await answerInTurn(page, "/api/auth/sign-ins", [
+			{ status, body, wait: 1500 },
+		]);
+		await openHydrated(page, "/account");
+		await expect(state(page)).toHaveText("Loading your Account...");
+		await expect(section(page)).toContainText(EMAIL);
+		await expect(state(page)).toHaveCount(0);
+	});
+
+	test("a signed-out reader sees Sign in, not the failure", async ({
+		page,
+	}) => {
+		await fakeApi(page, "/api/auth/sign-ins", [401, { error: "signed_out" }]);
+		await openHydrated(page, "/account");
+		await expect(signInLink(page)).toBeVisible();
+		await expect(state(page)).toHaveCount(0);
+		await expect(page.getByText(FAILED)).toHaveCount(0);
+	});
+
+	test("Try again that finds the reader signed out moves focus to Sign in", async ({
+		page,
+	}) => {
+		await fakeApi(
+			page,
+			"/api/auth/sign-ins",
+			[500, {}],
+			[401, { error: "signed_out" }],
+		);
+		await openHydrated(page, "/account");
+		await tryAgain(page).focus();
+		await page.keyboard.press("Enter");
+		await expect(signInLink(page)).toBeFocused();
+		await expect(state(page)).toHaveCount(0);
+	});
+
+	test("passes axe when it fails", async ({ page }) => {
+		await fakeApi(page, "/api/auth/sign-ins", [500, {}]);
+		await openHydrated(page, "/account");
+		await expect(state(page)).toContainText(FAILED);
 		const results = await new AxeBuilder({ page }).analyze();
 		expect(results.violations).toEqual([]);
 	});

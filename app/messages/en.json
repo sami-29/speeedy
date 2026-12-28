@@ -304,6 +304,8 @@
 	"account_return_active": "Plus is active on this Account.",
 	"account_return_pending": "Plus isn't confirmed yet. Polar can take a few minutes to tell us; reload this page in a moment.",
 	"account_title": "Account",
+	"account_loading": "Loading your Account...",
+	"account_load_failed": "Couldn't reach Speeedy to show your Account.",
 	"account_signed_in_as": "Signed in as {email}.",
 	"account_sign_ins_title": "Where you're signed in",
 	"account_surface_web": "Browser",

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { onMount } from "svelte";
+import { onMount, tick } from "svelte";
 import {
 	type SendCodeResult,
 	sendCode,
@@ -23,6 +23,9 @@ let token = $state<string | null>(null);
 let challengeLost = $state(false);
 let problem = $state<string | null>(null);
 let challengeBox = $state<HTMLElement>();
+let root = $state<HTMLElement>();
+let emailInput = $state<HTMLInputElement>();
+let codeInput = $state<HTMLInputElement>();
 let challenge: { reset: () => void; remove: () => void } | undefined;
 
 onMount(() => {
@@ -62,6 +65,14 @@ const VERIFY_PROBLEMS: Record<
 	failed: m.account_sign_in_failed,
 };
 
+/** Focus is still the form's (or nobody's): moving it on takes it from no one. */
+function focusIsHere(): boolean {
+	const active = document.activeElement;
+	return (
+		active === null || active === document.body || !!root?.contains(active)
+	);
+}
+
 async function send(event: SubmitEvent) {
 	event.preventDefault();
 	if (busy || !token) return;
@@ -72,8 +83,11 @@ async function send(event: SubmitEvent) {
 	challenge?.reset();
 	busy = false;
 	if (result === "sent") {
+		const here = focusIsHere();
 		code = "";
 		step = "code";
+		await tick();
+		if (here) codeInput?.focus();
 	} else problem = SEND_PROBLEMS[result]();
 }
 
@@ -98,14 +112,16 @@ async function verify(event: SubmitEvent) {
 	} else problem = VERIFY_PROBLEMS[result]();
 }
 
-function startOver() {
+async function startOver() {
 	step = "email";
 	code = "";
 	problem = null;
+	await tick();
+	emailInput?.focus();
 }
 </script>
 
-<div class="sign-in">
+<div class="sign-in" bind:this={root}>
 	<form
 		aria-label={m.account_sign_in_send()}
 		onsubmit={send}
@@ -119,6 +135,7 @@ function startOver() {
 				type="email"
 				autocomplete="email"
 				required
+				bind:this={emailInput}
 				bind:value={email}
 			/>
 		</div>
@@ -137,9 +154,15 @@ function startOver() {
 		</button>
 	</form>
 
+	<!-- Always here, so the "sent to" line is said when it appears. -->
+	<div role="status" class:quiet={step !== "code"}>
+		{#if step === "code"}
+			<p id="{uid}-sent">{m.account_sign_in_sent({ email: email.trim() })}</p>
+		{/if}
+	</div>
+
 	{#if step === "code"}
 		<form aria-label={m.account_sign_in_verify()} onsubmit={verify}>
-			<p role="status">{m.account_sign_in_sent({ email: email.trim() })}</p>
 			<div class="field">
 				<label class="label" for="{uid}-code">{m.account_sign_in_code()}</label>
 				<input
@@ -151,6 +174,8 @@ function startOver() {
 					pattern={"[0-9]{6}"}
 					maxlength="6"
 					required
+					aria-describedby="{uid}-sent"
+					bind:this={codeInput}
 					bind:value={code}
 				/>
 			</div>
@@ -180,6 +205,10 @@ function startOver() {
 	}
 	form[hidden] {
 		display: none;
+	}
+	/* Empty, it takes no room: the gap it would add is taken back. */
+	.quiet {
+		margin-block-end: calc(-1 * var(--spacing-s-3));
 	}
 	.field {
 		display: grid;

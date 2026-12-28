@@ -142,11 +142,82 @@ const usedShare = $derived(
 	summary.usedBytes === null ? 0 : Math.min(1, summary.usedBytes / syncBytes),
 );
 
-onMount(async () => {
+/** A quick answer shows no loading line; one slower than this says it is loading. */
+const SLOW_MS = 500;
+/** A request still unanswered after this is given up on, so the reader can try again. */
+const GIVE_UP_MS = 15_000;
+/** The Account read in flight: a newer one aborts it, and its answer is then dropped. */
+let reading: AbortController | undefined;
+let loading = $state(false);
+let slow = $state(false);
+/** Failed answers so far: each one is said again, even with the same words. */
+let failures = $state(0);
+/** Voice Hours and the Sync setting are read once, for the first signed-in answer. */
+let signedInRead = false;
+let retryLoad = $state<HTMLButtonElement>();
+let accountHeading = $state<HTMLElement>();
+let signInLink = $state<HTMLAnchorElement>();
+
+/** Reads the Account. A failed read leaves the page saying so, never signed out. */
+async function loadAccount() {
+	reading?.abort();
+	const control = new AbortController();
+	reading = control;
+	loading = true;
+	slow = false;
+	const slowTimer = window.setTimeout(() => {
+		if (reading === control) slow = true;
+	}, SLOW_MS);
+	const giveUp = window.setTimeout(() => control.abort(), GIVE_UP_MS);
+	const result = await readAccount((input, init) =>
+		fetch(input, { ...init, signal: control.signal }),
+	);
+	window.clearTimeout(slowTimer);
+	window.clearTimeout(giveUp);
+	if (reading !== control) return;
+	reading = undefined;
+	// Try again keeps focus: on its button, or where the answer puts the reader next.
+	const fromRetry =
+		retryLoad !== undefined && document.activeElement === retryLoad;
+	loading = false;
+	slow = false;
+	account = result;
+	if (result.kind === "failed") failures += 1;
+	if (fromRetry && result.kind !== "failed") {
+		await tick();
+		(result.kind === "signed_in" ? accountHeading : signInLink)?.focus();
+	}
+	if (result.kind === "signed_in" && !signedInRead) {
+		signedInRead = true;
+		await readSignedIn();
+	}
+}
+
+onMount(() => {
 	// The Android app carries no payment UI, so no billing portal (Google Play's policy).
 	billing = plusOffer(visitContext().surface, PLUS_ON_SALE).portal;
-	account = await readAccount();
-	if (account.kind !== "signed_in") return;
+	void loadAccount();
+	return () => {
+		reading?.abort();
+		reading = undefined;
+	};
+});
+
+type SignedIn = Extract<AccountResult, { kind: "signed_in" }>;
+
+/**
+ * Reads the Account again after a change the server accepted. If that read fails, the page
+ * stays, with the change made here: it must not vanish, nor show what is no longer true.
+ */
+async function readAgain(change: (was: SignedIn) => SignedIn) {
+	const was = account;
+	const next = await readAccount();
+	account =
+		next.kind === "failed" && was?.kind === "signed_in" ? change(was) : next;
+}
+
+/** What a signed-in page reads besides the Account: Voice Hours and the Sync setting. */
+async function readSignedIn() {
 	void readVoiceHours().then((value) => {
 		hours = value;
 	});
@@ -161,7 +232,7 @@ onMount(async () => {
 		sync = "on";
 		paused = status.plusEnded;
 	}
-});
+}
 
 /** Sync reads the gate again: it stops when the Account is signed out or turned Sync off. */
 const restartSync = () =>
@@ -292,7 +363,11 @@ async function end(item: SignInItem) {
 	const result = await signOut(item.id);
 	busy = false;
 	if (result === "failed") problem = m.account_sign_in_failed();
-	else account = await readAccount();
+	else
+		await readAgain((was) => ({
+			...was,
+			signIns: was.signIns.filter(({ id }) => id !== item.id),
+		}));
 }
 
 const endEverywhere = () => leave(() => signOutEverywhere());
@@ -337,7 +412,12 @@ async function confirm(event: SubmitEvent) {
 		step = "email";
 		newEmail = "";
 		code = "";
-		account = await readAccount();
+		// The change signed every other device out.
+		await readAgain((was) => ({
+			...was,
+			email,
+			signIns: was.signIns.filter(({ current }) => current),
+		}));
 	} else if (result === "signed_out") signedOut();
 	else problem = EMAIL_PROBLEMS[result]();
 }
@@ -364,7 +444,7 @@ async function manageBilling() {
 {#if account?.kind === "signed_in"}
 	<section class="account" aria-labelledby="account-heading">
 		<div class="head">
-			<h2 id="account-heading">{m.account_title()}</h2>
+			<h2 id="account-heading" tabindex="-1" bind:this={accountHeading}>{m.account_title()}</h2>
 			<p class="muted">{m.account_signed_in_as({ email: account.email })}</p>
 		</div>
 
@@ -595,14 +675,39 @@ async function manageBilling() {
 	<!-- This device was syncing when its session ended elsewhere: its changes are held. -->
 	<p class="problem signed-out" role="alert" data-testid="account-sync-signed-out">
 		{m.account_sync_signed_out()}
-		<a class="link" href="/account/sign-in?next=/account">{m.plus_sign_in()}</a>
+		<a class="link" href="/account/sign-in?next=/account" bind:this={signInLink}
+			>{m.plus_sign_in()}</a
+		>
 	</p>
 {:else if account?.kind === "signed_out" && PLUS_ON_SALE}
 	<p class="muted signed-out">
 		{m.plus_have_it()}
-		<a class="link" href="/account/sign-in?next=/account">{m.plus_sign_in()}</a>
+		<a class="link" href="/account/sign-in?next=/account" bind:this={signInLink}
+			>{m.plus_sign_in()}</a
+		>
 	</p>
 {/if}
+
+<!-- Loading (only once it is slow) and failed: never the signed-out line, which needs an answer. -->
+<div aria-live="polite">
+	{#if (loading && slow) || account?.kind === "failed"}
+		<p class="muted signed-out" data-testid="account-state">
+			{#if loading && slow}
+				{m.account_loading()}
+			{:else}
+				{#key failures}<span>{m.account_load_failed()}</span>{/key}
+			{/if}
+			{#if account?.kind === "failed"}
+				<button
+					type="button"
+					class="text-button"
+					bind:this={retryLoad}
+					onclick={() => void loadAccount()}>{m.account_sign_out_retry()}</button
+				>
+			{/if}
+		</p>
+	{/if}
+</div>
 
 <dialog
 	bind:this={offDialog}
