@@ -538,6 +538,12 @@ onDestroy(() => {
 		display: none;
 	}
 
+	/* The paste box's own grid gap would push the demo off a phone's first screen. */
+	#intake :global(form) {
+		display: block;
+		max-width: none;
+	}
+
 	.rsvp-progress-track {
 		height: 4px;
 	}
