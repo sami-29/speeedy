@@ -110,9 +110,12 @@ async function submit(event: SubmitEvent) {
 	.field {
 		display: grid;
 		gap: 4px;
-		flex: 1 1 16rem;
+		flex: 1 1 min(16rem, 100%);
+		min-width: 0;
 	}
 	.paste-field {
+		min-width: 0;
+		width: 100%;
 		min-height: 52px;
 		padding: var(--spacing-s-1) var(--spacing-s-2);
 		background: var(--color-paper);

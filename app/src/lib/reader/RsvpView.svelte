@@ -4,6 +4,7 @@ import { untrack } from "svelte";
 import { MARK_CONTRAST, TEXT_CONTRAST } from "#lib/colour.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { fitScale } from "./display/fit.ts";
+import { FLASH_MAX_FONT_PX } from "./display/flash.ts";
 import { readableColour, readGround } from "./display/readable.ts";
 import { DEFAULT_DISPLAY_SETTINGS, textStyle } from "./display/settings.ts";
 import {
@@ -219,9 +220,17 @@ $effect(() => {
 	};
 });
 
-/** Marks the word with the other of two names, so a Theme that flashes words flashes it. */
+/**
+ * Marks the word with the other of two names, so a Theme that flashes words flashes it. A
+ * word set larger than the flash allows is drawn at once.
+ */
 function flash() {
-	if (word) word.dataset.flash = word.dataset.flash === "a" ? "b" : "a";
+	if (!word) return;
+	if (Number.parseFloat(getComputedStyle(word).fontSize) > FLASH_MAX_FONT_PX) {
+		delete word.dataset.flash;
+		return;
+	}
+	word.dataset.flash = word.dataset.flash === "a" ? "b" : "a";
 }
 
 $effect(() => {
@@ -342,9 +351,9 @@ $effect(() => {
 	}
 
 	/* In the reader the stage fills the reading area and gives up height before the bars
-	   around it do, down to room for the word and a word above and below it. */
+	   around it do, never covering the controls on a short phone. */
 	:global(:root[data-reader]) .stage {
-		min-height: 7rem;
+		min-height: min(7rem, 100%);
 	}
 
 	.track {

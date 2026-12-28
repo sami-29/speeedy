@@ -55,6 +55,11 @@ function hide() {
 		cursor: pointer;
 	}
 
+	:global(footer) .open {
+		font: inherit;
+		color: var(--link-color);
+	}
+
 	.open:hover {
 		color: var(--color-red-ink);
 	}

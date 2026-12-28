@@ -120,6 +120,14 @@ export const pairs: [string, string, number][] = [
 	["accent", "paper", 3],
 ];
 
+// The home page always uses Editorial light. Its speed selector uses the pressed
+// segment colours and its Plus button sits on the second sheet.
+export const homePairs: typeof pairs = [
+	["on-pressed", "pressed", 4.5],
+	["accent", "paper-2", 3],
+	["accent-hover", "paper-2", 3],
+];
+
 // [what is drawn on the reading surface, minimum]
 export const drawn: [string, number][] = [
 	// The word, the text, the paused sentence, read words and the red a hovered link takes.

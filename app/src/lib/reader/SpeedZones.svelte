@@ -58,7 +58,6 @@ const current = $derived(zoneFor(wpm));
 
 	.row > .segment {
 		padding-inline: var(--spacing-s-2);
-		font-size: 0.875rem;
 	}
 
 	/* The narrowest phones keep the zones and the feedback link on one row. */

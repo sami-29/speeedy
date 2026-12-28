@@ -74,6 +74,28 @@ $effect(() => {
 let pane: HTMLElement | undefined;
 let text: HTMLElement | undefined;
 
+// Listen changes height as its controls open and close. Headings, paragraphs and gaps
+// do not share a baseline grid. Check just the two edge lines, even in a long book.
+function showWholeLines(frame: HTMLElement, content: HTMLElement) {
+	content.style.clipPath = "";
+	const box = frame.getBoundingClientRect();
+	const top = box.top + frame.clientTop;
+	const bottom = top + frame.clientHeight;
+	const middle = box.left + box.width / 2;
+	// Safari before 18.4 has only the older call.
+	const lineAt = (y: number) =>
+		document.caretPositionFromPoint
+			? document.caretPositionFromPoint(middle, y)?.getClientRect()
+			: document.caretRangeFromPoint?.(middle, y)?.getClientRects()[0];
+	const first = lineAt(top + 1);
+	const last = lineAt(bottom - 1);
+	const start = first && first.top < top ? first.bottom : top;
+	const end = last && last.bottom > bottom ? last.top : bottom;
+	if (start >= end || (start === top && end === bottom)) return;
+	const rect = content.getBoundingClientRect();
+	content.style.clipPath = `inset(${start - rect.top}px 0 ${rect.bottom - end}px)`;
+}
+
 // The text is drawn once; after that the Engine's Frames only change the state of the few
 // nodes that moved. Nothing about the highlight is reactive state, so playing never
 // re-renders this component. Leaving pauses the Engine, like every mode's view.
@@ -93,7 +115,26 @@ $effect(() => {
 		: followCursor(current, view.show);
 	// A change of the pane's size, or of the text's with its face or size, moves the current
 	// line: put it back in view.
-	const observer = new ResizeObserver(() => view.reveal());
+	const content = text;
+	const fits = untrack(() => below !== undefined);
+	const fitLines = () => showWholeLines(frame, content);
+	const observer = new ResizeObserver(() => {
+		view.reveal();
+		if (fits) fitLines();
+	});
+	// Clipping a whole book on every scroll event is slow. Paused, wait until the reader
+	// stops scrolling; playing, the text moves a line at a time and must not flicker.
+	let settled: ReturnType<typeof setTimeout> | undefined;
+	const onScroll = () => {
+		clearTimeout(settled);
+		if (current.playing) {
+			fitLines();
+			return;
+		}
+		if (content.style.clipPath) content.style.clipPath = "";
+		settled = setTimeout(fitLines, 120);
+	};
+	if (fits) frame.addEventListener("scroll", onScroll);
 	observer.observe(pane);
 	observer.observe(text);
 	// Playing runs the Engine's listeners here; whatever they read must not restart the view.
@@ -102,13 +143,15 @@ $effect(() => {
 	return () => {
 		if (owns) current.pause();
 		observer.disconnect();
+		clearTimeout(settled);
+		frame.removeEventListener("scroll", onScroll);
 		stop();
 		view.dispose();
 	};
 });
 </script>
 
-<div class="page-column pacer">
+<div class="page-column pacer" data-page class:with-controls={below !== undefined}>
 	<!-- The pane scrolls, so the keyboard has to reach it (axe: scrollable-region-focusable). -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<section
@@ -182,6 +225,18 @@ $effect(() => {
 			padding-top: 0;
 			row-gap: var(--spacing-s-1);
 		}
+	}
+
+	/* In Listen the Voice row shares the pane's bottom rule. Leave room to scroll
+	   the settings even on a short phone. */
+	:global(:root[data-reader]) .with-controls {
+		padding-top: 0;
+		row-gap: 0;
+	}
+
+	:global(:root[data-reader]) .with-controls .pane {
+		min-height: min(10rem, 45%);
+		padding-block: clamp(var(--spacing-s-1), 2dvh, var(--spacing-s-2));
 	}
 
 	/* A word the reader can tap to go to. */

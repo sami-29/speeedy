@@ -73,13 +73,17 @@ test("try all four colours, switch sides and starting Theme, then cancel", async
 	await expect(editor.getByText(/six digits/)).toBeVisible();
 	expect(await colours(page)).toEqual(after);
 	await editor.getByLabel("Text hex").fill("#ffffff");
-	await expect(editor.getByText(/Darkened/)).toBeVisible();
+	await expect(editor.getByText(/Darkened/)).toHaveText(
+		/Darkened.*#[0-9a-f]{6}/i,
+	);
 	await editor.getByRole("button", { name: "Reset Text" }).click();
 	await expect(editor.getByLabel("Text hex")).toHaveValue("#111111");
 	await editor.getByRole("button", { name: "Dark" }).click();
 	await expect(editor.getByLabel("Background hex")).toHaveValue("#111314");
 	await editor.getByLabel("Text hex").fill("#000000");
-	await expect(editor.getByText(/Lightened/)).toBeVisible();
+	await expect(editor.getByText(/Lightened/)).toHaveText(
+		/Lightened.*#[0-9a-f]{6}/i,
+	);
 	await editor.getByRole("button", { name: "Light" }).click();
 	await expect(editor.getByLabel("Background hex")).toHaveValue("#fffbee");
 	await editor.getByRole("button", { name: "Cancel" }).click();

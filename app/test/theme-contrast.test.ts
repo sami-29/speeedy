@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { THEME_COLORS } from "../src/lib/theme.ts";
 import { contrast } from "./contrast.ts";
-import { pairs, SCHEMES, THEMES, tokensFor } from "./theme-tokens.ts";
+import {
+	homePairs,
+	pairs,
+	SCHEMES,
+	THEMES,
+	tokensFor,
+} from "./theme-tokens.ts";
 
 // Every theme, light and dark, has to pass WCAG AA. This reads the colour tokens straight
 // from app.css, applies the theme blocks the way the cascade would, and checks the pairs
@@ -12,7 +18,11 @@ describe("theme contrast", () => {
 		for (const scheme of SCHEMES) {
 			it(`${theme} ${scheme} passes WCAG AA`, () => {
 				const tokens = tokensFor(theme, scheme);
-				const failures = pairs
+				const checks =
+					theme === "editorial" && scheme === "light"
+						? [...pairs, ...homePairs]
+						: pairs;
+				const failures = checks
 					.map(([fg, bg, min]) => {
 						expect(tokens[fg], `--color-${fg}`).toBeDefined();
 						expect(tokens[bg], `--color-${bg}`).toBeDefined();

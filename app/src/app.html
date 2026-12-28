@@ -39,6 +39,12 @@
 				if (new URLSearchParams(location.search).get("ref") === "twa")
 					document.documentElement.dataset.surface = "twa";
 			} catch {}
+			// Marks the launch offer as running, so the prerendered home page and /plus show it
+			// before first paint and show the normal price without it. hooks.server.ts fills the
+			// marker from the shared end moment (src/lib/launch-offer.ts). Test: test/launch-offer.test.ts.
+			try {
+				/*speeedy-launch-offer*/
+			} catch {}
 		</script>
 		%sveltekit.head%
 	</head>

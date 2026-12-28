@@ -1,5 +1,6 @@
 <script lang="ts">
 import { onDestroy, onMount } from "svelte";
+import { markLaunchOffer, watchLaunchOffer } from "#lib/launch-offer.ts";
 import { startLegacyImport } from "#lib/legacy-import/start.ts";
 import { plusFigures } from "#lib/legal/figures.ts";
 import { PLUS_ON_SALE } from "#lib/legal/status.ts";
@@ -7,6 +8,7 @@ import type { DocumentMeta } from "#lib/library/store.ts";
 import PasteBox from "#lib/PasteBox.svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
+import { freeFeatures, plusFeatures } from "#lib/plus-features.ts";
 import { startDemo, startReader } from "#lib/reader/start.ts";
 import Seo from "#lib/Seo.svelte";
 import { SITE_ORIGIN } from "#lib/seo/site.ts";
@@ -16,6 +18,8 @@ import { visitContext } from "#lib/visit.ts";
 import { goto } from "$app/navigation";
 
 const figures = plusFigures();
+const rows = plusFeatures(figures);
+const free = freeFeatures();
 let offer = $state(plusOffer("web", PLUS_ON_SALE));
 
 // A reader who already has a document in their local Library gets one link back to it.
@@ -91,7 +95,7 @@ let mounted = $state(false);
 let heroTimer: ReturnType<typeof setTimeout> | undefined;
 
 const currentWord = $derived(splitOrp(DEMO_WORDS[wordIdx] ?? "reading"));
-const heroProgress = $derived(((wordIdx + 1) / DEMO_WORDS.length) * 100);
+const heroProgress = $derived((wordIdx + 1) / DEMO_WORDS.length);
 const activeZoneIdx = $derived(
 	wpm <= 300 ? 0 : wpm <= 500 ? 1 : wpm <= 700 ? 2 : 3,
 );
@@ -225,7 +229,12 @@ onMount(() => {
 	mounted = true;
 	less.addEventListener("change", follow);
 	void findLatest();
-	return () => less.removeEventListener("change", follow);
+	// The launch offer leaves the comparison at its end if the page stays open.
+	const stopOffer = watchLaunchOffer(markLaunchOffer);
+	return () => {
+		less.removeEventListener("change", follow);
+		stopOffer();
+	};
 });
 
 onDestroy(() => {
@@ -245,102 +254,88 @@ onDestroy(() => {
 	)}
 </svelte:head>
 
-<!-- 1. Full-Bleed Editorial Dark Kinetic Hero -->
-<section class="hero-band">
-	<div class="hero-axis" aria-hidden="true"></div>
-	<div class="page-column hero-inner">
-		<div class="hero-head">
-			<h1 class="hero-claim enter">
-				Read anything <span class="accent-word">faster.</span>
-			</h1>
-			<p class="hero-lead">{m.home_lead()}</p>
+<section class="page-column pt-s-4 pb-s-4 sm:pt-s-5">
+	<h1 class="headline enter max-[360px]:max-w-[8em]">Read anything faster.</h1>
+	<p class="lead max-w-[44ch]">{m.home_lead()}</p>
+
+	<div id="intake">
+		<PasteBox
+			onstart={(source) => startReader(source)}
+			ondemo={startDemo}
+		/>
+		{#if latest}
+			{@const id = latest.id}
+			<p class="mt-s-2 break-words text-ink">
+				<a
+					class="underline"
+					href={localizeHref("/reader")}
+					onclick={(event) => resume(event, id)}
+				>
+					{m.home_continue()} <em>{latest.title}</em>
+				</a>
+			</p>
+		{/if}
+	</div>
+
+	<div class="rule-heavy mt-s-3" role="group" aria-label="Interactive RSVP speed demonstration" data-testid="live-demo">
+		<div class="rsvp-progress-track">
+			<div class="rsvp-progress-fill" style="transform: scaleX({heroProgress.toFixed(3)})"></div>
 		</div>
 
-		<!-- Live Interactive RSVP Stage -->
-		<div class="rsvp-stage" role="group" aria-label="Interactive RSVP speed demonstration" data-testid="live-demo">
-			<div class="rsvp-progress-track">
-				<div class="rsvp-progress-fill" style="width: {heroProgress.toFixed(1)}%"></div>
-			</div>
+		<div class="rsvp-window" data-testid="demo-stage">
+			<span class="orp-tick-top" aria-hidden="true"></span>
+			<span class="orp-tick-bottom" aria-hidden="true"></span>
+			<span class="rsvp-word" aria-hidden="true" data-testid="demo-word">
+				<span class="rsvp-left">{currentWord.left}</span><span class="rsvp-pivot" data-part="pivot">{currentWord.pivot}</span><span class="rsvp-right">{currentWord.right}</span>
+			</span>
+			<!-- Over the word, not around it: a button's name has to include the text inside it,
+			     and this text changes several times a second. -->
+			{#if mounted && !reducedMotion}
+				<button
+					type="button"
+					class="rsvp-toggle"
+					onclick={togglePlay}
+					aria-label={playing ? "Pause speed demonstration" : "Resume speed demonstration"}
+				></button>
+			{/if}
+		</div>
 
-			<div class="rsvp-window" data-testid="demo-stage">
-				<span class="orp-tick-top" aria-hidden="true"></span>
-				<span class="orp-tick-bottom" aria-hidden="true"></span>
-				<span class="rsvp-word" aria-hidden="true" data-testid="demo-word">
-					<span class="rsvp-left">{currentWord.left}</span><span class="rsvp-pivot" data-part="pivot">{currentWord.pivot}</span><span class="rsvp-right">{currentWord.right}</span>
-				</span>
-				<!-- Over the word, not around it: a button's name has to include the text inside it,
-				     and this text changes several times a second. -->
-				{#if mounted && !reducedMotion}
+		<div class="rsvp-controls">
+			<div class="stage-meta">
+				<span class="zone-readout">{wpm} WPM · {zoneLabel}</span>
+				{#if !reducedMotion}
+					<!-- Keeps its room until it works, so the row does not shift. -->
 					<button
 						type="button"
-						class="rsvp-toggle"
+						class="segment play-btn"
+						style:visibility={mounted ? undefined : "hidden"}
 						onclick={togglePlay}
-						aria-label={playing ? "Pause speed demonstration" : "Resume speed demonstration"}
-					></button>
+					>
+						{playing ? "Pause" : "Resume"}
+					</button>
 				{/if}
 			</div>
 
-			<div class="rsvp-controls">
-				<div class="speed-group" role="group" aria-label="Reading speed in words per minute">
-					{#each [250, 450, 650, 900] as preset (preset)}
-						<button
-							type="button"
-							class="speed-btn"
-							aria-pressed={wpm === preset}
-							onclick={() => setSpeed(preset)}
-						>
-							{preset === 900 ? "900 WPM" : preset}
-						</button>
-					{/each}
-				</div>
-
-				<div class="stage-meta">
-					<span class="zone-readout">
-						<span class="zone-swatch" aria-hidden="true"></span>
-						<span>{wpm} WPM · {zoneLabel}</span>
-					</span>
-					{#if !reducedMotion}
-						<!-- Keeps its room until it works, so the row does not shift. -->
-						<button
-							type="button"
-							class="play-btn"
-							style:visibility={mounted ? undefined : "hidden"}
-							onclick={togglePlay}
-						>
-							{playing ? "Pause" : "Resume"}
-						</button>
-					{/if}
-				</div>
-			</div>
-		</div>
-
-		<!-- Direct Zero-Friction Intake (real PasteBox, file drop, demo, resume) -->
-		<div class="intake-shell" id="intake">
-			<PasteBox
-				onstart={(source) => startReader(source)}
-				ondemo={startDemo}
-			/>
-			{#if latest}
-				{@const id = latest.id}
-				<p class="mt-s-2 break-words text-ink">
-					<a
-						class="underline"
-						href={localizeHref("/reader")}
-						onclick={(event) => resume(event, id)}
+			<div class="segment-group speed-group" role="group" aria-label="Reading speed in words per minute">
+				{#each [250, 450, 650, 900] as preset (preset)}
+					<button
+						type="button"
+						class="segment"
+						aria-pressed={wpm === preset}
+						onclick={() => setSpeed(preset)}
 					>
-						{m.home_continue()} <em>{latest.title}</em>
-					</a>
-				</p>
-			{/if}
+						{preset === 900 ? "900 WPM" : preset}
+					</button>
+				{/each}
+			</div>
 		</div>
 	</div>
 </section>
 
-<!-- 2. Full-Bleed Vermilion Poster Band -->
-<section class="vermilion-band" aria-label="Why RSVP works">
-	<div class="page-column vermilion-grid">
+<section class="section-sheet rule-heavy speed-band" aria-label="Why RSVP works">
+	<div class="page-column speed-grid">
 		<p class="big-numeral">{wpm}</p>
-		<div class="vermilion-copy">
+		<div class="speed-copy">
 			<h2>Stop moving your eyes across lines.</h2>
 			<p>
 				In normal reading, your eyes spend most of their time jumping and refixing. RSVP locks every
@@ -394,7 +389,7 @@ onDestroy(() => {
 								<span
 									class="listen-bar"
 									class:active={i === modeIdx % 18 || i === (modeIdx + 5) % 18}
-									style="height: {h}px"
+									style="transform: scaleY({h})"
 								></span>
 							{/each}
 						</div>
@@ -431,7 +426,7 @@ onDestroy(() => {
 <!-- 4. Honest Speed Zones -->
 <section class="section-sheet" id="zones">
 	<div class="page-column">
-		<h2 class="headline">Honest about speed and comprehension.</h2>
+		<h2 class="headline wrap-anywhere">Honest about speed and comprehension.</h2>
 		<p class="lead mt-s-2 max-w-[48ch]">
 			No "3× faster with 100% retention" hype. Speeedy starts at 250 WPM and shows what comprehension
 			to expect at every pace.
@@ -454,75 +449,66 @@ onDestroy(() => {
 	</div>
 </section>
 
-<!-- 5. Free vs. Plus Architectural Split -->
 <section class="section-paper" id="plus">
 	<div class="page-column">
-		<h2 class="headline">Free to read. Plus for sync, server voices, and what's next.</h2>
-		<p class="lead mt-s-2 max-w-[50ch]">
-			You never need an account to read. What's free stays free.
-			Plus pays for servers and new features, and Plus readers help choose what we build next.
+		<h2 class="headline">
+			{m.home_free_heading()} <span class="paid">{m.home_plus_heading()}</span>
+		</h2>
+		<p class="lead max-w-[50ch]">
+			{m.home_free_lead()} <span class="paid">{m.home_plus_lead()}</span>
 		</p>
 
-		<div class="pricing-grid mt-s-4" class:single-col={!offer.price}>
-			<div class="plan-free">
+		<div class="plans rule-heavy">
+			<div class="plan">
+				<h3 class="title">{m.home_free()}</h3>
 				<div>
-					<h3 class="plan-title">Free</h3>
-					<div class="plan-price-row">
-						<span class="price-main paid">$0</span>
-						<span class="price-unit">No account needed</span>
-					</div>
-					<ul class="plan-list">
-						<li><strong>All four modes:</strong> RSVP, Pacer, Ticker &amp; Listen</li>
-						<li><strong>Listen:</strong> Browser voices and the on-device Kokoro voice</li>
-						<li><strong>Unlimited local imports:</strong> PDF, EPUB, DOCX, TXT, URLs</li>
-						<li><strong>Display aids:</strong> Bionic, OpenDyslexic, color tints &amp; 3 themes</li>
-						<li><strong>Training &amp; stats:</strong> Benchmarks, speed ramps, streaks &amp; Pomodoro</li>
-						<li><strong>Local-first privacy:</strong> Your library stays in your browser</li>
+					<ul>
+						{#each free as item (item)}
+							<li>{item}</li>
+						{/each}
 					</ul>
+					<a href="#paste-text" class="mt-s-2 inline-flex min-h-11 items-center font-bold underline">{m.home_start_free()}</a>
 				</div>
-				<a href="#intake" class="button-ghost w-full justify-center">Start reading free</a>
 			</div>
 
 			{#if offer.price}
-				<div class="plan-plus paid">
+				<div class="plan plan-plus paid rule-2">
 					<div>
-						<h3 class="plan-title">Speeedy Plus</h3>
-						<div class="plan-price-row">
-							<span class="price-strike">{figures.annual}</span>
-							<span class="price-main">{figures.launch}</span>
-							<span class="price-unit">first year · then {figures.annual}/yr (or {figures.monthly}/mo)</span>
-						</div>
-
-						<div class="promo-strip">
-							<span>Launch offer · Save $20</span>
-							<span>Until Jan 16, 2027</span>
-						</div>
-
-						<ul class="plan-list">
-							<li><strong>{figures.sync} Cloud Sync:</strong> Resume the exact word &amp; stats across desktop, phone &amp; tablet</li>
-							<li><strong>{figures.hours} hrs/mo Server Voices:</strong> Natural neural voices in Listen mode</li>
-							<li><strong>Custom Themes:</strong> Your own four colours on a built-in Theme, up to 20, on every device with Sync</li>
-							<li><strong>The full Course:</strong> Lessons 3 to 7 on choosing a pace that suits the text. Lessons 1 and 2 are free</li>
-							<li><strong>Priority feedback:</strong> Plus readers' bug reports &amp; feature requests jump to the front of the roadmap</li>
-						</ul>
-					</div>
-
-					<div>
-						<a
-							href={localizeHref(offer.checkout ? "/account/checkout" : "/plus")}
-							class="btn-plus"
-						>
-							Get Plus · {figures.launch} first year
-						</a>
-						<p class="plan-footnote">
-							Discount applies automatically at checkout until Jan 16, 2027. Cancel any time.
+						<h3 class="title">{m.home_plus()}</h3>
+						<p class="price" data-offer="normal">
+							<span class="numeral">{figures.annual}</span> {m.plus_price_unit()}
 						</p>
+						<p class="price" data-offer="launch">
+							<span class="numeral">{figures.launch}</span> {m.home_first_year()}
+						</p>
+						<p class="label" data-offer="launch">{m.home_then_annual({ annual: figures.annual })}</p>
+						<p class="label">{m.plus_monthly({ monthly: figures.monthly })}</p>
+					</div>
+					<div>
+						<p class="mb-s-3 font-semibold" data-offer="launch">
+							{m.home_launch_offer({ end: figures.launchEnds })}
+						</p>
+						<ul>
+							{#each rows as row (row.id)}
+								<li><strong>{row.title}:</strong> {row.short}</li>
+							{/each}
+							<li><strong>{m.plus_promotions()}</strong></li>
+						</ul>
+						<div class="mt-s-3 flex flex-wrap items-center gap-x-s-3 gap-y-s-1">
+							<a
+								href={localizeHref(offer.checkout ? "/account/checkout" : "/plus")}
+								class="button-primary"
+							>{m.plus_get()}</a>
+							{#if offer.checkout}
+								<a href={localizeHref("/plus")} class="inline-flex min-h-11 items-center font-bold underline">{m.home_plus_more()}</a>
+							{/if}
+						</div>
 					</div>
 				</div>
 			{/if}
 		</div>
 
-		<p class="caption mt-s-4 text-ink-2">
+		<p class="caption rule-heavy pt-s-3 text-ink-2">
 			{m.home_fact_open()}
 			<a class="underline text-ink" href="https://github.com/sami-29/speeedy">{m.home_source_link()}</a>
 			· {m.home_fact_account()}
@@ -535,82 +521,26 @@ onDestroy(() => {
 		display: none;
 	}
 
-	/* 1. Editorial Dark Hero */
-	.hero-band {
-		position: relative;
-		background: #111314;
-		color: #ecece6;
-		padding-block: var(--spacing-s-5) var(--spacing-s-5);
-		border-top: 2px solid #33383a;
-		border-bottom: 4px solid var(--color-ink);
-		overflow: hidden;
+	/* The paste box's own grid gap would push the demo off a phone's first screen. */
+	#intake :global(form) {
+		display: block;
+		max-width: none;
 	}
 
-	.hero-axis {
-		position: absolute;
-		left: 50%;
-		top: 0;
-		bottom: 0;
-		width: 1px;
-		background: #33383a;
-		pointer-events: none;
-	}
-
-	.hero-inner {
-		position: relative;
-		z-index: 1;
-	}
-
-	.hero-head {
-		display: flex;
-		justify-content: space-between;
-		align-items: flex-end;
-		gap: var(--spacing-s-3);
-		flex-wrap: wrap;
-		padding-bottom: var(--spacing-s-3);
-		margin-bottom: var(--spacing-s-3);
-		border-bottom: 2px solid #33383a;
-	}
-
-	.hero-claim {
-		font-size: clamp(2.25rem, 1.5rem + 3vw, 3.6rem);
-		font-weight: 840;
-		line-height: 0.98;
-		letter-spacing: -0.03em;
-		font-variation-settings: "wdth" 84;
-		color: #ecece6;
-		max-width: 14ch;
-	}
-
-	.accent-word {
-		color: #ff5a3c;
-	}
-
-	.hero-lead {
-		font-size: 1.0625rem;
-		line-height: 1.4;
-		color: #b9b9b2;
-		max-width: 30ch;
-	}
-
-	/* Live RSVP Stage */
-	.rsvp-stage {
-		background: #1b1e1f;
-		border: 2px solid #ecece6;
-		margin-bottom: var(--spacing-s-3);
+	/* "Start reading free" lands here: leave its label in view. */
+	#intake :global(#paste-text) {
+		scroll-margin-top: var(--spacing-s-4);
 	}
 
 	.rsvp-progress-track {
 		height: 4px;
-		background: #33383a;
-		width: 100%;
-		overflow: hidden;
 	}
 
 	.rsvp-progress-fill {
 		height: 100%;
-		background: #ff5a3c;
-		transition: width 80ms linear;
+		background: var(--color-red);
+		transform-origin: left;
+		transition: transform 80ms linear;
 	}
 
 	.rsvp-window {
@@ -619,20 +549,18 @@ onDestroy(() => {
 		align-items: center;
 		justify-content: center;
 		width: 100%;
-		height: 164px;
+		height: clamp(112px, 20vw, 164px);
 		overflow: hidden;
 	}
 
 	.rsvp-toggle {
 		position: absolute;
 		inset: 0;
-		background: transparent;
 		border: none;
 		cursor: pointer;
 	}
 
 	.rsvp-toggle:focus-visible {
-		outline: 3px solid #ff5a3c;
 		outline-offset: -3px;
 	}
 
@@ -643,7 +571,7 @@ onDestroy(() => {
 		transform: translateX(-50%);
 		width: 3px;
 		height: 18px;
-		background: #ff5a3c;
+		background: var(--color-red);
 		pointer-events: none;
 	}
 	.orp-tick-top { top: 14px; }
@@ -651,109 +579,71 @@ onDestroy(() => {
 
 	.rsvp-word {
 		display: grid;
-		grid-template-columns: 1fr auto 1fr;
+		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 		align-items: baseline;
 		width: 100%;
-		padding-inline: var(--spacing-s-3);
-		font-size: clamp(2.5rem, 1.5rem + 4.5vw, 4.5rem);
+		font-size: min(10vw, 4.5rem);
 		font-weight: 780;
 		line-height: 1;
 		letter-spacing: -0.025em;
 		font-variation-settings: "wdth" 100;
-		color: #ecece6;
 	}
 
 	.rsvp-left { text-align: right; white-space: pre; }
-	.rsvp-pivot { color: #ff5a3c; }
+	.rsvp-pivot { color: var(--color-red); }
 	.rsvp-right { text-align: left; white-space: pre; }
 
-	.rsvp-controls {
+	.rsvp-controls,
+	.stage-meta {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--spacing-s-2);
+	}
+
+	.rsvp-controls {
 		flex-wrap: wrap;
-		padding: 12px 16px;
-		border-top: 2px solid #33383a;
-		background: #111314;
+		padding-top: var(--spacing-s-2);
+		border-top: 2px solid var(--color-ink);
 	}
 
-	.speed-group {
-		display: inline-flex;
-		border: 2px solid #ecece6;
-	}
-
-	.speed-btn {
-		background: transparent;
-		color: #ecece6;
-		border: none;
-		border-right: 2px solid #ecece6;
-		padding: 8px 14px;
-		font-size: 0.875rem;
-		font-weight: 750;
-		font-feature-settings: "tnum";
-		cursor: pointer;
-	}
-	.speed-btn:last-child { border-right: none; }
-	.speed-btn:hover { background: #1b1e1f; }
-	.speed-btn[aria-pressed="true"] {
-		background: #ecece6;
-		color: #111314;
-	}
-
+	/* As tall as Pause, which leaves the row under reduced motion. */
 	.stage-meta {
-		display: flex;
-		align-items: center;
-		gap: var(--spacing-s-2);
+		flex-wrap: wrap;
+		flex: 1 1 18rem;
+		min-height: 44px;
 	}
 
 	.zone-readout {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		font-size: 0.875rem;
+		font-size: var(--type-label);
 		font-weight: 650;
-		color: #b9b9b2;
-	}
-
-	.zone-swatch {
-		width: 12px;
-		height: 12px;
-		background: #ff5a3c;
-		display: inline-block;
+		color: var(--color-ink-2);
 	}
 
 	.play-btn {
-		background: transparent;
-		color: #ecece6;
-		border: 2px solid #ecece6;
-		padding: 8px 14px;
-		font-size: 0.875rem;
-		font-weight: 750;
-		cursor: pointer;
-	}
-	.play-btn:hover {
-		background: #ecece6;
-		color: #111314;
+		min-width: 6.5rem;
+		border: 2px solid var(--color-ink);
 	}
 
-	/* Paper Intake Shell inside Dark Hero */
-	.intake-shell {
-		background: var(--color-paper);
-		color: var(--color-ink);
-		border: 2px solid #ecece6;
-		padding: var(--spacing-s-3);
+	.speed-group {
+		flex: 1 1 20rem;
+		font-variant-numeric: tabular-nums;
 	}
 
-	/* 2. Vermilion Poster Band */
-	.vermilion-band {
-		background: var(--color-red);
-		color: var(--color-on-red);
+	.speed-group button {
+		flex: auto;
+		padding-inline: var(--spacing-s-1);
+	}
+
+	.speed-group button + button {
+		border-left: 2px solid var(--color-ink);
+	}
+
+	.section-sheet.speed-band {
 		padding-block: var(--spacing-s-4);
-		border-bottom: 4px solid var(--color-ink);
 	}
 
-	.vermilion-grid {
+	.speed-grid {
 		display: grid;
 		grid-template-columns: auto minmax(0, 1fr);
 		gap: var(--spacing-s-4);
@@ -761,7 +651,7 @@ onDestroy(() => {
 	}
 
 	.big-numeral {
-		font-size: clamp(4.5rem, 3rem + 6vw, 7rem);
+		font-size: var(--type-result);
 		font-weight: 840;
 		line-height: 0.8;
 		letter-spacing: -0.04em;
@@ -769,8 +659,8 @@ onDestroy(() => {
 		font-feature-settings: "tnum";
 	}
 
-	.vermilion-copy h2 {
-		font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem);
+	.speed-copy h2 {
+		font-size: var(--type-title);
 		font-weight: 820;
 		line-height: 1.08;
 		letter-spacing: -0.02em;
@@ -778,10 +668,10 @@ onDestroy(() => {
 		margin-bottom: var(--spacing-s-1);
 	}
 
-	.vermilion-copy p {
+	.speed-copy p {
 		max-width: 48ch;
 		line-height: 1.45;
-		color: var(--color-on-red);
+		color: var(--color-ink-2);
 	}
 
 	/* 3 & 4. Paper & Sheet Bands */
@@ -824,6 +714,7 @@ onDestroy(() => {
 	}
 
 	.mode-specimen {
+		overflow-wrap: anywhere;
 		border: 2px solid var(--color-ink);
 		border-top: none;
 		background: var(--color-paper-2);
@@ -863,7 +754,7 @@ onDestroy(() => {
 	.spec-rsvp-word {
 		display: grid;
 		grid-template-columns: 1fr auto 1fr;
-		font-size: 2.5rem;
+		font-size: min(10vw, var(--type-claim));
 		font-weight: 800;
 		line-height: 1;
 		letter-spacing: -0.025em;
@@ -898,7 +789,9 @@ onDestroy(() => {
 	.listen-bar {
 		width: 5px;
 		background: var(--color-ink);
-		transition: height 120ms linear;
+		height: 1px;
+		transform-origin: bottom;
+		transition: transform 120ms linear;
 	}
 	.listen-bar.active { background: var(--color-red); }
 	.listen-line {
@@ -923,7 +816,7 @@ onDestroy(() => {
 	.spec-ticker-track {
 		display: inline-block;
 		white-space: nowrap;
-		font-size: 1.65rem;
+		font-size: var(--type-title);
 		font-weight: 780;
 		letter-spacing: -0.02em;
 		animation: tickerSlide 14s linear infinite;
@@ -942,18 +835,24 @@ onDestroy(() => {
 		flex-wrap: wrap;
 		padding-top: var(--spacing-s-2);
 		border-top: 1px solid var(--color-rule);
-		font-size: 0.875rem;
+		font-size: var(--type-caption);
 		color: var(--color-ink-2);
 	}
 	.specimen-foot strong { color: var(--color-ink); font-weight: 750; }
 
 	/* Speed Zones */
+	.rsvp-controls,
+	.zones-list {
+		container-type: inline-size;
+	}
+
 	.zones-list {
 		list-style: none;
 		border-top: 4px solid var(--color-ink);
 	}
 
 	.zone-row {
+		overflow-wrap: anywhere;
 		display: grid;
 		grid-template-columns: 18px 9.5rem minmax(0, 1fr);
 		gap: var(--spacing-s-2);
@@ -983,155 +882,40 @@ onDestroy(() => {
 	.zone-desc { color: var(--color-ink-2); }
 	.zone-desc strong { color: var(--color-ink); font-weight: 750; }
 
-	/* Free vs Plus Split */
-	.pricing-grid {
+	.plans {
+		container-type: inline-size;
+	}
+	.plan {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
-		border: 2px solid var(--color-ink);
-	}
-	.pricing-grid.single-col {
 		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.plan-free {
-		background: var(--color-paper);
-		color: var(--color-ink);
-		padding: var(--spacing-s-3);
-		border-right: 2px solid var(--color-ink);
-		display: flex;
-		flex-direction: column;
-		justify-content: space-between;
 		gap: var(--spacing-s-3);
+		padding-block: var(--spacing-s-4);
+		overflow-wrap: anywhere;
 	}
-	.pricing-grid.single-col .plan-free { border-right: none; }
-
-	.plan-plus {
-		background: #111314;
-		color: #ecece6;
-		padding: var(--spacing-s-3);
-		display: flex;
-		flex-direction: column;
-		justify-content: space-between;
-		gap: var(--spacing-s-3);
-	}
-
-	.plan-title {
-		font-size: 1.75rem;
-		font-weight: 830;
-		line-height: 1;
-		letter-spacing: -0.025em;
-		font-variation-settings: "wdth" 86;
-		margin-bottom: var(--spacing-s-1);
-	}
-
-	.plan-price-row {
-		display: flex;
-		align-items: baseline;
-		gap: 10px;
-		flex-wrap: wrap;
-		padding-bottom: var(--spacing-s-2);
-		border-bottom: 2px solid var(--color-rule);
-	}
-	.plan-plus .plan-price-row { border-bottom-color: #33383a; }
-
-	.price-main {
-		font-size: 3rem;
-		font-weight: 840;
-		line-height: 0.9;
-		letter-spacing: -0.04em;
-		font-variation-settings: "wdth" 110;
-		font-feature-settings: "tnum";
-	}
-
-	.price-strike {
-		font-size: 1.5rem;
-		font-weight: 700;
-		color: #8f8f88;
-		text-decoration: line-through;
-		text-decoration-thickness: 2px;
-		text-decoration-color: #ff5a3c;
-		font-feature-settings: "tnum";
-	}
-
-	.price-unit {
-		font-size: 0.875rem;
-		font-weight: 600;
-		color: var(--color-ink-2);
-	}
-	.plan-plus .price-unit { color: #b9b9b2; }
-
-	.promo-strip {
-		background: #ff5a3c;
-		color: #1a0703;
-		padding: 8px 12px;
+	.plan li + li {
+		border-top: 1px solid var(--color-rule);
 		margin-top: var(--spacing-s-2);
-		font-size: 0.8125rem;
-		font-weight: 800;
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		gap: 8px;
-		flex-wrap: wrap;
+		padding-top: var(--spacing-s-2);
 	}
-
-	.plan-list {
-		list-style: none;
-		margin-top: var(--spacing-s-1);
+	.price {
+		margin-top: var(--spacing-s-2);
+		font-weight: 650;
 	}
-	.plan-list li {
-		padding-block: 10px;
-		border-bottom: 1px solid var(--color-rule);
-		font-size: 0.9375rem;
-		line-height: 1.4;
-		color: var(--color-ink-2);
+	.price .numeral {
+		display: block;
+		font-size: var(--type-row-numeral);
+		line-height: 1;
 	}
-	.plan-list li strong { color: var(--color-ink); font-weight: 750; }
-	.plan-list li:last-child { border-bottom: none; }
-
-	.plan-plus .plan-list li {
-		border-bottom-color: #33383a;
-		color: #b9b9b2;
-	}
-	.plan-plus .plan-list li strong { color: #ecece6; }
-
-	.btn-plus {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 100%;
-		min-height: 52px;
-		background: #ff5a3c;
-		color: #1a0703;
-		border: 2px solid #ff5a3c;
-		padding: 0 24px;
-		font-size: 1.125rem;
-		font-weight: 820;
-		text-decoration: none;
-	}
-	.btn-plus:hover {
-		background: #ecece6;
-		border-color: #ecece6;
-		color: #111314;
-	}
-
-	.plan-footnote {
-		font-size: 0.8125rem;
-		color: #8f8f88;
-		margin-top: 8px;
-		line-height: 1.4;
+	@container (min-width: 37rem) {
+		.plan {
+			grid-template-columns: 16rem minmax(0, 1fr);
+		}
 	}
 
 	@media (max-width: 720px) {
-		.vermilion-grid {
+		.speed-grid {
 			grid-template-columns: minmax(0, 1fr);
 			gap: var(--spacing-s-2);
-		}
-		.pricing-grid {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.plan-free {
-			border-right: none;
-			border-bottom: 2px solid var(--color-ink);
 		}
 		.mode-tabs {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1142,6 +926,27 @@ onDestroy(() => {
 		.zone-row {
 			grid-template-columns: 16px 7.5rem minmax(0, 1fr);
 			gap: 10px;
+		}
+	}
+
+	/* When the text is large relative to the available width, give the description
+	   a full line and split the speed presets into two pairs. */
+	@container (width < 18rem) {
+		.zone-row {
+			grid-template-columns: 16px minmax(0, 1fr);
+		}
+		.zone-desc {
+			grid-column: 1 / -1;
+		}
+		.speed-group {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.speed-group button:nth-child(3) {
+			border-left: 0;
+		}
+		.speed-group button:nth-child(n + 3) {
+			border-top: 2px solid var(--color-ink);
 		}
 	}
 

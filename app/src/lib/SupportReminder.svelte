@@ -51,7 +51,7 @@ function dismiss() {
 
 {#if message === "tip"}
 	<aside class="support-reminder" aria-label={m.nav_support()}>
-		<p class="text-sm text-ink-2">{m.support_reminder_text()}</p>
+		<p class="text-(length:--type-label) text-ink-2">{m.support_reminder_text()}</p>
 		<div class="actions">
 			<a class="button-primary" href={KOFI_URL} rel="noopener">{m.support_reminder_kofi()}</a>
 			<a class="segment" href={localizeHref("/plus")}>{m.support_reminder_plus()}</a>
@@ -59,7 +59,7 @@ function dismiss() {
 		</div>
 	</aside>
 {:else if message}
-	<aside class="promotion text-sm text-ink-2" class:support-reminder={place === "session"} aria-label={m.promotion_label()}>
+	<aside class="promotion text-(length:--type-label) text-ink-2" class:support-reminder={place === "session"} aria-label={m.promotion_label()}>
 		<p>{m.promotion_label()}:
 			<a class="underline" href={message.link} rel="noreferrer">{message.name}</a>.
 			{message.text}

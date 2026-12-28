@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Pressing F keeps the word in place. Ticker marks where each word starts with two short ticks. Stats shows your reading history after your first Session, and the Theme editor shows the exact colour it uses for contrast.
+- The home page fits narrow phones with text set to 200%. When you send Speeedy a page from your phone's share menu and it holds only a link, Speeedy says how to paste the text instead.
+- The home page compares Free and Plus in plain rows. It now lists the same free features as the Plus page, and both name more of them.
+- In the Speeedy Theme, a large word (text size above about 120% on a wide screen) now appears at once instead of fading in. Words at the default size still fade in.
+- The home page now has a light background. You can paste text or open a file before you reach the speed demo.
+- Your reading speed now stands out when you finish a text. It is left out when you read fewer than 20 words. You won't see the newsletter form when you sign in, check out, delete your Account or undo an email change.
+- On phones, the speed and skip buttons and the progress bar are easier to tap. A short hint shows you where to look when you first try RSVP.
+- **Reader settings** opens with font, text size, Pause on punctuation, Theme and mute. Open any other group with one press. Speeedy remembers which groups you leave open on this device.
+- The reader's settings panel now uses larger headings in sentence case. The Close button fits on one line.
+- **Listen** keeps more of the text on screen. Open Voice to change the voice or speed, download a voice or set a sleep timer.
 - Speeedy may now show small promotions for other projects I make. There are still no third-party ads. Plus turns these promotions off unless you choose to see them.
 - **Punctuation pauses**: dashes and the first word of a list item now hold like commas and paragraphs, and turning on the comma pause holds commas and semicolons more strongly than before.
 - **Reading starts in the Library**: the Speeedy name inside the app opens it, and so does the reader when it has nothing open. One box takes pasted text, a file or "Try the demo", and pasting anywhere on the page fills it. Your recent texts are cards that resume in one tap, with the table a click away. On your first visit, one line offers the dyslexia-friendly font.
@@ -35,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Session-end panel**: reading a text to its last word shows the Session's words, time and speed, and anything it unlocked, with a link to your profile. An unlock plays a short chime you can choose in Sound settings, or turn off with "Chime on unlock"; it stays silent whenever interface sounds are off or muted.
 - **Live word demo**: the home page and the search pages show a short sample playing one word at a time, with no sound, and holding still if you ask your device for less motion. The home page also has "Try the demo" and a "Continue" link to your latest text.
 - **Your 1.x Library comes with you**: on your first visit to 2.0 on the same site, your 1.x documents, your place in each, your reader settings and a daily goal set in minutes are carried over, and a notice says so once. Stats and Streaks start fresh. The Library has no limit now: 1.x quietly removed the oldest document past 20, so some documents may already be gone. 1.x itself stays at `/classic`.
-- **Reader settings panel**: a sidebar on desktop and a sheet on phones, where every change applies at once. It holds Reading Mode, pacing, words, the paused view, the progress bar, remove-citations and sound, and your settings stay on this device.
+- **Reader settings panel**: a sidebar on desktop and a sheet on phones, where every change applies at once. It holds pacing, words, the paused view, the progress bar, remove-citations and sound, and your settings stay on this device.
 - **Colour tints**: peach, mint or parchment behind the reading text, with an intensity, on any theme. They are for comfort only, since the evidence that tints help reading is weak. Each theme caps the strength so the text keeps WCAG AA contrast.
 - **Presets**: save the current reader settings, sound and Reading Mode under a name, and apply them again in one step.
 - **Ticker mode**: a Reading Mode where one line of the text scrolls sideways at your speed, slowing for punctuation and paragraphs. Switching to or from it keeps your place.
@@ -52,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **You always know where Sync stands**: the account page says when Sync last ran, with Sync now, and what happened when it can't run: Speeedy unreachable, Plus ended (with the date your synced copy is kept until), signed out on this device, or an app too old to keep syncing. Your changes stay on the device meanwhile. Turning Sync off asks first and deletes the server copy, texts included; turning it on again shows the consent screen. Signing out can also remove your synced Library from that device, keeping anything not synced yet. If that removal fails, you stay signed in and can try again or sign out anyway. Your Server Voice and voice speed now sync too, while a Device Voice stays on its device. A document whose text never reached a device before its synced copy was deleted says so instead of waiting forever, and one saved by a newer Speeedy asks you to update.
 
 ### Fixed
+- **Your Account when Speeedy can't be reached**: the Account page now says when it couldn't load your Account and offers Try again. It used to show nothing, not even Sign in. Signing in by email moves straight to the code field once the code is sent, and a screen reader says where it went.
+- **Pasting a link**: if you paste only a web address, Speeedy now says it can't open links and asks for the page's text. It used to open the reader on the letters of the address. Text that contains links still opens.
+- **The launch price ends on time**: the home page and the Plus page stop showing it at the moment checkout stops giving it, 16 January 2027 at 23:59 UTC, even on a page left open. They and the Terms now say it is for an Account that has never had Plus, and give the same end date.
 - If you pay for Plus yearly, your 20 Voice Hours now reset every month.
 - **Server Voices after a skip**: skipping or rewinding while sentences are loading no longer drops you to a Device Voice, and a sentence you skipped past is kept, so going back to it uses no more Voice Hours.
 - **Home page demo under reduced motion**: when you ask your device for less motion, the word holds still at once, and the page no longer shows a Pause button that does nothing.

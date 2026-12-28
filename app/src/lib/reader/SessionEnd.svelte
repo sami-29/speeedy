@@ -24,6 +24,8 @@ let {
 	check?: Snippet;
 } = $props();
 
+/** Below this many words read, the speed is too rough to show. */
+const WPM_MIN_WORDS = 20;
 /** One unlock lasts about a second; the next starts once it has settled. */
 const UNLOCK_GAP_MS = 1200;
 /** The label follows the hero beat by 50 ms. */
@@ -73,11 +75,15 @@ onDestroy(() => {
 		<button type="button" class="close" onclick={onclose}>{m.session_end_close()}</button>
 	</div>
 	<p class="numbers">
-		<span data-testid="session-words">{words}</span>
-		<span aria-hidden="true">·</span>
-		<span data-testid="session-time">{time}</span>
-		<span aria-hidden="true">·</span>
-		<span data-testid="session-wpm">{m.session_end_wpm({ wpm: record.wpm })}</span>
+		{#if record.wpm > 0 && record.wordsRead >= WPM_MIN_WORDS}
+			<span class="speed label" data-testid="session-wpm">
+				<span class="numeral text-(length:--type-claim)">{record.wpm}</span> {m.reader_wpm_unit()}
+			</span>
+		{/if}
+		<span class="details">
+			<span data-testid="session-words">{words}</span>
+			<span data-testid="session-time">{time}</span>
+		</span>
 	</p>
 	{#if check}
 		<div class="check">{@render check()}</div>
@@ -155,7 +161,7 @@ onDestroy(() => {
 		border-radius: var(--radius-control);
 		background: transparent;
 		color: var(--color-ink-2);
-		font: 500 0.875rem/1 var(--font-sans);
+		font: 500 var(--type-label)/1 var(--font-sans);
 		cursor: pointer;
 	}
 
@@ -166,17 +172,41 @@ onDestroy(() => {
 	.numbers {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0 var(--spacing-s-1);
-		color: var(--color-ink-2);
+		align-items: center;
+		gap: var(--spacing-s-1) var(--spacing-s-2);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.speed {
+		white-space: nowrap;
+	}
+
+	.details {
+		display: grid;
+		color: var(--color-ink-2);
+		font-size: var(--type-label);
+		line-height: 1.35;
+	}
+
+	@media (width < 861px) {
+		.session-end {
+			padding: var(--spacing-s-1) var(--spacing-s-2);
+			gap: var(--spacing-s-1);
+		}
+	}
+
+	/* The Lesson strip leaves just enough room for the heading and numbers. */
+	@media (max-height: 640px) {
+		.session-end {
+			bottom: 0;
+			max-height: 100%;
+			padding-top: 4px;
+			gap: 4px;
+		}
 	}
 
 	.check {
 		justify-self: start;
-	}
-
-	.numbers span {
-		white-space: nowrap;
 	}
 
 	[role="status"] {

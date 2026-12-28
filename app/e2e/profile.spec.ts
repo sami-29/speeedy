@@ -70,6 +70,7 @@ test.describe("the avatar", () => {
 		page,
 	}) => {
 		await page.goto("/account");
+		await expect(page.getByRole("heading", { level: 1 })).toHaveText("Profile");
 		await page.getByRole("button", { name: "Add your name" }).click();
 		await page.getByRole("textbox", { name: "Your name" }).fill("Rowan Hale");
 		await page.getByRole("button", { name: "Save", exact: true }).click();

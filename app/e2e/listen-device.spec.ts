@@ -168,6 +168,10 @@ async function openListen(page: Page) {
 		.getByRole("button", { name: "Listen" })
 		.click();
 	await expect(pane(page)).toBeVisible();
+	const voice = page.getByRole("button", { name: /^Voice / });
+	if ((await voice.getAttribute("aria-expanded")) !== "true")
+		await voice.click();
+	await expect(voice).toHaveAttribute("aria-expanded", "true");
 }
 
 async function download(page: Page) {
@@ -205,10 +209,14 @@ test.describe("Listen on the on-device voice", () => {
 		await serveWorker(page, "ok");
 		await openListen(page);
 		await page.getByRole("button", { name: "Download 37.3 MB" }).click();
-		await expect(page.getByRole("progressbar")).toBeVisible();
+		const voice = page.getByRole("button", { name: /^Voice / });
+		await voice.click();
+		await expect(voice).toHaveAttribute("aria-expanded", "false");
+		await expect(page.getByRole("progressbar")).toBeInViewport();
 		await expect(page.getByTestId("listen-device")).toContainText(
 			"Downloading 12.0 MB of 37.3 MB",
 		);
+		await voice.click();
 		await expect(voiceSelect(page)).toHaveValue(KOKORO_URI);
 		await expect(page.getByTestId("listen-device")).toHaveCount(0);
 		await expect(

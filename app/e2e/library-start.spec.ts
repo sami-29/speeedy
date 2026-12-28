@@ -7,6 +7,9 @@ import { settled } from "./motion.ts";
 // silent live word demo.
 
 const WORDS = Array.from({ length: 400 }, (_, i) => `word${i + 1}`);
+const LINK = "https://example.com/some-article";
+const LINK_MESSAGE =
+	"Speeedy can't open links. Open the page, copy its text and paste it here.";
 const TEXT = WORDS.join(" ");
 const TITLED = `Heading words\n\n${TEXT}`;
 const DEMO_TITLE = "Welcome to Speeedy";
@@ -151,6 +154,57 @@ test.describe("the input row", () => {
 		await page.goto("/library");
 		await page.getByRole("button", { name: "Start", exact: true }).click();
 		await expect(page.getByRole("alert")).toHaveText("Paste some text first.");
+		await expect(page).toHaveURL(/\/library$/);
+	});
+
+	test("a pasted link alone says Speeedy can't open links, keeps the text and stays", async ({
+		page,
+	}) => {
+		await page.goto("/library");
+		await textbox(page).fill(`${LINK}\n`);
+		await page.getByRole("button", { name: "Start", exact: true }).click();
+		await expect(page.getByRole("alert")).toHaveText(LINK_MESSAGE);
+		await expect(textbox(page)).toHaveValue(`${LINK}\n`);
+		await expect(page).toHaveURL(/\/library$/);
+		// Editing the text takes the message away, and text with links still opens.
+		await textbox(page).fill(`Read ${LINK} and then ${TEXT}`);
+		await expect(page.getByRole("alert")).toHaveCount(0);
+		await page.getByRole("button", { name: "Start", exact: true }).click();
+		await expect(page).toHaveURL(/\/reader$/);
+	});
+
+	test("a link pasted anywhere on the page follows the same rule", async ({
+		page,
+	}) => {
+		await page.goto("/library");
+		await expect(textbox(page)).toBeVisible();
+		await pasteOnPage(page, LINK);
+		await expect(textbox(page)).toHaveValue(LINK);
+		await page.keyboard.press("Enter");
+		await expect(page.getByRole("alert")).toHaveText(LINK_MESSAGE);
+		await expect(page.getByText("Pasted. Press Start to read it.")).toHaveCount(
+			0,
+		);
+		await expect(page).toHaveURL(/\/library$/);
+		// A real text pasted next clears the old message.
+		await pasteOnPage(page, TITLED);
+		await expect(page.getByRole("alert")).toHaveCount(0);
+	});
+
+	test("a link dropped alone lands in the box with the same message", async ({
+		page,
+	}) => {
+		await page.goto("/library");
+		const data = await page.evaluateHandle((link) => {
+			const transfer = new DataTransfer();
+			transfer.setData("text/plain", link);
+			return transfer;
+		}, LINK);
+		const row = page.getByTestId("intake-panel");
+		await row.dispatchEvent("dragover", { dataTransfer: data });
+		await row.dispatchEvent("drop", { dataTransfer: data });
+		await expect(page.getByRole("alert")).toHaveText(LINK_MESSAGE);
+		await expect(textbox(page)).toHaveValue(LINK);
 		await expect(page).toHaveURL(/\/library$/);
 	});
 
@@ -509,7 +563,7 @@ test.describe("the live word demo", () => {
 	}
 
 	for (const width of [390, 1440]) {
-		test(`/ stacks it above the paste box, in one column, at ${width}px`, async ({
+		test(`/ puts the paste box before the demo in one column at ${width}px`, async ({
 			page,
 		}) => {
 			await page.setViewportSize({ width, height: 844 });
@@ -519,11 +573,34 @@ test.describe("the live word demo", () => {
 			const box = await page.getByTestId("paste-box").boundingBox();
 			expect(box && live).toBeTruthy();
 			if (!box || !live) return;
-			expect(live.y + live.height).toBeLessThanOrEqual(box.y);
+			expect(box.y + box.height).toBeLessThanOrEqual(live.y);
 			expect(box.x).toBeGreaterThanOrEqual(live.x);
 			expect(box.x + box.width).toBeLessThanOrEqual(live.x + live.width);
+			if (width === 390) expect(box.y + box.height).toBeLessThanOrEqual(844);
 		});
 	}
+
+	test("/ lets you tab from the paste box to Pause before the speeds", async ({
+		page,
+	}) => {
+		await openHydrated(page, "/");
+		await page.getByRole("button", { name: "Try the demo" }).focus();
+		await page.keyboard.press("Tab");
+		await expect(
+			demo(page).getByRole("button", { name: "Pause speed demonstration" }),
+		).toBeFocused();
+		await page.keyboard.press("Enter");
+		await page.keyboard.press("Tab");
+		await expect(
+			demo(page).getByRole("button", { name: "Resume", exact: true }),
+		).toBeFocused();
+		for (const speed of ["250", "450", "650", "900 WPM"]) {
+			await page.keyboard.press("Tab");
+			await expect(
+				demo(page).getByRole("button", { name: speed, exact: true }),
+			).toBeFocused();
+		}
+	});
 
 	test("/ holds still when the reader asks for less motion while it plays", async ({
 		page,

@@ -42,7 +42,7 @@ const line = $derived(
 {#if view && !hidden}
 	<div class="mb-s-2 flex flex-wrap items-center gap-s-2" role="group" aria-label={m.stats_line_label()}>
 		<p class="label" data-testid="library-line">{line}</p>
-		<button type="button" class="segment border-2 border-ink" onclick={hide}>
+		<button type="button" class="text-button text-ink-2" onclick={hide}>
 			{m.stats_line_hide()}
 		</button>
 	</div>

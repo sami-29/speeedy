@@ -191,8 +191,15 @@ const countdown = createCountdown({
 });
 
 let playing = $state(false);
+// A pause can come before the first Session is saved. Wait for the profile
+// to load before offering a hint, so returning readers never see it flash.
+let started = $state(false);
+const firstSession = $derived(
+	!started && profile.loaded && profile.since === undefined,
+);
 let helpOpen = $state(false);
 let settingsOpen = $state(false);
+let modeSwitch = $state<HTMLDivElement>();
 let settingsButton: HTMLButtonElement | undefined = $state();
 let awake = $state(false);
 let tabPaused = $state(false);
@@ -440,6 +447,7 @@ onMount(() => {
 	const startMode = untrack(() => mode);
 	if (startMode) reading.useClock(startMode.clock);
 	playing = engine.playing;
+	started = playing;
 	focusOnPlay = loadFocusOnPlay(deviceStorage());
 	// A mode view plays the Engine from its own effect, which runs these handlers inside it;
 	// untrack keeps that effect from depending on the focus state it reads here.
@@ -461,6 +469,7 @@ onMount(() => {
 				offer = undefined;
 				if (checking) void closeCheck("play");
 				playing = true;
+				started = true;
 				tabPaused = false;
 				sessionFinish.close();
 				countdown.cancel();
@@ -820,6 +829,18 @@ function onKeydown(event: KeyboardEvent) {
 	wake();
 	// A break takes the screen: the reader's keys wait behind it.
 	if (event.defaultPrevented || onBreak) return;
+	if (settingsOpen && event.target instanceof Element) {
+		if (
+			event.key.startsWith("Arrow") &&
+			event.target.closest("#reader-settings")
+		)
+			return;
+		if (
+			event.key === "Escape" &&
+			document.querySelector("#theme-picker:popover-open")
+		)
+			return;
+	}
 	// Check yourself takes the whole reader: its own keys, and no shortcut of the reader's.
 	if (checking) {
 		if (event.key === "Escape") {
@@ -996,7 +1017,7 @@ const pauseView = $derived(
 {/if}
 
 <div class="strip px-gutter" data-chrome data-testid="reader-strip">
-	<div role="group" aria-label={m.reader_mode_label()} class="segment-group modes">
+	<div bind:this={modeSwitch} role="group" aria-label={m.reader_mode_label()} class="segment-group modes">
 		{#each modes as entry (entry.id)}
 			<button
 				type="button"
@@ -1056,6 +1077,11 @@ const pauseView = $derived(
 				{count}
 				clock={reading.clocks[mode.clock] ?? reading.useClock(mode.clock)}
 			/>
+			{#if firstSession && modeId === "rsvp" && !practice && !running && !checking && !finish}
+				<p class="first-cue caption text-ink-2" data-chrome>
+					{settings.orpMark ? m.reader_first_cue() : m.reader_first_cue_unmarked()}
+				</p>
+			{/if}
 		{/await}
 	{/if}
 	{#if finish}
@@ -1228,6 +1254,9 @@ const pauseView = $derived(
 		onchange={setSettings}
 		used={mode?.settingsUsed ?? []}
 		{modes}
+		{modeSwitch}
+		{muted}
+		ontogglemute={toggleMute}
 		{modeId}
 		onmode={selectMode}
 		onwpm={setWpm}
@@ -1375,6 +1404,22 @@ const pauseView = $derived(
 		}
 	}
 
+	.first-cue {
+		display: none;
+		position: absolute;
+		inset: 0 0 auto;
+		margin: 0;
+		text-align: center;
+		pointer-events: none;
+	}
+
+	/* A phone held sideways has no room above the word, and nothing may cross it. */
+	@media (width < 861px) and (min-height: 481px) {
+		.first-cue {
+			display: block;
+		}
+	}
+
 	/* The tab-switch cue: flat text, no blur or shadow, cleared the moment reading resumes. */
 	.tab-cue {
 		margin: 0;
@@ -1414,7 +1459,7 @@ const pauseView = $derived(
 	/* Leave room for the word on short phones, even with the extra Lesson row. */
 	@media (max-height: 640px) {
 		.bar:has(.practice) {
-			padding-block: 0 4px;
+			padding-block: 0 10px;
 			row-gap: 4px;
 		}
 
@@ -1428,7 +1473,13 @@ const pauseView = $derived(
 		}
 	}
 
-	@container reader (max-width: 860px) {
+	@container reader (width < 861px) {
+		/* Give each button its own 44px row. Take the extra height from gaps
+		   and padding so the word and Listen text keep their room. */
+		.controls {
+			padding-block: 8px max(8px, env(safe-area-inset-bottom));
+		}
+
 		.speed:empty,
 		.zones:empty {
 			display: none;
@@ -1437,10 +1488,28 @@ const pauseView = $derived(
 		/* No Speed Zones (Listen): drop their row, so its gap does not take room from the
 		   text above on a small phone. */
 		.controls:has(> .zones:empty) {
+			row-gap: 4px;
+			padding-top: 4px;
 			grid-template-areas:
 				"transport transport"
 				"speed place"
 				"more more";
+		}
+	}
+
+	@media (width < 861px) and (max-height: 640px) {
+		.bar {
+			padding-block: 0 10px;
+		}
+
+		.strip {
+			padding-block: 4px 0;
+			row-gap: 4px;
+		}
+
+		.controls {
+			padding-block: 4px max(4px, env(safe-area-inset-bottom));
+			row-gap: 4px;
 		}
 	}
 
@@ -1538,7 +1607,6 @@ const pauseView = $derived(
 		pointer-events: auto;
 		min-height: 2.25rem;
 		padding: 0 var(--spacing-s-2);
-		font-size: 0.875rem;
 		white-space: nowrap;
 	}
 
@@ -1562,12 +1630,23 @@ const pauseView = $derived(
 		padding: 0;
 	}
 
-	/* The narrowest phones: the two columns of rewinds, Play, and skip pairs fit 320px. */
-	@media (max-width: 359px) {
+	@container reader (width < 861px) {
+		.transport {
+			row-gap: 4px;
+		}
+
+		.rewinds > button,
+		.skips > button {
+			min-height: 44px;
+			min-width: 44px;
+		}
+
 		.play {
 			margin-inline: 0;
 		}
+	}
 
+	@media (max-width: 359px) {
 		.rewinds > button:not(.icon-skip) {
 			padding-inline: var(--spacing-s-1);
 		}

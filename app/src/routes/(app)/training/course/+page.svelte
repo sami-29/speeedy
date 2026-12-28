@@ -145,7 +145,7 @@ const verdicts = {
 		align-items: baseline;
 		column-gap: var(--spacing-s-1);
 		margin: 0;
-		font-size: clamp(3.5rem, 2.5rem + 3vw, 5.5rem);
+		font-size: var(--type-row-numeral);
 		font-weight: 830;
 		line-height: 1;
 		letter-spacing: -0.04em;
@@ -153,7 +153,7 @@ const verdicts = {
 	}
 
 	.figure-unit {
-		font-size: clamp(1.25rem, 1rem + 1vw, 1.75rem);
+		font-size: var(--type-lead);
 		font-weight: 650;
 		letter-spacing: 0;
 		font-variation-settings: "wdth" 100;

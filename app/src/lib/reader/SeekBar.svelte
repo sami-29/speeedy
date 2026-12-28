@@ -188,7 +188,8 @@ const starts = $derived(
 	.bar::before {
 		content: "";
 		position: absolute;
-		inset: -6px 0 -10px;
+		inset: -10px 0 auto;
+		height: 24px;
 	}
 
 	.bar:hover,
@@ -209,6 +210,12 @@ const starts = $derived(
 		width: var(--read, 0%);
 		background: var(--color-accent);
 		pointer-events: none;
+	}
+
+	/* Hidden in the focus state but still in layout: a moving fill would lay out the page
+	   again and again behind the words. */
+	:global(:root[data-focus="on"]) .fill {
+		display: none;
 	}
 
 	/* Where a chapter starts: a notch of the ground in the line. */

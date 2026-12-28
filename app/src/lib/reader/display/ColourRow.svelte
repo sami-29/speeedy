@@ -119,7 +119,7 @@ $effect(() => {
 	.code {
 		width: 6rem;
 		height: 44px;
-		font-size: 1rem;
+		font-size: var(--type-body);
 		text-align: center;
 	}
 

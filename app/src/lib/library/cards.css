@@ -33,7 +33,7 @@
 	display: -webkit-box;
 	margin: 0;
 	overflow: hidden;
-	font-size: 1rem;
+	font-size: var(--type-label);
 	font-weight: 700;
 	line-height: 1.3;
 	overflow-wrap: anywhere;

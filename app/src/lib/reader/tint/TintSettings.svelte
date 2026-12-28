@@ -23,51 +23,35 @@ const tintName = (tint: Tint) =>
 	})[tint];
 </script>
 
-<section aria-labelledby="group-comfort">
-	<h3 id="group-comfort" class="group label">{m.reader_group_comfort()}</h3>
-	<fieldset class="choices" aria-describedby="tint-note">
-		<legend class="sr-only">{m.reader_tint()}</legend>
-		{#each TINTS as tint (tint)}
-			<label class="check label">
-				<input
-					type="radio"
-					name="tint"
-					value={tint}
-					checked={settings.tint === tint}
-					onchange={() => onchange({ tint })}
-				/>
-				{tintName(tint)}
-			</label>
-		{/each}
-	</fieldset>
-	<p id="tint-note" class="caption text-ink-2">{m.reader_tint_note()}</p>
-	{#if settings.tint !== "none"}
-		<NumberRow
-			id="tintIntensity"
-			label={m.reader_tint_intensity()}
-			note={m.reader_tint_intensity_note()}
-			unit="%"
-			value={settings.tintIntensity}
-			range={TINT_INTENSITY_RANGE}
-			onchange={(tintIntensity) => onchange({ tintIntensity })}
-		/>
-	{/if}
-</section>
+<fieldset class="choices" aria-describedby="tint-note">
+	<legend class="sr-only">{m.reader_tint()}</legend>
+	{#each TINTS as tint (tint)}
+		<label class="check label">
+			<input
+				type="radio"
+				name="tint"
+				value={tint}
+				checked={settings.tint === tint}
+				onchange={() => onchange({ tint })}
+			/>
+			{tintName(tint)}
+		</label>
+	{/each}
+</fieldset>
+<p id="tint-note" class="caption text-ink-2">{m.reader_tint_note()}</p>
+{#if settings.tint !== "none"}
+	<NumberRow
+		id="tintIntensity"
+		label={m.reader_tint_intensity()}
+		note={m.reader_tint_intensity_note()}
+		unit="%"
+		value={settings.tintIntensity}
+		range={TINT_INTENSITY_RANGE}
+		onchange={(tintIntensity) => onchange({ tintIntensity })}
+	/>
+{/if}
 
 <style>
-	/* The panel's group, heading and choices, which its scoped styles do not reach here. */
-	section {
-		display: grid;
-		gap: var(--spacing-s-1);
-		min-width: 0;
-	}
-
-	.group {
-		margin: 0;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-	}
-
 	.choices {
 		display: flex;
 		flex-wrap: wrap;

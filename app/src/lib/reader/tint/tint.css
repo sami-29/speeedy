@@ -64,4 +64,7 @@
 
 :root[data-tint][data-focus="on"] main {
 	background-color: var(--tint-ground);
+	/* The hidden bars keep their room around <main>, and a hidden box paints nothing. This
+	   shadow is drawn only outside <main>, so it covers that room without a second layer. */
+	box-shadow: 0 0 0 100vmax var(--tint-ground);
 }

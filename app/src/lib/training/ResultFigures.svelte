@@ -45,7 +45,7 @@ let {
 		align-items: baseline;
 		column-gap: var(--spacing-s-1);
 		margin: 0;
-		font-size: clamp(4.5rem, 3.5rem + 5vw, 8rem);
+		font-size: var(--type-result);
 		font-weight: 830;
 		line-height: 0.9;
 		letter-spacing: -0.05em;
@@ -53,7 +53,7 @@ let {
 	}
 
 	.figure-unit {
-		font-size: clamp(1.25rem, 1rem + 1vw, 1.75rem);
+		font-size: var(--type-lead);
 		font-weight: 650;
 		letter-spacing: 0;
 		font-variation-settings: "wdth" 100;

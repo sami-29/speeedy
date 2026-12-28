@@ -383,7 +383,7 @@ onMount(() => {
 			// out of the bar, so a refresh or a copied address does not carry it.
 			replaceState(location.pathname, page.state);
 			if (share.kind === "link-only") {
-				void tick().then(() => toLibrary(m.reader_share_link_only()));
+				void tick().then(() => toLibrary(m.reader_link_only()));
 				return;
 			}
 			urlHints = queryHints;

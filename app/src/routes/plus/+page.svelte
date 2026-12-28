@@ -1,9 +1,11 @@
 <script lang="ts">
 import { onMount } from "svelte";
+import { markLaunchOffer, watchLaunchOffer } from "#lib/launch-offer.ts";
 import { plusFigures } from "#lib/legal/figures.ts";
 import { PLUS_ON_SALE } from "#lib/legal/status.ts";
 import NewsletterForm from "#lib/NewsletterForm.svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { freeFeatures, plusFeatures } from "#lib/plus-features.ts";
 import Seo from "#lib/Seo.svelte";
 import { plusOffer } from "#lib/support.ts";
 import { visitContext } from "#lib/visit.ts";
@@ -18,51 +20,12 @@ const figures = plusFigures();
 let offer = $state(plusOffer("web", PLUS_ON_SALE));
 onMount(() => {
 	offer = plusOffer(visitContext().surface, PLUS_ON_SALE);
+	// The launch offer leaves the price at its end if the page stays open.
+	return watchLaunchOffer(markLaunchOffer);
 });
 
-const rows = [
-	{
-		id: "sync",
-		figure: figures.sync,
-		title: m.plus_sync_title(),
-		text: m.plus_sync_text({ sync: figures.sync }),
-	},
-	{
-		id: "voices",
-		figure: m.plus_voices_figure({ hours: figures.hours }),
-		title: m.plus_voices_title(),
-		text: m.plus_voices_text({ hours: figures.hours }),
-	},
-	{
-		id: "themes",
-		figure: m.plus_themes_figure(),
-		title: m.plus_themes_title(),
-		text: m.plus_themes_text(),
-	},
-	{
-		id: "course",
-		figure: m.plus_course_figure(),
-		title: m.plus_course_title(),
-		text: m.plus_course_text(),
-	},
-	{
-		id: "priority",
-		figure: "First",
-		title: "Priority feedback & roadmap",
-		text: "Bug reports and feature requests from Plus readers jump to the front of the queue and directly shape what ships next.",
-	},
-];
-
-const free = [
-	m.plus_free_modes(),
-	m.plus_free_listen(),
-	m.plus_free_themes(),
-	m.plus_free_check(),
-	m.plus_free_library(),
-	m.plus_free_stats(),
-	m.plus_free_course(),
-	m.plus_free_ads(),
-];
+const rows = plusFeatures(figures);
+const free = freeFeatures();
 </script>
 
 <Seo title={m.plus_title()} description={m.plus_description()} path="/plus" />
@@ -89,19 +52,25 @@ const free = [
 		</li>
 		{#if offer.price}
 			<li class="row paid" id="price">
+				<!-- Both prices are in the built page; app.css shows the launch one only while it
+				     runs (src/lib/launch-offer.ts), so no page promises it after the end. -->
 				<div>
-					<p class="figure numeral">
+					<p class="figure numeral" data-offer="launch">
 						<span class="strike">{figures.annual}</span>
 						{figures.launch}<span class="unit label">first year · launch offer</span>
 					</p>
-					<p class="promo-pill mt-s-2">Save $20 · Until Jan 16, 2027</p>
+					<p class="promo-pill mt-s-2" data-offer="launch">Save $20 · Until {figures.launchEnds}</p>
+					<p class="figure numeral" data-offer="normal">
+						{figures.annual}<span class="unit label">a year</span>
+					</p>
 				</div>
 				<div class="space-y-s-1">
 					<h2 class="title max-w-[22ch]">{m.plus_pays()}</h2>
-					<p>
-						Then {figures.annual}/yr, or {figures.monthly} a month. Discount applies automatically at
-						checkout for your first year.
+					<p data-offer="launch">
+						Then {figures.annual}/yr, or {figures.monthly} a month. For an Account that has never had
+						Plus, the discount applies automatically at checkout for its first year.
 					</p>
+					<p data-offer="normal">Or {figures.monthly} a month.</p>
 				</div>
 			</li>
 		{/if}
@@ -148,6 +117,7 @@ const free = [
 		display: none;
 	}
 	.rows {
+		overflow-wrap: anywhere;
 		display: grid;
 	}
 	.row {
@@ -160,16 +130,14 @@ const free = [
 	}
 	/* A row's figure is display type, scaled for a row rather than a whole screen. */
 	.figure {
-		font-size: clamp(3rem, 2.25rem + 3vw, 5rem);
+		font-size: var(--type-row-numeral);
 		line-height: 0.9;
-		white-space: nowrap;
 	}
 	.row h2 {
 		line-height: 1.1;
-		text-wrap: balance;
 	}
 	.strike {
-		font-size: 0.52em;
+		font-size: var(--type-title);
 		color: var(--color-ink-3);
 		text-decoration: line-through;
 		text-decoration-thickness: 3px;

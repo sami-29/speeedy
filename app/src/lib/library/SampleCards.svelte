@@ -34,7 +34,7 @@ let { onread }: { onread: (sample: Sample) => void } = $props();
 <style>
 	h4 {
 		margin: 0;
-		font-size: 1rem;
+		font-size: var(--type-label);
 		font-weight: 700;
 		line-height: 1.3;
 	}

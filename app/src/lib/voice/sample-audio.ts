@@ -14,7 +14,7 @@ export type SampleVoice = {
 };
 
 export const DEFAULT_SAMPLE_VOICES: readonly SampleVoice[] = [
-	{ id: "af_heart", name: "Heart (Server Voice)", lang: "en-US" },
+	{ id: "af_heart", name: "Heart", lang: "en-US" },
 ];
 
 /** One timed word: UTF-16 offset in its sentence, start and end in seconds from sentence start. */

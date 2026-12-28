@@ -173,6 +173,8 @@ const pomodoroRows = $derived<Row[]>(
 		: [],
 );
 const all = $derived<Row[]>([
+	// First, so they sit under the panel's link to the switch they belong to.
+	...pauseRows,
 	{
 		kind: "switch",
 		id: "smartSpeed",
@@ -180,14 +182,6 @@ const all = $derived<Row[]>([
 		note: m.reader_smart_note(),
 		checked: settings.smartSpeed,
 	},
-	{
-		kind: "switch",
-		id: "punctuationPauses",
-		label: m.reader_punctuation(),
-		note: m.reader_punctuation_note(),
-		checked: settings.punctuationPauses,
-	},
-	...pauseRows,
 	{
 		kind: "switch",
 		id: "speedRamp",

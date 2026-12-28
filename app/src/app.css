@@ -5,6 +5,13 @@ html[data-surface="twa"] a[href="/plus"] {
 	display: none;
 }
 
+/* The launch offer (src/lib/launch-offer.ts): the normal price unless app.html marked the
+   offer as running before first paint. With no mark, no script or a past end, no discount. */
+html:not([data-launch="open"]) [data-offer="launch"],
+html[data-launch="open"] [data-offer="normal"] {
+	display: none;
+}
+
 /* Archivo variable, self-hosted (SIL OFL 1.1, see static/fonts/OFL.txt). One file covers
    weight 100-900 and width 62-125%, so headlines go condensed and numerals go wide. */
 @font-face {
@@ -322,11 +329,19 @@ html[data-surface="twa"] a[href="/plus"] {
 		background: var(--body-ground);
 		color: var(--color-ink);
 		font-family: var(--font-sans);
-		font-size: 1.125rem;
+		font-size: var(--type-body);
 		font-weight: 400;
 		line-height: 1.5;
 		font-feature-settings: "tnum";
 		min-height: 100vh;
+	}
+
+	:where(h1, h2, h3, h4, h5, h6):not(section[data-surface] *) {
+		text-wrap: balance;
+	}
+
+	:where(p, li, blockquote):not(section[data-surface] *) {
+		text-wrap-style: pretty;
 	}
 
 	/* Checkboxes are drawn from the tokens: the browser's own box turns a flat grey in dark
@@ -446,8 +461,20 @@ main[data-enter] {
 }
 
 /* Type roles. Width is a voice: condensed headlines, wide numerals, regular words. */
+:root {
+	--type-caption: 0.8125rem;
+	--type-label: 0.9375rem;
+	--type-body: 1.125rem;
+	--type-lead: clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem);
+	--type-title: 1.75rem;
+	--type-headline: clamp(1.75rem, 1.35rem + 1.7vw, 2.75rem);
+	--type-claim: clamp(2.25rem, 1.6rem + 1.9vw, 3.25rem);
+	--type-row-numeral: clamp(3rem, 2.25rem + 3vw, 5rem);
+	--type-result: clamp(4.5rem, 3.5rem + 5vw, 8rem);
+}
+
 @utility headline {
-	font-size: clamp(1.75rem, 1.35rem + 1.7vw, 2.75rem);
+	font-size: var(--type-headline);
 	font-weight: var(--headline-weight);
 	line-height: 1.05;
 	letter-spacing: -0.025em;
@@ -466,27 +493,27 @@ main[data-enter] {
 }
 
 @utility title {
-	font-size: 1.75rem;
+	font-size: var(--type-title);
 	font-weight: 820;
 	line-height: 1;
 	letter-spacing: -0.02em;
 }
 
 @utility lead {
-	font-size: clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem);
+	font-size: var(--type-lead);
 	font-weight: 500;
 	line-height: 1.35;
 	color: var(--color-ink-2);
 }
 
 @utility label {
-	font-size: 0.9375rem;
+	font-size: var(--type-label);
 	font-weight: 650;
 	line-height: 1.5;
 }
 
 @utility caption {
-	font-size: 0.8125rem;
+	font-size: var(--type-caption);
 	font-weight: 600;
 	line-height: 1.5;
 }
@@ -560,7 +587,7 @@ main[data-enter] {
 @utility segment {
 	min-height: 44px;
 	padding: var(--spacing-s-1) var(--spacing-s-2);
-	font-size: 0.9375rem;
+	font-size: var(--type-label);
 	border-radius: var(--radius-control);
 	font-weight: 750;
 	cursor: pointer;
@@ -581,7 +608,7 @@ main[data-enter] {
 	display: inline-flex;
 	align-items: center;
 	min-height: 44px;
-	font-size: 0.9375rem;
+	font-size: var(--type-label);
 	font-weight: 650;
 	text-decoration: underline;
 	text-decoration-thickness: 2px;
@@ -706,7 +733,7 @@ header,
 	color: var(--color-paper);
 	border-radius: var(--radius-control);
 	font-family: var(--font-sans);
-	font-size: 0.8125rem;
+	font-size: var(--type-caption);
 	font-weight: 600;
 	line-height: 1.25;
 	text-align: center;
@@ -762,6 +789,12 @@ header,
 	overflow: hidden;
 }
 
+@media (width < 861px) and (max-height: 640px) {
+	:root[data-reader] header {
+		padding-block: 4px;
+	}
+}
+
 :root[data-reader] main {
 	display: flex;
 	flex-direction: column;
@@ -786,9 +819,15 @@ header,
 	min-height: 0;
 }
 
-/* The focus state: the reading area alone. Anything that is not the reading surface
-   carries `data-chrome` so this hides it. The reader sets `data-focus` on the root. */
+/* Keep the bars in layout so the words stay put. Hidden controls leave the tab order
+   and accessibility tree. */
 :root[data-focus="on"] :is(header, footer, [data-chrome]) {
+	visibility: hidden;
+}
+
+/* A page of text is not one word: its top edge stays, and it takes the room below. */
+:root[data-focus="on"]:has([data-page])
+	:is(footer, [data-reading-area] ~ [data-chrome], [data-page] [data-chrome]) {
 	display: none;
 }
 

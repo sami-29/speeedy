@@ -49,8 +49,6 @@ $effect(() => {
 });
 </script>
 
-<!-- The band covers the reading line behind the words, which leaves a mark above and below
-     the line of text, as in the wordmark. -->
 <section
 	class="stage"
 	data-testid="ticker"
@@ -58,7 +56,6 @@ $effect(() => {
 	aria-label={m.reader_ticker_label()}
 	style={textVars}
 >
-	<div class="axis" aria-hidden="true"></div>
 	<div class="band" data-testid="ticker-band" bind:this={band}>
 		<span class="probe" aria-hidden="true" bind:this={probe}>Speed reading 0123456789</span>
 		<div class="strip" data-testid="ticker-strip" bind:this={strip}></div>
@@ -70,7 +67,8 @@ $effect(() => {
 	.stage {
 		position: relative;
 		display: flex;
-		align-items: center;
+		flex-direction: column;
+		justify-content: center;
 		min-width: 0;
 		min-height: 36vh;
 	}
@@ -83,9 +81,11 @@ $effect(() => {
 
 	/* The reading line, where each word starts: left of centre, so more of the text ahead
 	   is on screen. */
-	.axis {
-		position: absolute;
-		inset-block: 0;
+	.stage::before,
+	.stage::after {
+		content: "";
+		position: relative;
+		height: 12px;
 		left: 35%;
 		width: 3px;
 		background: var(--color-red);
@@ -94,11 +94,11 @@ $effect(() => {
 	/* One line of text, clipped at the sides of the screen, so it never scrolls the page. */
 	.band {
 		position: relative;
+		flex: none;
 		width: 100%;
 		height: 2em;
 		overflow: clip;
-		/* Opaque, to cover the line, in the same ground as around it: the paper, and over it
-		   the colour tint (`--tint-ground`) when one is set. A flat fill, not a gradient. */
+		/* Match the reading ground, including any tint, over the page texture. */
 		background-color: var(--color-paper);
 		background-image: linear-gradient(
 			var(--tint-ground, transparent),

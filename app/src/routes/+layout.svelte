@@ -105,7 +105,7 @@ const inApp = $derived(page.route.id?.startsWith("/(app)") ?? false);
 const path = $derived(
 	deLocalizeUrl(page.url).pathname.replace(/(.)\/+$/, "$1"),
 );
-// Not on a reading surface, and not where the page carries the full block itself.
+// Not on a reading surface, and not where the page carries the full block itself or has one Account job to do.
 const showForm = $derived(showsFooterForm(path));
 
 // Inside the app, follow the reader's saved Theme and appearance. Public marketing pages
@@ -164,7 +164,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 
 		<Wordmark />
 	</a>
-	<div class="flex items-center gap-s-4 max-[860px]:gap-s-2 max-[400px]:gap-s-1">
+	<div class="flex flex-wrap items-center gap-s-4 max-[860px]:gap-s-2 max-[400px]:gap-s-1">
 		<nav aria-label={m.nav_label()} class="label flex items-center gap-s-4 max-[860px]:gap-s-2">
 			{#each nav as item (item.href)}
 				<a
@@ -268,10 +268,10 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 
 <!-- The reader carries its own way to feedback, inside the part of it that scrolls. -->
 {#if path !== "/reader"}
-	<footer class="page-column mt-s-5 pb-s-4">
+	<footer class="page-column mt-s-5 pb-s-4 wrap-anywhere">
 		<div class="rule-heavy grid gap-s-3 pt-s-4">
 			{#if !inApp}
-				<nav aria-label={m.guides_label()} class="grid gap-s-3 sm:grid-cols-2">
+				<nav aria-label={m.guides_label()} class="grid grid-cols-1 gap-s-3 sm:grid-cols-2">
 					{#each guides as group (group.id)}
 						<div>
 							<h2 id="guides-{group.id}" class="caption text-ink-2">{group.title}</h2>

@@ -44,7 +44,7 @@ const sendButton = (page: Page) =>
 	page.getByRole("button", { name: "Send code" });
 
 async function sendCodeTo(page: Page, email = EMAIL) {
-	await main(page).getByLabel("Email address").fill(email);
+	await page.getByLabel("Email address").fill(email);
 	await sendButton(page).click();
 }
 
@@ -155,6 +155,88 @@ test.describe("signing in (ticket 99)", () => {
 			.click();
 		await expect(main(page).getByLabel("Email address")).toHaveValue(EMAIL);
 		await expect(code).toHaveCount(0);
+	});
+
+	test("signs in by keyboard alone, with focus where the next step is (ticket 137)", async ({
+		page,
+	}) => {
+		await fakeApi(page, "/api/auth/code", [200, { ok: true }]);
+		await fakeApi(
+			page,
+			"/api/auth/verify",
+			[400, { error: "wrong_code" }],
+			[200, { ok: true }],
+		);
+		await openHydrated(page, "/account/sign-in");
+		const email = main(page).getByLabel("Email address");
+		const code = page.getByLabel("6-digit code");
+		await email.focus();
+		await page.keyboard.type(EMAIL);
+		await expect(sendButton(page)).toBeEnabled();
+		await page.keyboard.press("Enter");
+		await expect(code).toBeFocused();
+		await expect(main(page).getByRole("status")).toContainText(
+			`We sent a code to ${EMAIL}`,
+		);
+		await expect(code).toHaveAccessibleDescription(
+			new RegExp(`We sent a code to ${EMAIL}`),
+		);
+		await page.keyboard.type("000000");
+		await page.keyboard.press("Enter");
+		await expect(page.getByRole("alert")).toContainText("That code is wrong");
+		await expect(code).toBeFocused();
+		await page.keyboard.press("Tab");
+		await expect(
+			page.getByRole("button", { name: "Sign in", exact: true }),
+		).toBeFocused();
+		await page.keyboard.press("Tab");
+		await expect(
+			page.getByRole("button", {
+				name: "Use another address or send a new code",
+			}),
+		).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(email).toBeFocused();
+		await expect(main(page).getByRole("status")).toHaveText("");
+		await expect(sendButton(page)).toBeEnabled();
+		await page.keyboard.press("Enter");
+		await expect(code).toBeFocused();
+		await page.keyboard.type("123456");
+		await page.keyboard.press("Enter");
+		await expect(page).toHaveURL(atPage("/account"));
+	});
+
+	test("leaves focus where the reader moved it while the code was sending (ticket 137)", async ({
+		page,
+	}) => {
+		await page.route("**/api/auth/code", async (route) => {
+			await page.waitForTimeout(800);
+			await route.fulfill({
+				contentType: "application/json",
+				body: JSON.stringify({ ok: true }),
+			});
+		});
+		await openHydrated(page, "/account/sign-in");
+		await sendCodeTo(page);
+		const elsewhere = page.getByRole("link", { name: "Library" }).first();
+		await elsewhere.focus();
+		await expect(main(page).getByRole("status")).toContainText(
+			`We sent a code to ${EMAIL}`,
+		);
+		await expect(elsewhere).toBeFocused();
+	});
+
+	test("moves focus to the code field on the delete page too (ticket 137)", async ({
+		page,
+	}) => {
+		await fakeApi(page, "/api/auth/sign-ins", [401, { error: "signed_out" }]);
+		await fakeApi(page, "/api/auth/code", [200, { ok: true }]);
+		await openHydrated(page, "/account/delete");
+		await sendCodeTo(page);
+		await expect(page.getByLabel("6-digit code")).toBeFocused();
+		await expect(main(page).getByRole("status")).toContainText(
+			`We sent a code to ${EMAIL}`,
+		);
 	});
 
 	test("passes axe", async ({ page }) => {

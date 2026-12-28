@@ -4,7 +4,11 @@ import {
 	waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { PLANS, TURNSTILE_ACTION } from "@speeedy/contracts";
+import {
+	LAUNCH_DISCOUNT_UNTIL,
+	PLANS,
+	TURNSTILE_ACTION,
+} from "@speeedy/contracts";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
@@ -2148,5 +2152,26 @@ describe("refunds and lost disputes end Plus (issue 100)", () => {
 		expect(response.status).toBe(202);
 		expect(await planFor(cookie)).toBe("free");
 		expect(await alerts()).toEqual([]);
+	});
+});
+
+// Last in the file: its Accounts' unpaid checkouts are dated at the shared end moment, after
+// the retention tests' clocks, so no sweep above has them in its batch.
+describe("the launch offer's end (ticket 136)", () => {
+	it("ends the launch discount at the shared end moment: on one second before, off at it and after", async () => {
+		const end = Date.parse(LAUNCH_DISCOUNT_UNTIL);
+		const offered: unknown[] = [];
+		for (const at of [end - 1000, end, end + 1000]) {
+			vi.spyOn(clock, "now").mockReturnValue(at);
+			const { cookie } = await signedIn();
+			await postJson("/api/billing/checkout", { adult: true }, cookie);
+			offered.push(checkouts.at(-1)?.discount_id);
+			vi.restoreAllMocks();
+		}
+		expect(offered).toEqual([
+			PLANS.plus.prices.polar.annualLaunch.discountId,
+			undefined,
+			undefined,
+		]);
 	});
 });

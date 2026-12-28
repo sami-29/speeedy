@@ -1,8 +1,15 @@
 <script lang="ts">
+import { type Snippet, tick } from "svelte";
 import SoundSettings from "#lib/audio/SoundSettings.svelte";
+import Icon from "#lib/Icon.svelte";
 import PromotionSetting from "#lib/PromotionSetting.svelte";
 import { m } from "#lib/paraglide/messages.js";
-import { deviceStorage } from "../device-storage.ts";
+import {
+	deviceStorage,
+	isRecord,
+	readJson,
+	writeJson,
+} from "../device-storage.ts";
 import { builtinPresetName, modeName } from "./copy.ts";
 import DisplaySettings from "./display/DisplaySettings.svelte";
 import { DISPLAY_SETTING_IDS, TEXT_SETTING_IDS } from "./display/settings.ts";
@@ -40,6 +47,9 @@ let {
 	onchange,
 	used,
 	modes,
+	modeSwitch,
+	muted,
+	ontogglemute,
 	modeId,
 	onmode,
 	onwpm,
@@ -56,6 +66,9 @@ let {
 	onchange: (change: Partial<ReaderSettings>) => void;
 	/** The settings the open mode reads. Rows for the others are left out. */
 	used: readonly string[];
+	modeSwitch: HTMLDivElement | undefined;
+	muted: boolean;
+	ontogglemute: () => void;
 	modes: readonly { id: ModeId }[];
 	modeId: ModeId;
 	onmode: (id: ModeId) => void;
@@ -74,6 +87,58 @@ let {
 
 let close: HTMLButtonElement | undefined = $state();
 let resetDialog: HTMLDialogElement | undefined = $state();
+
+const GROUPS_KEY = "speeedy.settings.groups";
+const saved = readJson(deviceStorage(), GROUPS_KEY);
+let expanded = $state<Record<string, unknown>>(isRecord(saved) ? saved : {});
+
+function isOpen(id: string) {
+	const value = expanded[id];
+	return typeof value === "boolean" ? value : id === "quick";
+}
+
+function expand(id: string, show: boolean) {
+	expanded[id] = show;
+	// Another tab may have saved since this one opened: change only this group.
+	const stored = readJson(deviceStorage(), GROUPS_KEY);
+	writeJson(deviceStorage(), GROUPS_KEY, {
+		...(isRecord(stored) ? stored : {}),
+		[id]: show,
+	});
+}
+
+async function jumpToQuick(id: string) {
+	expand("quick", true);
+	await tick();
+	const target = document.getElementById(id);
+	// With Dyslexia font on, only the size can be changed.
+	if (target?.matches(":disabled"))
+		document.getElementById("setting-textSize")?.focus();
+	else target?.focus();
+}
+
+// A phone held sideways, or extra rows above the reader, can put its switch behind the
+// sheet. Measured with the page at the top, so scrolling never adds or removes the group.
+let panel = $state<HTMLElement>();
+let covered = $state(false);
+
+function measureCover() {
+	if (!open || !panel || !modeSwitch) return;
+	const sheetTop = panel.getBoundingClientRect().top;
+	const switchFoot = modeSwitch.getBoundingClientRect().bottom + window.scrollY;
+	const next = sheetTop > 0 && switchFoot > sheetTop;
+	// The group is about to go: keep the reader's place in the panel.
+	if (!next && document.activeElement?.closest("#group-modes, #settings-modes"))
+		close?.focus();
+	covered = next;
+}
+
+$effect(() => {
+	if (!open || !panel) return;
+	const resize = new ResizeObserver(measureCover);
+	resize.observe(panel);
+	return () => resize.disconnect();
+});
 
 function openResetDialog() {
 	resetDialog?.showModal();
@@ -116,7 +181,15 @@ const DISPLAY_IDS: readonly string[] = [
 	"orpGuides",
 	"hidePunctuation",
 ];
-const display = $derived(used.filter((id) => DISPLAY_IDS.includes(id)));
+const QUICK_DISPLAY_IDS: readonly string[] = ["fontFamily", "textSize"];
+const quickDisplay = $derived(
+	used.filter((id) => QUICK_DISPLAY_IDS.includes(id)),
+);
+const display = $derived(
+	used.filter(
+		(id) => DISPLAY_IDS.includes(id) && !QUICK_DISPLAY_IDS.includes(id),
+	),
+);
 const wordAids = $derived(
 	used.filter(
 		(id) =>
@@ -126,7 +199,6 @@ const wordAids = $derived(
 );
 const PACING_IDS: readonly string[] = [
 	"smartSpeed",
-	"punctuationPauses",
 	"sentencePause",
 	"paragraphPause",
 	"commaPause",
@@ -137,6 +209,7 @@ const PACING_IDS: readonly string[] = [
 	"rewindStep",
 	"countdown",
 ];
+const usesPauses = $derived(used.includes("punctuationPauses"));
 const pacing = $derived(used.filter((id) => PACING_IDS.includes(id)));
 
 // Presets are kept on this device; every change is saved at once.
@@ -221,7 +294,46 @@ function remove(preset: Preset) {
 }
 </script>
 
+<svelte:window onresize={measureCover} />
+
+{#snippet group(id: string, title: string, content: Snippet, summary = "")}
+	{@const shown = isOpen(id)}
+	<section aria-labelledby="group-{id}">
+		<h3 class="group title">
+			<button
+				type="button"
+				id="group-{id}"
+				aria-expanded={shown}
+				aria-controls="settings-{id}"
+				aria-describedby={!shown && summary ? `summary-${id}` : undefined}
+				onclick={() => expand(id, !shown)}
+			>
+				<span class="group-name">{title}</span>
+				{#if !shown && summary}
+					<span id="summary-{id}" aria-hidden="true" class="caption text-ink-2">{summary}</span>
+				{/if}
+				<Icon name={shown ? "minus" : "plus"} />
+			</button>
+		</h3>
+		<div
+			hidden={shown ? undefined : "until-found"}
+			onbeforematch={() => expand(id, true)}
+			id="settings-{id}"
+			class="contents-grid"
+		>
+			{@render content()}
+		</div>
+	</section>
+{/snippet}
+
+{#snippet jump(target: string, setting: string)}
+	<button type="button" class="jump label underline" onclick={() => jumpToQuick(target)}>
+		{m.reader_quick_jump({ setting })}
+	</button>
+{/snippet}
+
 <aside
+	bind:this={panel}
 	class="panel border-ink bg-paper text-ink"
 	aria-labelledby="settings-title"
 	data-testid="settings-panel"
@@ -229,37 +341,63 @@ function remove(preset: Preset) {
 	hidden={!open}
 >
 	<div class="head">
-		<h2 id="settings-title" class="title">{m.reader_settings_title()}</h2>
+		<h2 id="settings-title" class="headline">{m.reader_settings_title()}</h2>
 		<button
 			type="button"
 			class="segment border-2 border-ink"
+			aria-label={m.reader_settings_close()}
 			bind:this={close}
-			onclick={() => (open = false)}>{m.reader_settings_close()}</button
+			onclick={() => (open = false)}>{m.reader_settings_close_button()}</button
 		>
 	</div>
 	<p class="caption text-ink-2">{m.reader_settings_note()}</p>
 
-	<section aria-labelledby="group-modes">
-		<h3 id="group-modes" class="group label">{m.reader_group_modes()}</h3>
-		<div role="group" aria-labelledby="group-modes" class="segment-group">
-			{#each modes as entry (entry.id)}
-				<button
-					type="button"
-					class="segment"
-					aria-pressed={entry.id === modeId}
-					onclick={() => onmode(entry.id)}>{modeName(entry.id)}</button
-				>
-			{/each}
+	{#snippet quickRows()}
+		<DisplaySettings {settings} {onchange} used={quickDisplay} />
+		{#if usesPauses}
+			<label class="check label quick-check">
+				{m.reader_punctuation()}
+				<input
+					type="checkbox"
+					id="setting-punctuationPauses"
+					checked={settings.punctuationPauses}
+					aria-describedby="punctuation-note"
+					onchange={(event) => onchange({ punctuationPauses: event.currentTarget.checked })}
+				/>
+			</label>
+		{/if}
+		<div class="quick-actions">
+			<button type="button" class="jump label underline" popovertarget="theme-picker">{m.reader_quick_theme()}</button>
+			<label class="check label quick-check">
+				{m.sound_mute()}
+				<input type="checkbox" id="sound-mute" checked={muted} onchange={ontogglemute} aria-describedby="sound-mute-note" />
+			</label>
 		</div>
-	</section>
+	{/snippet}
+	{@render group("quick", m.reader_group_quick(), quickRows)}
+
+	{#if covered}
+		{#snippet modesRows()}
+			<div role="group" aria-labelledby="group-modes" class="segment-group">
+				{#each modes as entry (entry.id)}
+					<button
+						type="button"
+						class="segment"
+						aria-pressed={entry.id === modeId}
+						onclick={() => onmode(entry.id)}>{modeName(entry.id)}</button
+					>
+				{/each}
+			</div>
+		{/snippet}
+		{@render group("modes", m.reader_group_modes(), modesRows)}
+	{/if}
 
 	{#if usesWpm || pacing.length > 0}
-		<section aria-labelledby="group-pacing">
-			<h3 id="group-pacing" class="group label">{m.reader_group_pacing()}</h3>
+		{#snippet pacingRows()}
 			{#if usesWpm}
 				<SpeedZones wpm={settings.wpm} onpick={onwpm} />
 			{/if}
-			{#if pacing.includes("punctuationPauses")}
+			{#if usesPauses}
 				<div class="steady">
 					<button
 						type="button"
@@ -269,6 +407,8 @@ function remove(preset: Preset) {
 					>
 					<p class="caption text-ink-2">{m.preset_steady_note()}</p>
 				</div>
+				{@render jump("setting-punctuationPauses", m.reader_punctuation())}
+				<p id="punctuation-note" class="caption text-ink-2">{m.reader_punctuation_note()}</p>
 			{/if}
 			<ReadingSettings
 				{settings}
@@ -276,29 +416,30 @@ function remove(preset: Preset) {
 				used={pacing}
 				label={m.reader_group_pacing()}
 			/>
-		</section>
+		{/snippet}
+		{@render group("pacing", m.reader_group_pacing(), pacingRows, usesWpm ? `${settings.wpm} ${m.reader_wpm_unit()}` : "")}
 	{/if}
 
 	{#if words.length > 0 || wordAids.length > 0}
-		<section aria-labelledby="group-words">
-			<h3 id="group-words" class="group label">{m.reader_group_words()}</h3>
+		{#snippet wordsRows()}
 			<ReadingSettings {settings} {onchange} used={words} label={m.reader_group_words()} />
 			{#if wordAids.length > 0}
 				<WordSettings {settings} {onchange} used={wordAids} />
 			{/if}
-		</section>
+		{/snippet}
+		{@render group("words", m.reader_group_words(), wordsRows)}
 	{/if}
 
 	{#if display.length > 0}
-		<section aria-labelledby="group-display">
-			<h3 id="group-display" class="group label">{m.reader_group_display()}</h3>
+		{#snippet displayRows()}
+			{@render jump("setting-fontFamily", m.reader_quick_font_size())}
 			<DisplaySettings {settings} {onchange} used={display} />
-		</section>
+		{/snippet}
+		{@render group("display", m.reader_group_display(), displayRows)}
 	{/if}
 
 	{#if used.includes("pauseView")}
-		<section aria-labelledby="group-paused">
-			<h3 id="group-paused" class="group label">{m.reader_group_paused()}</h3>
+		{#snippet pausedRows()}
 			<fieldset class="choices" aria-describedby="paused-note">
 				<legend class="sr-only">{m.reader_group_paused()}</legend>
 				{#each PAUSE_VIEWS as view (view)}
@@ -315,11 +456,11 @@ function remove(preset: Preset) {
 				{/each}
 			</fieldset>
 			<p id="paused-note" class="caption text-ink-2">{m.reader_paused_note()}</p>
-		</section>
+		{/snippet}
+		{@render group("paused", m.reader_group_paused(), pausedRows, pausedName(settings.pauseView))}
 	{/if}
 
-	<section aria-labelledby="group-features">
-		<h3 id="group-features" class="group label">{m.reader_group_features()}</h3>
+	{#snippet featuresRows()}
 		<div class="rows">
 			<label class="check label">
 				<input
@@ -371,30 +512,35 @@ function remove(preset: Preset) {
 				<PromotionSetting />
 			{/if}
 		</div>
-	</section>
+	{/snippet}
+	{@render group("features", m.reader_group_features(), featuresRows)}
 
-	<section aria-labelledby="group-pomodoro">
-		<h3 id="group-pomodoro" class="group label">{m.reader_group_pomodoro()}</h3>
+	{#snippet pomodoroRows()}
 		<ReadingSettings
 			{settings}
 			{onchange}
 			used={POMODORO_SETTING_IDS}
 			label={m.reader_group_pomodoro()}
 		/>
-	</section>
+	{/snippet}
+	{@render group("pomodoro", m.reader_group_pomodoro(), pomodoroRows)}
 
-	<section aria-labelledby="group-audio">
-		<h3 id="group-audio" class="group label">{m.reader_group_audio()}</h3>
+	{#snippet audioRows()}
+		{@render jump("sound-mute", m.sound_mute())}
+		<p class="caption text-ink-2" id="sound-mute-note">{m.sound_mute_note()}</p>
 		<SoundSettings {silent} />
 		{#if !silent}
 			<p class="caption text-ink-2">{m.reader_voices_note()}</p>
 		{/if}
-	</section>
+	{/snippet}
+	{@render group("audio", m.reader_group_audio(), audioRows)}
 
-	<TintSettings {settings} {onchange} />
+	{#snippet comfortRows()}
+		<TintSettings {settings} {onchange} />
+	{/snippet}
+	{@render group("comfort", m.reader_group_comfort(), comfortRows)}
 
-	<section aria-labelledby="group-presets">
-		<h3 id="group-presets" class="group label">{m.reader_group_presets()}</h3>
+	{#snippet presetsRows()}
 		<form class="save" onsubmit={save}>
 			<label class="label" for="preset-name">{m.preset_name_label()}</label>
 			<input
@@ -423,7 +569,6 @@ function remove(preset: Preset) {
 		{#if problem}
 			<p role="alert" class="label text-red-ink">{problem}</p>
 		{/if}
-		<p role="status" class="sr-only">{status}</p>
 		{#if presets.length === 0}
 			<p class="caption text-ink-2">{m.preset_empty()}</p>
 		{:else}
@@ -472,10 +617,10 @@ function remove(preset: Preset) {
 				{/each}
 			</ul>
 		{/if}
-	</section>
+	{/snippet}
+	{@render group("presets", m.reader_group_presets(), presetsRows)}
 
-	<section aria-labelledby="group-reset">
-		<h3 id="group-reset" class="group label">{m.reader_group_reset()}</h3>
+	{#snippet resetRows()}
 		<p class="caption text-ink-2">{m.reader_reset_all_note()}</p>
 		<button
 			type="button"
@@ -483,14 +628,16 @@ function remove(preset: Preset) {
 			data-testid="reset-all-settings"
 			onclick={openResetDialog}>{m.reader_reset_all()}</button
 		>
-	</section>
+	{/snippet}
+	{@render group("reset", m.reader_group_reset(), resetRows)}
 
-	<section aria-labelledby="group-classic">
-		<h3 id="group-classic" class="group label">{m.reader_group_classic()}</h3>
+	{#snippet classicRows()}
 		<p class="caption text-ink-2">{m.reader_classic_note()}</p>
 		<!-- Classic is its own build, not a route of this app: a full page load, never the client router. -->
 		<a class="classic label underline" href="/classic/" data-sveltekit-reload>{m.reader_classic_link()}</a>
-	</section>
+	{/snippet}
+	{@render group("classic", m.reader_group_classic(), classicRows)}
+	<p role="status" class="sr-only">{status}</p>
 </aside>
 
 <dialog
@@ -531,11 +678,11 @@ function remove(preset: Preset) {
 		z-index: 20;
 		display: grid;
 		align-content: start;
-		gap: var(--spacing-s-3);
+		grid-template-columns: minmax(0, 1fr);
 		max-height: 50dvh;
 		overflow-y: auto;
 		overscroll-behavior: contain;
-		padding: var(--spacing-s-3) var(--spacing-gutter) var(--spacing-s-4);
+		padding: var(--spacing-s-1) var(--spacing-gutter);
 		border-top: var(--rule-heavy) solid;
 	}
 
@@ -562,28 +709,95 @@ function remove(preset: Preset) {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--spacing-s-2);
-	}
-
-	.title {
-		margin: 0;
-		font-size: 1.5rem;
-		font-weight: 830;
-		line-height: 1;
-		letter-spacing: -0.02em;
-		font-variation-settings: "wdth" 82;
-	}
-
-	section {
-		display: grid;
 		gap: var(--spacing-s-1);
-		min-width: 0;
+	}
+
+	/* The panel is narrow at every viewport, so its headline does not grow with the page. */
+	.head .headline {
+		margin: 0;
+		font-size: var(--type-title);
+	}
+
+	.head + .caption {
+		margin-bottom: var(--spacing-s-1);
+	}
+
+	.contents-grid:not([hidden]) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--spacing-s-1);
+		padding-block: var(--spacing-s-1) var(--spacing-s-2);
 	}
 
 	.group {
 		margin: 0;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
+		font-size: var(--type-lead);
+		font-weight: 700;
+	}
+
+	.group button {
+		border-bottom: var(--rule-heavy) solid var(--color-ink);
+		display: flex;
+		align-items: center;
+		gap: var(--spacing-s-1);
+		text-align: start;
+		width: 100%;
+		min-height: 44px;
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.group button:hover {
+		background: var(--color-paper-2);
+	}
+
+	.group-name {
+		margin-inline-end: auto;
+	}
+
+	.group button :global(svg) {
+		flex-shrink: 0;
+	}
+
+	/* Each group already starts with a heavy rule. */
+	.contents-grid > :global(.settings),
+	.contents-grid > :global(div > .zones) {
+		border-top: 0;
+	}
+
+	.jump {
+		justify-self: start;
+		min-height: 44px;
+		cursor: pointer;
+	}
+
+	#settings-quick {
+		gap: 0;
+		padding-block: 0 var(--spacing-s-1);
+	}
+
+	.quick-check,
+	.quick-actions {
+		justify-content: space-between;
+	}
+
+	.quick-actions {
+		display: flex;
+		flex-wrap: wrap;
+		column-gap: var(--spacing-s-1);
+	}
+
+	.quick-check + .quick-actions {
+		border-top: 2px solid var(--color-ink);
+	}
+
+	#settings-modes .segment-group {
+		flex-wrap: wrap;
+	}
+
+	#settings-modes .segment {
+		flex: 1;
+		padding-inline: var(--spacing-s-1);
 	}
 
 	.caption {

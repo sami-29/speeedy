@@ -1,3 +1,4 @@
+import { launchOfferOpen } from "@speeedy/contracts";
 import {
 	clock,
 	confirmAdult,
@@ -230,10 +231,12 @@ async function withinGlobalLimit(env: Env): Promise<boolean> {
 	return (await env.BILLING_GLOBAL_LIMITER.limit({ key: "global" })).success;
 }
 
-/** Whether the launch price is on now: LAUNCH_DISCOUNT_UNTIL is a moment still to come. */
+/**
+ * Whether the launch price is on now: LAUNCH_DISCOUNT_UNTIL is a moment still to come. The
+ * same rule as the pages' (`launchOfferOpen`); wrangler.jsonc's value is the shared one.
+ */
 function launchWindowOpen(env: Env, now: number): boolean {
-	const until = Date.parse(env.LAUNCH_DISCOUNT_UNTIL);
-	return Number.isFinite(until) && now < until;
+	return launchOfferOpen(now, env.LAUNCH_DISCOUNT_UNTIL);
 }
 
 /**

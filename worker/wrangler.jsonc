@@ -33,7 +33,11 @@
 		"STRIPE_API_HOST": "https://api.stripe.com",
 		// The last moment (ISO 8601) of the $40 first-year launch price. Empty: no launch
 		// price. The window runs from Plus's on-sale day to 30 days after it, or to 30 days
-		// after announce day if Plus goes on sale first; the owner sets it then.
+		// after announce day if Plus goes on sale first; the owner sets it then. To move
+		// or end it, change this and LAUNCH_DISCOUNT_UNTIL in packages/contracts/src/plans.ts
+		// together and deploy the app and the Worker: the pages and the Terms read that one, so
+		// a change here alone (or in the dashboard) leaves them promising a price checkout
+		// does not give. A test fails if the two differ.
 		"LAUNCH_DISCOUNT_UNTIL": "2027-01-16T23:59:59Z",
 		// "true" opens /api/billing/checkout: on previews to test with the Polar sandbox, and in
 		// production from the day Plus goes on sale (ticket 71).

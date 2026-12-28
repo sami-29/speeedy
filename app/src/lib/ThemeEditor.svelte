@@ -44,8 +44,8 @@ function adjustment(key: keyof ThemeColours) {
 	const pick = picks[key] ?? starting[key];
 	if (shown === pick) return;
 	return luminance(shown) < luminance(pick)
-		? m.theme_darkened()
-		: m.theme_lightened();
+		? m.theme_darkened({ colour: shown })
+		: m.theme_lightened({ colour: shown });
 }
 
 const words = $derived(m.theme_sample_line().split(" "));
@@ -111,7 +111,7 @@ onMount(() => {
 
 	<label class="label grid gap-s-1">
 		{m.theme_start_from()}
-		<select class="min-h-11 min-w-0 border-2 border-ink bg-paper px-s-1 text-base" bind:value={draft.family}>
+		<select class="min-h-11 min-w-0 border-2 border-ink bg-paper px-s-1 text-(length:--type-body)" bind:value={draft.family}>
 			{#each families as family (family.id)}
 				<option value={family.id}>{family.label}</option>
 			{/each}
@@ -154,7 +154,7 @@ onMount(() => {
 	<form class="grid gap-s-1 border-t-2 border-rule pt-s-2" onsubmit={(event) => {event.preventDefault(); void save();}}>
 		<label class="label grid gap-s-1">
 			{m.theme_name()}
-			<input type="text" class="min-h-11 min-w-0 border-2 border-ink bg-paper px-s-1 text-base"
+			<input type="text" class="min-h-11 min-w-0 border-2 border-ink bg-paper px-s-1 text-(length:--type-body)"
 				maxlength={MAX_THEME_NAME} autocomplete="off" bind:value={draft.name}
 				aria-invalid={error === "blank" || error === "taken"}
 				aria-describedby="theme-save-note" oninput={() => (error = undefined)} />
@@ -207,7 +207,7 @@ onMount(() => {
 	}
 	@media (max-width: 374px) {
 		.title {
-			font-size: 1.375rem;
+			font-size: var(--type-lead);
 		}
 	}
 	@media (max-width: 860px) {

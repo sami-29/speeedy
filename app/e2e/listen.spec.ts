@@ -186,6 +186,8 @@ const ENGLISH =
 	"The quick brown fox jumps over the lazy dog. We will see what happens when the rain stops and the sun comes out again. It is not a long text, but it has enough of the common words to be known by the reader.";
 
 const pane = (page: Page) => page.getByTestId("listen");
+const voiceButton = (page: Page) =>
+	page.getByRole("button", { name: /^Voice / });
 const now = (page: Page) => pane(page).locator('[data-state="now"]');
 const nowText = async (page: Page) =>
 	(await now(page).allTextContents()).join("");
@@ -335,6 +337,7 @@ test.describe("Listen with browser voices", () => {
 	}) => {
 		await stubSpeech(page);
 		await openListen(page);
+		await voiceButton(page).click();
 		await page.getByRole("button", { name: "Faster voice" }).click();
 		await page.getByRole("button", { name: "Faster voice" }).click();
 		await expect(page.getByTestId("voice-rate")).toHaveText("1.2×");
@@ -350,6 +353,7 @@ test.describe("Listen with browser voices", () => {
 		await page.reload();
 		await expect(word(page)).toHaveText(/\S/);
 		await modeButton(page, "Listen").click();
+		await voiceButton(page).click();
 		await expect(page.getByTestId("voice-rate")).toHaveText("1.2×");
 		await expect(page.getByLabel("Voice", { exact: true })).toHaveValue(
 			"local-en-gb",
@@ -361,6 +365,7 @@ test.describe("Listen with browser voices", () => {
 	}) => {
 		await stubSpeech(page, { msPerWord: 1500 });
 		await openListen(page);
+		await voiceButton(page).click();
 		await page.getByRole("button", { name: "Play" }).click();
 		await expect
 			.poll(() => nowText(page), { timeout: 15_000, intervals: [30] })
@@ -377,6 +382,7 @@ test.describe("Listen with browser voices", () => {
 	}) => {
 		await stubSpeech(page, { voicesAfterMs: 400 });
 		await openListen(page);
+		await voiceButton(page).click();
 		const voice = page.getByLabel("Voice", { exact: true });
 		await expect(voice.locator("option")).toContainText(
 			["Browser default", "Local English", "British English"],
@@ -478,6 +484,7 @@ test.describe("Listen with browser voices", () => {
 		const french =
 			"Le chat est assis sur le tapis et regarde par la fenetre. Il pleut depuis ce matin, et les enfants sont restes a la maison pour jouer avec leurs amis. Nous irons au marche demain si le temps le permet.";
 		await openListen(page, french);
+		await voiceButton(page).click();
 		await expect(
 			page.getByText("Server Voices speak English for now"),
 		).toBeVisible();
@@ -511,6 +518,8 @@ test.describe("Listen with browser voices", () => {
 		await expect(
 			page.getByText("This browser cannot read aloud"),
 		).toBeVisible();
+		await expect(voiceButton(page)).toHaveAttribute("aria-expanded", "true");
+		await expect(page.getByRole("combobox", { name: "Voice" })).toBeVisible();
 		await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
 	});
 });
@@ -518,6 +527,7 @@ test.describe("Listen with browser voices", () => {
 test("English Server Voices need Plus", async ({ page }) => {
 	await stubSpeech(page);
 	await openListen(page, ENGLISH);
+	await voiceButton(page).click();
 	await expect(
 		page.getByRole("option", { name: "Server Voices come with Plus" }),
 	).toBeDisabled();
@@ -570,6 +580,7 @@ test("Server Voices ask once, continue on this device and return with word timin
 		});
 	});
 	await openListen(page, ENGLISH);
+	await voiceButton(page).click();
 	const select = page.getByLabel("Voice", { exact: true });
 	await expect(
 		page.getByText(
