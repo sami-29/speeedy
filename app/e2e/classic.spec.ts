@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { settings } from "./settings-panel.ts";
 
 // Speeedy Classic: the frozen 1.x app, served at /classic/ on the same origin as 2.0. These
 // run against the built site, which carries the copy of the `classic` package in static/classic.
@@ -270,7 +271,7 @@ test.describe("2.0 links to Classic", () => {
 			.fill("One short text to open the reader with.");
 		await page.getByRole("button", { name: "Start" }).click();
 		await expect(page.getByTestId("word")).toHaveText(/\S/);
-		await page.getByRole("button", { name: "Settings", exact: true }).click();
+		await settings(page, "Speeedy Classic");
 
 		const panel = page.getByTestId("settings-panel");
 		await expect(panel).toBeVisible();

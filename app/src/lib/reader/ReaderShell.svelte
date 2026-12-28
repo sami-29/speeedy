@@ -199,6 +199,7 @@ const firstSession = $derived(
 );
 let helpOpen = $state(false);
 let settingsOpen = $state(false);
+let modeSwitch = $state<HTMLDivElement>();
 let settingsButton: HTMLButtonElement | undefined = $state();
 let awake = $state(false);
 let tabPaused = $state(false);
@@ -828,6 +829,18 @@ function onKeydown(event: KeyboardEvent) {
 	wake();
 	// A break takes the screen: the reader's keys wait behind it.
 	if (event.defaultPrevented || onBreak) return;
+	if (settingsOpen && event.target instanceof Element) {
+		if (
+			event.key.startsWith("Arrow") &&
+			event.target.closest("#reader-settings")
+		)
+			return;
+		if (
+			event.key === "Escape" &&
+			document.querySelector("#theme-picker:popover-open")
+		)
+			return;
+	}
 	// Check yourself takes the whole reader: its own keys, and no shortcut of the reader's.
 	if (checking) {
 		if (event.key === "Escape") {
@@ -1004,7 +1017,7 @@ const pauseView = $derived(
 {/if}
 
 <div class="strip px-gutter" data-chrome data-testid="reader-strip">
-	<div role="group" aria-label={m.reader_mode_label()} class="segment-group modes">
+	<div bind:this={modeSwitch} role="group" aria-label={m.reader_mode_label()} class="segment-group modes">
 		{#each modes as entry (entry.id)}
 			<button
 				type="button"
@@ -1241,6 +1254,9 @@ const pauseView = $derived(
 		onchange={setSettings}
 		used={mode?.settingsUsed ?? []}
 		{modes}
+		{modeSwitch}
+		{muted}
+		ontogglemute={toggleMute}
 		{modeId}
 		onmode={selectMode}
 		onwpm={setWpm}

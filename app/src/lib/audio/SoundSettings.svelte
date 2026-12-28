@@ -124,9 +124,6 @@ const percent = (bus: BusName) =>
 {/snippet}
 
 <div role="group" aria-label={m.sound_label()} class="settings" data-testid="sound-settings">
-	{@render toggle("sound-mute", m.sound_mute(), m.sound_mute_note(), prefs.muted, (on) =>
-		system.setMuted(on),
-	)}
 	{@render toggle(
 		"sound-interface",
 		m.sound_interface(),

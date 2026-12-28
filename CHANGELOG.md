@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - On phones, the speed and skip buttons and the progress bar are easier to tap. A short hint shows you where to look when you first try RSVP.
+- **Reader settings** opens with font, text size, Pause on punctuation, Theme and mute. Open any other group with one press. Speeedy remembers which groups you leave open on this device.
 - The reader's settings panel now uses larger headings in sentence case. The Close button fits on one line.
 - **Listen** keeps more of the text on screen. Open Voice to change the voice or speed, download a voice or set a sleep timer.
 - Speeedy may now show small promotions for other projects I make. There are still no third-party ads. Plus turns these promotions off unless you choose to see them.

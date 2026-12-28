@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { settings } from "./settings-panel.ts";
 
 // "s7a s7b s7c." The number is the sentence and the letter the place inside it.
 const TEXT = Array.from(
@@ -10,7 +11,7 @@ const word = (page: Page) => page.getByTestId("word");
 const panel = (page: Page) => page.getByTestId("settings-panel");
 const settingsButton = (page: Page) =>
 	page.getByRole("button", { name: "Settings", exact: true });
-// The bar's switch comes first; the panel repeats it.
+// Use the switch above the reading area.
 const barMode = (page: Page, name: string) =>
 	page
 		.getByRole("group", { name: "Reading Mode" })
@@ -38,7 +39,7 @@ async function pause(page: Page) {
 }
 
 async function openSettings(page: Page) {
-	await settingsButton(page).click();
+	await settings(page);
 	await expect(panel(page)).toBeVisible();
 }
 
@@ -126,9 +127,7 @@ test.describe("the settings panel", () => {
 			panel(page).getByRole("group", { name: "Speed Zones" }),
 		).toBeVisible();
 
-		await panel(page)
-			.getByRole("button", { name: "Listen", exact: true })
-			.click();
+		await barMode(page, "Listen").click();
 		await expect(
 			panel(page).getByRole("heading", { name: "Paused view" }),
 		).toHaveCount(0);
@@ -213,9 +212,7 @@ test.describe("the settings panel", () => {
 		await page.getByRole("button", { name: "Start", exact: true }).click();
 		await expect(word(page)).toHaveText(/\S/);
 		await openSettings(page);
-		await panel(page)
-			.getByRole("button", { name: "Pacer", exact: true })
-			.click();
+		await barMode(page, "Pacer").click();
 		await expect(page.getByTestId("pacer")).toHaveText(
 			/Water boils here today\./,
 		);
@@ -345,9 +342,7 @@ test.describe("presets", () => {
 			.click();
 
 		await panel(page).getByLabel("Tick on each word").uncheck();
-		await panel(page)
-			.getByRole("button", { name: "Pacer", exact: true })
-			.click();
+		await barMode(page, "Pacer").click();
 		await expect(page.getByTestId("pacer")).toBeVisible();
 
 		await panel(page).getByRole("button", { name: "Apply Tick" }).click();

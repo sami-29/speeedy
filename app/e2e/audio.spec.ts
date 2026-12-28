@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { PREVIEW_BED_S } from "../src/lib/audio/system.ts";
+import { settings } from "./settings-panel.ts";
 import { chooseTheme } from "./theme";
 
 // Headless Chromium has an AudioContext but nobody to hear it, so these tests replace it with
@@ -274,11 +275,11 @@ async function startPasted(page: Page) {
 
 /** The sound settings live in the settings panel. */
 async function openSettings(page: Page) {
-	await page.getByRole("button", { name: "Settings", exact: true }).click();
+	await settings(page, "Audio");
 	await page.getByRole("group", { name: "Sound", exact: true }).waitFor();
 }
 
-// The bar's switch; the panel repeats it below.
+// The switch above the reading area.
 const modeButton = (page: Page, name: string) =>
 	page
 		.getByRole("group", { name: "Reading Mode" })
@@ -305,7 +306,10 @@ const panel = (page: Page) => page.getByTestId("settings-panel");
 const sounds = (page: Page) =>
 	panel(page).getByRole("group", { name: "Sound", exact: true });
 const check = (page: Page, name: string) =>
-	sounds(page).getByRole("checkbox", { name, exact: true });
+	(name === "Mute all sounds"
+		? panel(page).getByRole("region", { name: "Quick settings" })
+		: sounds(page)
+	).getByRole("checkbox", { name, exact: true });
 const speaker = (page: Page) =>
 	page.getByTestId("reader-bar").getByRole("button", { name: "Mute sounds" });
 const disclosure = (page: Page) =>
@@ -598,7 +602,9 @@ test.describe("sound", () => {
 			.fill(Array.from({ length: 4_000 }, (_, i) => `w${i}`).join(" "));
 		await page.getByRole("button", { name: "Start", exact: true }).click();
 		await openSettings(page);
-		await panel(page).getByRole("checkbox", { name: "Pomodoro timer" }).check();
+		await (await settings(page, "Pomodoro"))
+			.getByRole("checkbox", { name: "Pomodoro timer" })
+			.check();
 		const focus = panel(page).getByRole("spinbutton", { name: /^Focus/ });
 		await focus.fill("5");
 		await focus.press("Enter");

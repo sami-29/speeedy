@@ -137,7 +137,10 @@ test.describe("pacing settings in the panel", () => {
 		await expect(
 			open.getByRole("checkbox", { name: "Start countdown" }),
 		).toBeVisible();
-		await open.getByRole("button", { name: "Pacer", exact: true }).click();
+		await page
+			.getByTestId("reader-strip")
+			.getByRole("button", { name: "Pacer", exact: true })
+			.click();
 		await expect(page.getByTestId("pacer")).toBeVisible();
 		await expect(
 			open.getByRole("spinbutton", { name: "Sentence pause" }),

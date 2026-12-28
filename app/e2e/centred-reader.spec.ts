@@ -411,7 +411,7 @@ test.describe("paused", () => {
 		const sizes = await page.evaluate(() =>
 			[...document.querySelectorAll("main *")]
 				.filter((node) => !node.closest('[data-testid="stage"]'))
-				.filter((node) => (node as HTMLElement).offsetParent !== null)
+				.filter((node) => (node as HTMLElement).getClientRects().length > 0)
 				.map((node) => Number.parseFloat(getComputedStyle(node).fontSize)),
 		);
 		expect(Math.max(...sizes)).toBeLessThanOrEqual(24);

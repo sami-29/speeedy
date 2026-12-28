@@ -296,7 +296,10 @@ test.describe("display settings", () => {
 	}) => {
 		await openPaused(page);
 		const open = await settings(page);
-		await open.getByRole("button", { name: "Pacer" }).click();
+		await page
+			.getByTestId("reader-strip")
+			.getByRole("button", { name: "Pacer" })
+			.click();
 		await expect(box(open, "Bionic emphasis")).toHaveCount(0);
 		await expect(spin(open, "ORP offset")).toHaveCount(0);
 		const text = page.getByTestId("pacer").locator("p").first();

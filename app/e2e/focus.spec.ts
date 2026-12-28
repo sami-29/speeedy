@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settings } from "./settings-panel.ts";
 
 // "s7a s7b s7c." The number is the sentence and the letter the place inside it.
 const TEXT = Array.from(
@@ -111,7 +112,7 @@ test.describe("focus state", () => {
 		const choice = page.getByRole("checkbox", {
 			name: "Focus when I press Play",
 		});
-		await page.getByRole("button", { name: "Settings", exact: true }).click();
+		await settings(page, "Reading features");
 		await expect(choice).not.toBeChecked();
 		await choice.check();
 		await page.keyboard.press("Escape");
@@ -139,7 +140,7 @@ test.describe("focus state", () => {
 		await page.getByRole("button", { name: "Play", exact: true }).click();
 		await expectFocused(page);
 		await page.keyboard.press("Escape");
-		await page.getByRole("button", { name: "Settings", exact: true }).click();
+		await settings(page, "Reading features");
 		await expect(choice).toBeChecked();
 
 		await choice.uncheck();
