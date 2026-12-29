@@ -1,0 +1,128 @@
+import type { Position } from "@speeedy/contracts";
+import {
+	AI_LANGUAGES,
+	AI_MAX_TEXT_CHARS,
+	findQuote,
+	normalizeLanguageTag,
+} from "@speeedy/contracts";
+
+/** One paragraph of a passage, with where its text starts in the document. */
+export type PassageBlock = {
+	text: string;
+	/** The document's block it is from. */
+	block: number;
+	/** Where `text` begins inside that block's text. */
+	offset: number;
+};
+
+/**
+ * The text a quiz sends: the paragraphs a blank line apart, and for each the place in the
+ * document its words come from, so a proving sentence can be found again.
+ */
+export type QuizPassage = {
+	text: string;
+	parts: readonly PassageBlock[];
+};
+
+const SEPARATOR = "\n\n";
+const SPACE = /\s/u;
+const WORDISH = /[\p{L}\p{N}\p{M}]/u;
+
+/**
+ * The language a quiz is asked for, as the Worker accepts it, or nothing: the document's tag
+ * as the app normalises every language (`en-GB` and `EN` are `en`), when AI supports it.
+ */
+export function quizLanguage(tag: string): string | undefined {
+	const language = normalizeLanguageTag(tag.replaceAll("_", "-"));
+	return language !== null &&
+		(AI_LANGUAGES as readonly string[]).includes(language)
+		? language
+		: undefined;
+}
+
+/** The last `max` characters of a paragraph, starting at a whole word. */
+function tail(block: PassageBlock, max: number): PassageBlock | undefined {
+	const { text } = block;
+	let start = text.length - max;
+	// A cut in the middle of a word drops the rest of that word.
+	if (start > 0 && !SPACE.test(text.charAt(start - 1))) {
+		while (start < text.length && !SPACE.test(text.charAt(start))) start++;
+	}
+	while (start < text.length && SPACE.test(text.charAt(start))) start++;
+	if (start >= text.length) return undefined;
+	return {
+		text: text.slice(start),
+		block: block.block,
+		offset: block.offset + start,
+	};
+}
+
+/**
+ * The passage as one request sends it, never longer than the Worker takes. When it is too
+ * long the end is kept, as the part just read, dropping whole paragraphs from the front;
+ * one paragraph that is too long on its own is cut to its last words.
+ */
+export function quizPassage(
+	blocks: readonly PassageBlock[],
+	max: number = AI_MAX_TEXT_CHARS,
+): QuizPassage | undefined {
+	const usable = blocks.filter((block) => block.text.trim() !== "");
+	const parts: PassageBlock[] = [];
+	let length = 0;
+	for (let i = usable.length - 1; i >= 0; i--) {
+		const block = usable[i] as PassageBlock;
+		const cost = block.text.length + (parts.length > 0 ? SEPARATOR.length : 0);
+		if (length + cost > max) {
+			if (parts.length === 0) {
+				const cut = tail(block, max);
+				if (cut) parts.unshift(cut);
+			}
+			break;
+		}
+		parts.unshift({
+			text: block.text,
+			block: block.block,
+			offset: block.offset,
+		});
+		length += cost;
+	}
+	if (parts.length === 0) return undefined;
+	return { text: parts.map((part) => part.text).join(SEPARATOR), parts };
+}
+
+const lastCharacter = (text: string) => Array.from(text.slice(-2)).at(-1) ?? "";
+const firstCharacter = (text: string) => Array.from(text.slice(0, 2))[0] ?? "";
+
+/** Where `found` (a slice of `text`) begins, skipping a match inside a longer word. */
+function indexOfWhole(text: string, found: string): number {
+	const first = text.indexOf(found);
+	const wordStart = WORDISH.test(firstCharacter(found));
+	const wordEnd = WORDISH.test(lastCharacter(found));
+	for (let at = first; at !== -1; at = text.indexOf(found, at + 1)) {
+		const before = lastCharacter(text.slice(0, at));
+		const after = firstCharacter(text.slice(at + found.length));
+		if (wordStart && WORDISH.test(before)) continue;
+		if (wordEnd && WORDISH.test(after)) continue;
+		return at;
+	}
+	return first;
+}
+
+/**
+ * Where a proving sentence begins in the document: the first paragraph of what was sent
+ * that holds it word for word, ignoring only spacing and quote style. Nothing when it is
+ * not in one paragraph, so the reader is shown the sentence without a link.
+ */
+export function evidencePosition(
+	sent: QuizPassage | undefined,
+	evidence: string,
+): Position | undefined {
+	if (!sent) return undefined;
+	for (const part of sent.parts) {
+		const found = findQuote(part.text, evidence);
+		if (found === null) continue;
+		const at = indexOfWhole(part.text, found);
+		if (at >= 0) return { block: part.block, offset: part.offset + at };
+	}
+	return undefined;
+}

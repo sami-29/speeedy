@@ -1,6 +1,8 @@
 <script lang="ts">
+import type { Position } from "@speeedy/contracts";
 import { onMount, tick } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { quizOffered } from "../ai/prefs.ts";
 import { deviceStorage } from "../device-storage.ts";
 import { acceptsAnswer } from "./blank-answer.ts";
 import { pickBlanks } from "./blanks.ts";
@@ -11,6 +13,7 @@ import {
 	saveCheckWay,
 } from "./check-prefs.ts";
 import type { Passage } from "./passage.ts";
+import QuizMeView from "./QuizMeView.svelte";
 import { markedParts, sharedWords } from "./shared-words.ts";
 
 let {
@@ -18,10 +21,12 @@ let {
 	frequencies,
 	finished,
 	language,
+	aiHidden,
 	onfinish,
 	onclose,
 	oncontinue,
 	onagain,
+	onjump,
 	onstop,
 }: {
 	/** The text just read, for the amount and for showing it again. */
@@ -31,6 +36,8 @@ let {
 	finished: boolean;
 	/** BCP 47 tag of the text, `und` when it is not known. */
 	language: string;
+	/** Whether "Hide AI features" is on: no AI choice is shown. */
+	aiHidden: boolean;
 	/** "Show the text": the check is done, this way. */
 	onfinish: (way: CheckWay) => void;
 	/** Close and Escape: back to the button. */
@@ -39,6 +46,8 @@ let {
 	oncontinue: () => void;
 	/** "Read this part again": back to where the passage began. */
 	onagain: () => void;
+	/** Quiz me's "Go to this sentence": close the panel and read from that place. */
+	onjump: (at: Position) => void;
 	/** "Don't offer this again": the button is off on this device. */
 	onstop: () => void;
 } = $props();
@@ -47,18 +56,28 @@ const names = {
 	type: m.check_type_name,
 	blanks: m.check_blanks_name,
 	think: m.check_think_name,
+	quiz: m.check_quiz_name,
 };
 let preferred = $state(loadCheckWay(deviceStorage()));
+// Quiz me is chosen for this visit only: it is never the way a panel opens in, so a reader
+// without Plus is not met by its offer every time.
+let quizChosen = $state(false);
+let quizView = $state<ReturnType<typeof QuizMeView>>();
 let guesses = $state<string[]>([]);
 let answer = $state("");
 let answerHeading = $state<HTMLHeadingElement>();
 
 /** The shell can protect a draft from external playback without seeing the text. */
 export function hasAnswer() {
-	return answer.length > 0 || guesses.some(Boolean);
+	return answer.length > 0 || guesses.some(Boolean) || !!quizView?.hasAnswer();
 }
 
-function choose(choice: CheckWay) {
+function choose(choice: CheckWay | "quiz") {
+	if (choice === "quiz") {
+		quizChosen = true;
+		return;
+	}
+	quizChosen = false;
 	preferred = choice;
 	saveCheckWay(deviceStorage(), choice);
 }
@@ -98,6 +117,7 @@ const blanks = $derived(
 					m.check_title(),
 					m.check_close(),
 					...CHECK_WAYS.map((choice) => names[choice]()),
+					names.quiz(),
 					amount,
 					m.check_blanks_task(),
 					m.check_blank_gap(),
@@ -109,11 +129,19 @@ const blanks = $derived(
 			)
 		: [],
 );
-const ways = $derived(
-	CHECK_WAYS.filter((choice) => choice !== "blanks" || blanks.length),
-);
+const quizShown = $derived(quizOffered(language, aiHidden));
+const ways = $derived([
+	...CHECK_WAYS.filter((choice) => choice !== "blanks" || blanks.length),
+	...(quizShown ? (["quiz"] as const) : []),
+]);
 // If counting finishes late, being in the field or showing the text has already locked in the choice.
-const way = $derived(ways.includes(preferred) ? preferred : "type");
+const way = $derived<CheckWay | "quiz">(
+	quizChosen && quizShown
+		? "quiz"
+		: ways.includes(preferred)
+			? preferred
+			: "type",
+);
 const accepted = $derived(
 	blanks.map(({ word }, i) => acceptsAnswer(word, guesses[i] ?? "", language)),
 );
@@ -138,6 +166,7 @@ const matches = $derived.by(() => {
 onMount(() => heading?.focus());
 
 async function show() {
+	if (way === "quiz") return;
 	preferred = way;
 	shown = true;
 	onfinish(way);
@@ -164,7 +193,7 @@ async function stop() {
 		<div class="rule-heavy" aria-hidden="true"></div>
 
 		{#if !shown}
-			<div class="segment-group ways" role="group" aria-label={m.check_ways()}>
+			<div class="segment-group ways" class:four={ways.length > 3} role="group" aria-label={m.check_ways()}>
 				{#each ways as choice (choice)}
 					<button type="button" class="segment" aria-pressed={way === choice}
 						onclick={() => choose(choice)}>{names[choice]()}</button>
@@ -192,21 +221,35 @@ async function stop() {
 						{/each}
 					</div>
 				</div>
+			{:else if way === "quiz"}
+				<QuizMeView
+					bind:this={quizView}
+					{passage}
+					{language}
+					{finished}
+					{onjump}
+					{oncontinue}
+					{onagain}
+				/>
 			{:else}
 				<p class="lead text-ink-2">{m.check_think_task()}</p>
 			{/if}
-			<div class="actions">
-				<button type="button" class="button-primary" bind:this={showButton} onclick={show}>{m.check_show()}</button>
-				{#if way !== "think"}
-					<p class="caption text-ink-2" id="check-private">{m.check_private()}</p>
-				{/if}
-			</div>
-			<div class="foot rule-2">
-				<p role="status" class="caption text-ink-2">{stopped ? m.check_stopped() : ""}</p>
-				{#if !stopped}
-					<button type="button" class="text-button" onclick={stop}>{m.check_stop_offering()}</button>
-				{/if}
-			</div>
+			{#if way !== "quiz"}
+				<div class="actions">
+					<button type="button" class="button-primary" bind:this={showButton} onclick={show}>{m.check_show()}</button>
+					{#if way !== "think"}
+						<p class="caption text-ink-2" id="check-private">{m.check_private()}</p>
+					{/if}
+				</div>
+			{/if}
+			{#if !(way === "quiz" && quizView?.started())}
+				<div class="foot rule-2">
+					<p role="status" class="caption text-ink-2">{stopped ? m.check_stopped() : ""}</p>
+					{#if !stopped}
+						<button type="button" class="text-button" onclick={stop}>{m.check_stop_offering()}</button>
+					{/if}
+				</div>
+			{/if}
 		{:else}
 			<div class="comparison">
 				{#if way !== "think"}
@@ -309,6 +352,22 @@ async function stop() {
 	.ways {
 		justify-self: start;
 		max-width: 100%;
+	}
+
+	/* Four choices do not fit a phone in one row: two by two, each its own bordered segment. */
+	@container (max-width: 32rem) {
+		.ways.four {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: var(--spacing-s-1);
+			justify-self: stretch;
+			border: 0;
+		}
+
+		.ways.four button {
+			border: 2px solid var(--color-ink);
+			border-radius: var(--radius-control);
+		}
 	}
 
 	@container (max-width: 24rem) {

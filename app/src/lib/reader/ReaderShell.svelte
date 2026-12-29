@@ -14,6 +14,7 @@ import { profile } from "#lib/profile/state.svelte.ts";
 import Tooltip from "#lib/Tooltip.svelte";
 import { trackEvent } from "#lib/telemetry.ts";
 import PracticeStrip from "#lib/training/course/PracticeStrip.svelte";
+import { loadAiHidden, saveAiHidden } from "../ai/prefs.ts";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
 import { countWords } from "./blanks.ts";
 import ChapterList from "./ChapterList.svelte";
@@ -209,6 +210,8 @@ let toggle: HTMLButtonElement | undefined;
 // The offer is worked out when the reader pauses, jumps or finishes, never while words play.
 let passages: PassageTracker | undefined;
 let checkOffered = $state(true);
+// "Hide AI features": no AI control is shown, on this device.
+let aiHidden = $state(false);
 let offer = $state.raw<Offer>();
 let frequencies = $state.raw<ReadonlyMap<string, number>>();
 let checking = $state.raw<Offer>();
@@ -247,6 +250,11 @@ function setCheckOffered(on: boolean) {
 	saveCheckOffered(deviceStorage(), on);
 }
 
+function setAiHidden(hidden: boolean) {
+	aiHidden = hidden;
+	saveAiHidden(deviceStorage(), hidden);
+}
+
 function openCheck() {
 	if (!offer) return;
 	// The 3 minutes start over from here, whatever the reader does in the panel.
@@ -271,6 +279,13 @@ async function closeCheck(to: "button" | "play" = "button") {
 async function keepReading() {
 	await closeCheck("play");
 	togglePlay();
+}
+
+/** Quiz me's link to a proving sentence: close the panel and stop at that place. */
+async function jumpToSentence(at: Position) {
+	await closeCheck("play");
+	beforeSeek();
+	reading.engine.seek(at);
 }
 
 async function readAgain() {
@@ -455,6 +470,7 @@ onMount(() => {
 	if (!practice)
 		passages = createPassageTracker({ engine, doc: untrack(() => doc) });
 	checkOffered = loadCheckOffered(deviceStorage());
+	aiHidden = loadAiHidden(deviceStorage());
 	const stops = [
 		() => clearTimeout(countTimer),
 		() => passages?.dispose(),
@@ -1218,10 +1234,12 @@ const pauseView = $derived(
 		{frequencies}
 		finished={checking.kind === "finish"}
 		{language}
+		{aiHidden}
 		onfinish={finishCheck}
 		onclose={() => closeCheck()}
 		oncontinue={keepReading}
 		onagain={readAgain}
+		onjump={jumpToSentence}
 		onstop={() => setCheckOffered(false)}
 	/>
 {/if}
@@ -1265,6 +1283,8 @@ const pauseView = $derived(
 		onfocusonplay={setFocusOnPlay}
 		{checkOffered}
 		oncheckoffered={setCheckOffered}
+		{aiHidden}
+		onaihidden={setAiHidden}
 		snapshot={() => ({
 			settings: saved,
 			sound: audio().prefs,

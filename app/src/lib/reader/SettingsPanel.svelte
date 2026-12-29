@@ -58,6 +58,8 @@ let {
 	onfocusonplay,
 	checkOffered,
 	oncheckoffered,
+	aiHidden,
+	onaihidden,
 	snapshot,
 	onapply,
 }: {
@@ -80,6 +82,9 @@ let {
 	/** Whether Check yourself is offered, kept on this device. */
 	checkOffered: boolean;
 	oncheckoffered: (on: boolean) => void;
+	/** Whether "Hide AI features" is on, kept on this device. */
+	aiHidden: boolean;
+	onaihidden: (hidden: boolean) => void;
 	/** Everything a preset keeps, as it is now. */
 	snapshot: () => PresetSnapshot;
 	onapply: (preset: PresetSource) => void;
@@ -498,6 +503,16 @@ function remove(preset: Preset) {
 				{m.check_setting()}
 			</label>
 			<p id="check-offer-note" class="caption text-ink-2">{m.check_setting_note()}</p>
+			<label class="check label">
+				<input
+					type="checkbox"
+					checked={aiHidden}
+					aria-describedby="ai-hide-note"
+					onchange={(event) => onaihidden(event.currentTarget.checked)}
+				/>
+				{m.ai_hide_setting()}
+			</label>
+			<p id="ai-hide-note" class="caption text-ink-2">{m.ai_hide_note()}</p>
 			<label class="check label">
 				<input
 					type="checkbox"

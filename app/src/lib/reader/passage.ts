@@ -35,8 +35,16 @@ export type Passage = {
 	words: number;
 	/** How long the reader played for these words: their share of the stretch's time. */
 	playedMs: number;
-	/** The text block by block, as written, so a paragraph can be shown as one. */
-	blocks: readonly { kind: BlockKind; text: string }[];
+	/**
+	 * The text block by block, as written, so a paragraph can be shown as one. Each says which
+	 * block of the document it is from and where in that block its text begins.
+	 */
+	blocks: readonly {
+		kind: BlockKind;
+		text: string;
+		block: number;
+		offset: number;
+	}[];
 };
 
 /** A passage the reader may check right now: on a pause, or on the finish screen. */
@@ -181,15 +189,17 @@ export function createPassageTracker({
 		}
 		const begins = (frames[start] as Frame).position;
 		const ends = (frames[last] as Frame).end;
-		const blocks: { kind: BlockKind; text: string }[] = [];
+		const blocks: Passage["blocks"][number][] = [];
 		for (let index = begins.block; index <= ends.block; index++) {
 			const block = doc.blocks[index];
 			if (!block || block.kind === "image-placeholder") continue;
+			const offset = index === begins.block ? begins.offset : 0;
 			const text = blockText(block).slice(
-				index === begins.block ? begins.offset : 0,
+				offset,
 				index === ends.block ? ends.offset : undefined,
 			);
-			if (text.trim() !== "") blocks.push({ kind: block.kind, text });
+			if (text.trim() !== "")
+				blocks.push({ kind: block.kind, text, block: index, offset });
 		}
 		return {
 			start: begins,

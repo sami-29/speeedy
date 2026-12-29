@@ -362,7 +362,13 @@ test.describe("Check yourself", () => {
 			).toBeFocused();
 		}
 		await page.keyboard.press("Enter");
-		await page.keyboard.press("Tab");
+		// Past Just think and Quiz me, which English text adds.
+		for (const name of ["Just think", "Quiz me"]) {
+			await page.keyboard.press("Tab");
+			await expect(
+				panel(page).getByRole("button", { name, exact: true }),
+			).toBeFocused();
+		}
 		await page.keyboard.press("Tab");
 		const fields = panel(page).getByRole("textbox");
 		await expect(fields).toHaveCount(3);
@@ -412,7 +418,7 @@ test.describe("Check yourself", () => {
 			"true",
 		);
 		await expect(fields.nth(1)).toHaveValue("");
-		for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
+		for (let i = 0; i < 6; i++) await page.keyboard.press("Tab");
 		await expect(fields.first()).toBeFocused();
 		await page.keyboard.press("Escape");
 		await expect(button(page, "Show the text")).toBeFocused();
@@ -842,7 +848,7 @@ async function expectBlankLayout(page: Page) {
 const families: Family[] = ["speeedy", "editorial", "cozy"];
 for (const family of families) {
 	for (const appearance of ["light", "dark"] as const) {
-		test(`blanks fit one row at 320px in ${family} ${appearance}`, async ({
+		test(`blanks fit two by two at 320px in ${family} ${appearance}`, async ({
 			page,
 		}) => {
 			await page.setViewportSize({ width: 320, height: 640 });
@@ -857,11 +863,15 @@ for (const family of families) {
 				"Type it",
 				"Fill in blanks",
 				"Just think",
+				"Quiz me",
 			]);
+			// Four choices make two rows of two on a phone.
 			const tops = await choices.evaluateAll((buttons) =>
 				buttons.map((el) => el.getBoundingClientRect().top),
 			);
-			expect(new Set(tops).size).toBe(1);
+			expect(tops[0]).toBe(tops[1]);
+			expect(tops[2]).toBe(tops[3]);
+			expect(tops[2]).toBeGreaterThan(tops[0] ?? 0);
 			for (const field of await panel(page).getByRole("textbox").all())
 				expect((await field.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 			await expectBlankLayout(page);
