@@ -338,27 +338,27 @@ $effect(() => {
 
 	.text :global([data-kind="list-item"]) {
 		position: relative;
-		margin-left: calc(var(--depth, 0) * 1.5em);
-		padding-left: 1.75em;
+		margin-inline-start: calc(var(--depth, 0) * 1.5em);
+		padding-inline-start: 1.75em;
 	}
 
 	.text :global([data-kind="list-item"])::before {
 		content: attr(data-marker);
 		position: absolute;
-		left: 0;
+		inset-inline-start: 0;
 		font-weight: 750;
 		font-feature-settings: "tnum";
 	}
 
 	.text :global([data-kind="quote"]) {
-		padding-left: var(--spacing-s-2);
-		border-left: var(--rule-heavy) solid var(--color-ink);
+		padding-inline-start: var(--spacing-s-2);
+		border-inline-start: var(--rule-heavy) solid var(--color-ink);
 		font-weight: 500;
 	}
 
 	.text :global([data-kind="code"]) {
-		padding-left: var(--spacing-s-2);
-		border-left: 2px solid var(--color-ink);
+		padding-inline-start: var(--spacing-s-2);
+		border-inline-start: 2px solid var(--color-ink);
 		font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 		font-size: 0.85em;
 		line-height: 1.6;

@@ -499,6 +499,7 @@
 	"stats_sessions_col_time": "Time",
 	"stats_sessions_col_words": "Words",
 	"stats_sessions_col_wpm": "WPM",
+	"stats_totals_one": "{sessions} Session, {words} words, {time} read, average {wpm} WPM.",
 	"stats_totals": "{sessions} Sessions, {words} words, {time} read, average {wpm} WPM.",
 	"stats_empty": "No Sessions yet. Read something and your speed shows up here.",
 	"stats_line_toggle": "Show the progress line in the Library",

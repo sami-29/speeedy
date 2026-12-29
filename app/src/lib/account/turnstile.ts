@@ -17,6 +17,7 @@ const SCRIPT_URL =
 
 interface RenderOptions {
 	sitekey: string;
+	size: "normal" | "compact";
 	action: string;
 	callback: (token: string) => void;
 	"expired-callback": () => void;
@@ -69,6 +70,8 @@ export async function mountTurnstile(
 	const turnstile = await loadTurnstile();
 	const id = turnstile.render(container, {
 		sitekey: TURNSTILE_SITE_KEY,
+		// The normal widget is 300px wide, more than a narrow phone has between gutters.
+		size: container.clientWidth < 300 ? "compact" : "normal",
 		action: TURNSTILE_ACTION,
 		callback: onToken,
 		"expired-callback": () => onToken(null),
