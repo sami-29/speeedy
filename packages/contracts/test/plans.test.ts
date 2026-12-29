@@ -99,6 +99,35 @@ describe("hasFeature and limit", () => {
 		assert.equal(limit(unknown, "syncBytes"), 0);
 	});
 
+	it("add an Account's extra Voice Hours to the plus plan's hours, and to no other limit", () => {
+		const extra: EntitlementAccount = {
+			entitlement: { plan: "plus", status: "active", extraVoiceHours: 10 },
+		};
+		assert.equal(limit(extra, "voiceHoursPerMonth"), 30);
+		assert.equal(limit(extra, "syncBytes"), 1_000_000_000);
+		assert.equal(limit(extra, "syncDocumentBytes"), 100_000_000);
+	});
+
+	it("give extra Voice Hours nothing without Plus", () => {
+		const ended: EntitlementAccount = {
+			entitlement: { plan: "plus", status: "ended", extraVoiceHours: 10 },
+		};
+		const free: EntitlementAccount = {
+			entitlement: { plan: "free", status: "active", extraVoiceHours: 10 },
+		};
+		assert.equal(limit(ended, "voiceHoursPerMonth"), 0);
+		assert.equal(limit(free, "voiceHoursPerMonth"), 0);
+	});
+
+	it("never take hours away for a negative or unreadable extra", () => {
+		for (const extraVoiceHours of [-5, Number.NaN, Number.NEGATIVE_INFINITY]) {
+			const odd: EntitlementAccount = {
+				entitlement: { plan: "plus", status: "active", extraVoiceHours },
+			};
+			assert.equal(limit(odd, "voiceHoursPerMonth"), 20);
+		}
+	});
+
 	it("do not read inherited object keys as plans", () => {
 		const sneaky = {
 			entitlement: { plan: "constructor", status: "active" },
@@ -136,6 +165,23 @@ describe("planSnapshot", () => {
 				syncDocumentBytes: 100_000_000,
 			},
 		});
+	});
+
+	it("counts an Account's extra Voice Hours in its Voice Hours limit", () => {
+		const snapshot = planSnapshot({
+			entitlement: { plan: "plus", status: "active", extraVoiceHours: 2.5 },
+		});
+		assert.deepEqual(snapshot.limits, {
+			voiceHoursPerMonth: 22.5,
+			syncBytes: 1_000_000_000,
+			syncDocumentBytes: 100_000_000,
+		});
+		assert.equal(
+			planSnapshot({
+				entitlement: { plan: "plus", status: "ended", extraVoiceHours: 2.5 },
+			}).limits.voiceHoursPerMonth,
+			0,
+		);
 	});
 
 	it("carries no prices or product IDs", () => {

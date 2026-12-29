@@ -2,8 +2,14 @@ export type VoiceHours = {
 	used: number;
 	limit: number;
 	reset: string;
+	/** Running low: 90% of the limit is used and some is left. */
 	warn: boolean;
+	/** Hours left this month, rounded down to a half hour. */
+	left: number;
 };
+
+const HALF_HOUR = 1800;
+const WARN_AT = 0.9;
 
 const date = new Intl.DateTimeFormat("en-GB", {
 	day: "numeric",
@@ -37,7 +43,9 @@ export async function readVoiceHours(
 			used: usedSeconds / 3600,
 			limit: limitSeconds / 3600,
 			reset: date.format(end),
-			warn: usedSeconds >= 18 * 3600 && usedSeconds < limitSeconds,
+			warn: usedSeconds >= limitSeconds * WARN_AT && usedSeconds < limitSeconds,
+			left:
+				Math.max(0, Math.floor((limitSeconds - usedSeconds) / HALF_HOUR)) / 2,
 		};
 	} catch {
 		return undefined;

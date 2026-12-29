@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pasting a link**: if you paste only a web address, Speeedy now says it can't open links and asks for the page's text. It used to open the reader on the letters of the address. Text that contains links still opens.
 - **The launch price ends on time**: the home page and the Plus page stop showing it at the moment checkout stops giving it, 16 January 2027 at 23:59 UTC, even on a page left open. They and the Terms now say it is for an Account that has never had Plus, and give the same end date.
 - If you pay for Plus yearly, your 20 Voice Hours now reset every month.
+- **Voice Hours notes show your real limit**: the "used up" note names your own monthly hours, and the "running low" note comes at 90% of them and says how many hours are left, to the half hour.
 - **Server Voices after a skip**: skipping or rewinding while sentences are loading no longer drops you to a Device Voice, and a sentence you skipped past is kept, so going back to it uses no more Voice Hours.
 - **Home page demo under reduced motion**: when you ask your device for less motion, the word holds still at once, and the page no longer shows a Pause button that does nothing.
 - **Arabic and Hebrew in RSVP** — words now read from right to left. Arabic letters stay joined across the highlighted letter.

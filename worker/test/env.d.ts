@@ -4,3 +4,11 @@ declare namespace Cloudflare {
 		TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
 	}
 }
+
+// Vite's `import.meta.glob`, which the tests use to read the Worker's own source as text.
+interface ImportMeta {
+	glob(
+		pattern: string,
+		options: { query: "?raw"; import: "default"; eager: true },
+	): Record<string, string>;
+}
