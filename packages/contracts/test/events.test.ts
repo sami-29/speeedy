@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "vitest";
 import {
+	AI_KINDS,
+	AI_OUTCOMES,
 	CANARY,
 	checkEvent,
 	clientEvents,
@@ -363,5 +365,45 @@ describe("the Custom Theme events", () => {
 				);
 			}
 		}
+	});
+});
+
+describe("ai_action", () => {
+	it("is a server event carrying only the action's kind and outcome, both enums", () => {
+		const def = EVENTS.ai_action;
+		assert.equal(def.origin, "server");
+		assert.deepEqual(Object.keys(def.props).sort(), ["kind", "outcome"]);
+		assert.deepEqual([...def.props.kind.values], [...AI_KINDS]);
+		assert.deepEqual([...def.props.outcome.values], [...AI_OUTCOMES]);
+	});
+
+	it("refuses free text and is not a client event", () => {
+		const server = serverEvents(EVENTS);
+		assert.equal(
+			checkEvent(server, "ai_action", { kind: "quiz", outcome: "ok" }).ok,
+			true,
+		);
+		assert.equal(
+			checkEvent(server, "ai_action", {
+				kind: "quiz",
+				outcome: "ok",
+				passage: "secret",
+			} as never).ok,
+			false,
+		);
+		assert.equal(
+			checkEvent(server, "ai_action", {
+				kind: "quiz",
+				outcome: "a passage",
+			} as never).ok,
+			false,
+		);
+		assert.equal(
+			checkEvent(clientEvents(EVENTS), "ai_action", {
+				kind: "quiz",
+				outcome: "ok",
+			}).ok,
+			false,
+		);
 	});
 });

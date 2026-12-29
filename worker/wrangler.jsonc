@@ -3,6 +3,9 @@
 	"name": "speeedy-worker",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-10-01",
+	// `request.signal` fires when the reader goes away, so an AI request they cancelled stops
+	// the model and gives their action back (worker/src/ai.ts).
+	"compatibility_flags": ["enable_request_signal"],
 	"workers_dev": false,
 	// Workers Logs stay off: their invocation logs keep each request's headers, client IP
 	// (`cf-connecting-ip`) included, and its `cf` geo data, and Cloudflare's docs do not say
@@ -46,7 +49,18 @@
 		// has an adapter. Existing subscribers keep their own provider for the portal.
 		"BILLING_PROVIDER": "polar",
 		// Deployed Modal EU Kokoro-82M voice server (ticket 57/58).
-		"VOICE_SERVER_URL": "https://sami-bentaleb-dev--speeedy-voice-voiceserver-speak.eu-west.modal.run"
+		"VOICE_SERVER_URL": "https://sami-bentaleb-dev--speeedy-voice-voiceserver-speak.eu-west.modal.run",
+		// The AI service (ticket 116). It stays off until the owner writes `on` under the `ai`
+		// key in FLAGS_KV and sets the OPENROUTER_API_KEY secret (ticket 119); either missing,
+		// AI actions answer `ai_unavailable`. The model every request names:
+		"AI_MODEL": "anthropic/claude-haiku-5.5",
+		// Speeedy's AI spending limit for a calendar month, in US dollars. The owner is emailed
+		// at 50%, 80% and 100%; at 100% AI pauses until next month or until this is raised.
+		"AI_GLOBAL_BUDGET_USD": "20",
+		// The model's prices in US dollars per million tokens, for the estimate set aside before
+		// each call. The real cost OpenRouter reports replaces it. Change them with AI_MODEL.
+		"AI_PROMPT_USD_PER_MILLION": "1",
+		"AI_COMPLETION_USD_PER_MILLION": "5"
 	},
 	// The signup limit, per IP. The IP is the limiter's key only; it is never stored or sent on.
 	// The limit is per Cloudflare location, not global, and the period must be 10 or 60 seconds.
@@ -158,6 +172,8 @@
 	// BUTTONDOWN_API_TOKEN is the same: the owner creates it in Buttondown.
 	// AUTH_SECRET keys the hashes of email addresses and codes (32+ random bytes).
 	// TURNSTILE_SECRET_KEY is the send-code widget's secret.
+	// OPENROUTER_API_KEY (the AI service, ticket 116) is optional, as MODAL_KEY is, so it is
+	// not in the list below: without it AI is unavailable and nothing else changes.
 	// POLAR_ACCESS_TOKEN is an organization token with checkouts:write, customers:read,
 	// customers:write, customer_sessions:write, subscriptions:write (revoking a refunded or
 	// charged-back subscription) and orders:read (finding a lost dispute's subscription). POLAR_WEBHOOK_SECRET is the webhook

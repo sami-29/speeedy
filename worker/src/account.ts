@@ -155,6 +155,16 @@ async function readAccountSection(
 			cancel_at_period_end: number;
 			provider: string;
 		}>();
+	const { results: aiActions } = await env.DB.prepare(
+		"SELECT kind, state, period_key, created_at FROM ai_actions WHERE account_id = ?1 ORDER BY created_at, id",
+	)
+		.bind(accountId)
+		.all<{
+			kind: string;
+			state: string;
+			period_key: string;
+			created_at: number;
+		}>();
 	const syncConsent = await env.DB.prepare(
 		"SELECT consent, changed_at FROM sync_consent WHERE account_id = ?1",
 	)
@@ -183,6 +193,13 @@ async function readAccountSection(
 		syncConsent: syncConsent
 			? { consent: syncConsent.consent, changedAt: syncConsent.changed_at }
 			: null,
+		// AI actions asked for (ticket 116): what, how each ended, when. No text is ever kept.
+		aiActions: aiActions.map((row) => ({
+			kind: row.kind,
+			state: row.state,
+			periodKey: row.period_key,
+			at: row.created_at,
+		})),
 	};
 }
 

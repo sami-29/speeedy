@@ -1,4 +1,5 @@
 import { handleAccount } from "./account";
+import { handleAi } from "./ai";
 import { handleAuth, sweepAuth } from "./auth";
 import { emailChangeHook, handleBilling, sweepBilling } from "./billing";
 import { handleE } from "./e";
@@ -18,8 +19,8 @@ type Handler = (
 
 /**
  * The one Speeedy Worker. Each `/api/<name>` belongs to a module. `e`, `flags`, `newsletter`
- * and `plan` exist so far; `auth` answers at `/api/auth/<action>` and `billing` under
- * `/api/billing/`; `sync` and `voice` join as their tickets land.
+ * and `plan` exist so far; `auth`, `account`, `voice` and `ai` answer at `/api/<name>/<action>`,
+ * and `billing` and `sync` under their names.
  */
 const modules = new Map<string, Handler>([
 	["e", handleE],
@@ -58,6 +59,8 @@ export default {
 			segments.length === 3
 		)
 			return handleVoice(request, env, ctx, segments[2]);
+		if (segments[0] === "api" && segments[1] === "ai" && segments.length === 3)
+			return handleAi(request, env, ctx, segments[2]);
 		if (segments[0] === "api" && segments[1] === "billing")
 			return handleBilling(request, env, ctx, segments.slice(2));
 		if (segments.length !== 2 || segments[0] !== "api") return notFound();

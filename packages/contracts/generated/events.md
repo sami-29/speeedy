@@ -274,6 +274,17 @@ Sent by: the server. Schema version 1.
 | --- | --- | --- |
 | `outcome` | one of `ok`, `warm`, `budget_paused`, `quota_exceeded`, `too_many_in_flight`, `rate_limited`, `timeout`, `upstream_error`, `bad_request` | yes |
 
+## `ai_action`
+
+An AI action (Quiz me, or a Catch me up reminder) handled by the Worker. Carries only which kind it was and its outcome, never the text sent, the answer, the model's output or the Account.
+
+Sent by: the server. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `kind` | one of `quiz`, `reminder` | yes |
+| `outcome` | one of `ok`, `disabled`, `bad_request`, `quota_exceeded`, `too_many_in_flight`, `rate_limited`, `budget_paused`, `bad_answer`, `timeout`, `upstream_error`, `cancelled` | yes |
+
 ## `$exception`
 
 An error report. It carries an error code and stack frames and nothing else: no error message, no variables, no source lines. A frame is one of the app's own bundle paths, a line, a column and a function name; code from anywhere else is a fixed `external` frame. It does not go through the registry above; it has its own fixed shape, and the server turns it into PostHog's `$exception` with an empty message, the code as the fingerprint and a fixed description per code.

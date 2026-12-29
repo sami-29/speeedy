@@ -16,6 +16,7 @@ import {
 	SESSION_SOURCES,
 	SURFACES,
 } from "./activation.ts";
+import { AI_KINDS, AI_OUTCOMES } from "./ai-service.ts";
 import { GOAL_MINUTES_BUCKETS, STREAK_DAYS_BUCKETS } from "./daily-goal.ts";
 import {
 	experimentProps,
@@ -330,6 +331,17 @@ const DECLARED_EVENTS = {
 					"bad_request",
 				],
 			},
+		},
+	},
+	ai_action: {
+		origin: "server",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"An AI action (Quiz me, or a Catch me up reminder) handled by the Worker. Carries only which kind it was and its outcome, never the text sent, the answer, the model's output or the Account.",
+		props: {
+			kind: { kind: "enum", values: AI_KINDS },
+			outcome: { kind: "enum", values: AI_OUTCOMES },
 		},
 	},
 } as const satisfies EventRegistry;

@@ -28,6 +28,15 @@ describe("the plans table", () => {
 		assert.equal(PLANS.plus.limits.syncDocumentBytes, 100_000_000);
 	});
 
+	it("gives plus 60 AI actions a month and AI reading, and free none", () => {
+		assert.equal(PLANS.plus.limits.aiActionsPerMonth, 60);
+		assert.equal(PLANS.free.limits.aiActionsPerMonth, 0);
+		assert.equal(PLANS.plus.features.aiReading, true);
+		assert.equal(PLANS.free.features.aiReading, false);
+		assert.equal(hasFeature(endedPlus, "aiReading"), false);
+		assert.equal(limit(endedPlus, "aiActionsPerMonth"), 0);
+	});
+
 	it("gives plus Sync and Server Voices, and free neither", () => {
 		assert.equal(PLANS.plus.features.sync, true);
 		assert.equal(PLANS.plus.features.serverVoices, true);
@@ -145,8 +154,14 @@ describe("planSnapshot", () => {
 				serverVoices: false,
 				customThemes: false,
 				course: false,
+				aiReading: false,
 			},
-			limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
+			limits: {
+				voiceHoursPerMonth: 0,
+				syncBytes: 0,
+				syncDocumentBytes: 0,
+				aiActionsPerMonth: 0,
+			},
 		});
 	});
 
@@ -158,11 +173,13 @@ describe("planSnapshot", () => {
 				serverVoices: true,
 				customThemes: true,
 				course: true,
+				aiReading: true,
 			},
 			limits: {
 				voiceHoursPerMonth: 20,
 				syncBytes: 1_000_000_000,
 				syncDocumentBytes: 100_000_000,
+				aiActionsPerMonth: 60,
 			},
 		});
 	});
@@ -175,6 +192,7 @@ describe("planSnapshot", () => {
 			voiceHoursPerMonth: 22.5,
 			syncBytes: 1_000_000_000,
 			syncDocumentBytes: 100_000_000,
+			aiActionsPerMonth: 60,
 		});
 		assert.equal(
 			planSnapshot({

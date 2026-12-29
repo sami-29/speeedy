@@ -18,8 +18,14 @@ const FREE = {
 		serverVoices: false,
 		customThemes: false,
 		course: false,
+		aiReading: false,
 	},
-	limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
+	limits: {
+		voiceHoursPerMonth: 0,
+		syncBytes: 0,
+		syncDocumentBytes: 0,
+		aiActionsPerMonth: 0,
+	},
 };
 const PLUS = {
 	plan: "plus",
@@ -28,11 +34,13 @@ const PLUS = {
 		serverVoices: true,
 		customThemes: true,
 		course: true,
+		aiReading: true,
 	},
 	limits: {
 		voiceHoursPerMonth: 20,
 		syncBytes: 1_000_000_000,
 		syncDocumentBytes: 100_000_000,
+		aiActionsPerMonth: 60,
 	},
 };
 
@@ -109,6 +117,7 @@ describe("readPlan", () => {
 					serverVoices: true,
 					customThemes: true,
 					course: true,
+					aiReading: true,
 				},
 			},
 			{ ...PLUS, limits: { ...PLUS.limits, voiceHoursPerMonth: -1 } },

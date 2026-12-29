@@ -11,6 +11,7 @@ export const FEATURES = [
 	"serverVoices",
 	"customThemes",
 	"course",
+	"aiReading",
 ] as const;
 export type Feature = (typeof FEATURES)[number];
 
@@ -18,6 +19,7 @@ export const LIMIT_NAMES = [
 	"voiceHoursPerMonth",
 	"syncBytes",
 	"syncDocumentBytes",
+	"aiActionsPerMonth",
 ] as const;
 export type LimitName = (typeof LIMIT_NAMES)[number];
 
@@ -83,8 +85,14 @@ export const PLANS = {
 			serverVoices: false,
 			customThemes: false,
 			course: false,
+			aiReading: false,
 		},
-		limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
+		limits: {
+			voiceHoursPerMonth: 0,
+			syncBytes: 0,
+			syncDocumentBytes: 0,
+			aiActionsPerMonth: 0,
+		},
 		prices: {},
 	},
 	plus: {
@@ -93,11 +101,16 @@ export const PLANS = {
 			serverVoices: true,
 			customThemes: true,
 			course: true,
+			// Quiz me and Catch me up (tickets 116 to 120). The Worker keeps AI switched off
+			// until launch (ticket 119), and no page lists it before then.
+			aiReading: true,
 		},
 		limits: {
 			voiceHoursPerMonth: 20,
 			syncBytes: 1_000_000_000,
 			syncDocumentBytes: 100_000_000,
+			// Quizzes and reminders together, over the month Voice Hours use (ticket 101).
+			aiActionsPerMonth: 60,
 		},
 		// Product and discount IDs are placeholders. The real ones come from the Polar and Stripe
 		// dashboards (a human step) and are not secrets.

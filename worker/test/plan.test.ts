@@ -13,8 +13,14 @@ const FREE = {
 		serverVoices: false,
 		customThemes: false,
 		course: false,
+		aiReading: false,
 	},
-	limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
+	limits: {
+		voiceHoursPerMonth: 0,
+		syncBytes: 0,
+		syncDocumentBytes: 0,
+		aiActionsPerMonth: 0,
+	},
 };
 
 async function call(request: Request): Promise<Response> {
