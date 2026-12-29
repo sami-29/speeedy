@@ -1497,7 +1497,7 @@ const pauseView = $derived(
 		}
 	}
 
-	@media (width < 861px) and (max-height: 640px) {
+	@media (width < 861px) and (max-height: 640px), (width < 1000px) and (max-height: 480px) {
 		.bar {
 			padding-block: 0 10px;
 		}
@@ -1520,6 +1520,62 @@ const pauseView = $derived(
 				"speed transport place"
 				"zones transport more";
 			column-gap: var(--spacing-s-4);
+		}
+	}
+
+	/* A sideways phone has room for the transport between the speed and the place,
+	   but not for a separate row for each. Keep both rows even in Listen. The largest
+	   phones are wider than 861px on their side, so this reaches past it. */
+	@media (640px <= width < 1000px) and (max-height: 480px) {
+		.keytips {
+			display: none;
+		}
+
+		.strip {
+			column-gap: var(--spacing-s-1);
+		}
+
+		.modes > button,
+		.rewinds > button:not(.icon-skip) {
+			padding-inline: var(--spacing-s-1);
+		}
+
+		.strip > :global(.current) {
+			flex: 1;
+			max-width: fit-content;
+		}
+
+		.controls,
+		.controls:has(> .zones:empty) {
+			grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+			grid-template-areas:
+				"speed transport place"
+				"zones transport more";
+			column-gap: var(--spacing-s-1);
+			padding-inline: var(--spacing-s-1);
+		}
+
+		.controls .more {
+			flex-wrap: nowrap;
+			gap: 4px;
+		}
+
+		.more .check-open {
+			/* This label can wrap. Both neighbouring icons keep their 44px. */
+			flex: 1;
+			justify-content: center;
+			line-height: 1.2;
+			text-align: center;
+		}
+
+		/* Undo shares the row above with the word count. */
+		.more > .segment {
+			position: absolute;
+			bottom: calc(100% + 4px);
+			left: 0;
+			max-width: 44%;
+			line-height: 1.2;
+			padding: 0;
 		}
 	}
 
@@ -1631,6 +1687,23 @@ const pauseView = $derived(
 	}
 
 	@container reader (width < 861px) {
+		.transport {
+			row-gap: 4px;
+		}
+
+		.rewinds > button,
+		.skips > button {
+			min-height: 44px;
+			min-width: 44px;
+		}
+
+		.play {
+			margin-inline: 0;
+		}
+	}
+
+	/* The largest phones on their side are past 861px. Their buttons are still for thumbs. */
+	@media (640px <= width < 1000px) and (max-height: 480px) {
 		.transport {
 			row-gap: 4px;
 		}

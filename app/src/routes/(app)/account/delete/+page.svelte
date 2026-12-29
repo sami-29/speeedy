@@ -23,7 +23,10 @@ let deleted = $state(false);
 let problem = $state("");
 
 async function refresh() {
+	if (busy) return;
+	busy = true;
 	account = await readAccount();
+	busy = false;
 }
 
 onMount(async () => {
@@ -116,6 +119,11 @@ async function confirmDelete() {
 		{:else if account?.kind === "signed_out"}
 			<p>{m.account_delete_prove_email()}</p>
 			<SignInForm onSignedIn={refresh} />
+		{:else if account?.kind === "failed"}
+			<p>{busy ? m.account_loading() : m.account_load_failed()}</p>
+			<button class="underline min-h-[44px]" type="button" aria-disabled={busy} onclick={refresh}>
+				{m.account_try_again()}
+			</button>
 		{/if}
 	</div>
 </section>

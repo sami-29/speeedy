@@ -94,8 +94,9 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 		{:else if view && view.totals.sessions === 0}
 			<p class="lead max-w-[52ch]" data-testid="stats-empty">{m.stats_empty()}</p>
 		{:else if view}
+			{@const totals = view.totals.sessions === 1 ? m.stats_totals_one : m.stats_totals}
 			<p class="lead max-w-[52ch]" data-testid="stats-totals">
-				{m.stats_totals({
+				{totals({
 					sessions: formatNumber(view.totals.sessions),
 					words: formatNumber(view.totals.wordsRead),
 					time: formatDuration(view.totals.activeMs),

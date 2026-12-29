@@ -180,6 +180,7 @@ export function renderPacer(
 			markers[index] ?? null,
 			labels,
 		);
+		text.dir = "auto";
 		fill(text, flatPieces(block), null);
 		elements.push(element);
 		texts.push(text);

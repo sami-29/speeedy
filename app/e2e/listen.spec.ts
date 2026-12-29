@@ -583,9 +583,7 @@ test("Server Voices ask once, continue on this device and return with word timin
 	await voiceButton(page).click();
 	const select = page.getByLabel("Voice", { exact: true });
 	await expect(
-		page.getByText(
-			"18.0 of 20 h used · resets 3 Dec Two hours left this month.",
-		),
+		page.getByText("18.0 of 20 h used · resets 3 Dec 2 h left this month."),
 	).toBeVisible();
 	const device = await select.inputValue();
 	await select.selectOption("speeedy:server/af_heart");
@@ -616,6 +614,51 @@ test("Server Voices ask once, continue on this device and return with word timin
 		"The quick brown fox jumps over the lazy dog.",
 	]);
 	expect(requests.filter((text) => text.startsWith("We will"))).toHaveLength(1);
+});
+
+test("A reader given extra Voice Hours sees their real limit, running low and used up", async ({
+	page,
+}) => {
+	await stubSpeech(page, { msPerWord: 180 });
+	await page.addInitScript(() =>
+		localStorage.setItem("speeedy.server-voices", "true"),
+	);
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({
+			json: planSnapshot({
+				entitlement: { plan: "plus", status: "active", extraVoiceHours: 10 },
+			}),
+		}),
+	);
+	await page.route("**/api/voice/usage", (route) =>
+		route.fulfill({
+			json: {
+				usedSeconds: 27.2 * 3600,
+				limitSeconds: 30 * 3600,
+				periodKey: "sub:1796256000000",
+			},
+		}),
+	);
+	await page.route("**/api/voice/warm", (route) =>
+		route.fulfill({ status: 204 }),
+	);
+	await page.route("**/api/voice/speak", (route) =>
+		route.fulfill({ status: 429, json: { error: "voice_hours_exhausted" } }),
+	);
+	await openListen(page, ENGLISH);
+	await voiceButton(page).click();
+	await expect(
+		page.getByText("27.2 of 30 h used · resets 3 Dec 2.5 h left this month."),
+	).toBeVisible();
+	await page
+		.getByLabel("Voice", { exact: true })
+		.selectOption("speeedy:server/af_heart");
+	await page.getByRole("button", { name: "Play" }).click();
+	await expect(
+		page.getByText(
+			"You've used this month's 30 hours of server voices. Back on 3 Dec. Using this device's voice for now.",
+		),
+	).toBeVisible();
 });
 
 test.describe("Listen start", () => {

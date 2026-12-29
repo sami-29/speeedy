@@ -12,7 +12,9 @@ let { hours }: { hours: VoiceHours } = $props();
 	</div>
 	<p class="caption text-ink-2">
 		{m.listen_voice_usage({used:hours.used.toFixed(1),limit:hours.limit,date:hours.reset})}
-		{#if hours.warn}{m.listen_voice_warning()}{/if}
+		{#if hours.warn}{hours.left >= 0.5
+				? m.listen_voice_warning({ left: hours.left })
+				: m.listen_voice_warning_under_half()}{/if}
 	</p>
 </div>
 

@@ -196,9 +196,14 @@ async function startOver() {
 </div>
 
 <style>
+	.sign-in {
+		/* The address in the confirmation can be longer than a line. */
+		overflow-wrap: anywhere;
+	}
 	.sign-in,
 	form {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--spacing-s-3);
 		/* Not in `ch`: the form is as wide in every Theme's face. */
 		max-width: 28rem;
@@ -215,6 +220,8 @@ async function startOver() {
 		gap: 4px;
 	}
 	.input {
+		min-width: 0;
+		width: 100%;
 		min-height: 52px;
 		padding: var(--spacing-s-1) var(--spacing-s-2);
 		background: var(--color-paper);
