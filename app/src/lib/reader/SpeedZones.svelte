@@ -61,7 +61,7 @@ const current = $derived(zoneFor(wpm));
 	}
 
 	/* The narrowest phones keep the zones and the feedback link on one row. */
-	@media (max-width: 399px) {
+	@media (max-width: 399px), (640px <= width < 1000px) and (max-height: 480px) {
 		.row > .segment {
 			padding-inline: var(--spacing-s-1);
 		}

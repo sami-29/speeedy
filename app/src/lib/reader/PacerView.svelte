@@ -239,6 +239,21 @@ $effect(() => {
 		padding-block: clamp(var(--spacing-s-1), 2dvh, var(--spacing-s-2));
 	}
 
+	/* One row for Voice below the text leaves less than a whole line on a sideways
+	   phone. Give it a column instead, with its own scroll when the settings open. */
+	@media (640px <= width < 1000px) and (max-height: 480px) {
+		:global(:root[data-reader]) .with-controls {
+			flex-direction: row;
+			column-gap: var(--spacing-s-2);
+		}
+
+		:global(:root[data-reader]) .with-controls .below {
+			flex: 0 0 17rem;
+			align-self: center;
+			max-height: 100%;
+		}
+	}
+
 	/* A word the reader can tap to go to. */
 	.pane[data-seekable] :global([data-state]) {
 		cursor: pointer;

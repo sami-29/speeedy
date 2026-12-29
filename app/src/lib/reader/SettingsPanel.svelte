@@ -665,7 +665,7 @@ function remove(preset: Preset) {
 
 <style>
 	/* A sheet over the foot of the screen on a phone; a sidebar down the right from 861px,
-	   with the page moved over to make room. Either way it is fixed, so opening it never
+	   with the page moved over to make room. A phone on its side has no room to move over. Either way it is fixed, so opening it never
 	   makes the page scroll, and the reading surface stays in view to show each change. */
 	:global(:root) {
 		--settings-width: min(26rem, 40vw);
@@ -686,7 +686,7 @@ function remove(preset: Preset) {
 		border-top: var(--rule-heavy) solid;
 	}
 
-	@media (min-width: 861px) {
+	@media (min-width: 861px) and (min-height: 481px), (min-width: 1000px) {
 		.panel {
 			inset-block: 0;
 			left: auto;

@@ -356,6 +356,37 @@ $effect(() => {
 		min-height: min(7rem, 100%);
 	}
 
+	/* Keep the line and both ticks (0.34em each) inside a sideways phone's stage.
+	   Apply the width fit to this size, so each measurement still scales linearly. */
+	@media (640px <= width < 1000px) and (max-height: 480px) {
+		:global(:root[data-reader]) .stage {
+			container-type: size;
+		}
+
+		:global(:root[data-reader]) .word {
+			--stage-limit: calc((100cqh - var(--context-room, 0px)) / (var(--aid-line-height, 1.1) + 0.68));
+		}
+
+		/* Reserve a line on both sides so the word stays centred. */
+		.stage:has(.around, .context) {
+			--context-room: 3rem;
+		}
+
+		.stage .around {
+			font-size: 1rem;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+
+		.stage .context {
+			bottom: 0;
+			font-size: 1rem;
+			-webkit-line-clamp: 1;
+			line-clamp: 1;
+		}
+	}
+
 	.track {
 		position: relative;
 		flex: 1;
@@ -376,10 +407,11 @@ $effect(() => {
 		font-family: var(--aid-font, var(--font-word));
 		/* A theme's word face can run wider than Archivo; --word-scale evens it out. */
 		/* --fit sets a word too long for its side smaller (fitWord() above). */
-		font-size: calc(
+		--word-size: calc(
 			clamp(2.25rem, 1rem + 5.5vw, 5.5rem) * var(--word-scale, 1) *
-				var(--aid-size, 1) * var(--fit, 1) / (1 + (var(--words, 1) - 1) * 0.45)
+				var(--aid-size, 1) / (1 + (var(--words, 1) - 1) * 0.45)
 		);
+		font-size: calc(min(var(--word-size), var(--stage-limit, var(--word-size))) * var(--fit, 1));
 		font-weight: var(--aid-weight, 600);
 		font-variation-settings: "wdth" 100;
 		line-height: var(--aid-line-height, 1.1);
