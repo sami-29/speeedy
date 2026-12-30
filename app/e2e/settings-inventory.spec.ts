@@ -89,6 +89,7 @@ for (const mode of ["RSVP", "Pacer", "Ticker", "Listen"]) {
 				"checkbox",
 				"Start countdown",
 				"Bionic emphasis",
+				"Fade words in",
 				"Colour the ORP",
 				"Guide marks",
 				"Hide trailing punctuation",
