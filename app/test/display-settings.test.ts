@@ -32,6 +32,7 @@ const ALL_ON: DisplaySettings = {
 	hidePunctuation: true,
 	bionic: true,
 	focusPosition: "late",
+	fadeWords: false,
 	peripheral: true,
 	peripheralCount: 3,
 	colourQuotes: true,
@@ -85,6 +86,7 @@ describe("display settings on this device", () => {
 	it("draw 1.x's guide ticks by default, and leave its words around off", () => {
 		expect(DEFAULT_DISPLAY_SETTINGS.orpGuides).toBe(true);
 		expect(DEFAULT_DISPLAY_SETTINGS.peripheral).toBe(false);
+		expect(DEFAULT_DISPLAY_SETTINGS.fadeWords).toBe(true);
 	});
 
 	it("come back as they were saved", () => {

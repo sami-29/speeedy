@@ -32,6 +32,8 @@ export type DisplaySettings = {
 	bionic: boolean;
 	/** Where in the word the pivot letter is taken (1.x's `bionicFocusPosition`). */
 	focusPosition: OrpFocus;
+	/** Fade each new word in, in a Theme that does (Speeedy). */
+	fadeWords: boolean;
 	/** Faint words before and after the one on screen. */
 	peripheral: boolean;
 	/** How many of them on each side. */
@@ -83,6 +85,7 @@ export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
 	hidePunctuation: false,
 	bionic: false,
 	focusPosition: "balanced",
+	fadeWords: true,
 	peripheral: false,
 	peripheralCount: 1,
 	colourQuotes: false,
@@ -141,6 +144,7 @@ const SWITCHES = [
 	"orpGuides",
 	"hidePunctuation",
 	"bionic",
+	"fadeWords",
 	"peripheral",
 	"colourQuotes",
 	"colourAsides",

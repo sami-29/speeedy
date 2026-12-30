@@ -55,6 +55,9 @@ export const FLASH_MAX_AROUND_PX = 83.248;
  */
 export const SMART_SPEED_FASTEST = 1.3;
 
+/** How long a word takes to fade in, in ms. `RsvpView.svelte` sets the animation to it. */
+export const FADE_MS = 80;
+
 /** The settings that decide how short a Frame can be. */
 export type HoldPace = Pick<
 	EngineSettings,
@@ -92,6 +95,15 @@ export function shortestFrameMs(pace: HoldPace): number {
 export function wordHold(pace: HoldPace, peripheral: boolean): number | null {
 	if (shortestFrameMs(pace) >= HOLD_FRAME_MS) return null;
 	return peripheral ? WORD_HOLD_AROUND_PX : WORD_HOLD_PX;
+}
+
+/**
+ * Whether words fade in at this pace. When a word can be gone before its fade ends it would
+ * never be drawn in full, so every word appears at once: above 750 WPM, or about 575 with
+ * Smart Speed.
+ */
+export function fadesIn(pace: HoldPace, fadeWords: boolean): boolean {
+	return fadeWords && shortestFrameMs(pace) >= FADE_MS;
 }
 
 const clamp = (low: number, value: number, high: number) =>
