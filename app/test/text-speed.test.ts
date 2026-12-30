@@ -116,6 +116,19 @@ describe("Use for new texts too", () => {
 		).toBe(false);
 	});
 
+	it("is not offered for a page Preset's speed, which is not the text's own", () => {
+		const visit = beginVisit(usual, undefined, 450);
+		expect(
+			offersUsualSpeed({ ...visit, active: { ...visit.active, wpm: 600 } }),
+		).toBe(false);
+		// Once the reader changes the speed, it is the text's own again.
+		const edited = editVisit(
+			{ ...visit, active: { ...visit.active, wpm: 600 } },
+			{ wpm: 610 },
+		);
+		expect(offersUsualSpeed(edited)).toBe(true);
+	});
+
 	it("makes the text's speed the Usual Speed and keeps the Text Speed", () => {
 		const used = useForNewTexts(beginVisit(usual, undefined, 450));
 		expect(used.saved.wpm).toBe(450);

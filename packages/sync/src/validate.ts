@@ -23,7 +23,11 @@ const isIndex = (value: unknown): value is number =>
 
 const isString = (value: unknown): value is string => typeof value === "string";
 
-const isDocument = (doc: unknown) =>
+/**
+ * Whether a push could carry this document. A device leaves any other out of its pass, so one
+ * bad record never stops the rest.
+ */
+export const isPushableDocument = (doc: unknown): boolean =>
 	isRecord(doc) &&
 	isString(doc.id) &&
 	isString(doc.contentHash) &&
@@ -94,7 +98,7 @@ const every = (list: unknown, check: (each: unknown) => boolean) =>
 export function checkPush(push: unknown): asserts push is Push {
 	const valid =
 		isRecord(push) &&
-		every(push.documents, isDocument) &&
+		every(push.documents, isPushableDocument) &&
 		every(push.uploads, isString) &&
 		every(push.tombstones, isTombstone) &&
 		every(push.sessions, isSession) &&

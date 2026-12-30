@@ -1,15 +1,20 @@
-import { isTextSpeed } from "@speeedy/contracts";
+import { isTextSpeed, isTextSpeedTime, speedTimeAt } from "@speeedy/contracts";
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
 import { LibraryError, type LibraryStore } from "./store.ts";
 
 /**
- * Text Speeds waiting for IndexedDB, by document ID. A slider drag makes many changes a
- * second, so the Library is written once the drag settles; a write to IndexedDB cannot finish
- * once the page is gone, so each change is put here first (as `pending-position.ts` does for
- * a Position) and taken back into the Library on the next visit. Each text has its own entry,
- * so two tabs on two texts never drop each other's. It holds IDs and speeds, no text.
+ * Text Speeds waiting for IndexedDB, one key per document ID. A slider drag makes many changes
+ * a second, so the Library is written once the drag settles; a write to IndexedDB cannot
+ * finish once the page is gone, so each change is put here first (as `pending-position.ts`
+ * does for a Position) and taken back into the Library on the next visit. Each text has its
+ * own key, so two tabs never write over or erase each other's. It holds
+ * IDs and speeds, no text.
  */
 export const PENDING_SPEEDS_KEY = "speeedy.pending-speeds";
+
+/** Where the speed waiting for one text is kept. */
+export const pendingSpeedKey = (id: string): string =>
+	`${PENDING_SPEEDS_KEY}.${id}`;
 
 /** How long the speed has to stay put before the Library is written. */
 const SETTLE_MS = 500;
@@ -22,50 +27,46 @@ type PendingSpeed = {
 	contentHash?: string;
 };
 
-type KeyValueStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type KeyValueStore = Pick<
+	Storage,
+	"getItem" | "setItem" | "removeItem" | "key" | "length"
+>;
 
 const isPending = (value: unknown): value is PendingSpeed =>
 	isRecord(value) &&
 	(value.wpm === null || isTextSpeed(value.wpm)) &&
-	typeof value.at === "number" &&
-	Number.isFinite(value.at) &&
+	// Only a time the account takes: any other would stop Sync once it is in the Library.
+	isTextSpeedTime(value.at) &&
 	(value.contentHash === undefined || typeof value.contentHash === "string");
 
-function readPending(
-	storage: KeyValueStore | undefined,
-): Record<string, PendingSpeed> {
-	const value = readJson(storage, PENDING_SPEEDS_KEY);
-	if (!isRecord(value)) return {};
-	return Object.fromEntries(
-		Object.entries(value).filter((entry): entry is [string, PendingSpeed] =>
-			isPending(entry[1]),
-		),
-	);
-}
-
-function writePending(
-	storage: KeyValueStore | undefined,
-	pending: Record<string, PendingSpeed>,
-) {
-	if (Object.keys(pending).length > 0) {
-		writeJson(storage, PENDING_SPEEDS_KEY, pending);
-		return;
-	}
+function forget(storage: KeyValueStore | undefined, id: string) {
 	try {
-		storage?.removeItem(PENDING_SPEEDS_KEY);
+		storage?.removeItem(pendingSpeedKey(id));
 	} catch {
 		// Storage blocked: nothing was kept.
 	}
 }
 
+/** The IDs with a key here, a damaged entry among them. */
+function waitingIds(storage: KeyValueStore | undefined): string[] {
+	const prefix = `${PENDING_SPEEDS_KEY}.`;
+	const ids: string[] = [];
+	try {
+		for (let at = 0; at < (storage?.length ?? 0); at++) {
+			const key = storage?.key(at);
+			if (key?.startsWith(prefix)) ids.push(key.slice(prefix.length));
+		}
+	} catch {
+		// Storage blocked: nothing is waiting.
+	}
+	return ids;
+}
+
 /** The Library has the speed set at `at` for `id`: unless a newer one is waiting, it is done. */
 function release(storage: KeyValueStore | undefined, id: string, at?: number) {
-	const pending = readPending(storage);
-	const held = pending[id];
-	if (held && (at === undefined || held.at === at)) {
-		delete pending[id];
-		writePending(storage, pending);
-	}
+	const held = readJson(storage, pendingSpeedKey(id));
+	if (!isPending(held) || at === undefined || held.at === at)
+		forget(storage, id);
 }
 
 export type TextSpeedSaverOptions = {
@@ -116,13 +117,13 @@ export function createTextSpeedSaver(
 	return {
 		set(wpm) {
 			// Two changes in one millisecond must still tell apart.
-			last = Math.max(now(), last + 1);
+			last = speedTimeAt(Math.max(now(), last + 1));
 			waiting = {
 				wpm,
 				at: last,
 				...(contentHash === undefined ? {} : { contentHash }),
 			};
-			writePending(storage, { ...readPending(storage), [id]: waiting });
+			writeJson(storage, pendingSpeedKey(id), waiting);
 			clearTimeout(timer);
 			timer = setTimeout(flush, SETTLE_MS);
 		},
@@ -143,13 +144,13 @@ export async function recoverPendingSpeeds(
 	storage: KeyValueStore | undefined,
 	store: Pick<LibraryStore, "setTextSpeed">,
 ): Promise<void> {
-	const pending = readPending(storage);
-	if (Object.keys(pending).length === 0) {
-		// Nothing readable: a damaged entry goes with it.
-		writePending(storage, {});
-		return;
-	}
-	for (const [id, speed] of Object.entries(pending)) {
+	for (const id of waitingIds(storage)) {
+		const speed = readJson(storage, pendingSpeedKey(id));
+		// A damaged entry goes.
+		if (!isPending(speed)) {
+			forget(storage, id);
+			continue;
+		}
 		try {
 			await store.setTextSpeed(id, speed.wpm, speed.contentHash, {
 				changedAt: speed.at,

@@ -215,6 +215,30 @@ describe("a malformed speed", () => {
 		{ wpm: 450, wpmChangedAt: 9e15 },
 	];
 
+	it("is taken from a device whose clock runs fast, in an announce and a push", async () => {
+		const { cookie } = await signIn("speed-fast-clock@example.com");
+		// A phone 400 days fast: its times are ahead of the account's clock, and still times.
+		const ahead = NOW + 400 * 86_400_000;
+		await addLive(cookie, TEXT, { wpm: 450, wpmChangedAt: ahead });
+		expect(speedOf((await pulled(cookie))[0])).toEqual({
+			wpm: 450,
+			wpmChangedAt: ahead,
+		});
+		const answer = await push(cookie, [
+			{
+				...(await record(TEXT)),
+				title: "Renamed on the phone",
+				titleChangedAt: ahead,
+				wpm: 300,
+				wpmChangedAt: ahead + 1,
+			},
+		]);
+		expect(answer.status).toBe(200);
+		const [doc] = await pulled(cookie);
+		expect(doc?.title).toBe("Renamed on the phone");
+		expect(speedOf(doc)).toEqual({ wpm: 300, wpmChangedAt: ahead + 1 });
+	});
+
 	it("is refused in a push, which changes nothing", async () => {
 		const { cookie } = await signIn("speed-bad-push@example.com");
 		await addLive(cookie, TEXT, { wpm: 450, wpmChangedAt: NOW });

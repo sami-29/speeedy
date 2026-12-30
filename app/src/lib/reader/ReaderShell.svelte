@@ -57,7 +57,11 @@ import { followPomodoro } from "./pomodoro/follow.ts";
 import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
 import PomodoroTimer from "./pomodoro/PomodoroTimer.svelte";
 import { createWallClock, type PomodoroState } from "./pomodoro/timer.ts";
-import { loadReaderMode, saveReaderMode, saveReaderSettings } from "./prefs.ts";
+import {
+	loadReaderMode,
+	saveChangedReaderSettings,
+	saveReaderMode,
+} from "./prefs.ts";
 import { type PresetSource, presetChanges } from "./presets.ts";
 import type { Reading } from "./reading.ts";
 import { type Remaining, remaining } from "./remaining.ts";
@@ -692,6 +696,7 @@ function setSettings(change: Partial<ReaderSettings>) {
  * the page, which keeps it with the text.
  */
 function keepEdit(next: VisitEdit, change: Partial<ReaderSettings>) {
+	const before = saved;
 	saved = next.saved;
 	settings = next.active;
 	overridden = next.overridden;
@@ -700,7 +705,8 @@ function keepEdit(next: VisitEdit, change: Partial<ReaderSettings>) {
 		ontextspeed?.(text);
 	}
 	reading.live.change(enginePatch(change, settings));
-	saveReaderSettings(deviceStorage(), saved);
+	// Only what this edit changed: another tab's settings, its Usual Speed among them, stay.
+	saveChangedReaderSettings(deviceStorage(), before, saved);
 	pomodoro.follow();
 	void Promise.resolve()
 		.then(() => recordSyncedChanges(library(), next.sync))
@@ -717,8 +723,9 @@ function resetAllSettings() {
 /** "Use for new texts too": the text's speed becomes the Usual Speed. Text Speeds stay. */
 function useSpeedForNewTexts() {
 	const next = useForNewTexts(visitState());
+	const before = saved;
 	saved = next.saved;
-	saveReaderSettings(deviceStorage(), saved);
+	saveChangedReaderSettings(deviceStorage(), before, saved);
 	usualStatus = m.reader_usual_speed_set({ wpm: String(saved.wpm) });
 	void Promise.resolve()
 		.then(() => recordSyncedChanges(library(), next.sync))
@@ -821,13 +828,14 @@ onDestroy(() => readerBridge.clear(bridgeToken));
 function startPlaying() {
 	const engine = reading.engine;
 	if (engine.playing || countdown.running) return;
-	// A draft in Check yourself holds the reader (the play listener pauses again): nothing moves.
-	if (!(checking && checkPanel?.hasAnswer())) {
-		reading.pauses.beforePlay({
-			enabled: settings.backToSentence,
-			training: practice !== undefined,
-		});
-	}
+	// A draft in Check yourself, or a Pomodoro break, holds the reader: a headset or lock-screen
+	// Play does nothing, so the pause still counts from when reading stopped.
+	// The play listeners still pause any other start at once.
+	if (onBreak || (checking && checkPanel?.hasAnswer())) return;
+	reading.pauses.beforePlay({
+		enabled: settings.backToSentence,
+		training: practice !== undefined,
+	});
 	if (settings.countdown && usesCountdown) {
 		// With focus on Play the chrome goes now, not when the words start: the stage must
 		// not move between the count and the first word.
@@ -980,11 +988,6 @@ function onPointerDown() {
 const OWN_PRESS =
 	"button, a, input, select, textarea, label, summary, [role='slider'], [data-chrome], [data-session-end]";
 
-/**
- * A tap on the reading area plays or pauses. On the paused text, a tap on a word goes there
- * instead (in RSVP, to the start of its sentence) and stays paused, so the reader can find
- * their place before reading on.
- */
 /** Where a tap at `at` goes: the word, or the start of its sentence. */
 function seekTarget(at: Position, unit: string | null): Position {
 	if (unit !== "sentence") return at;
@@ -993,6 +996,11 @@ function seekTarget(at: Position, unit: string | null): Position {
 	return frames[sentenceBounds(frames, index).from]?.position ?? at;
 }
 
+/**
+ * A tap on the reading area plays or pauses. On the paused text, a tap on a word goes there
+ * instead (in RSVP, to the start of its sentence) and stays paused, so the reader can find
+ * their place before reading on.
+ */
 function onReadingTap(event: MouseEvent) {
 	if (tapLeftFocus) {
 		tapLeftFocus = false;

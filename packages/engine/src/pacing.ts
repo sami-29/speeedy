@@ -23,7 +23,8 @@ export type PacingRule = (frame: PacingFrame, context: PacingContext) => number;
 /** Closing marks that may follow the punctuation that ends a sentence: `."` `?)` `!»`. */
 const CLOSING_MARKS = /[)\]}"'”’»›]+$/u;
 
-const SENTENCE_END = /[.!?…。！？؟]$/u;
+// The same marks as `sentence.ts`, the danda and the Urdu full stop among them.
+const SENTENCE_END = /[.!?…。！？؟।॥۔]$/u;
 
 /** The last word of a Frame, with its punctuation. */
 const lastWord = (text: string): string =>

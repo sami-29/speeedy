@@ -35,10 +35,16 @@ onMount(() => {
 	currentMode = loadReaderMode(deviceStorage());
 });
 
-// Parsing runs in a worker, made only once there is text to look up.
+// Parsing runs in a worker, made only once there is text to look up, and never once the page
+// is gone.
 let loader: ReaderLoader | undefined;
-onDestroy(() => loader?.dispose());
+let gone = false;
+onDestroy(() => {
+	gone = true;
+	loader?.dispose();
+});
 const parse = async (pasted: string) => {
+	if (gone) return null;
 	loader ??= createReaderLoader();
 	const parsed = await loader.parse(
 		{ kind: "text", text: pasted },
@@ -47,21 +53,33 @@ const parse = async (pasted: string) => {
 	return parsed.ok ? parsed.document : null;
 };
 
+/** Looks the current text up now, or waits for the lookup already on its way. */
+let lookUp: () => Promise<void> = async () => undefined;
+
 // Once the writer stops typing, look the text up in the Library for its own speed.
 $effect(() => {
 	const current = text;
 	let stale = false;
 	textWpm = null;
-	if (current.trim() === "") return;
-	const wait = setTimeout(() => {
+	if (current.trim() === "") {
+		lookUp = async () => undefined;
+		return;
+	}
+	let found: Promise<void> | undefined;
+	const look = () => {
 		// A speed set just before coming here may still be waiting for the Library.
-		void recoverPositions()
-			.then(() => sharedTextSpeed(current, { parse, library: library() }))
+		found ??= recoverPositions()
+			.then(() =>
+				stale ? null : sharedTextSpeed(current, { parse, library: library() }),
+			)
 			.then((wpm) => {
 				if (!stale) textWpm = wpm;
 			})
 			.catch(() => undefined);
-	}, 300);
+		return found;
+	};
+	lookUp = look;
+	const wait = setTimeout(look, 300);
 	return () => {
 		stale = true;
 		clearTimeout(wait);
@@ -111,14 +129,19 @@ async function onSubmit(event: SubmitEvent) {
 				: m.share_too_long({ percent: String(percent(result.used)) });
 		return;
 	}
+	// A text pasted just now may not be looked up yet: the link offers its own speed, never
+	// the Usual Speed by mistake.
+	await lookUp();
 	error = "";
 	payload = result.payload;
 }
 
 async function onCopy() {
+	// The link as the reader sees it when they copy it.
+	const copying = link;
 	try {
-		await navigator.clipboard.writeText(link);
-		copiedLink = link;
+		await navigator.clipboard.writeText(copying);
+		copiedLink = copying;
 	} catch {
 		copiedLink = "";
 	}

@@ -3,6 +3,7 @@ import {
 	isTextSpeed,
 	isTextSpeedPair,
 	isTextSpeedTime,
+	speedTimeAt,
 	WPM_MAX,
 	WPM_MIN,
 } from "../src/index";
@@ -62,5 +63,18 @@ describe("the two fields of a record", () => {
 		expect(isTextSpeedPair(450, 0)).toBe(false);
 		expect(isTextSpeedPair(null, 0)).toBe(false);
 		expect(isTextSpeedPair(450, -1)).toBe(false);
+	});
+});
+
+describe("a speed time and the clock", () => {
+	it("stamps a whole millisecond the account takes, whatever the clock reads", () => {
+		expect(speedTimeAt(1_700_000_000_000)).toBe(1_700_000_000_000);
+		expect(speedTimeAt(1234.567)).toBe(1234);
+		for (const now of [0, -5, -1e12, 0.5, 1e-9, Number.NaN])
+			expect(speedTimeAt(now), String(now)).toBe(1);
+		for (const now of [8.64e15, 8.64e15 + 1, 1e300, Number.POSITIVE_INFINITY])
+			expect(speedTimeAt(now), String(now)).toBe(8.64e15);
+		for (const now of [-1, 0.5, 1234.567, 8.64e15 + 1, 1e300])
+			expect(speedTimeAt(now)).toSatisfy(isTextSpeedTime);
 	});
 });

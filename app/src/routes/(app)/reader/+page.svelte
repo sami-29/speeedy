@@ -193,7 +193,12 @@ onMount(() =>
 		if (gone || opening) return;
 		stopReading();
 		awaiting = undefined;
+		// A Share Link's hints were for its text: the next one opens on the reader's own
+		// settings, with no link cue.
 		visitWpm = undefined;
+		urlHints = { settings: {} };
+		savedSettings = loadReaderSettings(deviceStorage());
+		settings = savedSettings;
 		void restore().finally(() => toLibrary());
 	}),
 );
@@ -218,6 +223,8 @@ function show(
 	/** When `startAt` was saved, so a long pause since then goes back to its sentence. */
 	stoppedAt?: number,
 ) {
+	// Left during an import or a rebuild: nothing may start reading after the page is gone.
+	if (gone) return;
 	stopReading();
 	const kept = place && "id" in place ? place : undefined;
 	if (kept) {
@@ -318,6 +325,8 @@ async function open(
 		source.kind === "sample"
 			? await openSample(source.sample)
 			: await loader.open(source, settings);
+	// Left while the text was read in: nothing more to show, nowhere to send the reader.
+	if (gone) return;
 	if (!result.ok) {
 		opening = false;
 		toLibrary(result.message);

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	loadReaderSettings,
 	READER_PREFS_KEY,
+	saveChangedReaderSettings,
 	saveReaderSettings,
 } from "../src/lib/reader/prefs.ts";
 import { DEFAULT_READER_SETTINGS } from "../src/lib/reader/settings.ts";
@@ -200,5 +201,31 @@ describe("the Pomodoro settings on this device", () => {
 			pomodoroLongBreakMinutes: 12,
 			pomodoroRounds: 8,
 		});
+	});
+});
+
+describe("two tabs that each change a different setting", () => {
+	it("keep both, whichever writes last", () => {
+		const storage = memory();
+		saveReaderSettings(storage, { ...DEFAULT_READER_SETTINGS, wpm: 250 });
+		// Both tabs opened with the same settings.
+		const tabA = loadReaderSettings(storage);
+		const tabB = loadReaderSettings(storage);
+		// Tab B makes 400 its Usual Speed; tab A then changes the words per flash.
+		saveChangedReaderSettings(storage, tabB, { ...tabB, wpm: 400 });
+		saveChangedReaderSettings(storage, tabA, { ...tabA, chunkSize: 3 });
+		expect(loadReaderSettings(storage)).toMatchObject({
+			wpm: 400,
+			chunkSize: 3,
+		});
+	});
+
+	it("writes nothing when nothing it keeps changed, as for a text's own speed", () => {
+		const storage = memory();
+		saveReaderSettings(storage, { ...DEFAULT_READER_SETTINGS, wpm: 250 });
+		const tabA = loadReaderSettings(storage);
+		saveChangedReaderSettings(storage, tabA, { ...tabA, wpm: 400 });
+		saveChangedReaderSettings(storage, tabA, { ...tabA });
+		expect(loadReaderSettings(storage).wpm).toBe(400);
 	});
 });

@@ -4,6 +4,7 @@ import {
 	buildTimeline,
 	DEFAULT_SETTINGS,
 	type EngineSettings,
+	isSentenceEnd,
 	PACING_RULES,
 	type PacingContext,
 	type PacingFrame,
@@ -120,6 +121,13 @@ describe("punctuation rule", () => {
 		expect(
 			punctuationRule(frame("end."), context({ sentencePauseMultiplier: 0 })),
 		).toBe(1);
+	});
+
+	it("ends a sentence at the Devanagari danda and the Urdu full stop", () => {
+		for (const word of ["है।", "है॥", "ہے۔", "ہے۔»"])
+			expect(punctuationRule(frame(word), context()), word).toBe(3);
+		for (const word of ["है।", "है॥", "ہے۔", "ہے۔»"])
+			expect(isSentenceEnd(word), word).toBe(true);
 	});
 
 	it("looks through closing quotes and brackets", () => {
