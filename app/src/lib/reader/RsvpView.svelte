@@ -4,7 +4,11 @@ import { untrack } from "svelte";
 import { MARK_CONTRAST, TEXT_CONTRAST } from "#lib/colour.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { fitScale } from "./display/fit.ts";
-import { FLASH_MAX_FONT_PX, wordHold } from "./display/flash.ts";
+import {
+	FLASH_MAX_AROUND_PX,
+	FLASH_MAX_FONT_PX,
+	wordHold,
+} from "./display/flash.ts";
 import { readableColour, readGround } from "./display/readable.ts";
 import { DEFAULT_DISPLAY_SETTINGS, textStyle } from "./display/settings.ts";
 import {
@@ -136,10 +140,8 @@ function fill(node: HTMLElement | undefined, segments: readonly Segment[]) {
 }
 
 /**
- * The hold on large words while playing fast (`display/flash.ts`), as custom properties on the
- * track the styles below read: the same for every word, so a word never changes size from the
- * one before. Paused, or at a speed whose words last long enough, there is none. Works it out
- * from the settings alone, with no layout read, and says whether it changed.
+ * The same upper limit applies to every Frame while playing fast. Chunks and words fitted
+ * to the stage can be smaller. Return whether the limit changed, without reading layout.
  */
 let held = "";
 function holdWords(): boolean {
@@ -260,16 +262,14 @@ $effect(() => {
 });
 
 /**
- * Marks the word with the other of two names, so a Theme that flashes words flashes it. A
- * word set larger than the flash allows is drawn at once, and so is a held word with the
- * words around on: their rows change with it, and with the fade too much would flash.
+ * Alternate animation names to restart the fade. When the rows around the word change
+ * at speed, less of the flash area is available for the word itself.
  */
 function flash() {
 	if (!word) return;
-	if (
-		(held && aids.peripheral) ||
-		Number.parseFloat(getComputedStyle(word).fontSize) > FLASH_MAX_FONT_PX
-	) {
+	const ceiling =
+		held && aids.peripheral ? FLASH_MAX_AROUND_PX : FLASH_MAX_FONT_PX;
+	if (Number.parseFloat(getComputedStyle(word).fontSize) > ceiling) {
 		delete word.dataset.flash;
 		return;
 	}

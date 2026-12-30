@@ -4,6 +4,7 @@ import {
 	FLASH_MAX_FONT_PX,
 	WORD_HOLD_AROUND_PX,
 	WORD_HOLD_PX,
+	wordPx,
 } from "../src/lib/reader/display/flash.ts";
 import {
 	AREA_LIMIT,
@@ -286,37 +287,40 @@ for (const theme of ["speeedy", "editorial", "cozy"] as const) {
 	});
 }
 
-test("Speeedy holds a large word and the words around it, drawn at once", async ({
-	page,
-}) => {
-	await page.addInitScript(() => {
-		const seen = { flashes: 0 };
-		Object.assign(window, { seen });
-		window.addEventListener("animationstart", (event) => {
-			if ((event.target as HTMLElement).matches('[data-testid="word"]'))
-				seen.flashes++;
+for (const textSize of [100, 110, 120, LARGEST]) {
+	test(`Speeedy at ${textSize}% with Words around holds the rows and fades only smaller words`, async ({
+		page,
+	}) => {
+		await page.addInitScript(() => {
+			const seen = { flashes: 0 };
+			Object.assign(window, { seen });
+			window.addEventListener("animationstart", (event) => {
+				if ((event.target as HTMLElement).matches('[data-testid="word"]'))
+					seen.flashes++;
+			});
 		});
+		await openWord(page, "speeedy", `${LONG} i `.repeat(300).trim(), {
+			textSize,
+			fontWeight: 800,
+			wpm: FASTEST,
+			peripheral: true,
+			peripheralCount: 3,
+		});
+		await page.getByRole("button", { name: "Play", exact: true }).click();
+		await page.waitForTimeout(500);
+		expect(await fontPx(page)).toBeLessThanOrEqual(WORD_HOLD_AROUND_PX + 0.01);
+		// The words around are held at their size at 100% text size: 22.24 px at 1440 px wide.
+		const around = await page
+			.getByTestId("peripheral-after")
+			.evaluate((row) => Number.parseFloat(getComputedStyle(row).fontSize));
+		expect(around).toBeCloseTo(13.6 + 0.006 * 1440, 1);
+		const { flashes } = await page.evaluate(
+			() => (window as unknown as { seen: { flashes: number } }).seen,
+		);
+		if (textSize <= 110) expect(flashes).toBeGreaterThan(0);
+		else expect(flashes).toBe(0);
 	});
-	await openWord(page, "speeedy", `${LONG} i `.repeat(300).trim(), {
-		textSize: LARGEST,
-		fontWeight: 800,
-		wpm: FASTEST,
-		peripheral: true,
-		peripheralCount: 3,
-	});
-	await page.getByRole("button", { name: "Play", exact: true }).click();
-	await page.waitForTimeout(500);
-	expect(await fontPx(page)).toBeLessThanOrEqual(WORD_HOLD_AROUND_PX + 0.01);
-	// The words around are held at their size at 100% text size: 22.24 px at 1440 px wide.
-	const around = await page
-		.getByTestId("peripheral-after")
-		.evaluate((row) => Number.parseFloat(getComputedStyle(row).fontSize));
-	expect(around).toBeCloseTo(13.6 + 0.006 * 1440, 1);
-	const { flashes } = await page.evaluate(
-		() => (window as unknown as { seen: { flashes: number } }).seen,
-	);
-	expect(flashes).toBe(0);
-});
+}
 
 test("a large word read at 350 WPM is not held", async ({ page }) => {
 	await openWord(page, "editorial", `${LONG} `.repeat(100).trim(), {
@@ -331,6 +335,27 @@ test("a large word read at 350 WPM is not held", async ({ page }) => {
 	expect(await fontPx(page)).toBeCloseTo(chosen, 1);
 });
 
+test("wordPx matches the unfitted word at both root font sizes", async ({
+	page,
+}) => {
+	await openWord(page, "speeedy", "a short word", { textSize: 100 });
+	for (const percent of [100, 200]) {
+		const at = await page.getByTestId("word").evaluate((word, percent) => {
+			const root = document.documentElement;
+			root.style.fontSize = `${percent}%`;
+			return {
+				width: window.innerWidth,
+				rootPx: Number.parseFloat(getComputedStyle(root).fontSize),
+				wordScale: Number(
+					getComputedStyle(word).getPropertyValue("--word-scale"),
+				),
+				textSize: 100,
+			};
+		}, percent);
+		expect(await fontPx(page)).toBeCloseTo(wordPx(at), 1);
+	}
+});
+
 test("the text size setting says when words are held, and keeps its value", async ({
 	page,
 }) => {
@@ -341,12 +366,20 @@ test("the text size setting says when words are held, and keeps its value", asyn
 	const panel = await settings(page, "Display");
 	const note = panel.locator("#setting-textSize-note");
 	await expect(note).toHaveText(
-		"At this speed, large words are drawn smaller while playing, so they don't flash.",
+		"At this speed, large text may appear smaller during playback to prevent flashing.",
 	);
 	await expect(
 		panel.getByRole("spinbutton", { name: "Text size" }),
 	).toHaveValue(String(LARGEST));
 	await panel.getByRole("spinbutton", { name: "Text size" }).fill("100");
 	await panel.getByRole("spinbutton", { name: "Text size" }).press("Tab");
+	await expect(note).toHaveCount(0);
+	await panel.getByRole("spinbutton", { name: "Text size" }).fill("250");
+	await panel.getByRole("spinbutton", { name: "Text size" }).press("Tab");
+	await expect(note).toBeVisible();
+	await page
+		.getByTestId("reader-strip")
+		.getByRole("button", { name: "Pacer" })
+		.click();
 	await expect(note).toHaveCount(0);
 });

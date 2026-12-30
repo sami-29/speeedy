@@ -1,7 +1,7 @@
 <script lang="ts">
 import { resolveSettings } from "@speeedy/engine";
 import { m } from "#lib/paraglide/messages.js";
-import { theme } from "#lib/theme.svelte.ts";
+import type { ModeId } from "../modes.ts";
 import NumberRow from "../NumberRow.svelte";
 import { engineSettings, type ReaderSettings } from "../settings.ts";
 import ColourRow from "./ColourRow.svelte";
@@ -13,16 +13,18 @@ import {
 	FONT_WEIGHT_RANGE,
 	type FontFamily,
 	LETTER_SPACING_RANGE,
-	MONO_WORD_SCALE,
 	PIVOT_OFFSET_RANGE,
 	TEXT_SIZE_RANGE,
+	textStyle,
 } from "./settings.ts";
 
 let {
+	modeId,
 	settings,
 	onchange,
 	used,
 }: {
+	modeId: ModeId;
 	settings: ReaderSettings;
 	onchange: (change: Partial<ReaderSettings>) => void;
 	/** The settings the open mode reads. Rows for the others are left out. */
@@ -33,25 +35,38 @@ const has = (id: keyof ReaderSettings) => used.includes(id);
 
 // Whether these settings hold large words back while playing on this screen. The saved size
 // stays as it is; the note by it says why words look smaller at speed.
-let width = $state(0);
-const held = $derived(
-	heldNow(resolveSettings(engineSettings(settings)), {
-		width,
-		textSize: settings.textSize,
-		peripheral: settings.peripheral,
-		// The monospace faces are set smaller (`textStyle`), as Speeedy's own is (app.css).
-		wordScale:
-			theme.family === "speeedy" ||
-			(!settings.dyslexiaFont && settings.fontFamily !== "theme")
-				? MONO_WORD_SCALE
-				: 1,
-	}),
-);
+let held = $state(false);
+$effect(() => {
+	if (modeId !== "rsvp" || !has("textSize")) {
+		held = false;
+		return;
+	}
+	const root = document.documentElement;
+	const pace = resolveSettings(engineSettings(settings));
+	const { textSize, peripheral } = settings;
+	const scale = textStyle(settings)["--word-scale"];
+	const measure = () => {
+		const style = getComputedStyle(root);
+		held = heldNow(pace, {
+			width: window.innerWidth,
+			rootPx: Number.parseFloat(style.fontSize),
+			wordScale: Number(scale ?? style.getPropertyValue("--word-scale")),
+			textSize,
+			peripheral,
+		});
+	};
+	measure();
+	const observer = new MutationObserver(measure);
+	observer.observe(root, { attributeFilter: ["data-theme", "style"] });
+	window.addEventListener("resize", measure);
+	return () => {
+		observer.disconnect();
+		window.removeEventListener("resize", measure);
+	};
+});
 const fontName = (family: FontFamily) =>
 	family === "theme" ? m.reader_font_theme() : FONT_NAMES[family];
 </script>
-
-<svelte:window bind:innerWidth={width} />
 
 <div class="settings" role="group" aria-label={m.reader_group_display()}>
 	{#if has("fontFamily")}

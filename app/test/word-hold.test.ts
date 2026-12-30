@@ -132,9 +132,9 @@ describe("wordHold", () => {
 	it("never holds a word at the default text size", () => {
 		for (const width of [320, 390, 1440, 2560])
 			for (const wordScale of [0.86, 1])
-				expect(wordPx({ width, wordScale, textSize: 100 })).toBeLessThanOrEqual(
-					WORD_HOLD_AROUND_PX,
-				);
+				expect(
+					wordPx({ rootPx: 16, width, wordScale, textSize: 100 }),
+				).toBeLessThanOrEqual(WORD_HOLD_AROUND_PX);
 	});
 
 	it("keeps the hold above the fade's cap, so a held word is drawn at once", () => {
@@ -157,28 +157,30 @@ describe("wordHold", () => {
 });
 
 describe("wordPx", () => {
+	it("uses the reader's root font size for rem units", () => {
+		expect(
+			wordPx({ width: 1440, rootPx: 32, wordScale: 1, textSize: 100 }),
+		).toBeCloseTo(111.2);
+	});
+
 	it("draws the word as the stage's CSS does", () => {
-		expect(wordPx({ width: 1440, wordScale: 1, textSize: 100 })).toBeCloseTo(
-			88,
-			6,
-		);
-		expect(wordPx({ width: 2560, wordScale: 0.86, textSize: 250 })).toBeCloseTo(
-			189.2,
-			6,
-		);
-		expect(wordPx({ width: 390, wordScale: 1, textSize: 100 })).toBeCloseTo(
-			16 + 0.055 * 390,
-			6,
-		);
-		expect(wordPx({ width: 320, wordScale: 1, textSize: 100 })).toBeCloseTo(
-			36,
-			6,
-		);
+		expect(
+			wordPx({ rootPx: 16, width: 1440, wordScale: 1, textSize: 100 }),
+		).toBeCloseTo(88, 6);
+		expect(
+			wordPx({ rootPx: 16, width: 2560, wordScale: 0.86, textSize: 250 }),
+		).toBeCloseTo(189.2, 6);
+		expect(
+			wordPx({ rootPx: 16, width: 390, wordScale: 1, textSize: 100 }),
+		).toBeCloseTo(16 + 0.055 * 390, 6);
+		expect(
+			wordPx({ rootPx: 16, width: 320, wordScale: 1, textSize: 100 }),
+		).toBeCloseTo(36, 6);
 	});
 });
 
 describe("heldNow", () => {
-	const wide = { width: 1440, wordScale: 1, peripheral: false };
+	const wide = { rootPx: 16, width: 1440, wordScale: 1, peripheral: false };
 	const fast = pace({ wpm: 1600 });
 
 	it("is false at the default size, at any speed", () => {
@@ -198,6 +200,7 @@ describe("heldNow", () => {
 
 	it("is false on a phone at the largest size, with the words around off", () => {
 		const phone = {
+			rootPx: 16,
 			width: 390,
 			wordScale: 1,
 			textSize: 250,
@@ -207,7 +210,13 @@ describe("heldNow", () => {
 	});
 
 	it("is true above 100% with the words around on: they are held at that size", () => {
-		const phone = { width: 390, wordScale: 1, textSize: 110, peripheral: true };
+		const phone = {
+			rootPx: 16,
+			width: 390,
+			wordScale: 1,
+			textSize: 110,
+			peripheral: true,
+		};
 		expect(heldNow(fast, phone)).toBe(true);
 	});
 });

@@ -169,11 +169,16 @@ export function hasFeature(
 	return PLANS[planIdFor(account)].features[feature];
 }
 
+/** Largest grant accepted by the extra_voice_hours check in migration 0013. */
+export const MAX_EXTRA_VOICE_HOURS = 200;
+
 /** The Account's extra Voice Hours, or 0 without Server Voices or for an unreadable value. */
 function extraVoiceHours(account: EntitlementAccount): number {
 	if (!hasFeature(account, "serverVoices")) return 0;
 	const extra = account?.entitlement.extraVoiceHours ?? 0;
-	return Number.isFinite(extra) && extra > 0 ? extra : 0;
+	return Number.isFinite(extra) && extra > 0
+		? Math.min(extra, MAX_EXTRA_VOICE_HOURS)
+		: 0;
 }
 
 function limitsFor(account: EntitlementAccount): Record<LimitName, number> {

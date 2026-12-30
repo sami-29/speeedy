@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pressing F keeps the word in place. Ticker marks where each word starts with two short ticks. Stats shows your reading history after your first Session, and the Theme editor shows the exact colour it uses for contrast.
 - The home page fits narrow phones with text set to 200%. When you send Speeedy a page from your phone's share menu and it holds only a link, Speeedy says how to paste the text instead.
 - The home page compares Free and Plus in plain rows. It now lists the same free features as the Plus page, and both name more of them.
-- In the Speeedy Theme, a large word (text size above about 120% on a wide screen) now appears at once instead of fading in. Words at the default size still fade in.
+- In the Speeedy Theme, a large word (text size above about 120% on a wide screen) now appears at once instead of fading in. With Words around on at high speed, that cutoff drops to about 110%. Words at the default size still fade in.
 - While a text plays faster than 350 WPM (270 with Smart Speed), very large words on a wide screen are drawn smaller, so they don't flash. Pasted block characters and emoji are drawn smaller too. Your saved text size stays the same, and paused words are drawn at the size you chose.
 - The home page now has a light background. You can paste text or open a file before you reach the speed demo.
 - Your reading speed now stands out when you finish a text. It is left out when you read fewer than 20 words. You won't see the newsletter form when you sign in, check out, delete your Account or undo an email change.
@@ -64,7 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Large text now opens at the right size in RSVP. When you turn your phone sideways, the word and the controls fit on screen together.
-- Listen and Pacer show Hebrew paragraphs from right to left. Sign-in fits narrow phones at 200% text size. If Speeedy can't load your Account on the deletion page, you can try again. If checkout fails to open, the button keeps keyboard focus. Stats now says “1 Session”.
+- Listen and Pacer show Hebrew paragraphs from right to left.
+- Sign-in fits narrow phones at 200% text size.
+- If Speeedy can't load your Account on the deletion page, you can try again.
+- If checkout fails to open, the button keeps keyboard focus.
+- Stats now says “1 Session”.
 - **Your Account when Speeedy can't be reached**: the Account page now says when it couldn't load your Account and offers Try again. It used to show nothing, not even Sign in. Signing in by email moves straight to the code field once the code is sent, and a screen reader says where it went.
 - **Pasting a link**: if you paste only a web address, Speeedy now says it can't open links and asks for the page's text. It used to open the reader on the letters of the address. Text that contains links still opens.
 - **The launch price ends on time**: the home page and the Plus page stop showing it at the moment checkout stops giving it, 16 January 2027 at 23:59 UTC, even on a page left open. They and the Terms now say it is for an Account that has never had Plus, and give the same end date.

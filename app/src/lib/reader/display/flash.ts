@@ -36,11 +36,18 @@ export const WORD_HOLD_PX = 110;
 
 /**
  * The same with Words around on, whose rows change on every word too, so they are held at
- * their size at 100% text size (`RsvpView.svelte`) and the word is drawn at once. 88 px is
- * Editorial's default size on a wide screen, so no default size is held; the worst measured
- * at it, OpenDyslexic on a 2560 px screen, is 4% under the flash area. 99 px is over it.
+ * their size at 100% text size. Editorial defaults to 88 px on a wide screen. At 88 px
+ * without a fade, OpenDyslexic on a 2560 px screen is 4% under the flash area. At 99 px
+ * Editorial prose exceeds the limit.
  */
 export const WORD_HOLD_AROUND_PX = 88;
+
+/**
+ * At speed with Words around on, fade up to the measured size at 110% in Speeedy.
+ * Eight heavy capitals alternating with "i" on a 2560 px screen reached 20,821 px²,
+ * 4.6% below the limit. At 120% the fade exceeds it (ticket 141).
+ */
+export const FLASH_MAX_AROUND_PX = 83.248;
 
 /**
  * Smart Speed's fastest word lasts this much less than the set speed's (`smartSpeedRule` in
@@ -79,8 +86,8 @@ export function shortestFrameMs(pace: HoldPace): number {
 
 /**
  * The largest a single word is drawn while playing at this pace, in CSS px, or null when
- * Frames last long enough that no word can flash too often. The same for every word of a
- * reading, so sizes never jump between words; a word already smaller is drawn as it is.
+ * Frames last long enough that no word can flash too often. The ceiling is the same
+ * for every Frame.
  */
 export function wordHold(pace: HoldPace, peripheral: boolean): number | null {
 	if (shortestFrameMs(pace) >= HOLD_FRAME_MS) return null;
@@ -97,10 +104,14 @@ const clamp = (low: number, value: number, high: number) =>
 export const wordPx = (at: {
 	/** The viewport's width, in CSS px. */
 	width: number;
+	/** Computed size of one rem, in CSS px. */
+	rootPx: number;
 	wordScale: number;
 	textSize: number;
 }): number =>
-	clamp(36, 16 + 0.055 * at.width, 88) * at.wordScale * (at.textSize / 100);
+	clamp(2.25 * at.rootPx, at.rootPx + 0.055 * at.width, 5.5 * at.rootPx) *
+	at.wordScale *
+	(at.textSize / 100);
 
 /** Whether a reading at these settings has its words held while it plays. */
 export function heldNow(
