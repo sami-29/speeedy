@@ -3,7 +3,11 @@ import {
 	DISPLAY_SETTING_IDS,
 	TEXT_SETTING_IDS,
 } from "../src/lib/reader/display/settings.ts";
-import { pausesWhenHidden, readerModes } from "../src/lib/reader/modes.ts";
+import {
+	pausesWhenHidden,
+	readerModes,
+	settingsShown,
+} from "../src/lib/reader/modes.ts";
 
 it("registers RSVP as a mode through the registry", () => {
 	const rsvp = readerModes.get("rsvp");
@@ -136,4 +140,34 @@ it("offers going back to the sentence after a pause in every Reading Mode", () =
 	for (const id of ["rsvp", "pacer", "ticker", "listen"]) {
 		expect(readerModes.get(id)?.settingsUsed, id).toContain("backToSentence");
 	}
+});
+
+it("shows Listen's One-word view the settings that draw its word, and no WPM", () => {
+	const listen = readerModes.get("listen");
+	if (!listen) throw new Error("Listen is registered");
+	expect(settingsShown(listen, "fulltext")).toEqual(listen.settingsUsed);
+	const word = settingsShown(listen, "word");
+	for (const id of listen.settingsUsed) expect(word).toContain(id);
+	for (const id of [
+		"pauseView",
+		"orpMark",
+		"orpColour",
+		"bionic",
+		"fontWeight",
+	])
+		expect(word).toContain(id);
+	// One word at a time, at the voice's pace, never faded.
+	for (const id of [
+		"wpm",
+		"chunkSize",
+		"peripheral",
+		"peripheralCount",
+		"fadeWords",
+		"countdown",
+	])
+		expect(word).not.toContain(id);
+	expect(new Set(word).size).toBe(word.length);
+	const rsvp = readerModes.get("rsvp");
+	if (!rsvp) throw new Error("RSVP is registered");
+	expect(settingsShown(rsvp, "word")).toEqual(rsvp.settingsUsed);
 });

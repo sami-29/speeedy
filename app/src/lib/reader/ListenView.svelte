@@ -47,19 +47,26 @@ import {
 import { serverVoice, serverVoices } from "#lib/voice/server-voices.ts";
 import { readVoiceHours, type VoiceHours } from "#lib/voice/voice-hours.ts";
 import { deviceStorage, readJson, writeJson } from "../device-storage.ts";
+import { WORD_HOLD_PX } from "./display/flash.ts";
 import ListenControls from "./ListenControls.svelte";
 import { browserSpeech } from "./listen/browser.ts";
-import { createListener, type Listener } from "./listen/listener.ts";
+import {
+	createListener,
+	type Highlight,
+	type Listener,
+} from "./listen/listener.ts";
 import {
 	attachMediaSession,
 	browserMediaDevice,
 } from "./listen/media-session.ts";
 import {
 	type ListenPrefs,
+	type ListenViewChoice,
 	loadPrefs,
 	savePrefs,
 	stepRate,
 	withRate,
+	withView,
 	withVoice,
 } from "./listen/prefs.ts";
 import {
@@ -69,11 +76,15 @@ import {
 	type SleepTimer,
 } from "./listen/sleep.ts";
 import { routeSpeaker, type Speaker } from "./listen/speaker.ts";
+import { stageWord } from "./listen/stage-word.ts";
 import { recordListenPrefs } from "./listen/synced-listen.ts";
+import { listenView } from "./listen/view-choice.svelte.ts";
 import { pickVoice, type VoiceLike } from "./listen/voices.ts";
 import type { ModeProps } from "./modes.ts";
 import PacerView from "./PacerView.svelte";
 import type { PacerDom } from "./pacer/dom.ts";
+import { type PausedSentence, pausedSentence } from "./paused.ts";
+import WordStage from "./WordStage.svelte";
 
 let {
 	engine,
@@ -84,6 +95,8 @@ let {
 	title,
 	aids,
 	play,
+	pauseView = "focus",
+	count = null,
 }: ModeProps = $props();
 
 /** A drag along the progress bar speaks once it has stopped for this long. */
@@ -104,6 +117,45 @@ let listener: Listener | undefined;
 let sleep: SleepTimer | undefined;
 let sleepChoice = $state<SleepChoice>("off");
 let sleepMinutes = $state<number | null>(null);
+// The view: the running text, or the spoken word alone. Kept on this device only.
+let view = $state<ListenViewChoice>(untrack(() => prefs.view ?? "fulltext"));
+listenView.current = untrack(() => view);
+let playing = $state(false);
+// Paused, the One-word view shows the paused view chosen for RSVP. Like RSVP, it opens on
+// a pause: a text not played yet shows its word.
+let paused = $state(false);
+let sentence = $state.raw<PausedSentence | null>(null);
+let wordStage = $state.raw<WordStage>();
+/** The full text's marking, when it is on the page. */
+const markers = new Set<(mark: Highlight) => void>();
+const oneWord = $derived(view === "word");
+const counting = $derived(count !== null);
+const pausedFull = $derived(
+	oneWord && paused && !counting && pauseView === "fulltext",
+);
+const inContext = $derived(
+	oneWord &&
+		paused &&
+		!counting &&
+		pauseView === "context" &&
+		sentence !== null,
+);
+/** The word drawn with the page, so a prerendered page already shows it. */
+const firstWord = untrack(() =>
+	stageWord(doc, engine.timeline.frames, undefined, engine.index),
+);
+/**
+ * While the voice plays, every word is held to the limit RSVP keeps above 350 WPM, at any
+ * voice speed: a voice says short words faster than its average pace.
+ */
+const hold = () => (engine.playing ? WORD_HOLD_PX : null);
+
+// The stage arriving, and a change of how words look, draw the word again.
+$effect(() => {
+	void [wordStage, aids];
+	drawWord();
+});
+
 // The voices that make their own audio play through this, so the sleep timer can fade them.
 const voiceFade = createVoiceFade(audio());
 
@@ -259,12 +311,15 @@ const offered = $derived.by(() => {
 });
 
 // A change of voice or speed, from the reader or from a late voice list, carries on from the
-// Cursor. The Listener ignores a voice it already has.
+// Cursor. The Listener ignores a voice it already has. Read before the Listener is made, so
+// a change made meanwhile still reaches it.
 $effect(() => {
-	listener?.setVoice(choice.voice);
+	const voice = choice.voice;
+	listener?.setVoice(voice);
 });
 $effect(() => {
-	listener?.setRate(prefs.rate);
+	const rate = prefs.rate;
+	listener?.setRate(rate);
 });
 
 const languageNote = $derived.by(() => {
@@ -400,80 +455,166 @@ function asSpeechClock(value: unknown): SpeechClock {
 	return candidate as SpeechClock;
 }
 
-function follow(view: PacerDom, pane: HTMLElement) {
+// The Listener, the sleep timer and the lock screen's controls belong to Listen, not to a
+// view of it: changing view while the voice speaks never stops, restarts or skips it.
+// Leaving pauses the Engine, like every mode's view.
+$effect(() => {
 	const current = engine;
-	if (!canSpeak) {
+	const document = doc;
+	playing = current.playing;
+	const stops = [
+		current.on("play", () =>
+			untrack(() => {
+				playing = true;
+				paused = false;
+				drawWord();
+			}),
+		),
+		current.on("pause", () =>
+			untrack(() => {
+				playing = false;
+				paused = true;
+				drawWord();
+			}),
+		),
+		current.on("end", () =>
+			untrack(() => {
+				playing = false;
+				paused = true;
+				drawWord();
+			}),
+		),
+		// A rewind, a tap or a seek moves the Cursor, inside the sentence too.
+		current.on("seek", () => untrack(drawWord)),
+	];
+	if (!untrack(() => canSpeak)) {
 		// Nothing can speak, so nothing plays: Play shows the notice and the Cursor stays.
-		const stop = current.on("play", () => current.pause());
-		return stop;
+		stops.push(current.on("play", () => current.pause()));
+		return () => {
+			current.pause();
+			for (const stop of stops) stop();
+		};
 	}
-	const made = createListener({
-		engine: current,
-		document: untrack(() => doc),
-		clock: asSpeechClock(untrack(() => clock)),
-		speaker: speakerFor(speech?.speaker, onDevice),
-		language: untrack(() => language),
-		voice: untrack(() => choice.voice),
-		rate: untrack(() => prefs.rate),
-		seekDelayMs: SEEK_SETTLE_MS,
-	});
+	const made = untrack(() =>
+		createListener({
+			engine: current,
+			document,
+			clock: asSpeechClock(clock),
+			speaker: speakerFor(speech?.speaker, onDevice),
+			language,
+			voice: choice.voice,
+			rate: prefs.rate,
+			seekDelayMs: SEEK_SETTLE_MS,
+		}),
+	);
 	listener = made;
 
 	const timer = createSleepTimer({
 		engine: current,
-		chapters: findChapters(untrack(() => doc)),
+		chapters: findChapters(document),
 		fade: voiceFade,
 	});
 	sleep = timer;
-	const stopTimer = timer.subscribe(() => {
-		sleepChoice = timer.choice;
-		sleepMinutes = timer.minutesLeft;
-	});
+	stops.push(
+		timer.subscribe(() => {
+			sleepChoice = timer.choice;
+			sleepMinutes = timer.minutesLeft;
+		}),
+	);
 	// Listen plays on with the page hidden, where the browser lets it: the device shows it.
-	const stopMedia = attachMediaSession({
-		engine: current,
-		play: untrack(() => play),
-		title: untrack(() => title) ?? m.reader_reading(),
-		artist: m.site_name(),
-		device: browserMediaDevice(),
-	});
+	stops.push(
+		untrack(() =>
+			attachMediaSession({
+				engine: current,
+				play,
+				title: title ?? m.reader_reading(),
+				artist: m.site_name(),
+				device: browserMediaDevice(),
+			}),
+		),
+	);
 
-	let shown: unknown;
-	const show = () => {
-		status = made.status;
-		wordSync = made.wordSync;
-		const mark = made.highlight;
-		if (!mark || mark === shown) return;
-		shown = mark;
-		pane.dataset.granularity = mark.kind;
-		view.show({ block: mark.block, from: mark.from, to: mark.to });
-	};
-	const stopListening = made.subscribe(show);
+	const show = () =>
+		untrack(() => {
+			status = made.status;
+			wordSync = made.wordSync;
+			const mark = made.highlight;
+			if (mark) for (const marker of markers) marker(mark);
+			drawWord();
+		});
+	stops.push(made.subscribe(show));
 	show();
 
 	// One start per visit to Listen; pausing and playing again is not another.
 	let started = false;
-	const stopStart = current.on("play", () => {
-		if (started) return;
-		started = true;
-		trackEvent("listen_start", {
-			document_language: listenLanguage(untrack(() => language)),
-		});
-	});
+	stops.push(
+		current.on("play", () => {
+			if (started) return;
+			started = true;
+			trackEvent("listen_start", {
+				document_language: listenLanguage(untrack(() => language)),
+			});
+		}),
+	);
 
+	if (untrack(() => autoplay)) untrack(() => current.play());
 	return () => {
-		stopStart();
-		stopListening();
-		stopMedia();
-		stopTimer();
+		current.pause();
+		for (const stop of stops) stop();
 		timer.dispose();
 		sleep = undefined;
 		sleepChoice = "off";
 		sleepMinutes = null;
 		made.dispose();
 		listener = undefined;
+	};
+});
+
+/** The full text marks what the Listener's highlight marks: the spoken word or sentence. */
+function follow(view: PacerDom, pane: HTMLElement) {
+	let shown: Highlight | undefined;
+	const mark = (next: Highlight) => {
+		if (next === shown) return;
+		shown = next;
+		pane.dataset.granularity = next.kind;
+		view.show({ block: next.block, from: next.from, to: next.to });
+	};
+	markers.add(mark);
+	if (listener?.highlight) mark(listener.highlight);
+	return () => {
+		markers.delete(mark);
 		delete pane.dataset.granularity;
 	};
+}
+
+/**
+ * Draw the One-word view's word: the word the voice reported, or the word at the Cursor
+ * until it reports one. Called from the Engine's and the Listener's handlers, so everything
+ * it reads is untracked.
+ */
+function drawWord() {
+	untrack(() => {
+		const shown = stageWord(
+			doc,
+			engine.timeline.frames,
+			listener?.highlight,
+			engine.index,
+		);
+		sentence = shown ? pausedSentence(doc, shown.place) : null;
+		if (!wordStage || !shown) return;
+		wordStage.show(shown);
+		// A voice says short words in quick bursts: words appear at once, never faded.
+		wordStage.flash(false);
+	});
+}
+
+function chooseView(next: ListenViewChoice) {
+	if (next === view) return;
+	view = next;
+	listenView.current = next;
+	// The paused views open on a pause, as in RSVP: the reader asked for the word.
+	paused = false;
+	keepPrefs(withView(prefs, next));
 }
 
 function chooseVoice(uri: string | undefined) {
@@ -531,14 +672,29 @@ function changeRate(direction: 1 | -1) {
 	{clock}
 	{language}
 	{aids}
-	autoplay={canSpeak ? autoplay : false}
+	still
+	seekable={playing ? undefined : pausedFull ? "sentence" : oneWord ? undefined : "word"}
+	textHidden={oneWord && !pausedFull}
 	{follow}
 	label={m.listen_label()}
 	testid="listen"
 >
+	{#snippet stage()}
+		<WordStage
+			bind:this={wordStage}
+			first={firstWord}
+			{aids}
+			{hold}
+			{count}
+			sentence={inContext ? sentence : null}
+			testPrefix="listen-"
+		/>
+	{/snippet}
 	{#snippet below()}
 		<ListenControls
 			{canSpeak}
+			{view}
+			onview={chooseView}
 			voices={offered}
 			servers={sample ? sampleVoices : plus ? serverVoices : []}
 			english={code === "en"}

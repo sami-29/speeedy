@@ -12,6 +12,7 @@ import {
 	worstFieldArea,
 } from "../test/flash-limits.ts";
 import { settings } from "./settings-panel";
+import { stubSpeech } from "./speech-stub.ts";
 
 // WCAG 2.2 SC 2.3.1 on the RSVP word, measured on rendered pixels: a long word of the widest
 // capitals at the heaviest weight, played against a narrow one or against itself, must not
@@ -52,8 +53,8 @@ async function openWord(
 	await page.evaluate(() => document.fonts.ready);
 }
 
-async function shoot(page: Page): Promise<State> {
-	const box = await page.getByTestId("stage").boundingBox();
+async function shoot(page: Page, stage = "stage"): Promise<State> {
+	const box = await page.getByTestId(stage).boundingBox();
 	if (!box) throw new Error("no stage");
 	const png = await page.screenshot({
 		clip: {
@@ -319,6 +320,78 @@ for (const theme of ["speeedy", "editorial", "cozy"] as const) {
 			expect(await fontPx(page)).toBeCloseTo(chosen, 1);
 			// A long word is fitted to the stage (132 px in Archivo), still over the hold.
 			expect(chosen).toBeGreaterThan(WORD_HOLD_PX + 10);
+			await page.close();
+		}
+		for (const frameMs of SPEEDS) {
+			expect(flashArea(words, frameMs)).toBeLessThanOrEqual(AREA_LIMIT);
+		}
+	});
+}
+
+// Ticket 148: Listen's One-word view holds every word at the same limit while the voice
+// plays, at any voice speed, and never fades a word: a voice says short words in bursts.
+
+/** Listen's One-word view on a word said again and again, at the slowest voice speed. */
+async function playListenWord(page: Page, theme: Theme, text: string) {
+	await stubSpeech(page, { msPerWord: 400 });
+	await page.addInitScript(() => {
+		const seen = { flashes: 0 };
+		Object.assign(window, { seen });
+		window.addEventListener("animationstart", (event) => {
+			if ((event.target as HTMLElement).matches('[data-testid="listen-word"]'))
+				seen.flashes++;
+		});
+		localStorage.setItem(
+			"speeedy.listen",
+			JSON.stringify({ rate: 0.5, voices: {}, view: "word" }),
+		);
+	});
+	await openWord(page, theme, `${text} `.repeat(200).trim(), {
+		textSize: LARGEST,
+		fontWeight: 800,
+		// Paused, the word itself, to measure it at the size chosen.
+		pauseView: "focus",
+	});
+	await page
+		.getByRole("group", { name: "Reading Mode" })
+		.getByRole("button", { name: "Listen" })
+		.click();
+	const word = page.getByTestId("listen-word");
+	await expect(word).toHaveText(text);
+	await page.evaluate(() => document.fonts.ready);
+	const size = () =>
+		word.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize));
+	const chosen = await size();
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect(page.locator("html")).toHaveAttribute("data-reading", "playing");
+	await page.waitForTimeout(1000);
+	return { chosen, size };
+}
+
+for (const theme of ["speeedy", "editorial", "cozy"] as const) {
+	test(`${theme}: Listen's One word holds a large word within the flash area at the slowest voice, unfaded`, async ({
+		browser,
+	}) => {
+		const words: State[][] = [];
+		for (const text of [LONG, "i"]) {
+			const page = await browser.newPage();
+			const { chosen, size } = await playListenWord(page, theme, text);
+			expect(await size()).toBeLessThanOrEqual(WORD_HOLD_PX + 0.01);
+			words.push([await shoot(page, "listen-stage")]);
+			const { flashes } = await page.evaluate(
+				() => (window as unknown as { seen: { flashes: number } }).seen,
+			);
+			expect(flashes).toBe(0);
+			// Paused, the word is the size the reader chose again.
+			await page.keyboard.press("Space");
+			await expect(
+				page.getByRole("button", { name: "Play", exact: true }),
+			).toBeVisible();
+			await expect.poll(size).toBeCloseTo(chosen, 1);
+			// Listen's column is narrower than RSVP's stage: in Editorial and Cozy the long word
+			// already fits below the hold. In Speeedy it is over it, so the hold is what works.
+			if (text === LONG && theme === "speeedy")
+				expect(chosen).toBeGreaterThan(WORD_HOLD_PX + 10);
 			await page.close();
 		}
 		for (const frameMs of SPEEDS) {

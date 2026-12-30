@@ -4,12 +4,14 @@ import { m } from "#lib/paraglide/messages.js";
 import type { OnDeviceState } from "#lib/voice/on-device.ts";
 import VoiceHours from "#lib/voice/VoiceHours.svelte";
 import type { VoiceHours as Usage } from "#lib/voice/voice-hours.ts";
-import { RATE_MAX, RATE_MIN } from "./listen/prefs.ts";
+import { type ListenViewChoice, RATE_MAX, RATE_MIN } from "./listen/prefs.ts";
 import { SLEEP_MINUTES, type SleepChoice } from "./listen/sleep.ts";
 import type { VoiceLike } from "./listen/voices.ts";
 
 let {
 	canSpeak,
+	view = "fulltext",
+	onview = () => {},
 	voices,
 	servers,
 	english,
@@ -33,6 +35,9 @@ let {
 	deviceNote = null,
 }: {
 	canSpeak: boolean;
+	/** How Listen shows the text: running text, or the spoken word alone. */
+	view?: ListenViewChoice;
+	onview?: (view: ListenViewChoice) => void;
 	/** The voices to choose from. */
 	voices: readonly VoiceLike[];
 	servers: readonly VoiceLike[];
@@ -194,6 +199,24 @@ const share = $derived(
 {/snippet}
 
 <div role="group" aria-label={m.listen_settings_label()} class="settings" data-testid="listen-settings">
+	<div class="row view">
+		<div class="segment-group views" role="group" aria-label={m.listen_view_label()}>
+			<button
+				type="button"
+				class="segment"
+				aria-pressed={view === "fulltext"}
+				data-testid="listen-view-fulltext"
+				onclick={() => onview("fulltext")}>{m.listen_view_fulltext()}</button
+			>
+			<button
+				type="button"
+				class="segment"
+				aria-pressed={view === "word"}
+				data-testid="listen-view-word"
+				onclick={() => onview("word")}>{m.listen_view_word()}</button
+			>
+		</div>
+	</div>
 	<button
 		type="button"
 		class="row disclosure"
@@ -259,6 +282,19 @@ const share = $derived(
 	.settings {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
+	}
+
+	/* The two views share the row's width, so each label stays whole on a 320px screen. */
+	.row.view {
+		grid-template-columns: minmax(0, 1fr);
+		min-height: 0;
+		padding-block: 4px;
+	}
+
+	.views {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		width: min(100%, 24rem);
 	}
 
 	.row.disclosure {

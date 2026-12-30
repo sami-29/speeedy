@@ -1,10 +1,13 @@
 import { baseLanguage } from "@speeedy/contracts";
 import { isRecord, readJson, writeJson } from "../../device-storage.ts";
 
+/** How Listen shows the text: running text, or the spoken word alone (the One-word view). */
+export type ListenViewChoice = "fulltext" | "word";
+
 /**
- * What Listen remembers on this device: the voice speed, and one voice per language. Only
- * ids and a number, never text. Sync carries the speed and a Server Voice (ticket 49, through
- * `synced-listen.ts`); a Device or browser voice is never sent anywhere.
+ * What Listen remembers on this device: the voice speed, one voice per language, and the
+ * view. Only ids and a number, never text. Sync carries the speed and a Server Voice (ticket
+ * 49, through `synced-listen.ts`); a Device or browser voice and the view are never sent.
  */
 export type ListenPrefs = {
 	rate: number;
@@ -15,6 +18,8 @@ export type ListenPrefs = {
 	 * chosen on another device replaces it only if chosen later.
 	 */
 	englishChosenAt?: number;
+	/** The view the reader last chose. Not set: full text, as Listen first opens. */
+	view?: ListenViewChoice;
 };
 
 export const LISTEN_PREFS_KEY = "speeedy.listen";
@@ -41,6 +46,11 @@ export const withRate = (prefs: ListenPrefs, rate: number): ListenPrefs => ({
 	...prefs,
 	rate: clampRate(rate),
 });
+
+export const withView = (
+	prefs: ListenPrefs,
+	view: ListenViewChoice,
+): ListenPrefs => ({ ...prefs, view });
 
 const languageKey = (language: string | undefined): string =>
 	baseLanguage(language) ?? "und";
@@ -77,12 +87,14 @@ export function loadPrefs(
 		}
 	}
 	const chosenAt = parsed.englishChosenAt;
+	const view = parsed.view;
 	return {
 		rate: typeof parsed.rate === "number" ? clampRate(parsed.rate) : 1,
 		voices,
 		...(typeof chosenAt === "number" && Number.isFinite(chosenAt)
 			? { englishChosenAt: chosenAt }
 			: {}),
+		...(view === "word" || view === "fulltext" ? { view } : {}),
 	};
 }
 
@@ -97,5 +109,6 @@ export function savePrefs(
 		...(prefs.englishChosenAt === undefined
 			? {}
 			: { englishChosenAt: prefs.englishChosenAt }),
+		...(prefs.view === undefined ? {} : { view: prefs.view }),
 	});
 }

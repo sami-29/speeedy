@@ -39,11 +39,13 @@ import GoTo from "./GoTo.svelte";
 import type { PracticeHandoff } from "./handoff.ts";
 import "./display/display.css";
 import { loadFocusOnPlay, saveFocusOnPlay } from "./focus.ts";
+import { listenView } from "./listen/view-choice.svelte.ts";
 import {
 	DEFAULT_MODE_ID,
 	type ModeId,
 	pausesWhenHidden,
 	readerModes,
+	settingsShown,
 } from "./modes.ts";
 import type { Chapter } from "./navigation.ts";
 import { pauseWhenHidden } from "./pacer/hidden.ts";
@@ -1373,7 +1375,7 @@ const pauseView = $derived(
 		bind:open={() => settingsOpen, (open) => (open ? (settingsOpen = true) : closeSettings())}
 		{settings}
 		onchange={setSettings}
-		used={mode?.settingsUsed ?? []}
+		used={mode ? settingsShown(mode, listenView.current) : []}
 		{modes}
 		{modeSwitch}
 		{muted}
