@@ -269,6 +269,30 @@ test.describe("Listen on the on-device voice", () => {
 		await expect(voiceSelect(page)).not.toHaveValue(KOKORO_URI);
 	});
 
+	test("a browser voice that reports only sentences offers the on-device voice, which brings One word back", async ({
+		page,
+	}) => {
+		await stubSpeech(page);
+		await serveWorker(page, "ok");
+		await openListen(page);
+		await page.getByRole("button", { name: "One word", exact: true }).click();
+		await page.getByRole("button", { name: "Play" }).click();
+		const note = page.getByTestId("listen-sentence-only");
+		await expect(note).toHaveText(
+			"This voice doesn't tell Speeedy which word it's on, so the full text is shown.",
+		);
+		await expect(pane(page)).toBeVisible();
+		await page
+			.getByRole("button", { name: "Get the on-device voice (37.3 MB)" })
+			.click();
+		await expect(voiceSelect(page)).toHaveValue(KOKORO_URI);
+		await expect(page.getByTestId("listen-word")).toBeVisible({
+			timeout: 10_000,
+		});
+		await expect(note).toHaveCount(0);
+		await expect(page.getByTestId("listen-use-device")).toHaveCount(0);
+	});
+
 	for (const viewport of [
 		{ name: "390px", width: 390, height: 844 },
 		{ name: "desktop", width: 1280, height: 800 },

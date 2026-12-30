@@ -7,6 +7,8 @@ import type { Page } from "@playwright/test";
 export type StubConfig = {
 	/** Report a boundary for each word. */
 	boundaries: boolean;
+	/** Voices, by voiceURI, that report no word whatever `boundaries` says. "" is the default voice. */
+	quietVoices: string[];
 	/** Milliseconds each word takes to say. */
 	msPerWord: number;
 	/** The voices appear this long after the page asks, as in Chrome. */
@@ -24,6 +26,7 @@ export type Spoken = {
 
 const DEFAULTS: StubConfig = {
 	boundaries: true,
+	quietVoices: [],
 	msPerWord: 250,
 	voicesAfterMs: 0,
 	missing: false,
@@ -128,7 +131,10 @@ export async function stubSpeech(page: Page, config: Partial<StubConfig> = {}) {
 						...words.map((word, i) =>
 							setTimeout(
 								() => {
-									if (settings.boundaries) {
+									const quiet = settings.quietVoices.includes(
+										utterance.voice?.voiceURI ?? "",
+									);
+									if (settings.boundaries && !quiet) {
 										utterance.onboundary?.({
 											name: "word",
 											charIndex: word.index ?? 0,

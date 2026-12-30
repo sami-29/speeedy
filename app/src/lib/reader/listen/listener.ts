@@ -55,11 +55,20 @@ export type ListenerOptions = {
 	 */
 	seekDelayMs?: number;
 	timers?: Timers;
+	/** The voices this device already knows to report sentences only, by `voiceURI`. */
+	sentenceOnly?: Iterable<string>;
+	/**
+	 * A named voice was found to report sentences only (`false`), or one known for that was
+	 * heard reporting a word (`true`): what to remember on this device. The browser's default
+	 * voice has no name, so what is learned of it lasts for this Listener only.
+	 */
+	onLearn?: (voice: VoiceLike, reportsWords: boolean) => void;
 };
 
 export type Listener = {
 	readonly highlight: Highlight | undefined;
 	readonly status: ListenStatus;
+	/** What is known of the voice speaking now: the one chosen, or the one that took over from it. */
 	readonly wordSync: WordSync;
 	setVoice(voice: VoiceLike | undefined): void;
 	setRate(rate: number): void;
@@ -88,6 +97,21 @@ function frameIndexAt(frames: readonly Frame[], position: Position): number {
 	return low;
 }
 
+const wordSegmenter =
+	typeof Intl !== "undefined" && "Segmenter" in Intl
+		? new Intl.Segmenter(undefined, { granularity: "word" })
+		: undefined;
+
+/** Whether a text has two words or more: a voice that says one word may never report it. */
+function severalWords(text: string): boolean {
+	if (!wordSegmenter) return text.trim().split(/\s+/u).length >= 2;
+	let words = 0;
+	for (const segment of wordSegmenter.segment(text)) {
+		if (segment.isWordLike && ++words >= 2) return true;
+	}
+	return false;
+}
+
 const inFrame = (frame: Frame, position: Position): boolean =>
 	position.block === frame.position.block &&
 	position.offset >= frame.position.offset &&
@@ -106,6 +130,12 @@ type Utterance = {
 	/** Where the spoken text starts, and where the sentence ends, in the block's text. */
 	from: number;
 	to: number;
+	/** The voice saying it: the one asked for, or the one that took over. */
+	by: VoiceLike | undefined;
+	started: boolean;
+	heardWord: boolean;
+	/** Two words or more: a sentence long enough to say whether the voice reports words. */
+	telling: boolean;
 };
 
 /**
@@ -143,9 +173,42 @@ export function createListener(options: ListenerOptions): Listener {
 	const seekDelayMs = options.seekDelayMs ?? 0;
 	/** Whether each voice has sent word boundaries (true) or has not (false). Not asked yet: absent. */
 	const reportsWords = new Map<string, boolean>();
+	/** The named voices remembered on this device as sentence-only, as far as this Listener knows. */
+	const remembered = new Set<string>();
+	for (const uri of options.sentenceOnly ?? []) {
+		reportsWords.set(uri, false);
+		remembered.add(uri);
+	}
 	const subscribers = new Set<() => void>();
 
-	const voiceKey = () => voice?.voiceURI ?? "";
+	const keyOf = (of: VoiceLike | undefined) => of?.voiceURI ?? "";
+	/** The voice speaking now: the one chosen, until another takes over a sentence from it. */
+	let speaking: VoiceLike | undefined = voice;
+	const speakingKey = () => keyOf(speaking);
+
+	const wordSyncOf = (key: string): WordSync => {
+		const known = reportsWords.get(key);
+		return known === undefined ? "unknown" : known ? "word" : "sentence";
+	};
+
+	/** The voice speaking now is `next`, and what is shown follows what is known of it. */
+	const speakingNow = (next: VoiceLike | undefined) => {
+		if (keyOf(next) === speakingKey()) return;
+		const before = wordSyncOf(speakingKey());
+		speaking = next;
+		if (wordSyncOf(speakingKey()) !== before) notify();
+	};
+
+	/** A sentence of two words or more ended and no word was reported: the voice reports sentences only. */
+	const learnSentenceOnly = (said: Utterance) => {
+		const key = keyOf(said.by);
+		if (reportsWords.get(key) === true) return;
+		reportsWords.set(key, false);
+		if (said.by && key !== "" && !remembered.has(key)) {
+			remembered.add(key);
+			options.onLearn?.(said.by, false);
+		}
+	};
 
 	const notify = () => {
 		for (const subscriber of [...subscribers]) subscriber();
@@ -306,9 +369,19 @@ export function createListener(options: ListenerOptions): Listener {
 			return;
 		}
 		const mine = ++token;
-		current = { token: mine, block, from: start, to: end };
+		const said: Utterance = {
+			token: mine,
+			block,
+			from: start,
+			to: end,
+			by: voice,
+			started: false,
+			heardWord: false,
+			telling: severalWords(text),
+		};
+		current = said;
 		resumeAt = { block, offset: start };
-		const knownWords = reportsWords.get(voiceKey());
+		const knownWords = reportsWords.get(speakingKey());
 		setHighlight(
 			knownWords === true
 				? wordHighlight(block, start, frame)
@@ -336,17 +409,25 @@ export function createListener(options: ListenerOptions): Listener {
 			{
 				start() {
 					if (mine !== token || disposed) return;
-					if (reportsWords.get(voiceKey()) === undefined) {
+					said.started = true;
+					if (reportsWords.get(keyOf(said.by)) === undefined) {
 						clearWatchdog();
 						watchdog = timers.set(() => {
 							watchdog = undefined;
 							if (mine !== token || disposed) return;
-							if (reportsWords.get(voiceKey()) === undefined) {
-								reportsWords.set(voiceKey(), false);
+							// Long enough without a word to stop expecting one here; only a sentence
+							// heard to its end is remembered.
+							if (reportsWords.get(keyOf(said.by)) === undefined) {
+								reportsWords.set(keyOf(said.by), false);
 								notify();
 							}
 						}, WATCHDOG_MS);
 					}
+				},
+				voice(by) {
+					if (mine !== token || disposed) return;
+					said.by = by;
+					speakingNow(by);
 				},
 				boundary(charIndex) {
 					if (mine !== token || disposed) return;
@@ -354,10 +435,15 @@ export function createListener(options: ListenerOptions): Listener {
 				},
 				end() {
 					if (mine !== token || disposed) return;
-					const done = current;
 					current = undefined;
 					clearWatchdog();
-					if (done) advanceAfter({ block: done.block, end: done.to });
+					if (said.started && said.telling && !said.heardWord) {
+						const before = wordSyncOf(speakingKey());
+						learnSentenceOnly(said);
+						speaking = said.by;
+						if (wordSyncOf(speakingKey()) !== before) notify();
+					}
+					advanceAfter({ block: said.block, end: said.to });
 				},
 				error(kind) {
 					if (mine !== token || disposed) return;
@@ -376,8 +462,13 @@ export function createListener(options: ListenerOptions): Listener {
 		const offset = said.from + charIndex;
 		if (charIndex < 0 || offset >= said.to) return;
 		clearWatchdog();
-		const wasKnown = reportsWords.get(voiceKey());
-		reportsWords.set(voiceKey(), true);
+		said.heardWord = true;
+		const key = keyOf(said.by);
+		const wasKnown = reportsWords.get(key);
+		const wasShown = wordSyncOf(speakingKey());
+		reportsWords.set(key, true);
+		speaking = said.by;
+		if (remembered.delete(key) && said.by) options.onLearn?.(said.by, true);
 		const all = frames();
 		const index = frameIndexAt(all, { block: said.block, offset });
 		const frame = all[index];
@@ -386,7 +477,7 @@ export function createListener(options: ListenerOptions): Listener {
 		const marked = wordHighlight(said.block, offset, frame);
 		resumeAt = { block: said.block, offset: marked.from };
 		setHighlight(marked);
-		if (wasKnown !== true) notify();
+		if (wasKnown !== true || wasShown !== "word") notify();
 	};
 
 	/** The sentence ended: carry on with the next, or finish the document. */
@@ -474,12 +565,12 @@ export function createListener(options: ListenerOptions): Listener {
 			return status;
 		},
 		get wordSync() {
-			const known = reportsWords.get(voiceKey());
-			return known === undefined ? "unknown" : known ? "word" : "sentence";
+			return wordSyncOf(speakingKey());
 		},
 		setVoice(next) {
 			if (disposed || next === voice) return;
 			voice = next;
+			speaking = next;
 			notify();
 			restart();
 		},

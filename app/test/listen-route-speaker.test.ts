@@ -4,6 +4,7 @@ import {
 	type Speaker,
 	type SpeakHandlers,
 	type SpeakJob,
+	takeOver,
 } from "../src/lib/reader/listen/speaker.ts";
 
 function recording(name: string, log: string[]): Speaker {
@@ -77,5 +78,38 @@ describe("Listen with more than one kind of voice", () => {
 		const { log, speaker } = setup();
 		speaker.cancel();
 		expect(log).toEqual([]);
+	});
+});
+
+describe("a voice that takes over from one that gave way", () => {
+	it("says the sentence with the voice it names, and tells Listen which voice that is", () => {
+		const said: SpeakJob[] = [];
+		const named: (string | undefined)[] = [];
+		const browser: Speaker = {
+			speak: (spoken) => said.push(spoken),
+			cancel: () => {},
+		};
+		const picked = job("", "local-en").voice;
+		const speaker = takeOver(browser, () => picked);
+		speaker.speak(job("One two.", "speeedy:server/af_heart"), {
+			...handlers,
+			voice: (voice) => named.push(voice?.voiceURI),
+		});
+		expect(said.map((spoken) => spoken.voice?.voiceURI)).toEqual(["local-en"]);
+		expect(said[0]?.text).toBe("One two.");
+		expect(named).toEqual(["local-en"]);
+	});
+
+	it("names the browser's default as no voice", () => {
+		const named: (string | undefined)[] = [];
+		const log: string[] = [];
+		const speaker = takeOver(recording("browser", log), () => undefined);
+		speaker.speak(job("One."), {
+			...handlers,
+			voice: (voice) => named.push(voice?.voiceURI),
+		});
+		expect(named).toEqual([undefined]);
+		speaker.cancel();
+		expect(log).toEqual(["browser speak One.", "browser cancel"]);
 	});
 });

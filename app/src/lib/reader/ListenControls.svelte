@@ -29,6 +29,9 @@ let {
 	onsleep = () => {},
 	languageNote = null,
 	sentenceNote = false,
+	sentenceOnly = false,
+	offerDevice = null,
+	onusedevice = () => {},
 	problem = null,
 	device = undefined,
 	ondownload = () => {},
@@ -61,6 +64,11 @@ let {
 	languageNote?: string | null;
 	/** The voice sends no word boundaries, so a sentence is marked. */
 	sentenceNote?: boolean;
+	/** The reader chose the One-word view, and the voice cannot say which word it is on. */
+	sentenceOnly?: boolean;
+	/** The on-device voice, offered with that note: ready to use, or to download first. */
+	offerDevice?: "use" | "download" | null;
+	onusedevice?: () => void;
 	/** What stopped the voice, if something did. */
 	problem?: string | null;
 	/** The on-device voice, where this text and this browser can use it. */
@@ -261,7 +269,11 @@ const share = $derived(
 		{#if languageNote}
 			<p class="caption note text-ink-2" data-testid="listen-note">{languageNote}</p>
 		{/if}
-		{#if sentenceNote && !serverNote}
+		{#if sentenceOnly}
+			<p class="caption note text-ink-2" data-testid="listen-sentence-only">
+				{m.listen_note_sentence_only()}
+			</p>
+		{:else if sentenceNote && !serverNote}
 			<p class="caption note text-ink-2">{m.listen_note_sentence()}</p>
 		{/if}
 		{#if device?.error === "download"}
@@ -276,6 +288,16 @@ const share = $derived(
 			<p class="label note text-red-ink" data-testid="listen-problem">{problem}</p>
 		{/if}
 	</div>
+	<!-- Outside the status region, so the note is announced once and the button never with it. -->
+	{#if offerDevice}
+		<div class="offer">
+			<button type="button" class="ghost" data-testid="listen-use-device" onclick={() => onusedevice()}>
+				{offerDevice === "download" && device
+					? m.listen_note_sentence_download({ size: device.totalLabel.replace(" ", "\u00a0") })
+					: m.listen_note_sentence_use()}
+			</button>
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -427,6 +449,16 @@ const share = $derived(
 
 	.notes {
 		display: grid;
+	}
+
+	.offer {
+		padding-block: 0 var(--spacing-s-1);
+	}
+
+	.offer .ghost {
+		max-width: 100%;
+		text-align: start;
+		text-wrap: balance;
 	}
 
 	.note {

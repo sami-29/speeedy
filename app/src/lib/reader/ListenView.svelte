@@ -70,12 +70,16 @@ import {
 	withVoice,
 } from "./listen/prefs.ts";
 import {
+	loadSentenceOnly,
+	rememberSentenceOnly,
+} from "./listen/sentence-only.ts";
+import {
 	createSleepTimer,
 	createVoiceFade,
 	type SleepChoice,
 	type SleepTimer,
 } from "./listen/sleep.ts";
-import { routeSpeaker, type Speaker } from "./listen/speaker.ts";
+import { routeSpeaker, type Speaker, takeOver } from "./listen/speaker.ts";
 import { stageWord } from "./listen/stage-word.ts";
 import { recordListenPrefs } from "./listen/synced-listen.ts";
 import { listenView } from "./listen/view-choice.svelte.ts";
@@ -117,8 +121,13 @@ let listener: Listener | undefined;
 let sleep: SleepTimer | undefined;
 let sleepChoice = $state<SleepChoice>("off");
 let sleepMinutes = $state<number | null>(null);
-// The view: the running text, or the spoken word alone. Kept on this device only.
-let view = $state<ListenViewChoice>(untrack(() => prefs.view ?? "fulltext"));
+// The view the reader chose: the running text, or the spoken word alone. Kept on this device
+// only. A voice that reports sentences only shows the full text instead, and the choice stays.
+let wanted = $state<ListenViewChoice>(untrack(() => prefs.view ?? "fulltext"));
+/** The One-word view was chosen, and the voice speaking cannot say which word it is on. */
+const sentenceOnly = $derived(wanted === "word" && wordSync === "sentence");
+/** The view on the page. */
+const view = $derived<ListenViewChoice>(sentenceOnly ? "fulltext" : wanted);
 listenView.current = untrack(() => view);
 let playing = $state(false);
 // Paused, the One-word view shows the paused view chosen for RSVP. Like RSVP, it opens on
@@ -154,6 +163,17 @@ const hold = () => (engine.playing ? WORD_HOLD_PX : null);
 $effect(() => {
 	void [wordStage, aids];
 	drawWord();
+});
+
+// The reader shell lists the settings of the view on the page. A view that opens again opens
+// on its word, as when the reader picks it.
+$effect(() => {
+	const now = view;
+	untrack(() => {
+		if (listenView.current === now) return;
+		listenView.current = now;
+		paused = false;
+	});
 });
 
 // The voices that make their own audio play through this, so the sleep timer can fade them.
@@ -341,6 +361,17 @@ const problem = $derived(
 				: null,
 );
 
+/** How the sentence-only note offers the on-device voice: only for English, on a device that runs it. */
+const offerDevice = $derived.by((): "use" | "download" | null => {
+	if (!sentenceOnly || !onDevice || gaveWay !== null) return null;
+	if (device?.phase === "absent") return "download";
+	return device?.phase === "downloaded" ||
+		device?.phase === "loading" ||
+		device?.phase === "ready"
+		? "use"
+		: null;
+});
+
 const deviceNote = $derived(
 	gaveWay === "slow"
 		? m.listen_on_device_slow()
@@ -366,6 +397,12 @@ function speakerFor(
 	device: OnDeviceVoice | undefined,
 ) {
 	const fallback = browser ?? unavailableSpeaker;
+	// A voice that gives way hands its sentence to the browser voice that reads this language,
+	// named, so what this device learns of it is kept under its own name.
+	const browserStandIn = takeOver(
+		fallback,
+		() => pickVoice(voices, language).voice,
+	);
 	const sound = voiceFade.audio;
 	const clock = createAudioClock(() => sound.context);
 	let own: Speaker | undefined;
@@ -377,7 +414,7 @@ function speakerFor(
 				device.render(sentence, speed, signal),
 			audio: sound,
 			clock,
-			fallback,
+			fallback: browserStandIn,
 			onFallback: (reason) => {
 				if (temporary) return;
 				gaveWay = reason;
@@ -394,7 +431,7 @@ function speakerFor(
 			voiceId,
 			audio: sound,
 			clock,
-			fallback: browser,
+			fallback: browser && browserStandIn,
 			onFallback: () => {
 				sampleChoice = null;
 			},
@@ -402,8 +439,8 @@ function speakerFor(
 	let server: { id: string; speaker: Speaker } | undefined;
 	let backup: Speaker | undefined;
 	const deviceFallback = routeSpeaker(() => {
-		if (!deviceReady || device?.state.phase === "failed") return fallback;
-		backup ??= makeDevice(true);
+		if (!deviceReady || device?.state.phase === "failed") return browserStandIn;
+		backup ??= takeOver(makeDevice(true), () => deviceVoice);
 		return backup;
 	});
 	return routeSpeaker((voice) => {
@@ -505,6 +542,9 @@ $effect(() => {
 			voice: choice.voice,
 			rate: prefs.rate,
 			seekDelayMs: SEEK_SETTLE_MS,
+			sentenceOnly: loadSentenceOnly(storage),
+			onLearn: (voice, reportsWords) =>
+				rememberSentenceOnly(storage, voice.voiceURI, reportsWords),
 		}),
 	);
 	listener = made;
@@ -609,12 +649,16 @@ function drawWord() {
 }
 
 function chooseView(next: ListenViewChoice) {
-	if (next === view) return;
-	view = next;
-	listenView.current = next;
+	if (next === wanted) return;
+	wanted = next;
 	// The paused views open on a pause, as in RSVP: the reader asked for the word.
 	paused = false;
 	keepPrefs(withView(prefs, next));
+}
+
+function useDeviceVoice() {
+	if (offerDevice === "download") void downloadVoice();
+	else chooseVoice(KOKORO_VOICE.voiceURI);
 }
 
 function chooseVoice(uri: string | undefined) {
@@ -712,6 +756,9 @@ function changeRate(direction: 1 | -1) {
 			onsleep={(choice) => sleep?.set(choice)}
 			{languageNote}
 			sentenceNote={wordSync === "sentence"}
+			{sentenceOnly}
+			{offerDevice}
+			onusedevice={useDeviceVoice}
 			{problem}
 			device={onDevice ? device : undefined}
 			ondownload={downloadVoice}

@@ -116,7 +116,7 @@ test("switching view while the voice speaks never stops, restarts or skips it", 
 	expect(after[said]?.text).toBe("s2a s2b s2c.");
 });
 
-test("with a voice that reports only sentences, the word stays at each sentence's start", async ({
+test("with a voice that reports only sentences, the word holds at the sentence's start until the full text takes over", async ({
 	page,
 }) => {
 	await openListen(page, { boundaries: false, msPerWord: 400 });
@@ -126,15 +126,16 @@ test("with a voice that reports only sentences, the word stays at each sentence'
 	await expect
 		.poll(
 			async () => {
+				if (await pane(page).isVisible()) return true;
 				const text = (await stageWord(page).textContent()) ?? "";
-				if (seen.at(-1) !== text) seen.push(text);
-				return seen.includes("s3a");
+				if (text && seen.at(-1) !== text) seen.push(text);
+				return false;
 			},
 			{ timeout: 10_000, intervals: [40] },
 		)
 		.toBe(true);
-	// It never moves on its own inside a sentence: only to where the voice starts the next.
-	expect(seen.slice(0, 3)).toEqual(["s1a", "s2a", "s3a"]);
+	// It never moved on its own inside the sentence: no word was guessed.
+	expect(seen).toEqual(["s1a"]);
 });
 
 test("paused, the One-word view shows the paused view chosen for RSVP", async ({

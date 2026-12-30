@@ -28,6 +28,11 @@ export type SpeakHandlers = {
 	end(): void;
 	/** The voice could not go on: the browser blocked it (no user gesture), or it failed. */
 	error(kind: "blocked" | "failed"): void;
+	/**
+	 * Another voice says this sentence than the one asked for: the voice asked for gave way to
+	 * `voice` (undefined: the browser's default). What it reports, or does not, is its own.
+	 */
+	voice?(voice: VoiceLike | undefined): void;
 };
 
 /**
@@ -61,6 +66,27 @@ export function routeSpeaker(
 		},
 		cancel() {
 			last?.cancel();
+		},
+	};
+}
+
+/**
+ * The Speaker a voice gives way to: it says the sentence with the voice `pick` names now
+ * (undefined: the browser's default), and tells Listen it is that voice speaking, so what
+ * it reports, or does not, is never put down to the voice that gave way.
+ */
+export function takeOver(
+	speaker: Speaker,
+	pick: () => VoiceLike | undefined,
+): Speaker {
+	return {
+		speak(job, handlers) {
+			const voice = pick();
+			handlers.voice?.(voice);
+			speaker.speak({ ...job, voice }, handlers);
+		},
+		cancel() {
+			speaker.cancel();
 		},
 	};
 }
