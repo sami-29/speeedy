@@ -3,6 +3,7 @@ import {
 	AI_KINDS,
 	AI_LANGUAGES,
 	AI_MAX_TEXT_CHARS,
+	type AiEffort,
 	type AiErrorCode,
 	type AiKind,
 	type AiOutcome,
@@ -22,6 +23,7 @@ import {
 	REMINDER_MAX_TOKENS,
 	type ReminderAnswer,
 	reminderRequest,
+	THINKING_TOKENS,
 } from "@speeedy/contracts";
 import { clock, requireSession } from "./auth";
 import { entitlementOf } from "./billing/entitlement";
@@ -40,13 +42,19 @@ import { createServerEvents, type ServerEvents } from "./server-events";
 export type AiEnv = Env & {
 	/** The OpenRouter key (ticket 114), a secret. */
 	OPENROUTER_API_KEY?: string;
-	/** The model every request names (ticket 119 picks it). */
+	/** The model requests name (ticket 119 picks it). */
 	AI_MODEL?: string;
 	/** Speeedy's AI spending limit for a calendar month, in US dollars (default 20). */
 	AI_GLOBAL_BUDGET_USD?: string;
 	/** The model's prices, in US dollars per million tokens, for the estimate made before a call. */
 	AI_PROMPT_USD_PER_MILLION?: string;
 	AI_COMPLETION_USD_PER_MILLION?: string;
+	/** Catch me up's own model and prices. Each one left out is the shared one above. */
+	AI_REMINDER_MODEL?: string;
+	AI_REMINDER_PROMPT_USD_PER_MILLION?: string;
+	AI_REMINDER_COMPLETION_USD_PER_MILLION?: string;
+	/** `low` for a reminder model that must think before it answers; anything else is no thinking. */
+	AI_REMINDER_EFFORT?: string;
 	/** Who gets the 50%, 80% and 100% budget emails. */
 	OWNER_EMAIL?: string;
 };
@@ -89,16 +97,40 @@ const positive = (value: string | undefined, fallback: number) => {
 const budgetCap = (env: AiEnv) =>
 	Math.round(positive(env.AI_GLOBAL_BUDGET_USD, DEFAULT_BUDGET_USD) * 1e6);
 
-const pricesOf = (env: AiEnv): Prices => ({
-	prompt: positive(
-		env.AI_PROMPT_USD_PER_MILLION,
-		DEFAULT_PROMPT_USD_PER_MILLION,
-	),
-	completion: positive(
-		env.AI_COMPLETION_USD_PER_MILLION,
-		DEFAULT_COMPLETION_USD_PER_MILLION,
-	),
-});
+/** The model one kind of action uses, how it thinks, and what it costs. */
+type ModelSettings = { model: string; effort: AiEffort; prices: Prices };
+
+function settingsOf(env: AiEnv, kind: AiKind): ModelSettings {
+	const shared: ModelSettings = {
+		model: env.AI_MODEL || DEFAULT_MODEL,
+		effort: "none",
+		prices: {
+			prompt: positive(
+				env.AI_PROMPT_USD_PER_MILLION,
+				DEFAULT_PROMPT_USD_PER_MILLION,
+			),
+			completion: positive(
+				env.AI_COMPLETION_USD_PER_MILLION,
+				DEFAULT_COMPLETION_USD_PER_MILLION,
+			),
+		},
+	};
+	if (kind !== "reminder") return shared;
+	return {
+		model: env.AI_REMINDER_MODEL || shared.model,
+		effort: env.AI_REMINDER_EFFORT === "low" ? "low" : "none",
+		prices: {
+			prompt: positive(
+				env.AI_REMINDER_PROMPT_USD_PER_MILLION,
+				shared.prices.prompt,
+			),
+			completion: positive(
+				env.AI_REMINDER_COMPLETION_USD_PER_MILLION,
+				shared.prices.completion,
+			),
+		},
+	};
+}
 
 /** The most a request can cost, in millionths of a dollar, before the model answers. */
 function estimateOf(body: AiRequest, prices: Prices): number {
@@ -113,8 +145,17 @@ function estimateOf(body: AiRequest, prices: Prices): number {
 }
 
 /** What the smallest request costs: with less than this left, AI is paused. */
-const smallestEstimate = (prices: Prices) =>
-	Math.ceil(Math.min(QUIZ_MAX_TOKENS, REMINDER_MAX_TOKENS) * prices.completion);
+function smallestEstimate(env: AiEnv): number {
+	const quiz = settingsOf(env, "quiz");
+	const reminder = settingsOf(env, "reminder");
+	const thinking = reminder.effort === "low" ? THINKING_TOKENS : 0;
+	return Math.ceil(
+		Math.min(
+			QUIZ_MAX_TOKENS * quiz.prices.completion,
+			(REMINDER_MAX_TOKENS + thinking) * reminder.prices.completion,
+		),
+	);
+}
 
 const calendarMonth = (now: number) => new Date(now).toISOString().slice(0, 7);
 
@@ -161,9 +202,7 @@ async function stateOf(env: AiEnv, now: number): Promise<AiState> {
 		.bind(calendarMonth(now))
 		.first<{ used_microdollars: number }>();
 	const used = row?.used_microdollars ?? 0;
-	return used + smallestEstimate(pricesOf(env)) > budgetCap(env)
-		? "paused"
-		: "on";
+	return used + smallestEstimate(env) > budgetCap(env) ? "paused" : "on";
 }
 
 /** An action counts while it is used, or pending with its lease still running. */
@@ -446,6 +485,7 @@ async function callModel(
 type Task<Answer> = {
 	kind: AiKind;
 	request: AiRequest;
+	prices: Prices;
 	/** The answer the reader may see, or null when it fails the rules. */
 	check(content: string): Answer | null;
 };
@@ -486,7 +526,7 @@ async function runTask<Answer>(
 	const action = heldAction(env, reserved.id);
 	const month = calendarMonth(now);
 	const cap = budgetCap(env);
-	const prices = pricesOf(env);
+	const { prices } = task;
 	const estimate = estimateOf(task.request, prices);
 	const started = Date.now();
 	let sent = false;
@@ -561,12 +601,13 @@ async function runTask<Answer>(
 }
 
 const quizTask = (
-	model: string,
+	{ model, effort, prices }: ModelSettings,
 	passage: string,
 	language: string,
 ): Task<Omit<QuizAnswer, "usage">> => ({
 	kind: "quiz",
-	request: quizRequest({ model, passage, language }),
+	request: quizRequest({ model, passage, language, effort }),
+	prices,
 	check(content) {
 		const checked = checkQuiz(content, passage);
 		return checked.ok ? { questions: checked.questions } : null;
@@ -630,13 +671,19 @@ async function generate(
 		return refuse("language_unsupported");
 	}
 
-	const model = env.AI_MODEL || DEFAULT_MODEL;
+	const settings = settingsOf(env, kind);
 	const task: Task<Omit<QuizAnswer, "usage"> | Omit<ReminderAnswer, "usage">> =
 		kind === "quiz"
-			? quizTask(model, passage, language)
+			? quizTask(settings, passage, language)
 			: {
 					kind,
-					request: reminderRequest({ model, passage, language }),
+					request: reminderRequest({
+						model: settings.model,
+						passage,
+						language,
+						effort: settings.effort,
+					}),
+					prices: settings.prices,
 					check: (content) => checkReminder(content, passage),
 				};
 	return runTask(env, events, signedIn, account, now, request.signal, task);

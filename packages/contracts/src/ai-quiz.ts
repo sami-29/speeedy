@@ -5,6 +5,7 @@
  * the shape asked for, or breaks a rule, is dropped.
  */
 import {
+	type AiEffort,
 	aiRequest,
 	hasForeignLink,
 	isPlainLine,
@@ -73,6 +74,7 @@ export function quizRequest(options: {
 	model: string;
 	passage: string;
 	language: string;
+	effort?: AiEffort;
 }) {
 	if (!isSessionLanguage(options.language))
 		throw new TypeError("A quiz needs a plain language code such as en");
@@ -83,6 +85,7 @@ export function quizRequest(options: {
 		schemaName: "quiz",
 		schema: QUIZ_SCHEMA,
 		maxTokens: QUIZ_MAX_TOKENS,
+		effort: options.effort,
 	});
 }
 

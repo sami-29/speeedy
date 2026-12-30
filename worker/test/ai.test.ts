@@ -526,7 +526,8 @@ describe("POST /api/ai/reminder", () => {
 			{ role: "user", content: passage },
 		]);
 		expect(chats[0]?.body).not.toHaveProperty("tools");
-		expect(chats[0]?.body.max_tokens).toBeLessThanOrEqual(400);
+		// 400 for the reminder and 2,000 for the model's thinking.
+		expect(chats[0]?.body.max_tokens).toBe(2400);
 		expect(aiEvents()).toContainEqual({ kind: "reminder", outcome: "ok" });
 		expect(posthogBodies.join("")).not.toContain("SPOILER_MARK");
 		expect(await spent()).toBe(400);
@@ -539,6 +540,51 @@ describe("POST /api/ai/reminder", () => {
 		expect(await states(accountId)).toEqual(["refunded"]);
 		expect(await spent()).toBe(800);
 		expect(aiEvents()).toEqual([{ kind: "reminder", outcome: "bad_answer" }]);
+	});
+	it("uses its own model, thinking and prices, and leaves Quiz me's alone", async () => {
+		const { cookie } = await signIn("own-model@example.com");
+		const bindings = {
+			AI_REMINDER_MODEL: "fake/careful",
+			AI_REMINDER_EFFORT: "low",
+			AI_REMINDER_PROMPT_USD_PER_MILLION: "100",
+			AI_REMINDER_COMPLETION_USD_PER_MILLION: "1000",
+		};
+		// The dropped call keeps its estimate, which shows the prices used.
+		reply = () => HttpResponse.error();
+		expect((await reminder(cookie, PASSAGE, { bindings })).status).toBe(502);
+		expect(chats[0]?.body).toMatchObject({
+			model: "fake/careful",
+			reasoning: { effort: "low" },
+			max_tokens: 2400,
+		});
+		const reminderEstimate = await spent();
+		expect(reminderEstimate).toBeGreaterThan(2400 * 1000);
+		expect((await quiz(cookie, undefined, { bindings })).status).toBe(502);
+		expect(chats[1]?.body).toMatchObject({
+			model: DEFAULT_MODEL,
+			reasoning: { effort: "none" },
+		});
+		expect((await spent()) - reminderEstimate).toBeLessThan(100_000);
+	});
+	it("uses the shared model, without thinking, when it has no settings of its own", async () => {
+		const { cookie } = await signIn("shared-model@example.com");
+		reply = () =>
+			completion(JSON.stringify({ reminder: "The keeper climbed." }));
+		const response = await reminder(cookie, PASSAGE, {
+			bindings: {
+				AI_MODEL: "fake/shared",
+				AI_REMINDER_MODEL: undefined,
+				AI_REMINDER_EFFORT: undefined,
+				AI_REMINDER_PROMPT_USD_PER_MILLION: undefined,
+				AI_REMINDER_COMPLETION_USD_PER_MILLION: undefined,
+			},
+		});
+		expect(response.status).toBe(200);
+		expect(chats[0]?.body).toMatchObject({
+			model: "fake/shared",
+			reasoning: { effort: "none" },
+			max_tokens: 400,
+		});
 	});
 });
 
@@ -1033,8 +1079,8 @@ describe("the global AI budget", () => {
 	it("sends the 100% email only when AI really is paused, not when one large request doesn't fit", async () => {
 		const { cookie } = await signIn("early-pause@example.com");
 		const bindings = { AI_GLOBAL_BUDGET_USD: "1" };
-		// Room for the smallest request ($0.002) but not a quiz's estimate.
-		await setSpent(995_000);
+		// Room for the smallest request ($0.008) but not for a quiz with its passage.
+		await setSpent(991_900);
 		const tooBig = await quiz(cookie, undefined, { bindings });
 		expect(tooBig.status).toBe(503);
 		expect(mail.map((each) => each.subject)).not.toContain(

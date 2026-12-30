@@ -163,6 +163,16 @@ describe("the model test refuses to start", () => {
 	});
 });
 
+/** The passages a run of this many takes: evenly over the list. */
+const spread = (count: number) =>
+	Array.from(
+		{ length: count },
+		(_, n) =>
+			passages[
+				Math.floor((n * passages.length) / count)
+			] as (typeof passages)[number],
+	);
+
 describe("the model test's cost", () => {
 	it("is printed before the first request", async () => {
 		await start();
@@ -222,7 +232,7 @@ describe("a model test run", () => {
 		const quizzes = chatBodies().filter((body) => body.model !== JUDGE);
 		expect(quizzes).toHaveLength(6);
 		for (const model of [QUICK, BROKEN])
-			for (const passage of passages.slice(0, 3))
+			for (const passage of spread(3))
 				expect(quizzes).toContainEqual(
 					quizRequest({ model, passage: passage.text, language: "en" }),
 				);
@@ -233,6 +243,21 @@ describe("a model test run", () => {
 			expect(body).not.toHaveProperty("tools");
 		}
 		expect(chatBodies().filter((body) => body.model === JUDGE)).toHaveLength(6);
+	});
+
+	it("asks a model to think first only when told to", async () => {
+		await start();
+		expect(await runTest(["--passages", "1", "--effort", "low"])).toBe(0);
+		expect(chatBodies()[0]).toEqual(
+			quizRequest({
+				model: QUICK,
+				passage: passages[0]?.text ?? "",
+				language: "en",
+				effort: "low",
+			}),
+		);
+		expect(await runTest(["--effort", "most"])).not.toBe(0);
+		expect(printed()).toMatch(/--effort must be none or low/);
 	});
 
 	it("says which models pass, and the judge counts against a model", async () => {

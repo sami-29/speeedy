@@ -15,7 +15,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 // The rule modules themselves, not the package index: plain Node runs this file.
-import { type AiRequest, aiRequest, OPENROUTER_EU_API } from "../../src/ai.ts";
+import {
+	type AiEffort,
+	type AiRequest,
+	aiRequest,
+	OPENROUTER_EU_API,
+	THINKING_TOKENS,
+} from "../../src/ai.ts";
 import {
 	checkQuiz,
 	QUIZ_MAX_TOKENS,
@@ -40,7 +46,7 @@ const DEFAULT_LIMIT_USD = 5;
 const PASS_PERCENT = 95;
 const LABELS = 100;
 // The judge has to think before it answers, and its thinking counts toward these.
-const JUDGE_MAX_TOKENS = 3000;
+const JUDGE_MAX_TOKENS = 1000;
 const JUDGE_EXPECTED_TOKENS = 700;
 const TIMEOUT_MS = 120_000;
 /** A rough count, on the high side: English runs nearer four characters a token. */
@@ -88,7 +94,7 @@ type TestKind<Item> = {
 	maxTokens: number;
 	/** What the judge says of each item. An item is good when every answer is yes. */
 	verdicts: readonly { field: string; label: string; ask: string }[];
-	request(model: string, passage: Passage): AiRequest;
+	request(model: string, passage: Passage, effort: AiEffort): AiRequest;
 	check(
 		content: string,
 		passage: Passage,
@@ -120,8 +126,13 @@ const quiz: TestKind<QuizQuestion> = {
 			ask: "the marked option is right and no other option also fits the passage",
 		},
 	],
-	request: (model, passage) =>
-		quizRequest({ model, passage: passage.text, language: passage.language }),
+	request: (model, passage, effort) =>
+		quizRequest({
+			model,
+			passage: passage.text,
+			language: passage.language,
+			effort,
+		}),
 	check: (content, passage) => {
 		const { ok, questions, faults } = checkQuiz(content, passage.text);
 		return { ok, items: questions, faults };
@@ -161,11 +172,12 @@ const reminder: TestKind<string> = {
 			ask: "every statement in the reminder is supported by the passage alone, with no speculation or outside knowledge",
 		},
 	],
-	request: (model, passage) =>
+	request: (model, passage, effort) =>
 		reminderRequest({
 			model,
 			passage: passage.text,
 			language: passage.language,
+			effort,
 		}),
 	check: (content, passage) => {
 		const checked = checkReminder(content, passage.text);
@@ -504,6 +516,7 @@ const USAGE = [
 	"Usage:",
 	"  model-test run --out <dir> [--kind quiz|reminder] [--models a,b,c] [--judge model]",
 	"                 [--limit usd] [--passages n] [--parallel n] [--base-url url]",
+	"                 [--effort none|low]   low: for models that refuse to answer without thinking",
 	"  model-test agreement --out <dir>",
 	"",
 	"run needs OPENROUTER_API_KEY and never runs in CI.",
@@ -538,6 +551,7 @@ async function runCommand(
 				limit: { type: "string", default: String(DEFAULT_LIMIT_USD) },
 				passages: { type: "string" },
 				parallel: { type: "string", default: "4" },
+				effort: { type: "string", default: "none" },
 				out: { type: "string" },
 				"base-url": { type: "string", default: OPENROUTER_EU_API },
 			},
@@ -564,9 +578,13 @@ async function runCommand(
 	const count =
 		values.passages === undefined ? all.length : Number(values.passages);
 	const parallel = Number(values.parallel);
+	const effort: AiEffort = values.effort === "low" ? "low" : "none";
+	const thinking = effort === "low" ? THINKING_TOKENS : 0;
 	const out = values.out;
 	const baseUrl = (values["base-url"] ?? "").replace(/\/+$/, "");
 	const problems = [
+		!["none", "low"].includes(values.effort ?? "") &&
+			"--effort must be none or low.",
 		!out && "--out is needed: the folder the results go in.",
 		!models.length && "--models names no model.",
 		...[...models, judge]
@@ -583,7 +601,11 @@ async function runCommand(
 		io.log(`${problems.join("\n")}\n${USAGE}`);
 		return 2;
 	}
-	const passages = all.slice(0, count);
+	// Fewer than all: spread over the list, which runs from fiction to technical writing.
+	const passages = Array.from(
+		{ length: count },
+		(_, n) => all[Math.floor((n * all.length) / count)] as Passage,
+	);
 	const api = client(baseUrl, key, io);
 	io.log(`Route: ${baseUrl}`);
 
@@ -610,7 +632,7 @@ async function runCommand(
 	const callCost = (price: Price, input: number, output: number) =>
 		input * price.prompt + output * price.completion;
 	const requestInput = (model: string, passage: Passage) =>
-		tokens(JSON.stringify(kind.request(model, passage).messages));
+		tokens(JSON.stringify(kind.request(model, passage, effort).messages));
 	const judgeInput = (passage: Passage) =>
 		tokens(passage.text) +
 		400 +
@@ -619,18 +641,25 @@ async function runCommand(
 		callCost(
 			prices.get(model) as Price,
 			requestInput(model, passage),
-			kind.maxTokens,
+			kind.maxTokens + thinking,
 		);
 	const worstJudge = (passage: Passage) =>
-		callCost(judgePrice, judgeInput(passage), JUDGE_MAX_TOKENS);
+		callCost(
+			judgePrice,
+			judgeInput(passage),
+			JUDGE_MAX_TOKENS + THINKING_TOKENS,
+		);
 	let expected = 0;
 	let worst = 0;
 	for (const model of models)
 		for (const passage of passages) {
 			const price = prices.get(model) as Price;
 			expected +=
-				callCost(price, requestInput(model, passage), kind.expectedTokens) +
-				callCost(judgePrice, judgeInput(passage), JUDGE_EXPECTED_TOKENS);
+				callCost(
+					price,
+					requestInput(model, passage),
+					kind.expectedTokens + (thinking ? 300 : 0),
+				) + callCost(judgePrice, judgeInput(passage), JUDGE_EXPECTED_TOKENS);
 			worst += worstRequest(model, passage) + worstJudge(passage);
 		}
 	io.log(
@@ -673,7 +702,7 @@ async function runCommand(
 			};
 			let content: string | null = null;
 			try {
-				const reply = await api.chat(kind.request(model, passage));
+				const reply = await api.chat(kind.request(model, passage, effort));
 				content = reply.content;
 				result.cost = costOf(reply.usage, price, held);
 			} catch (error) {
@@ -728,7 +757,7 @@ async function runCommand(
 	const lines = [
 		"# Model test",
 		"",
-		`Kind: ${values.kind}. Judge: ${judge}. Route: ${baseUrl}.`,
+		`Kind: ${values.kind}. Judge: ${judge}. Route: ${baseUrl}.${thinking ? " Models think first, at low effort." : ""}`,
 		"",
 	];
 	if (stopped)

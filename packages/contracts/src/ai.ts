@@ -27,6 +27,9 @@ export type ChatMessage = { role: "system" | "user"; content: string };
  */
 export type AiEffort = "none" | "low";
 
+/** Room for the thinking of a model that must think: it counts toward the answer's limit. */
+export const THINKING_TOKENS = 2000;
+
 /** A chat completions request with a fixed-shape answer and no tools. */
 export type AiRequest = {
 	model: string;
@@ -72,7 +75,8 @@ export function aiRequest(options: {
 			},
 		},
 		provider: NO_STORAGE_PROVIDER,
-		max_tokens: options.maxTokens,
+		max_tokens:
+			options.maxTokens + (options.effort === "low" ? THINKING_TOKENS : 0),
 		reasoning: { effort: options.effort ?? "none" },
 	};
 }
