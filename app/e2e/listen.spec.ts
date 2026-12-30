@@ -548,13 +548,44 @@ test.describe("Listen start", () => {
 			})
 			.toBe(1);
 		const sent = events.find((e) => e.event === "listen_start");
-		expect(sent?.properties).toMatchObject({ document_language: "en" });
+		expect(sent?.properties).toMatchObject({
+			document_language: "en",
+			view: "fulltext",
+		});
 		expect(JSON.stringify(sent)).not.toMatch(/fox|rain|sun/i);
 		// Pausing and playing again is not another start.
 		await page.getByRole("button", { name: "Pause" }).click();
 		await page.getByRole("button", { name: "Play" }).click();
 		await page.waitForTimeout(500);
 		expect(events.filter((e) => e.event === "listen_start")).toHaveLength(1);
+	});
+
+	test("says the One-word view when that is the view on the page", async ({
+		page,
+	}) => {
+		await stubSpeech(page);
+		const events: { event: string; properties: Record<string, unknown> }[] = [];
+		await page.route("**/api/e", async (route) => {
+			const body = route.request().postDataJSON() as { events: typeof events };
+			events.push(...body.events);
+			await route.fulfill({ status: 204 });
+		});
+		await startPasted(page, ENGLISH);
+		await page.getByRole("button", { name: "Pause" }).click();
+		await modeButton(page, "Listen").click();
+		await expect(pane(page)).toBeVisible();
+		await page.getByRole("button", { name: "One word", exact: true }).click();
+		await page.getByRole("button", { name: "Play", exact: true }).click();
+		await expect
+			.poll(() => events.filter((e) => e.event === "listen_start").length, {
+				timeout: 10_000,
+			})
+			.toBe(1);
+		const sent = events.find((e) => e.event === "listen_start");
+		expect(sent?.properties).toMatchObject({
+			document_language: "en",
+			view: "word",
+		});
 	});
 });
 

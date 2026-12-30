@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The line under the home page headline now says you can listen along and that Speeedy keeps your place. Speeedy also counts, anonymously, whether Listen started on the full text or on one word at a time.
 - With each text keeping its own speed: "Set WPM" in the Command Palette works with no text open and sets your usual speed. "Reset all settings" also clears the open text's own speed. A Preset with a speed changes only the open text's speed. When you make a Share Link for a text already in your Library, it offers that text's speed.
 - In RSVP's paused full text, tapping a word now takes you to the start of its sentence, so you read it whole. Reading stays paused until you press Play. In Pacer and Listen a tap still goes to the word you tapped.
 - Plus no longer lists "Priority feedback & roadmap", and the home page no longer says Plus readers help choose what is built next.

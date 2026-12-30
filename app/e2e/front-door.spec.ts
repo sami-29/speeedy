@@ -301,6 +301,19 @@ test.describe("paste or drop box", () => {
 	});
 });
 
+test("the home page line says what Speeedy helps with, with no speed claim", async ({
+	page,
+}) => {
+	await openHydrated(page, "/");
+	await expect(
+		page.getByRole("heading", { level: 1, name: "Read anything faster." }),
+	).toBeVisible();
+	const lead = page.locator("p.lead").first();
+	await expect(lead).toContainText("listen along");
+	await expect(lead).toContainText("keeps your place");
+	await expect(lead).not.toContainText(/\d|study|studies|times faster/i);
+});
+
 for (const width of [320, 390]) {
 	test(`home fits at 200% text on a ${width}px phone`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 844 });

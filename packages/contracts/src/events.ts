@@ -240,8 +240,11 @@ const DECLARED_EVENTS = {
 		kind: "product",
 		schemaVersion: 1,
 		description:
-			"A reader started Listen on a text. Carries the text's language as one of a fixed list (`other` for the rest) and nothing else: no voice, no title, no text.",
-		props: { document_language: { kind: "enum", values: LISTEN_LANGUAGES } },
+			"A reader started Listen on a text. Carries the text's language as one of a fixed list (`other` for the rest) and which view was on the page at the first Play, the full text or one word (left out by an older open app). Nothing else: no voice, no title, no text.",
+		props: {
+			document_language: { kind: "enum", values: LISTEN_LANGUAGES },
+			view: { kind: "enum", values: ["fulltext", "word"], optional: true },
+		},
 	},
 	session_started: {
 		origin: "client",

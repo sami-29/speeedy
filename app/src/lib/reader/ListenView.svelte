@@ -593,6 +593,7 @@ $effect(() => {
 			started = true;
 			trackEvent("listen_start", {
 				document_language: listenLanguage(untrack(() => language)),
+				view: untrack(() => view),
 			});
 		}),
 	);
