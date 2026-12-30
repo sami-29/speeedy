@@ -16,7 +16,12 @@ import {
 	SESSION_SOURCES,
 	SURFACES,
 } from "./activation.ts";
-import { AI_KINDS, AI_OUTCOMES } from "./ai-service.ts";
+import {
+	AI_KINDS,
+	AI_OUTCOMES,
+	BAD_QUESTION_REASONS,
+	QUIZ_SCORE_BANDS,
+} from "./ai-service.ts";
 import { GOAL_MINUTES_BUCKETS, STREAK_DAYS_BUCKETS } from "./daily-goal.ts";
 import {
 	experimentProps,
@@ -235,6 +240,22 @@ const DECLARED_EVENTS = {
 		description:
 			"A reader showed the text again in Check yourself, counted once for each part read. Carries which way they chose (typing, filling in blanks or just thinking) and nothing about what they wrote, how much, or how it compared.",
 		props: { way: { kind: "enum", values: ["type", "blanks", "think"] } },
+	},
+	quiz_finished: {
+		origin: "client",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"A reader left Quiz me after answering, counted once for each quiz. Carries how much was right as a band (up to 40%, 41 to 79%, 80 to 99% or all) and nothing about the questions, the answers or the text.",
+		props: { score_band: { kind: "enum", values: QUIZ_SCORE_BANDS } },
+	},
+	quiz_bad_question: {
+		origin: "client",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"A reader threw a question out of their Quiz me score. Carries the reason they chose (wrong answer, unclear or not in the text) and nothing about the question or the text.",
+		props: { reason: { kind: "enum", values: BAD_QUESTION_REASONS } },
 	},
 	listen_start: {
 		origin: "client",

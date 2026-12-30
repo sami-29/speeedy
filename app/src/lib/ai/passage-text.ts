@@ -2,6 +2,8 @@ import type { Position } from "@speeedy/contracts";
 import {
 	AI_LANGUAGES,
 	AI_MAX_TEXT_CHARS,
+	blockText,
+	type Document,
 	findQuote,
 	normalizeLanguageTag,
 } from "@speeedy/contracts";
@@ -125,4 +127,36 @@ export function evidencePosition(
 		if (at >= 0) return { block: part.block, offset: part.offset + at };
 	}
 	return undefined;
+}
+
+/**
+ * A place a saved quiz kept for a proving sentence, when the document still has that sentence
+ * there, word for word (ignoring only spacing and quote style). Nothing when it does not, so
+ * the reader is shown the sentence without a link rather than one that leads somewhere else.
+ */
+export function placeStillHolds(
+	doc: Pick<Document, "blocks">,
+	at: Position | null | undefined,
+	evidence: string,
+): Position | undefined {
+	if (!at || !Number.isInteger(at.block) || !Number.isInteger(at.offset))
+		return undefined;
+	if (at.block < 0 || at.offset < 0) return undefined;
+	const block = doc.blocks[at.block];
+	if (!block || evidence.trim() === "") return undefined;
+	const text = blockText(block);
+	if (at.offset >= text.length) return undefined;
+	const window = text.slice(at.offset, at.offset + evidence.length * 2 + 40);
+	const found = findQuote(window, evidence);
+	return found !== null && window.startsWith(found) ? at : undefined;
+}
+
+/** The first words of a text, to tell one saved quiz from another: one line, cut at a word. */
+export function leadOf(text: string, max = 80): string {
+	const flat = text.replace(/\s+/g, " ").trim();
+	const letters = Array.from(flat);
+	if (letters.length <= max) return flat;
+	const cut = letters.slice(0, max).join("");
+	const space = cut.lastIndexOf(" ");
+	return `${(space > max / 4 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }

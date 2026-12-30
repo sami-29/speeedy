@@ -368,7 +368,7 @@ describe("achievements", () => {
 			kind: "sprints",
 			scores: {},
 		}));
-		const other = ["lesson", "quiz", "typing"].map((kind, i) => ({
+		const other = ["lesson", "quiz", "quiz-me", "typing"].map((kind, i) => ({
 			id: kind,
 			completedAt: 9 + i,
 			kind,

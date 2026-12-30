@@ -107,6 +107,8 @@ let session = $state.raw<{
 	practice?: PracticeHandoff["practice"];
 	/** The language tag the text is read in, `und` when unknown. */
 	language: string;
+	/** The content hash of a document in the Library, which saved quizzes are kept under. */
+	contentHash?: string;
 }>();
 
 /** Reading starts from the Position the Library holds, unless that was the end. */
@@ -202,6 +204,7 @@ function show(
 		document,
 		chapters,
 		practice: place?.practice,
+		contentHash: kept?.contentHash,
 		reading: startReading({
 			timeline: built.timeline,
 			settings,
@@ -458,6 +461,7 @@ async function leave() {
 		<ReaderShell
 			reading={session.reading}
 			doc={session.document}
+			contentHash={session.contentHash}
 			chapters={session.chapters}
 			title={session.title}
 			source={session.source}

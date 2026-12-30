@@ -174,6 +174,28 @@ Sent by: the app. Schema version 1.
 | `way` | one of `type`, `blanks`, `think` | yes |
 | `exp_pipeline_check` | one of `off`, `on` | no |
 
+## `quiz_finished`
+
+A reader left Quiz me after answering, counted once for each quiz. Carries how much was right as a band (up to 40%, 41 to 79%, 80 to 99% or all) and nothing about the questions, the answers or the text.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `score_band` | one of `0-40`, `41-79`, `80-99`, `100` | yes |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
+## `quiz_bad_question`
+
+A reader threw a question out of their Quiz me score. Carries the reason they chose (wrong answer, unclear or not in the text) and nothing about the question or the text.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `reason` | one of `wrong_answer`, `unclear`, `not_in_text` | yes |
+| `exp_pipeline_check` | one of `off`, `on` | no |
+
 ## `listen_start`
 
 A reader started Listen on a text. Carries the text's language as one of a fixed list (`other` for the rest) and nothing else: no voice, no title, no text.

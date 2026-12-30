@@ -84,6 +84,7 @@ import { clampWpm } from "./wpm.ts";
 let {
 	reading,
 	doc,
+	contentHash,
 	chapters,
 	title,
 	source,
@@ -99,6 +100,8 @@ let {
 	reading: Reading;
 	/** The text being read, for the seek bar and the paused text. */
 	doc: Document;
+	/** The document's content hash when it is in the Library: saved quizzes are kept under it. */
+	contentHash?: string;
 	/** Its chapters, from the headings. */
 	chapters: readonly Chapter[];
 	title: string | null;
@@ -1231,6 +1234,11 @@ const pauseView = $derived(
 	<CheckPanel
 		bind:this={checkPanel}
 		passage={checking.passage}
+		{doc}
+		{contentHash}
+		wpm={settings.wpm}
+		{usesWpm}
+		onwpm={setWpm}
 		{frequencies}
 		finished={checking.kind === "finish"}
 		{language}

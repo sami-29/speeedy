@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { Position } from "@speeedy/contracts";
+import type { Document, Position } from "@speeedy/contracts";
 import { onMount, tick } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { quizOffered } from "../ai/prefs.ts";
@@ -18,10 +18,15 @@ import { markedParts, sharedWords } from "./shared-words.ts";
 
 let {
 	passage,
+	doc,
+	contentHash,
+	wpm,
+	usesWpm,
 	frequencies,
 	finished,
 	language,
 	aiHidden,
+	onwpm,
 	onfinish,
 	onclose,
 	oncontinue,
@@ -31,6 +36,13 @@ let {
 }: {
 	/** The text just read, for the amount and for showing it again. */
 	passage: Passage;
+	/** The document, so a saved quiz can place its proving sentences again. */
+	doc: Pick<Document, "blocks">;
+	/** Its content hash, which saved quizzes are kept under, or none. */
+	contentHash: string | undefined;
+	/** The reader's speed, and whether this Reading Mode has one. */
+	wpm: number;
+	usesWpm: boolean;
 	frequencies: ReadonlyMap<string, number> | undefined;
 	/** Whether the reader reached the end: there is nothing left to keep reading. */
 	finished: boolean;
@@ -38,6 +50,8 @@ let {
 	language: string;
 	/** Whether "Hide AI features" is on: no AI choice is shown. */
 	aiHidden: boolean;
+	/** Quiz me's suggested speed, taken or undone. */
+	onwpm: (wpm: number) => void;
 	/** "Show the text": the check is done, this way. */
 	onfinish: (way: CheckWay) => void;
 	/** Close and Escape: back to the button. */
@@ -62,6 +76,9 @@ let preferred = $state(loadCheckWay(deviceStorage()));
 // Quiz me is chosen for this visit only: it is never the way a panel opens in, so a reader
 // without Plus is not met by its offer every time.
 let quizChosen = $state(false);
+// A quiz being made, answered or marked stays in the panel, hidden, while the reader tries
+// another way: it is still there when they come back. Before that, coming back looks at the
+// plan and the count afresh.
 let quizView = $state<ReturnType<typeof QuizMeView>>();
 let guesses = $state<string[]>([]);
 let answer = $state("");
@@ -221,18 +238,26 @@ async function stop() {
 						{/each}
 					</div>
 				</div>
-			{:else if way === "quiz"}
-				<QuizMeView
-					bind:this={quizView}
-					{passage}
-					{language}
-					{finished}
-					{onjump}
-					{oncontinue}
-					{onagain}
-				/>
-			{:else}
+			{:else if way === "think"}
 				<p class="lead text-ink-2">{m.check_think_task()}</p>
+			{/if}
+			{#if quizShown && (way === "quiz" || quizView?.started())}
+				<div hidden={way !== "quiz"}>
+					<QuizMeView
+						bind:this={quizView}
+						{passage}
+						{doc}
+						{contentHash}
+						{language}
+						{finished}
+						{wpm}
+						{usesWpm}
+						{onwpm}
+						{onjump}
+						{oncontinue}
+						{onagain}
+					/>
+				</div>
 			{/if}
 			{#if way !== "quiz"}
 				<div class="actions">

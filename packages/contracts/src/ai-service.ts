@@ -77,6 +77,18 @@ export type AiUsage = {
 /** `POST /api/ai/quiz` with `{ passage, language }`: five questions that passed every rule. */
 export type QuizAnswer = { questions: QuizQuestion[]; usage: AiUsage };
 
+/** Why a reader threw a question out of their score. Only this is sent, never the question. */
+export const BAD_QUESTION_REASONS = [
+	"wrong_answer",
+	"unclear",
+	"not_in_text",
+] as const;
+export type BadQuestionReason = (typeof BAD_QUESTION_REASONS)[number];
+
+/** How much of a finished quiz was right, as a band: never the exact count. */
+export const QUIZ_SCORE_BANDS = ["0-40", "41-79", "80-99", "100"] as const;
+export type QuizScoreBand = (typeof QUIZ_SCORE_BANDS)[number];
+
 /** The outcomes the `ai_action` event carries: counts only, never text. */
 export const AI_OUTCOMES = [
 	"ok",

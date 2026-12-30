@@ -1,235 +1,33 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { type AiState, type AiUsage, planSnapshot } from "@speeedy/contracts";
-import { openHydrated } from "./hydrated.ts";
 import { settled } from "./motion.ts";
+import {
+	again,
+	answerAll,
+	button,
+	check,
+	choice,
+	consented,
+	FRENCH,
+	holdQuiz,
+	inPanel,
+	open,
+	openQuiz,
+	panel,
+	placeWord,
+	quizFrom,
+	readFor,
+	sentencesOfPicks,
+	standIn,
+	TAGS,
+	usageOf,
+	visibleMotion,
+	type World,
+	wordOf,
+} from "./quiz-world.ts";
+
 import { settings } from "./settings-panel.ts";
 import { type Family, saveTheme } from "./theme.ts";
-
-const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
-
-/** `The traveller p4s2 ...` is the 3rd sentence of the 5th paragraph, 15 words each. */
-const sentence = (p: number, s: number) =>
-	`The traveller p${p}s${s} walked along the old road and saw that the river was wide.`;
-const paragraph = (p: number) =>
-	Array.from({ length: 7 }, (_, s) => sentence(p, s)).join(" ");
-// 30 paragraphs of 105 words: 12 minutes at 250 WPM, enough for every flow below.
-const TRAVEL = Array.from({ length: 30 }, (_, p) => paragraph(p)).join("\n\n");
-const FRENCH = Array.from({ length: 30 }, (_, p) =>
-	Array.from(
-		{ length: 7 },
-		(_, s) =>
-			`Le voyageur p${p}s${s} marchait le long de la vieille route et il a vu que la rivière était large.`,
-	).join(" "),
-).join("\n\n");
-
-const PLUS = planSnapshot({
-	entitlement: { plan: "plus", status: "active" },
-});
-const FREE = planSnapshot(null);
-const RESETS = Date.UTC(2027, 0, 1);
-const usageOf = (used: number, state: AiState = "on"): AiUsage => ({
-	used,
-	limit: 60,
-	resetsAt: RESETS,
-	state,
-});
-
-type Body = { passage: string; language: string };
-type World = {
-	plan: "plus" | "free" | "down";
-	usage: AiUsage | "down";
-	quiz: (body: Body, call: number) => [number, unknown];
-	/** The quiz route answers when this settles. */
-	hold?: Promise<void>;
-};
-
-const sentencesOf = (passage: string) =>
-	[...passage.matchAll(/The traveller p\d+s\d+ [^.]*\./g)].map(
-		(found) => found[0],
-	);
-
-/** Five questions whose proving sentences are in `passage`. */
-function quizFrom(
-	passage: string,
-	usage: AiUsage,
-	twist: (question: Record<string, unknown>, i: number) => void = () => {},
-) {
-	const found = sentencesOf(passage);
-	const picks = [0, 3, 10, 17, found.length - 1];
-	return {
-		questions: picks.map((at, i) => {
-			const evidence = found[at] ?? "";
-			const question: Record<string, unknown> = {
-				q: `Question ${i + 1}: which road did traveller ${/p\d+s\d+/.exec(evidence)?.[0]} walk along?`,
-				options: [
-					"Along the old road",
-					"Over the hill",
-					"Under the bridge",
-					"Through the town",
-				],
-				answer: 0,
-				evidence,
-			};
-			twist(question, i);
-			return question;
-		}),
-		usage,
-	};
-}
-
-/** A stand-in for the Worker: the plan, the usage and the quiz route. Nothing leaves the page. */
-async function standIn(page: Page, start: Partial<World> = {}) {
-	const world: World = {
-		plan: "plus",
-		usage: usageOf(14),
-		quiz: (body) => [200, quizFrom(body.passage, usageOf(15))],
-		...start,
-	};
-	const seen = {
-		plan: 0,
-		usage: 0,
-		quiz: [] as Body[],
-		answered: 0,
-		aborted: 0,
-		/** Requests that carried the reader's text anywhere but the quiz route. */
-		leaks: [] as string[],
-	};
-	await page.route("**/api/plan", async (route) => {
-		seen.plan++;
-		if (world.plan === "down") return route.abort();
-		return route.fulfill({
-			status: 200,
-			contentType: "application/json",
-			body: JSON.stringify(world.plan === "plus" ? PLUS : FREE),
-		});
-	});
-	await page.route("**/api/ai/usage", async (route) => {
-		seen.usage++;
-		if (world.usage === "down") return route.abort();
-		return route.fulfill({
-			status: 200,
-			contentType: "application/json",
-			body: JSON.stringify(world.usage),
-		});
-	});
-	await page.route("**/api/ai/quiz", async (route) => {
-		const body = route.request().postDataJSON() as Body;
-		seen.quiz.push(body);
-		await world.hold;
-		const [status, answer] = world.quiz(body, seen.quiz.length);
-		try {
-			await route.fulfill({
-				status,
-				contentType: "application/json",
-				body: JSON.stringify(answer),
-			});
-		} catch {
-			// The page gave up on the request: that is the point of some tests.
-		}
-		seen.answered++;
-	});
-	page.on("requestfailed", (request) => {
-		if (request.url().endsWith("/api/ai/quiz")) seen.aborted++;
-	});
-	page.on("request", (request) => {
-		if (request.url().endsWith("/api/ai/quiz")) return;
-		if ((request.postData() ?? "").includes("The traveller"))
-			seen.leaks.push(request.url());
-	});
-	return { world, seen };
-}
-
-/** Holds the quiz route's answer until the returned function is called. */
-function holdQuiz(world: World) {
-	let release = () => {};
-	world.hold = new Promise<void>((resolve) => {
-		release = resolve;
-	});
-	return () => {
-		release();
-		world.hold = undefined;
-	};
-}
-
-/** The reader has said yes before, on this device. */
-async function consented(page: Page) {
-	await page.addInitScript(() =>
-		localStorage.setItem("speeedy.ai.consent", "true"),
-	);
-}
-
-const button = (page: Page, name: string) =>
-	page.getByRole("button", { name, exact: true });
-const check = (page: Page) => page.getByTestId("check-open");
-const panel = (page: Page) => page.getByTestId("check-panel");
-const inPanel = (page: Page, name: string) =>
-	panel(page).getByRole("button", { name, exact: true });
-const choice = (page: Page, name: string) => inPanel(page, name);
-
-async function open(page: Page, text = TRAVEL) {
-	await page.clock.install();
-	await openHydrated(page, "/reader");
-	await page.getByRole("textbox", { name: "Text to read" }).fill(text);
-	await button(page, "Start").click();
-	await expect(page.getByTestId("word")).toHaveText(/\S/);
-	await expect(button(page, "Play")).toBeVisible();
-}
-
-async function readFor(page: Page, time: string) {
-	await button(page, "Play").click();
-	await expect(button(page, "Pause")).toBeVisible();
-	await page.clock.fastForward(time);
-	await button(page, "Pause").click();
-	await expect(button(page, "Play")).toBeVisible();
-}
-
-async function placeWord(page: Page): Promise<number> {
-	const text = (await page.getByTestId("word-count").textContent()) ?? "";
-	return Number(text.split("/")[0]?.replace(/[^\d]/g, ""));
-}
-
-/** Reads for three minutes, opens Check yourself and chooses Quiz me. */
-async function openQuiz(page: Page) {
-	await open(page);
-	await readFor(page, "03:10");
-	await check(page).click();
-	await choice(page, "Quiz me").click();
-}
-
-/** Leaves Quiz me and comes back, so it looks at the plan and the usage afresh. */
-async function again(page: Page) {
-	await choice(page, "Type it").click();
-	await choice(page, "Quiz me").click();
-}
-
-async function answerAll(page: Page, right = 3) {
-	const questions = page.getByTestId("quiz-question");
-	await expect(questions).toHaveCount(5);
-	for (let i = 0; i < 5; i++) {
-		await questions
-			.nth(i)
-			.getByRole("radio")
-			.nth(i < right ? 0 : 1)
-			.check();
-	}
-	await inPanel(page, "See my result").click();
-}
-
-/** The word number a proving sentence starts at, from its own marker. */
-const wordOf = (evidence: string) => {
-	const [, p, s] = /p(\d+)s(\d+)/.exec(evidence) ?? [];
-	return Number(p) * 105 + Number(s) * 15 + 1;
-};
-
-const visibleMotion = (page: Page) =>
-	panel(page).evaluate(
-		(el) =>
-			el
-				.getAnimations({ subtree: true })
-				.filter((each) => Number(each.effect?.getComputedTiming().duration) > 1)
-				.length,
-	);
 
 test.describe("Quiz me", () => {
 	test("asks first, makes the quiz from the passage, shows each proof, and the jump can be undone", async ({
@@ -711,8 +509,9 @@ test.describe("Quiz me", () => {
 			"<script>window.__pwned=2</script>",
 		);
 		// That sentence is not in the passage: shown, with no link.
-		await expect(results.nth(2).getByRole("button")).toHaveCount(0);
-		await expect(results.nth(1).getByRole("button")).toHaveCount(1);
+		const jump = { name: "Go to this sentence in the text" };
+		await expect(results.nth(2).getByRole("button", jump)).toHaveCount(0);
+		await expect(results.nth(1).getByRole("button", jump)).toHaveCount(1);
 		await expect(panel(page).locator("img, script, b, i")).toHaveCount(0);
 		expect(
 			await page.evaluate(
@@ -750,6 +549,9 @@ test.describe("Quiz me", () => {
 		await expect(
 			panel(page).getByRole("heading", { name: "Your answers" }),
 		).toBeFocused();
+		// Every answer was right: the suggested speed comes first, and is not taken by the walk.
+		await page.keyboard.press("Tab");
+		await expect(inPanel(page, "Use 260 WPM")).toBeFocused();
 		await page.keyboard.press("Tab");
 		await expect(
 			panel(page)
@@ -780,12 +582,6 @@ test.describe("Quiz me", () => {
 		await expect(panel(page).getByRole("listitem")).toHaveCount(5);
 	});
 });
-
-/** The proving sentences the stand-in picks from a passage, in order. */
-function sentencesOfPicks(passage: string) {
-	const found = sentencesOf(passage);
-	return [0, 3, 10, 17, found.length - 1].map((at) => found[at] ?? "");
-}
 
 const stopped = (page: Page) => page.getByTestId("quiz-stopped");
 

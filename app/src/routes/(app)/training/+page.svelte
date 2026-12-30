@@ -7,6 +7,7 @@ import { CoursePlan } from "#lib/training/course/plan.svelte.ts";
 import { dayLabel } from "#lib/training/date.ts";
 import { trainingDrills } from "#lib/training/registry.ts";
 import { trainingHistory } from "#lib/training/results.svelte.ts";
+import TrendSection from "#lib/training/TrendSection.svelte";
 import { buildTrend } from "#lib/training/trend.ts";
 
 // The Training hub: every drill in the registry, its latest result, and the way to it. A
@@ -49,6 +50,10 @@ const plan = new CoursePlan();
 $effect(() => {
 	if (next?.needsPlus) void plan.check();
 });
+
+// Quiz me's scores have a trend of their own, apart from the Drills. It shows once there is one,
+// and stays for a reader whose Plus ended.
+const quizTrend = $derived(results && buildTrend(results, "quiz-me"));
 
 const latest = $derived(
 	new Map(
@@ -112,6 +117,20 @@ const latest = $derived(
 			</a>
 		</div>
 	{/each}
+
+	{#if quizTrend && quizTrend.count > 0}
+		<h2 class="title mt-s-3">{m.training_quiz_name()}</h2>
+		<div class="rule-heavy pt-s-2" data-testid="hub-quiz-me">
+			<p class="label max-w-[52ch]">{m.training_quiz_about()}</p>
+		</div>
+		<TrendSection
+			testid="quiz-me"
+			trend={quizTrend}
+			countText={(total) => m.training_quiz_count({ count: total })}
+			chartLabel={(total, latest) => m.training_quiz_chart_label({ count: total, latest })}
+			chartNote={m.training_quiz_chart_note()}
+		/>
+	{/if}
 </div>
 
 <style>
