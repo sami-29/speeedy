@@ -35,3 +35,12 @@ export const isTextSpeedTime = (value: unknown): value is number =>
 export const isTextSpeedPair = (wpm: unknown, changedAt: unknown): boolean =>
 	(wpm === undefined && changedAt === undefined) ||
 	((wpm === null || isTextSpeed(wpm)) && isTextSpeedTime(changedAt));
+
+/**
+ * The time to stamp a speed change made at `now`: a whole millisecond the account takes, so a
+ * clock with a fraction, at 0 or before, or past the last Date, never stops Sync.
+ */
+export const speedTimeAt = (now: number): number => {
+	if (Number.isNaN(now)) return 1;
+	return Math.min(LATEST_TIME, Math.max(1, Math.floor(now)));
+};

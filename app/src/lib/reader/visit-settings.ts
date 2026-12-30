@@ -92,12 +92,14 @@ export function editVisit(
 }
 
 /**
- * Whether to offer "Use for new texts too": the open text has a speed of its own that is not
- * the Usual Speed, and no Share Link speed is on for the visit.
+ * Whether to offer "Use for new texts too": the speed in use is the open text's own, it is not
+ * the Usual Speed, and no Share Link speed is on for the visit. A page Preset's speed is the
+ * visit's, not the text's.
  */
 export function offersUsualSpeed(state: VisitState): boolean {
 	return (
 		state.text !== null &&
+		state.active.wpm === state.text &&
 		!state.overridden.includes("wpm") &&
 		state.active.wpm !== state.saved.wpm
 	);

@@ -180,6 +180,31 @@ test("a Share Link's speed lasts for the visit, and a change after it stays with
 	await expect(speed(page)).toHaveText("430 WPM");
 });
 
+test("a text opened from the palette after a Share Link shows no link cue", async ({
+	page,
+}) => {
+	await paste(page, TEXTBOOK);
+	await page.goto(`/s?wpm=420#${payloadFor(NOVEL)}`);
+	await expect(page).toHaveURL(/\/reader$/);
+	await expect(speed(page)).toHaveText("420 WPM");
+	await page.keyboard.press("/");
+	const dialog = page.getByRole("dialog", { name: "Command palette" });
+	await expect(dialog).toBeVisible();
+	await page.keyboard.type("Textbook");
+	await dialog
+		.getByRole("option", { name: /Textbook/ })
+		.first()
+		.click();
+	await expect(page.getByTestId("word")).toHaveText(/Textbook|w\d+/);
+	// Its own speed, and the reader's buttons: the link's hint was for the link's text.
+	await expect(speed(page)).toHaveText("250 WPM");
+	await expect(
+		page.getByRole("button", { name: "Reset to yours" }),
+	).toHaveCount(0);
+	await nudge(page, 1);
+	await expect(usualButton(page)).toBeVisible();
+});
+
 test("making a Share Link offers the speed of the text being shared", async ({
 	page,
 }) => {
@@ -195,6 +220,24 @@ test("making a Share Link offers the speed of the text being shared", async ({
 	await box.fill(NOVEL);
 	await expect(page.getByText("Include reading speed (180 WPM)")).toBeVisible();
 	await page.getByRole("checkbox", { name: /Include reading speed/ }).check();
+	await page.getByRole("button", { name: "Create Share Link" }).click();
+	await expect(
+		page.getByRole("textbox", { name: "Share Link", exact: true }),
+	).toHaveValue(/wpm=180/);
+});
+
+test("a Share Link created straight after pasting still carries the text's own speed", async ({
+	page,
+}) => {
+	await paste(page, NOVEL);
+	await nudge(page, -7);
+	await expect(speed(page)).toHaveText("180 WPM");
+	await page.getByRole("button", { name: "New text", exact: true }).click();
+
+	await page.goto("/s");
+	await page.getByRole("checkbox", { name: /Include reading speed/ }).check();
+	// Created before the 300 ms lookup would have run.
+	await page.getByRole("textbox", { name: "Text to share" }).fill(NOVEL);
 	await page.getByRole("button", { name: "Create Share Link" }).click();
 	await expect(
 		page.getByRole("textbox", { name: "Share Link", exact: true }),

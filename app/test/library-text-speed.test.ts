@@ -273,6 +273,21 @@ describe("a clock ahead of this device's", () => {
 		expect(set).toMatchObject({ wpm: 300, wpmChangedAt: 9_000_001 });
 	});
 
+	it("lets an earlier edit from another tab, written later, lose to the later one", async () => {
+		const meta = await add("one two three");
+		clock = 5_000;
+		// Tab B set 400 at 4_500 and wrote it as it closed; tab A's 300, set at 4_000, lands after.
+		await store.setTextSpeed(meta.id, 400, undefined, { changedAt: 4_500 });
+		await store.setTextSpeed(meta.id, 300, undefined, { changedAt: 4_000 });
+		expect(await store.get(meta.id)).toMatchObject({
+			wpm: 400,
+			wpmChangedAt: 4_500,
+		});
+		// A later edit still wins.
+		await store.setTextSpeed(meta.id, 350, undefined, { changedAt: 4_800 });
+		expect((await store.get(meta.id))?.wpm).toBe(350);
+	});
+
 	it("lets a change kept from a page that went away lose to a later one", async () => {
 		const meta = await add("one two three");
 		clock = 5_000;

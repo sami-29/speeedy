@@ -8,7 +8,7 @@ import {
 } from "../src/lib/library/store.ts";
 import {
 	createTextSpeedSaver,
-	PENDING_SPEEDS_KEY,
+	pendingSpeedKey,
 	recoverPendingSpeeds,
 } from "../src/lib/library/text-speed-saver.ts";
 
@@ -19,8 +19,17 @@ function memoryStorage() {
 		getItem: (key: string) => items.get(key) ?? null,
 		setItem: (key: string, value: string) => void items.set(key, value),
 		removeItem: (key: string) => void items.delete(key),
+		key: (index: number) => [...items.keys()][index] ?? null,
+		get length() {
+			return items.size;
+		},
 	};
 }
+
+const waitingIn = (storage: ReturnType<typeof memoryStorage>) =>
+	[...storage.items.keys()].filter((key) =>
+		key.startsWith("speeedy.pending-speeds"),
+	);
 
 const doc = (text: string): Document => ({
 	version: 1,
@@ -76,7 +85,7 @@ describe("the Text Speed saver", () => {
 		expect(save.mock.calls[0]?.[0]).toBe(340);
 		await vi.runAllTimersAsync();
 		// The Library has it: nothing is left waiting.
-		expect(storage.items.has(PENDING_SPEEDS_KEY)).toBe(false);
+		expect(waitingIn(storage)).toEqual([]);
 		saver.dispose();
 	});
 
@@ -84,9 +93,9 @@ describe("the Text Speed saver", () => {
 		const storage = memoryStorage();
 		const { saver } = saverFor(storage);
 		saver.set(410);
-		expect(JSON.parse(storage.items.get(PENDING_SPEEDS_KEY) ?? "{}")).toEqual({
-			"doc-1": { wpm: 410, at: 1_000, contentHash: "hash-doc-1" },
-		});
+		expect(
+			JSON.parse(storage.items.get(pendingSpeedKey("doc-1")) ?? "{}"),
+		).toEqual({ wpm: 410, at: 1_000, contentHash: "hash-doc-1" });
 		saver.dispose();
 	});
 
@@ -126,9 +135,43 @@ describe("the Text Speed saver", () => {
 		const two = saverFor(storage, never, "doc-2").saver;
 		one.set(300);
 		two.set(500);
-		expect(
-			Object.keys(JSON.parse(storage.items.get(PENDING_SPEEDS_KEY) ?? "{}")),
-		).toEqual(["doc-1", "doc-2"]);
+		expect(waitingIn(storage)).toEqual([
+			pendingSpeedKey("doc-1"),
+			pendingSpeedKey("doc-2"),
+		]);
+	});
+
+	it("never erases another tab's waiting speed when its own is saved", async () => {
+		const storage = memoryStorage();
+		const never = vi.fn(() => new Promise<undefined>(() => undefined));
+		// Tab A reads what is waiting; tab B writes its speed before tab A writes back.
+		let meanwhile: (() => void) | undefined;
+		const tabA = {
+			...storage,
+			getItem: (key: string) => {
+				const value = storage.getItem(key);
+				const run = meanwhile;
+				meanwhile = undefined;
+				run?.();
+				return value;
+			},
+			key: storage.key,
+			get length() {
+				return storage.length;
+			},
+		};
+		const one = createTextSpeedSaver({
+			id: "doc-1",
+			storage: tabA,
+			save: async () => undefined,
+			now: () => clock,
+		});
+		const two = saverFor(storage, never, "doc-2").saver;
+		one.set(300);
+		meanwhile = () => two.set(500);
+		one.flush();
+		await vi.runAllTimersAsync();
+		expect(waitingIn(storage)).toEqual([pendingSpeedKey("doc-2")]);
 	});
 });
 
@@ -147,7 +190,8 @@ describe("a Text Speed the last page left waiting", () => {
 
 	const pending = (entries: Record<string, unknown>) => {
 		const storage = memoryStorage();
-		storage.setItem(PENDING_SPEEDS_KEY, JSON.stringify(entries));
+		for (const [id, entry] of Object.entries(entries))
+			storage.setItem(pendingSpeedKey(id), JSON.stringify(entry));
 		return storage;
 	};
 
@@ -165,7 +209,7 @@ describe("a Text Speed the last page left waiting", () => {
 			wpm: 460,
 			wpmChangedAt: 2_000,
 		});
-		expect(storage.items.has(PENDING_SPEEDS_KEY)).toBe(false);
+		expect(waitingIn(storage)).toEqual([]);
 	});
 
 	it("loses to a later change the Library already holds", async () => {
@@ -189,6 +233,6 @@ describe("a Text Speed the last page left waiting", () => {
 			bad: { wpm: "fast", at: 2_000 },
 		});
 		await recoverPendingSpeeds(storage, store);
-		expect(storage.items.has(PENDING_SPEEDS_KEY)).toBe(false);
+		expect(waitingIn(storage)).toEqual([]);
 	});
 });

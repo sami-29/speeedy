@@ -17,10 +17,12 @@ import {
 	isTextSpeed,
 	normalizeLanguageTag,
 	type Position,
+	speedTimeAt,
 	validateDocument,
 } from "@speeedy/contracts";
 import type { SessionRecord } from "@speeedy/engine";
 import {
+	believedHere,
 	canonicalJson,
 	capTitle,
 	type LocalWrite,
@@ -980,16 +982,24 @@ export function createLibraryStore(
 			}
 			// The same speed at a later time would beat a real change made elsewhere, and a change
 			// recovered from a page that went away loses to a later one the Library already holds.
+			// So does an edit another tab wrote after a later one there: a stored time later than
+			// this edit's, and not in the future, wins.
 			const held = meta.wpmChangedAt ?? 0;
 			const recovered = options?.recovered === true && kept !== undefined;
-			if (textSpeed(meta) === wpm || (recovered && held >= kept)) {
+			const later =
+				kept !== undefined &&
+				(recovered ? held >= kept : held > kept && held <= now());
+			if (textSpeed(meta) === wpm || later) {
 				await tx.done;
 				return meta;
 			}
 			// A change the reader makes here is always later than the last one, whatever the clocks
 			// say: a time from a device whose clock runs ahead would otherwise win over every change
-			// made here until this clock caught up.
-			const at = recovered ? kept : Math.max(kept ?? now(), held + 1);
+			// made here until this clock caught up. It is a whole millisecond no later than the
+			// last Date, so a clock with a fraction, or a time at the limit, never stops Sync.
+			const at = recovered
+				? kept
+				: speedTimeAt(Math.max(kept ?? now(), held + 1));
 			const next: DocumentMeta = { ...meta, wpm, wpmChangedAt: at };
 			await tx.objectStore("documents").put(next);
 			await tx.done;
@@ -1466,7 +1476,15 @@ export function createLibraryStore(
 					case "update-document": {
 						const held = await documents.get(write.document.id);
 						if (!isMeta(held)) break;
-						const theirs = write.document;
+						// The pass merged from what the Library held when it read it. A change the
+						// reader made since is later, so merging with what is held now keeps it.
+						const theirs =
+							held.contentHash === write.document.contentHash
+								? mergeDocument(
+										believedHere(syncFields(held), now()),
+										write.document,
+									)
+								: write.document;
 						const { wpm: _wpm, wpmChangedAt: _wpmAt, ...rest } = held;
 						await documents.put({
 							...rest,

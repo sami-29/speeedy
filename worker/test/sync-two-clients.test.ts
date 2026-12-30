@@ -499,6 +499,8 @@ describe("two devices of one Account, through the real Worker", () => {
 				id,
 				from: { position: { block: 0, offset: 0 }, progress: 0 },
 				to: { position: { block: 2, offset: 0 }, progress: 0.66 },
+				// When the laptop saved it (ticket 144).
+				at: laptop.documents.get(id)?.meta.positionChangedAt,
 			},
 		]);
 

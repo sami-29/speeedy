@@ -9,6 +9,7 @@ import {
 	validateDocument,
 } from "@speeedy/contracts";
 import {
+	canonicalJson,
 	claimsSetting,
 	type DailyGoalChange,
 	isPushableSetting,
@@ -1010,8 +1011,17 @@ async function push(
 		);
 	}
 
-	// 2. Document metadata merges (for existing live documents).
-	for (const doc of rawDocs) {
+	// 2. Document metadata merges (for existing live documents). Two copies of one ID in one
+	// push merge first: both read the same stored row, so the second would undo the first.
+	const docsById = new Map<string, SyncDocument>();
+	for (const doc of rawDocs as SyncDocument[]) {
+		const prev = docsById.get(doc.id);
+		docsById.set(
+			doc.id,
+			prev?.contentHash === doc.contentHash ? mergeDocument(prev, doc) : doc,
+		);
+	}
+	for (const doc of docsById.values()) {
 		const existing = await env.DB.prepare(
 			"SELECT * FROM sync_documents WHERE account_id = ?1 AND id = ?2 AND status = 'live'",
 		)
@@ -1030,7 +1040,11 @@ async function push(
 			refused.push({ id: doc.id, existingId: existing.id });
 			continue;
 		}
-		const merged = mergeDocument(rowToDoc(existing), doc);
+		const held = rowToDoc(existing);
+		const merged = mergeDocument(held, doc);
+		// Nothing changed: an older app sends every record that carries a speed on each pass,
+		// and rewriting them would move every device's cursor for nothing.
+		if (canonicalJson(merged) === canonicalJson(held)) continue;
 		bumpSeq();
 		statements.push(
 			env.DB.prepare(

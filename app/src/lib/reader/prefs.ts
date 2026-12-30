@@ -110,6 +110,28 @@ export function saveReaderSettings(
 	writeJson(storage, READER_PREFS_KEY, settings);
 }
 
+/**
+ * Keep only the settings that changed from `before` to `after`, over what is stored now, so
+ * another tab's change to any other setting, the Usual Speed among them, stays. Nothing
+ * changed: nothing is written.
+ */
+export function saveChangedReaderSettings(
+	storage: Pick<Storage, "getItem" | "setItem"> | undefined,
+	before: ReaderSettings,
+	after: ReaderSettings,
+): void {
+	const changed = Object.entries(after).filter(
+		([key, value]) =>
+			JSON.stringify(value) !==
+			JSON.stringify(before[key as keyof ReaderSettings]),
+	);
+	if (changed.length === 0) return;
+	saveReaderSettings(storage, {
+		...loadReaderSettings(storage),
+		...Object.fromEntries(changed),
+	});
+}
+
 /** The last Reading Mode chosen here, or RSVP when none is stored or it is damaged. */
 export function loadReaderMode(
 	storage: Pick<Storage, "getItem"> | undefined,

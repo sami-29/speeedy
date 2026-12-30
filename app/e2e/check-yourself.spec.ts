@@ -222,7 +222,12 @@ test.describe("Check yourself", () => {
 		await expect(check(page)).toBeFocused();
 	});
 
-	async function playFromHeadset(page: Page, draft = "", blanks = false) {
+	async function playFromHeadset(
+		page: Page,
+		draft = "",
+		blanks = false,
+		away = "",
+	) {
 		// Keep the handler Listen gives the device, to press play as a headset would.
 		await page.addInitScript(() => {
 			const set = navigator.mediaSession.setActionHandler.bind(
@@ -244,6 +249,7 @@ test.describe("Check yourself", () => {
 		await button(page, "Listen").click();
 		await page.waitForFunction(() => "pressPlay" in window);
 		await expect(panel(page)).toBeVisible();
+		if (away) await page.clock.fastForward(away);
 
 		await page.evaluate(() =>
 			(window as unknown as { pressPlay: () => void }).pressPlay(),
@@ -299,6 +305,20 @@ test.describe("Check yourself", () => {
 		await page.keyboard.press("Escape");
 		await expect(check(page)).toBeFocused();
 		await expect(button(page, "Play")).toBeVisible();
+	});
+
+	test("a headset start the draft refused leaves the pause as it was", async ({
+		page,
+	}) => {
+		// Away for a minute, then a headset Play while the draft holds the reader.
+		await playFromHeadset(page, "Still writing", false, "01:00");
+		const before = await placeWord(page);
+		await page.keyboard.press("Escape");
+		await expect(check(page)).toBeFocused();
+		// Play then goes back, as after any long pause.
+		await button(page, "Play").click();
+		await button(page, "Pause").click();
+		expect(await placeWord(page)).toBeLessThan(before);
 	});
 
 	test("closes when a headset's play key starts Listen behind it", async ({
