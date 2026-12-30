@@ -1,5 +1,6 @@
 import {
 	AI_ERRORS,
+	AI_HOSTS,
 	AI_KINDS,
 	AI_LANGUAGES,
 	AI_MAX_TEXT_CHARS,
@@ -77,10 +78,10 @@ const MAX_BODY_BYTES = AI_MAX_TEXT_CHARS * 6 + 4096;
 const MAX_ANSWER_BYTES = 256 * 1024;
 /** The FLAGS_KV key that switches AI on: the owner writes `on` there, and anything else is off. */
 const SWITCH_KEY = "ai";
-const DEFAULT_MODEL = "anthropic/claude-haiku-5.5";
+const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 const DEFAULT_BUDGET_USD = 20;
-const DEFAULT_PROMPT_USD_PER_MILLION = 1;
-const DEFAULT_COMPLETION_USD_PER_MILLION = 5;
+const DEFAULT_PROMPT_USD_PER_MILLION = 0.18;
+const DEFAULT_COMPLETION_USD_PER_MILLION = 0.72;
 /** A token count on the high side: English runs nearer four characters a token. */
 const tokensOf = (chars: number) => Math.ceil(chars / 3);
 /** Tokens a chat request adds around its messages. */
@@ -686,6 +687,11 @@ async function generate(
 					prices: settings.prices,
 					check: (content) => checkReminder(content, passage),
 				};
+	// Only the hosts the Privacy Policy names.
+	task.request = {
+		...task.request,
+		provider: { ...task.request.provider, only: AI_HOSTS },
+	};
 	return runTask(env, events, signedIn, account, now, request.signal, task);
 }
 

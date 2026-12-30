@@ -19,6 +19,13 @@ export const NO_STORAGE_PROVIDER = Object.freeze({
 	allow_fallbacks: false,
 } as const);
 
+/**
+ * The companies whose servers may run a reader's request, by OpenRouter's name for each. The
+ * Privacy Policy lists them, so the Worker sends text to no other: a model hosted elsewhere
+ * needs its host added here and there first. The model test leaves this out, to compare models.
+ */
+export const AI_HOSTS = ["doubleword", "inceptron", "google-vertex"] as const;
+
 export type ChatMessage = { role: "system" | "user"; content: string };
 
 /**
@@ -42,7 +49,7 @@ export type AiRequest = {
 			schema: Record<string, unknown>;
 		};
 	};
-	provider: typeof NO_STORAGE_PROVIDER;
+	provider: typeof NO_STORAGE_PROVIDER & { only?: readonly string[] };
 	max_tokens: number;
 	reasoning: { effort: AiEffort };
 };

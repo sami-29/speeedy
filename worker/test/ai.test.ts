@@ -7,6 +7,7 @@ import {
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import {
+	AI_HOSTS,
 	AI_MAX_TEXT_CHARS,
 	NO_STORAGE_PROVIDER,
 	quizRequest,
@@ -25,7 +26,14 @@ const SITE = "https://speeedy.app";
 const CHAT = "https://eu.openrouter.ai/api/v1/chat/completions";
 const POLAR = "https://polar.test/v1";
 const KEY = "sk-or-v1-test-key-that-must-never-show";
-const DEFAULT_MODEL = "anthropic/claude-haiku-5.5";
+const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214";
+/** Prices the budget tests do their sums with, whichever model is set. */
+const PRICES = {
+	AI_PROMPT_USD_PER_MILLION: "1",
+	AI_COMPLETION_USD_PER_MILLION: "5",
+};
+/** What the Worker asks of OpenRouter: no storage, and only the hosts the policy names. */
+const PROVIDER = { ...NO_STORAGE_PROVIDER, only: AI_HOSTS };
 const NOW = Date.UTC(2026, 11, 9, 12, 0, 0);
 const PERIOD_END = Date.UTC(2027, 0, 9, 12, 0, 0);
 const FIVE_MINUTES = 5 * 60 * 1000;
@@ -520,7 +528,7 @@ describe("POST /api/ai/reminder", () => {
 		expect((await quiz(cookie)).status).toBe(429);
 		expect(chats).toHaveLength(1);
 		expect(chats[0]?.url).toBe(CHAT);
-		expect(chats[0]?.body.provider).toEqual(NO_STORAGE_PROVIDER);
+		expect(chats[0]?.body.provider).toEqual(PROVIDER);
 		expect(chats[0]?.body.messages).toEqual([
 			{ role: "system", content: expect.not.stringContaining("SPOILER_MARK") },
 			{ role: "user", content: passage },
@@ -617,10 +625,14 @@ describe("POST /api/ai/quiz: a quiz", () => {
 		const [chat] = chats;
 		expect(chat?.url).toBe(CHAT);
 		expect(chat?.authorization).toBe(`Bearer ${KEY}`);
-		expect(chat?.body).toEqual(
-			quizRequest({ model: DEFAULT_MODEL, passage: PASSAGE, language: "en" }),
-		);
-		expect(chat?.body.provider).toEqual(NO_STORAGE_PROVIDER);
+		expect(chat?.body).toEqual({
+			...quizRequest({
+				model: DEFAULT_MODEL,
+				passage: PASSAGE,
+				language: "en",
+			}),
+			provider: PROVIDER,
+		});
 		expect(aiEvents()).toEqual([{ kind: "quiz", outcome: "ok" }]);
 		// The real cost the answer reported, in millionths of a dollar.
 		expect(await spent()).toBe(400);
@@ -919,7 +931,7 @@ describe("POST /api/ai/quiz: limits when requests race", () => {
 		const a = await signIn("budget-a@example.com");
 		const b = await signIn("budget-b@example.com");
 		// Room for one estimate (about $0.009 here) but not two.
-		const bindings = { AI_GLOBAL_BUDGET_USD: "0.012" };
+		const bindings = { ...PRICES, AI_GLOBAL_BUDGET_USD: "0.012" };
 		const held = gate();
 		reply = async (chat) => {
 			await held.opened;
@@ -1078,7 +1090,7 @@ describe("the global AI budget", () => {
 
 	it("sends the 100% email only when AI really is paused, not when one large request doesn't fit", async () => {
 		const { cookie } = await signIn("early-pause@example.com");
-		const bindings = { AI_GLOBAL_BUDGET_USD: "1" };
+		const bindings = { ...PRICES, AI_GLOBAL_BUDGET_USD: "1" };
 		// Room for the smallest request ($0.008) but not for a quiz with its passage.
 		await setSpent(991_900);
 		const tooBig = await quiz(cookie, undefined, { bindings });

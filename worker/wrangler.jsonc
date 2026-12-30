@@ -53,14 +53,14 @@
 		// The AI service (ticket 116). It stays off until the owner writes `on` under the `ai`
 		// key in FLAGS_KV and sets the OPENROUTER_API_KEY secret (ticket 119); either missing,
 		// AI actions answer `ai_unavailable`. The model requests name:
-		"AI_MODEL": "anthropic/claude-haiku-5.5",
+		"AI_MODEL": "deepseek/deepseek-v4.1-flash-1214",
 		// Speeedy's AI spending limit for a calendar month, in US dollars. The owner is emailed
 		// at 50%, 80% and 100%; at 100% AI pauses until next month or until this is raised.
 		"AI_GLOBAL_BUDGET_USD": "20",
 		// The model's prices in US dollars per million tokens, for the estimate set aside before
 		// each call. The real cost OpenRouter reports replaces it. Change them with AI_MODEL.
-		"AI_PROMPT_USD_PER_MILLION": "1",
-		"AI_COMPLETION_USD_PER_MILLION": "5",
+		"AI_PROMPT_USD_PER_MILLION": "0.18",
+		"AI_COMPLETION_USD_PER_MILLION": "0.72",
 		// Catch me up has its own model: the cheaper ones added things the passage never said
 		// (model test, December 2026). This one refuses to answer without thinking first.
 		"AI_REMINDER_MODEL": "anthropic/claude-opus-5.5",

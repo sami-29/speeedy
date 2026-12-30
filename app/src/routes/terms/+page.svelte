@@ -58,6 +58,7 @@ const email = m.legal_contact_email();
 		<p>{m.terms_plus_cancel()}</p>
 		<p>{m.terms_plus_refund()}</p>
 		<p>{m.terms_plus_voices(figures)}</p>
+		<p>{m.terms_plus_ai(figures)}</p>
 		<p>{m.terms_plus_change()}</p>
 	</LegalSection>
 {:else}

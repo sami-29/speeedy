@@ -1,5 +1,10 @@
 import { readFileSync } from "node:fs";
-import { EVENTS, eventList, renderEventListMarkdown } from "@speeedy/contracts";
+import {
+	AI_HOSTS,
+	EVENTS,
+	eventList,
+	renderEventListMarkdown,
+} from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import { legalEdition } from "../src/lib/legal/edition.ts";
 import {
@@ -206,6 +211,9 @@ describe("the processor table", () => {
 		expect(ids.sort()).toEqual([
 			"buttondown",
 			"cloudflare",
+			"doubleword",
+			"google",
+			"inceptron",
 			"modal",
 			"openrouter",
 			"polar",
@@ -240,6 +248,19 @@ describe("the processor table", () => {
 					proof.includes,
 				);
 			}
+		}
+	});
+
+	it("names every company that may run the AI model, and the Worker uses no other", () => {
+		const names: Record<(typeof AI_HOSTS)[number], string> = {
+			doubleword: "Doubleword",
+			inceptron: "Inceptron",
+			"google-vertex": "Google Cloud",
+		};
+		const rows = PROCESSORS.map((p) => p.name);
+		for (const host of AI_HOSTS) {
+			expect(rows).toContain(names[host]);
+			expect(text("privacy_ai_text")).toContain(names[host]);
 		}
 	});
 
@@ -388,6 +409,7 @@ describe("the terms follow the ticket 56 draft", () => {
 			launch: "$40",
 			launchEnds: "16 January 2027, 23:59 UTC",
 			hours: "20",
+			quizzes: "60",
 			sync: "1 GB",
 		});
 		const plus = joined("terms_plus");
@@ -397,6 +419,7 @@ describe("the terms follow the ticket 56 draft", () => {
 			"launch",
 			"launchEnds",
 			"hours",
+			"quizzes",
 		]) {
 			expect(plus).toContain(`{${placeholder}}`);
 		}
@@ -411,6 +434,11 @@ describe("the terms follow the ticket 56 draft", () => {
 		);
 		expect(price).not.toMatch(/announce day/);
 		expect(plusFigures().launchEnds).toMatch(/UTC$/);
+	});
+
+	it("says the AI limit, and that AI can be wrong (ticket 119)", () => {
+		expect(text("terms_plus_ai")).toMatch(/\{quizzes\} uses a month/);
+		expect(text("terms_plus_ai")).toMatch(/AI can be wrong/);
 	});
 
 	it("keeps the 14-day refund, 18+ for Plus, Delaware law and the controller", () => {

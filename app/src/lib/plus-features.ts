@@ -19,6 +19,13 @@ export function plusFeatures(figures: ReturnType<typeof plusFigures>) {
 			short: m.plus_voices_short({ hours: figures.hours }),
 		},
 		{
+			id: "quiz",
+			figure: figures.quizzes,
+			title: m.plus_quiz_title(),
+			text: m.plus_quiz_text({ quizzes: figures.quizzes }),
+			short: m.plus_quiz_short({ quizzes: figures.quizzes }),
+		},
+		{
 			id: "themes",
 			figure: m.plus_themes_figure(),
 			title: m.plus_themes_title(),

@@ -15,7 +15,14 @@ import {
 type RetentionRow = (typeof RETENTION_ROWS)[number];
 type PlayRow = (typeof PLAY_ROWS)[number];
 
-const PLUS_ONLY_PROCESSORS = new Set(["modal", "polar", "openrouter"]);
+const PLUS_ONLY_PROCESSORS = new Set([
+	"modal",
+	"polar",
+	"openrouter",
+	"doubleword",
+	"inceptron",
+	"google",
+]);
 /**
  * Data that exists only once Plus is on sale. Sign-in's codes, sessions and limits, an
  * email change's undo link, and the Account that never paid, exist from launch.

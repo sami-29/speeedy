@@ -38,6 +38,7 @@ export function plusFigures(): {
 	launch: string;
 	launchEnds: string;
 	hours: string;
+	quizzes: string;
 	sync: string;
 } {
 	const { prices, limits } = PLANS.plus;
@@ -48,6 +49,7 @@ export function plusFigures(): {
 		launch: dollars(prices.polar.annualLaunch.usdCents),
 		launchEnds: launchEnds(LAUNCH_DISCOUNT_UNTIL),
 		hours: String(limits.voiceHoursPerMonth),
+		quizzes: String(limits.aiActionsPerMonth),
 		sync: `${limits.syncBytes / 1_000_000_000} GB`,
 	};
 }

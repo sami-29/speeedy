@@ -8,6 +8,9 @@ export type ProcessorId =
 	| "cloudflare"
 	| "modal"
 	| "openrouter"
+	| "doubleword"
+	| "inceptron"
+	| "google"
 	| "posthog"
 	| "buttondown"
 	| "polar";
@@ -43,9 +46,30 @@ export const PROCESSORS: readonly Processor[] = [
 	},
 	{
 		id: "openrouter",
-		name: "OpenRouter and the AI model provider",
+		name: "OpenRouter",
 		evidence: [
 			{ file: "packages/contracts/src/ai.ts", includes: "eu.openrouter.ai" },
+		],
+	},
+	{
+		id: "doubleword",
+		name: "Doubleword",
+		evidence: [
+			{ file: "packages/contracts/src/ai.ts", includes: '"doubleword"' },
+		],
+	},
+	{
+		id: "inceptron",
+		name: "Inceptron",
+		evidence: [
+			{ file: "packages/contracts/src/ai.ts", includes: '"inceptron"' },
+		],
+	},
+	{
+		id: "google",
+		name: "Google Cloud",
+		evidence: [
+			{ file: "packages/contracts/src/ai.ts", includes: '"google-vertex"' },
 		],
 	},
 	{
