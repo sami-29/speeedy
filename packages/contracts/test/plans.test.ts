@@ -128,6 +128,13 @@ describe("hasFeature and limit", () => {
 		assert.equal(limit(free, "voiceHoursPerMonth"), 0);
 	});
 
+	it("cap extra Voice Hours at 200 even if the stored value is larger", () => {
+		const account: EntitlementAccount = {
+			entitlement: { plan: "plus", status: "active", extraVoiceHours: 100000 },
+		};
+		assert.equal(limit(account, "voiceHoursPerMonth"), 220);
+	});
+
 	it("never take hours away for a negative or unreadable extra", () => {
 		for (const extraVoiceHours of [-5, Number.NaN, Number.NEGATIVE_INFINITY]) {
 			const odd: EntitlementAccount = {

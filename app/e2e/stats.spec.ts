@@ -219,7 +219,7 @@ test.describe("/stats", () => {
 });
 
 test.describe("reading", () => {
-	test("lists a single reading run as 1 Session in Stats", async ({ page }) => {
+	test("shows 1 Session in Stats", async ({ page }) => {
 		await page.goto("/reader");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 		await page.getByRole("button", { name: "Start" }).click();

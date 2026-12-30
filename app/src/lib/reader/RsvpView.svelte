@@ -4,7 +4,11 @@ import { untrack } from "svelte";
 import { MARK_CONTRAST, TEXT_CONTRAST } from "#lib/colour.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { fitScale } from "./display/fit.ts";
-import { FLASH_MAX_FONT_PX } from "./display/flash.ts";
+import {
+	FLASH_MAX_AROUND_PX,
+	FLASH_MAX_FONT_PX,
+	wordHold,
+} from "./display/flash.ts";
 import { readableColour, readGround } from "./display/readable.ts";
 import { DEFAULT_DISPLAY_SETTINGS, textStyle } from "./display/settings.ts";
 import {
@@ -12,6 +16,7 @@ import {
 	flashTint,
 	peripheralWords,
 	type Segment,
+	symbolRuns,
 } from "./display/word.ts";
 import type { ModeProps } from "./modes.ts";
 import PacerView from "./PacerView.svelte";
@@ -96,6 +101,7 @@ const stageStyle = $derived.by(() => {
 // The word is written straight into these nodes from the engine's frame events.
 // Nothing about the word is reactive state, so playing never re-renders the component.
 let stage: HTMLElement | undefined;
+let track: HTMLElement | undefined;
 let word: HTMLElement | undefined;
 let before: HTMLElement | undefined;
 let pivot: HTMLElement | undefined;
@@ -109,17 +115,51 @@ let scale = 1;
 /** Room kept clear at the screen's edge, in px. */
 const EDGE = 8;
 
+/** Text, with any run of block characters or colour emoji in a `.symbol` span. */
+function symbols(text: string): Node[] {
+	return symbolRuns(text).map(({ text, symbol }) => {
+		if (!symbol) return document.createTextNode(text);
+		const span = document.createElement("span");
+		span.className = "symbol";
+		span.textContent = text;
+		return span;
+	});
+}
+
 /** Put a flash's stretches into a node: plain text, with the bold ones in `<b>`. */
 function fill(node: HTMLElement | undefined, segments: readonly Segment[]) {
 	if (!node) return;
 	node.replaceChildren(
-		...segments.map(({ text, strong }) => {
-			if (!strong) return document.createTextNode(text);
+		...segments.flatMap(({ text, strong }) => {
+			if (!strong) return symbols(text);
 			const bold = document.createElement("b");
-			bold.textContent = text;
-			return bold;
+			bold.replaceChildren(...symbols(text));
+			return [bold];
 		}),
 	);
+}
+
+/**
+ * The same upper limit applies to every Frame while playing fast. Chunks and words fitted
+ * to the stage can be smaller. Return whether the limit changed, without reading layout.
+ */
+let held = "";
+function holdWords(): boolean {
+	if (!track) return false;
+	const hold = engine.playing
+		? wordHold(engine.settings, aids.peripheral)
+		: null;
+	const next = hold === null ? "" : `${hold}px`;
+	if (next === held) return false;
+	held = next;
+	if (next) {
+		track.style.setProperty("--hold", next);
+		track.dataset.held = "";
+	} else {
+		track.style.removeProperty("--hold");
+		delete track.dataset.held;
+	}
+	return true;
 }
 
 /**
@@ -167,6 +207,7 @@ function fitWord() {
  */
 const show = (frame: Frame) =>
 	untrack(() => {
+		holdWords();
 		const parts = flashParts(frame, aids);
 		fill(before, parts.before);
 		fill(pivot, parts.pivot);
@@ -178,8 +219,8 @@ const show = (frame: Frame) =>
 				aids.peripheralCount,
 				aids.hidePunctuation,
 			);
-			if (wordsBefore) wordsBefore.textContent = near.before;
-			if (wordsAfter) wordsAfter.textContent = near.after;
+			if (wordsBefore) wordsBefore.replaceChildren(...symbols(near.before));
+			if (wordsAfter) wordsAfter.replaceChildren(...symbols(near.after));
 		}
 		if (!word) return;
 		const tint = flashTint(frame, aids);
@@ -221,12 +262,14 @@ $effect(() => {
 });
 
 /**
- * Marks the word with the other of two names, so a Theme that flashes words flashes it. A
- * word set larger than the flash allows is drawn at once.
+ * Alternate animation names to restart the fade. When the rows around the word change
+ * at speed, less of the flash area is available for the word itself.
  */
 function flash() {
 	if (!word) return;
-	if (Number.parseFloat(getComputedStyle(word).fontSize) > FLASH_MAX_FONT_PX) {
+	const ceiling =
+		held && aids.peripheral ? FLASH_MAX_AROUND_PX : FLASH_MAX_FONT_PX;
+	if (Number.parseFloat(getComputedStyle(word).fontSize) > ceiling) {
 		delete word.dataset.flash;
 		return;
 	}
@@ -252,20 +295,24 @@ $effect(() => {
 			if (current.frame) show(current.frame);
 			place();
 		}),
+		// Playing and stopping take the hold on and off: the word is fitted again at its size.
 		current.on("play", () =>
 			untrack(() => {
 				paused = false;
+				if (holdWords() && current.frame) show(current.frame);
 			}),
 		),
 		current.on("pause", () =>
 			untrack(() => {
 				paused = true;
+				if (holdWords() && current.frame) show(current.frame);
 				place();
 			}),
 		),
 		current.on("end", () =>
 			untrack(() => {
 				paused = true;
+				if (holdWords() && current.frame) show(current.frame);
 				place();
 			}),
 		),
@@ -290,7 +337,7 @@ $effect(() => {
 	style={stageStyle}
 	bind:this={stage}
 >
-	<div class="track">
+	<div class="track" bind:this={track}>
 		{#if around}
 			<p class="around around-before" data-testid="peripheral-before" aria-hidden="true" dir="auto" bind:this={wordsBefore}></p>
 		{/if}
@@ -373,7 +420,8 @@ $effect(() => {
 		}
 
 		.stage .around {
-			font-size: 1rem;
+			--around-one: 1rem;
+			--around-size: 1rem;
 			white-space: nowrap;
 			overflow: hidden;
 			text-overflow: ellipsis;
@@ -407,9 +455,14 @@ $effect(() => {
 		font-family: var(--aid-font, var(--font-word));
 		/* A theme's word face can run wider than Archivo; --word-scale evens it out. */
 		/* --fit sets a word too long for its side smaller (fitWord() above). */
+		--word-one: calc(
+			clamp(2.25rem, 1rem + 5.5vw, 5.5rem) * var(--word-scale, 1) * var(--aid-size, 1)
+		);
+		/* While playing fast a word is held at --hold (holdWords() above); a chunk is set
+		   smaller from that. Keep the formula in step with wordPx() in display/flash.ts. */
 		--word-size: calc(
-			clamp(2.25rem, 1rem + 5.5vw, 5.5rem) * var(--word-scale, 1) *
-				var(--aid-size, 1) / (1 + (var(--words, 1) - 1) * 0.45)
+			min(var(--word-one), var(--hold, var(--word-one))) /
+				(1 + (var(--words, 1) - 1) * 0.45)
 		);
 		font-size: calc(min(var(--word-size), var(--stage-limit, var(--word-size))) * var(--fit, 1));
 		font-weight: var(--aid-weight, 600);
@@ -444,6 +497,12 @@ $effect(() => {
 
 	.word :global(b) {
 		font-weight: min(900, calc(var(--aid-weight, 600) + 200));
+	}
+
+	/* Block characters and colour emoji fill their whole cell, so while words are held they
+	   are set at half the size of the letters beside them (measured in ticket 141). */
+	.track:global([data-held]) :global(.symbol) {
+		font-size: 0.5em;
 	}
 
 	.word:global([data-tint="quote"]) {
@@ -558,11 +617,18 @@ $effect(() => {
 		position: absolute;
 		margin: 0;
 		font-family: var(--aid-font, var(--font-word));
-		font-size: calc(clamp(1rem, 0.85rem + 0.6vw, 1.75rem) * var(--aid-size, 1));
+		--around-one: clamp(1rem, 0.85rem + 0.6vw, 1.75rem);
+		--around-size: calc(var(--around-one) * var(--aid-size, 1));
+		font-size: var(--around-size);
 		font-weight: 500;
 		letter-spacing: var(--aid-spacing, 0em);
 		line-height: 1.3;
 		color: var(--color-ink-3);
+	}
+
+	/* While words are held, the words around are no larger than at 100% text size. */
+	.track:global([data-held]) .around {
+		font-size: min(var(--around-size), var(--around-one));
 	}
 
 	.around-before {

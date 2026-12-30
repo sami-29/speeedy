@@ -544,6 +544,7 @@
 	"reader_dyslexia": "Dyslexia font",
 	"reader_dyslexia_note": "OpenDyslexic with wider spacing. A comfort choice, for readers who like the look of it.",
 	"reader_text_size": "Text size",
+	"reader_text_size_held_note": "At this speed, large text may appear smaller during playback to prevent flashing.",
 	"reader_weight": "Font weight",
 	"reader_spacing": "Letter spacing",
 	"reader_offset": "ORP offset",

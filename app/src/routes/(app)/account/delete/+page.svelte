@@ -121,7 +121,7 @@ async function confirmDelete() {
 			<SignInForm onSignedIn={refresh} />
 		{:else if account?.kind === "failed"}
 			<p>{busy ? m.account_loading() : m.account_load_failed()}</p>
-			<button class="underline min-h-[44px]" type="button" aria-disabled={busy} onclick={refresh}>
+			<button class="text-button" type="button" aria-disabled={busy} onclick={refresh}>
 				{m.account_try_again()}
 			</button>
 		{/if}

@@ -1,95 +1,25 @@
 // Seam: the Worker over HTTP, with its real database (ticket 102). The owner gives one Account
 // extra Voice Hours with the SQL command in docs/OWNER.md; this file runs that same command.
-import {
-	createExecutionContext,
-	waitOnExecutionContext,
-} from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { TURNSTILE_ACTION } from "@speeedy/contracts";
+import { MAX_EXTRA_VOICE_HOURS, TURNSTILE_ACTION } from "@speeedy/contracts";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import worker from "../src";
-import { clock, requireSession } from "../src/auth";
+import { clock } from "../src/auth";
 import { applyBillingEvent } from "../src/billing/entitlement";
 import { network } from "./network";
 import { acceptAll, POSTHOG_CAPTURE_URL } from "./posthog-capture";
+import { call, mail, NOW, PERIOD_END, signIn } from "./voice-sign-in";
 
-const SITE = "https://speeedy.app";
 const MODAL = "https://modal.test/speak";
-const NOW = Date.UTC(2026, 11, 9, 12, 0, 0);
-const PERIOD_END = Date.UTC(2027, 0, 9, 12, 0, 0);
 const HOUR = 3600;
 
-let mail: { subject?: string }[];
-let ipCounter = 0;
-
-const fakeEmail = {
-	async send(message: { subject?: string }) {
-		mail.push(message);
-		return { messageId: `m${mail.length}` };
-	},
-};
-
-async function call(
-	path: string,
-	init: RequestInit & { cookie?: string } = {},
-): Promise<Response> {
-	const { cookie, ...rest } = init;
-	const headers = new Headers(rest.headers);
-	if (rest.method && rest.method !== "GET" && !headers.has("origin")) {
-		headers.set("origin", SITE);
-		headers.set("sec-fetch-site", "same-origin");
-	}
-	if (cookie) headers.set("cookie", cookie);
-	ipCounter += 1;
-	headers.set("cf-connecting-ip", `198.51.100.${(ipCounter % 250) + 1}`);
-	const ctx = createExecutionContext();
-	const res = await worker.fetch(
-		new Request(`${SITE}${path}`, { ...rest, headers }) as Parameters<
-			typeof worker.fetch
-		>[0],
-		{ ...env, EMAIL: fakeEmail } as unknown as Env,
-		ctx,
-	);
-	await waitOnExecutionContext(ctx);
-	return res;
-}
-
-async function signIn(email: string, withPlus = true) {
-	await call("/api/auth/code", {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ email, turnstile: "ok" }),
-	});
-	const code = mail.at(-1)?.subject?.match(/\d{6}/)?.[0] ?? "";
-	const res = await call("/api/auth/verify", {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ email, code, surface: "web" }),
-	});
-	const cookie = res.headers.get("set-cookie")?.split(";")[0] ?? "";
-	const session = await requireSession(
-		new Request(`${SITE}/api/plan`, { headers: { cookie } }),
-	);
-	if (!session) throw new Error("sign-in failed");
-	if (withPlus) {
-		await env.DB.prepare(
-			`INSERT INTO billing_entitlements (account_id, plan, status, provider, period_end, first_active_at, as_of)
-			 VALUES (?1, 'plus', 'active', 'polar', ?2, ?3, ?3)`,
-		)
-			.bind(session.account.id, PERIOD_END, NOW)
-			.run();
-	}
-	return { cookie, accountId: session.account.id };
-}
-
-/** The owner's command from docs/OWNER.md, with the reader's email and the hours filled in. */
-async function giveExtraHours(email: string, hours: number) {
+/** The owner's command from docs/OWNER.md, with the Account ID and the hours filled in. */
+async function giveExtraHours(accountId: string, hours: number | string) {
 	return env.DB.prepare(
-		"UPDATE auth_accounts SET extra_voice_hours = ?2 WHERE email = ?1",
+		"UPDATE auth_accounts SET extra_voice_hours = ?2 WHERE id = ?1 RETURNING email, extra_voice_hours",
 	)
-		.bind(email, hours)
-		.run();
+		.bind(accountId, hours)
+		.all();
 }
 
 async function usage(cookie: string) {
@@ -131,7 +61,7 @@ function speak(cookie: string) {
 }
 
 beforeEach(async () => {
-	mail = [];
+	mail.length = 0;
 	vi.spyOn(clock, "now").mockReturnValue(NOW);
 	await env.DB.batch([
 		env.DB.prepare("DELETE FROM auth_accounts"),
@@ -161,8 +91,10 @@ describe("extra Voice Hours for one Account (ticket 102)", () => {
 	it("raise one Account's limit in the voice check, the usage answer and the plan answer, and leave every other Account's alone", async () => {
 		const given = await signIn("given@example.com");
 		const other = await signIn("other@example.com");
-		const changed = await giveExtraHours("given@example.com", 10);
-		expect(changed.meta.changes).toBe(1);
+		const changed = await giveExtraHours(given.accountId, 10);
+		expect(changed.results).toEqual([
+			{ email: "given@example.com", extra_voice_hours: 10 },
+		]);
 
 		expect((await usage(given.cookie)).limitSeconds).toBe(30 * HOUR);
 		expect((await usage(other.cookie)).limitSeconds).toBe(20 * HOUR);
@@ -192,8 +124,8 @@ describe("extra Voice Hours for one Account (ticket 102)", () => {
 		)
 			.bind(ended.accountId)
 			.run();
-		await giveExtraHours("never-paid@example.com", 10);
-		await giveExtraHours("ended@example.com", 10);
+		await giveExtraHours(never.accountId, 10);
+		await giveExtraHours(ended.accountId, 10);
 
 		for (const reader of [never, ended]) {
 			expect((await usage(reader.cookie)).limitSeconds).toBe(0);
@@ -206,7 +138,7 @@ describe("extra Voice Hours for one Account (ticket 102)", () => {
 
 	it("survive billing events: Plus ending hides them, and Plus coming back brings them back", async () => {
 		const reader = await signIn("renews@example.com");
-		await giveExtraHours("renews@example.com", 10);
+		await giveExtraHours(reader.accountId, 10);
 		const state = {
 			plan: "plus" as const,
 			periodEnd: PERIOD_END,
@@ -234,17 +166,22 @@ describe("extra Voice Hours for one Account (ticket 102)", () => {
 		expect((await usage(reader.cookie)).limitSeconds).toBe(30 * HOUR);
 	});
 
-	it("can never be negative", async () => {
-		const reader = await signIn("negative@example.com");
-		await expect(giveExtraHours("negative@example.com", -5)).rejects.toThrow(
-			/CHECK constraint failed/,
-		);
-		expect(await planHours(reader.cookie)).toBe(20);
+	it("accept fractional hours through the maximum and reject invalid grants", async () => {
+		const reader = await signIn("bounds@example.com");
+		for (const hours of [2.5, MAX_EXTRA_VOICE_HOURS]) {
+			await giveExtraHours(reader.accountId, hours);
+			expect(await planHours(reader.cookie)).toBe(20 + hours);
+		}
+		for (const invalid of [-5, MAX_EXTRA_VOICE_HOURS + 0.01, "ten"]) {
+			await expect(giveExtraHours(reader.accountId, invalid)).rejects.toThrow(
+				/CHECK constraint failed/,
+			);
+		}
 	});
 
 	it("are in Download my data", async () => {
 		const reader = await signIn("export@example.com");
-		await giveExtraHours("export@example.com", 10);
+		await giveExtraHours(reader.accountId, 10);
 		const res = await call("/api/account/export", { cookie: reader.cookie });
 		expect(res.status).toBe(200);
 		const raw = JSON.parse(await res.text()) as {
@@ -255,7 +192,7 @@ describe("extra Voice Hours for one Account (ticket 102)", () => {
 
 	it("go when the Account is deleted: the same email signing up again starts with none", async () => {
 		const first = await signIn("deleted@example.com");
-		await giveExtraHours("deleted@example.com", 10);
+		await giveExtraHours(first.accountId, 10);
 		network.use(
 			http.delete(
 				"https://polar.test/v1/customers/external/:id",

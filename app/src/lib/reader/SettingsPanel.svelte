@@ -358,7 +358,7 @@ function remove(preset: Preset) {
 	<p class="caption text-ink-2">{m.reader_settings_note()}</p>
 
 	{#snippet quickRows()}
-		<DisplaySettings {settings} {onchange} used={quickDisplay} />
+		<DisplaySettings {modeId} {settings} {onchange} used={quickDisplay} />
 		{#if usesPauses}
 			<label class="check label quick-check">
 				{m.reader_punctuation()}
@@ -438,7 +438,7 @@ function remove(preset: Preset) {
 	{#if display.length > 0}
 		{#snippet displayRows()}
 			{@render jump("setting-fontFamily", m.reader_quick_font_size())}
-			<DisplaySettings {settings} {onchange} used={display} />
+			<DisplaySettings {modeId} {settings} {onchange} used={display} />
 		{/snippet}
 		{@render group("display", m.reader_group_display(), displayRows)}
 	{/if}

@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { settled } from "./motion.ts";
 import { saveTheme } from "./theme.ts";
 
-test.use({ serviceWorkers: "block", reducedMotion: "reduce" });
+test.use({ serviceWorkers: "block" });
 
 async function wordSize(page: Page) {
 	return page.getByTestId("word").evaluate(async (word) => {
@@ -13,19 +13,26 @@ async function wordSize(page: Page) {
 	});
 }
 
-for (const [width, height] of [
-	[320, 568],
-	[390, 844],
-	[1440, 900],
+for (const [width, height, theme, dyslexiaFont, reducedMotion] of [
+	[320, 568, "speeedy", false, "reduce"],
+	[390, 844, "speeedy", false, "reduce"],
+	[1440, 900, "speeedy", false, "reduce"],
+	[390, 844, "editorial", true, "no-preference"],
+	[1440, 900, "cozy", false, "no-preference"],
+	[320, 568, "speeedy", true, "no-preference"],
 ] as const) {
-	test(`opening a text at ${width}px fits the first word without a resize`, async ({
+	test(`${theme} (${reducedMotion}): opening a text at ${width}px fits the first word without a resize`, async ({
 		page,
 	}) => {
 		await page.setViewportSize({ width, height });
-		await saveTheme(page, "speeedy", "light");
-		await page.addInitScript(() => {
-			localStorage.setItem("speeedy.reader", JSON.stringify({ textSize: 250 }));
-		});
+		await page.emulateMedia({ reducedMotion });
+		await saveTheme(page, theme, "light");
+		await page.addInitScript((dyslexiaFont) => {
+			localStorage.setItem(
+				"speeedy.reader",
+				JSON.stringify({ textSize: 250, dyslexiaFont }),
+			);
+		}, dyslexiaFont);
 		await page.goto("/library");
 		await page.getByRole("button", { name: /Welcome to Speeedy/ }).click();
 		await expect(page.getByTestId("word")).toHaveText("Welcome");

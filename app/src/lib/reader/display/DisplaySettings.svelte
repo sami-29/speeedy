@@ -1,8 +1,11 @@
 <script lang="ts">
+import { resolveSettings } from "@speeedy/engine";
 import { m } from "#lib/paraglide/messages.js";
+import type { ModeId } from "../modes.ts";
 import NumberRow from "../NumberRow.svelte";
-import type { ReaderSettings } from "../settings.ts";
+import { engineSettings, type ReaderSettings } from "../settings.ts";
 import ColourRow from "./ColourRow.svelte";
+import { heldNow } from "./flash.ts";
 import SwitchRow from "./SwitchRow.svelte";
 import {
 	FONT_FAMILIES,
@@ -12,13 +15,16 @@ import {
 	LETTER_SPACING_RANGE,
 	PIVOT_OFFSET_RANGE,
 	TEXT_SIZE_RANGE,
+	textStyle,
 } from "./settings.ts";
 
 let {
+	modeId,
 	settings,
 	onchange,
 	used,
 }: {
+	modeId: ModeId;
 	settings: ReaderSettings;
 	onchange: (change: Partial<ReaderSettings>) => void;
 	/** The settings the open mode reads. Rows for the others are left out. */
@@ -26,6 +32,38 @@ let {
 } = $props();
 
 const has = (id: keyof ReaderSettings) => used.includes(id);
+
+// Whether these settings hold large words back while playing on this screen. The saved size
+// stays as it is; the note by it says why words look smaller at speed.
+let held = $state(false);
+$effect(() => {
+	if (modeId !== "rsvp" || !has("textSize")) {
+		held = false;
+		return;
+	}
+	const root = document.documentElement;
+	const pace = resolveSettings(engineSettings(settings));
+	const { textSize, peripheral } = settings;
+	const scale = textStyle(settings)["--word-scale"];
+	const measure = () => {
+		const style = getComputedStyle(root);
+		held = heldNow(pace, {
+			width: window.innerWidth,
+			rootPx: Number.parseFloat(style.fontSize),
+			wordScale: Number(scale ?? style.getPropertyValue("--word-scale")),
+			textSize,
+			peripheral,
+		});
+	};
+	measure();
+	const observer = new MutationObserver(measure);
+	observer.observe(root, { attributeFilter: ["data-theme", "style"] });
+	window.addEventListener("resize", measure);
+	return () => {
+		observer.disconnect();
+		window.removeEventListener("resize", measure);
+	};
+});
 const fontName = (family: FontFamily) =>
 	family === "theme" ? m.reader_font_theme() : FONT_NAMES[family];
 </script>
@@ -65,6 +103,7 @@ const fontName = (family: FontFamily) =>
 		<NumberRow
 			id="setting-textSize"
 			label={m.reader_text_size()}
+			note={held ? m.reader_text_size_held_note() : undefined}
 			unit="%"
 			value={settings.textSize}
 			range={TEXT_SIZE_RANGE}
