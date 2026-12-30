@@ -474,6 +474,9 @@ $effect(() => {
 		font-size: calc(min(var(--word-size), var(--stage-limit, var(--word-size))) * var(--fit, 1));
 		font-weight: var(--aid-weight, 600);
 		font-variation-settings: "wdth" 100;
+		/* Chrome on Linux rounds each letter to a whole pixel, so a word measured a different
+		   width at each size and fitWord() set it a little off. This keeps widths exact. */
+		text-rendering: geometricPrecision;
 		line-height: var(--aid-line-height, 1.1);
 		letter-spacing: var(--aid-spacing, 0em);
 		word-spacing: var(--aid-word-spacing, normal);
