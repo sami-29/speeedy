@@ -140,7 +140,21 @@ function endDrag(event: PointerEvent) {
 		}
 	}
 
-	@media (max-width: 399px) {
+	/* The largest phones on their side are past 861px. */
+	@media (640px <= width < 1000px) and (max-height: 480px) {
+		.stepper {
+			width: 44px;
+			height: 44px;
+		}
+
+		.value {
+			min-width: 44px;
+			line-height: 44px;
+			text-align: center;
+		}
+	}
+
+	@media (max-width: 399px), (640px <= width < 1000px) and (max-height: 480px) {
 		.wpm {
 			gap: 4px;
 		}

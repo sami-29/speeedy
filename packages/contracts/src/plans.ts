@@ -135,6 +135,11 @@ export const PLANS = {
 export interface Entitlement {
 	plan: PlanId;
 	status: "active" | "ended";
+	/**
+	 * Voice Hours a month the owner gave this Account on top of its plan's (ticket 102). They
+	 * count only while the plan has Server Voices.
+	 */
+	extraVoiceHours?: number;
 }
 
 /** The part of an Account that plan lookups read. No Account means the free plan. */
@@ -164,8 +169,28 @@ export function hasFeature(
 	return PLANS[planIdFor(account)].features[feature];
 }
 
+/** Largest grant accepted by the extra_voice_hours check in migration 0013. */
+export const MAX_EXTRA_VOICE_HOURS = 200;
+
+/** The Account's extra Voice Hours, or 0 without Server Voices or for an unreadable value. */
+function extraVoiceHours(account: EntitlementAccount): number {
+	if (!hasFeature(account, "serverVoices")) return 0;
+	const extra = account?.entitlement.extraVoiceHours ?? 0;
+	return Number.isFinite(extra) && extra > 0
+		? Math.min(extra, MAX_EXTRA_VOICE_HOURS)
+		: 0;
+}
+
+function limitsFor(account: EntitlementAccount): Record<LimitName, number> {
+	const limits = PLANS[planIdFor(account)].limits;
+	return {
+		...limits,
+		voiceHoursPerMonth: limits.voiceHoursPerMonth + extraVoiceHours(account),
+	};
+}
+
 export function limit(account: EntitlementAccount, name: LimitName): number {
-	return PLANS[planIdFor(account)].limits[name];
+	return limitsFor(account)[name];
 }
 
 /** What the Worker tells the app about the current Account. No prices or product IDs. */
@@ -180,7 +205,7 @@ export function planSnapshot(account: EntitlementAccount): PlanSnapshot {
 	return {
 		plan,
 		features: { ...PLANS[plan].features },
-		limits: { ...PLANS[plan].limits },
+		limits: limitsFor(account),
 	};
 }
 

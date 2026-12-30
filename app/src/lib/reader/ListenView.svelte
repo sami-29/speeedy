@@ -4,6 +4,7 @@ import {
 	listenLanguage,
 	readPlan,
 	snapshotHasFeature,
+	snapshotLimit,
 } from "@speeedy/contracts";
 import {
 	createAudioClock,
@@ -119,6 +120,8 @@ const code = $derived(baseLanguage(language));
 let consent = $state(readJson(storage, consentKey));
 let pending = $state<string>();
 let plus = $state(false);
+/** The plan's Voice Hours limit, extra hours included: the "used up" note names it. */
+let planHours = $state(0);
 let hours = $state.raw<VoiceHours>();
 let voiceStatus = $state<VoiceStatus>(null);
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -143,6 +146,7 @@ onMount(() => {
 	void readPlan((path) => fetch(path)).then((plan) => {
 		if (!live || !snapshotHasFeature(plan, "serverVoices")) return;
 		plus = true;
+		planHours = snapshotLimit(plan, "voiceHoursPerMonth");
 		void refreshHours();
 	});
 	return () => {
@@ -184,8 +188,8 @@ const serverNote = $derived.by(() => {
 			return m.listen_server_ended();
 		case "cap":
 			return hours
-				? m.listen_server_cap({ date: hours.reset })
-				: m.listen_server_cap_no_date();
+				? m.listen_server_cap({ limit: hours.limit, date: hours.reset })
+				: m.listen_server_cap_no_date({ limit: planHours });
 		case "busy":
 			return m.listen_server_busy();
 		default:

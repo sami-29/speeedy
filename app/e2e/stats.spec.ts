@@ -148,6 +148,7 @@ test.describe("/stats", () => {
 		await expect(page.getByTestId("stats-goal")).toHaveText("10");
 		await expect(page.getByTestId("stats-current-streak")).toHaveText("4");
 		await expect(page.getByTestId("stats-best-streak")).toHaveText("5");
+		await expect(page.getByTestId("stats-totals")).toHaveText(/^9 Sessions,/);
 	});
 
 	test("draws the speed chart over the Study, Read and Skim bands", async ({
@@ -218,7 +219,7 @@ test.describe("/stats", () => {
 });
 
 test.describe("reading", () => {
-	test("leaves a Session behind that /stats lists", async ({ page }) => {
+	test("shows 1 Session in Stats", async ({ page }) => {
 		await page.goto("/reader");
 		await page.getByRole("textbox", { name: "Text to read" }).fill(TEXT);
 		await page.getByRole("button", { name: "Start" }).click();
@@ -231,6 +232,7 @@ test.describe("reading", () => {
 		await expect.poll(async () => (await storedSessions(page)).length).toBe(1);
 		await page.goto("/stats");
 		await expect(page.getByTestId("session-row")).toHaveCount(1);
+		await expect(page.getByTestId("stats-totals")).toHaveText(/^1 Session,/);
 		await expect(page.getByTestId("stats-empty")).toHaveCount(0);
 		await expect(page.getByTestId("stats-current-streak")).toBeVisible();
 		await expect(page.getByTestId(/^day-/)).toHaveCount(7);

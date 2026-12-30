@@ -159,3 +159,34 @@ export function peripheralWords(
 		after: after.slice(0, count).join(" "),
 	};
 }
+
+/** A stretch of text, and whether it is symbols that fill their cell (see `symbolRuns`). */
+export type SymbolRun = { text: string; symbol: boolean };
+
+/** Blocks and shades, solid shapes, and anything drawn as a colour emoji. */
+const SYMBOL_CHAR =
+	/[\u2580-\u25FF\p{Emoji_Presentation}\p{Regional_Indicator}]|\u20E3|\p{Extended_Pictographic}\uFE0F/u;
+// Made on first use: a browser without Intl.Segmenter must still open the reader.
+let graphemes: Intl.Segmenter | undefined;
+
+/**
+ * Split text into runs of letters and runs of symbols that fill their whole cell: block
+ * characters and colour emoji light up far more of a word's box than letters do, so while
+ * words are held they are set smaller. Each emoji stays whole. Text with none of them, as
+ * nearly all text is, comes back as one run without being split.
+ */
+export function symbolRuns(text: string): SymbolRun[] {
+	if (!text) return [];
+	if (!SYMBOL_CHAR.test(text)) return [{ text, symbol: false }];
+	// Without the splitter the whole text is set smaller, which is the safe side.
+	if (typeof Intl.Segmenter !== "function") return [{ text, symbol: true }];
+	graphemes ??= new Intl.Segmenter("und", { granularity: "grapheme" });
+	const runs: SymbolRun[] = [];
+	for (const { segment } of graphemes.segment(text)) {
+		const symbol = SYMBOL_CHAR.test(segment);
+		const last = runs.at(-1);
+		if (last?.symbol === symbol) last.text += segment;
+		else runs.push({ text: segment, symbol });
+	}
+	return runs;
+}

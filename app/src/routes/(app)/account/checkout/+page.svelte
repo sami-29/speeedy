@@ -55,7 +55,8 @@ async function open(event: SubmitEvent) {
 				<input id="{uid}-adult" type="checkbox" required bind:checked={adult} />
 				<span>{m.account_checkout_adult()}</span>
 			</label>
-			<button class="button-primary action" type="submit" disabled={busy || !adult}>
+			<!-- The busy guard in open blocks repeat submits without dropping keyboard focus. -->
+			<button class="button-primary action" type="submit" disabled={!adult} aria-disabled={busy || !adult}>
 				{busy ? m.account_checkout_opening() : m.account_checkout_continue()}
 			</button>
 		</form>
@@ -101,7 +102,7 @@ async function open(event: SubmitEvent) {
 		justify-self: start;
 		cursor: pointer;
 	}
-	.action:disabled {
+	.action[aria-disabled="true"] {
 		background: var(--color-paper-2);
 		color: var(--color-ink-3);
 		cursor: default;

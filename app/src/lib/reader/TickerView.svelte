@@ -105,15 +105,27 @@ $effect(() => {
 			var(--tint-ground, transparent)
 		);
 		font-family: var(--aid-font, var(--font-word));
-		font-size: calc(
+		--band-size: calc(
 			clamp(2rem, 1.2rem + 3.2vw, 4rem) * var(--word-scale, 1) *
 				var(--aid-size, 1)
 		);
+		font-size: var(--band-size);
 		font-weight: 600;
 		line-height: 1.4;
 		letter-spacing: var(--aid-spacing, normal);
 		word-spacing: var(--aid-word-spacing, normal);
 		white-space: nowrap;
+	}
+
+	/* The band is two em tall, between two 12px ticks. */
+	@media (640px <= width < 1000px) and (max-height: 480px) {
+		:global(:root[data-reader]) .stage {
+			container-type: size;
+		}
+
+		:global(:root[data-reader]) .band {
+			font-size: min(var(--band-size), 50cqh - 12px);
+		}
 	}
 
 	/* A sample in the line's own style: it changes size when the face or size does. */

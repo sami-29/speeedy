@@ -83,6 +83,30 @@ for (const [language, text, letter] of [
 	});
 }
 
+for (const mode of ["Listen", "Pacer"]) {
+	test(`${mode} follows each paragraph's direction in Hebrew and English (ticket 140)`, async ({
+		page,
+	}) => {
+		const hebrew = "שלום לכולם.";
+		const english = "She said “שלום לכולם” as she walked in.";
+		const names = "היום נפגשתי עם Alice ועם Bob.";
+		await open(page, [hebrew, english, names].join("\n\n"));
+		await page
+			.getByRole("group", { name: "Reading Mode" })
+			.getByRole("button", { name: mode })
+			.click();
+		const paragraphs = page
+			.getByTestId(mode.toLowerCase())
+			.getByRole("paragraph");
+		await expect(paragraphs).toHaveText([hebrew, english, names]);
+		expect(
+			await paragraphs.evaluateAll((blocks) =>
+				blocks.map((block) => getComputedStyle(block).direction),
+			),
+		).toEqual(["rtl", "ltr", "rtl"]);
+	});
+}
+
 async function read(page: Page, text: string): Promise<string[]> {
 	await open(page, text);
 	await page.getByRole("button", { name: "Play", exact: true }).click();

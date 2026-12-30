@@ -127,7 +127,7 @@ async function readAccountSection(
 	accountId: string,
 ): Promise<Record<string, unknown> | null> {
 	const account = await env.DB.prepare(
-		"SELECT id, email, created_at, adult_at FROM auth_accounts WHERE id = ?1",
+		"SELECT id, email, created_at, adult_at, extra_voice_hours FROM auth_accounts WHERE id = ?1",
 	)
 		.bind(accountId)
 		.first<{
@@ -135,6 +135,7 @@ async function readAccountSection(
 			email: string;
 			created_at: number;
 			adult_at: number | null;
+			extra_voice_hours: number;
 		}>();
 	if (!account) return null;
 	const { results: signIns } = await env.DB.prepare(
@@ -164,6 +165,7 @@ async function readAccountSection(
 		email: account.email,
 		createdAt: account.created_at,
 		adultAt: account.adult_at,
+		extraVoiceHours: account.extra_voice_hours,
 		signIns: signIns.map((s) => ({
 			id: s.id,
 			surface: s.surface,

@@ -15,7 +15,9 @@ export const ENDED_PLUS_GRACE_MS = 30 * DAY_MS;
 
 /**
  * The Account's Plus entitlement, or null if it never had one. This row is the only billing
- * state other modules read; pass it to the plan lookups in `@speeedy/contracts`.
+ * state other modules read; pass it to the plan lookups in `@speeedy/contracts`. It carries
+ * the extra Voice Hours the owner gave the Account (ticket 102), which those lookups count
+ * only while Plus runs.
  */
 export async function entitlementOf(
 	env: Env,
@@ -23,18 +25,25 @@ export async function entitlementOf(
 	now = clock.now(),
 ): Promise<Entitlement | null> {
 	const row = await env.DB.prepare(
-		`SELECT plan, status, period_end FROM billing_entitlements WHERE account_id = ?1`,
+		`SELECT e.plan, e.status, e.period_end, a.extra_voice_hours
+		 FROM billing_entitlements e JOIN auth_accounts a ON a.id = e.account_id
+		 WHERE e.account_id = ?1`,
 	)
 		.bind(accountId)
 		.first<{
 			plan: PlanId;
 			status: Entitlement["status"];
 			period_end: number | null;
+			extra_voice_hours: number;
 		}>();
 	if (!row) return null;
 	const lapsed =
 		row.period_end !== null && row.period_end + PERIOD_GRACE_MS <= now;
-	return { plan: row.plan, status: lapsed ? "ended" : row.status };
+	return {
+		plan: row.plan,
+		status: lapsed ? "ended" : row.status,
+		extraVoiceHours: row.extra_voice_hours,
+	};
 }
 
 /**

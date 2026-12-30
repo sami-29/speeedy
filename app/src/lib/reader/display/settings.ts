@@ -188,7 +188,8 @@ export function displaySettingsFrom(
 }
 
 /** A monospace face runs wide: the word is set this much smaller, as in the Speeedy Theme. */
-const MONO_SCALE = "0.86";
+export const MONO_WORD_SCALE = 0.86;
+const MONO_SCALE = String(MONO_WORD_SCALE);
 
 /** 1.x's spacing with the dyslexia font: at least this much more between letters. */
 const DYSLEXIA_SPACING = 0.08;

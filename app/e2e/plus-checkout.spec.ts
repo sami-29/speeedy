@@ -18,6 +18,9 @@ const FAKE_TURNSTILE = `
 	window.turnstile = {
 		render(el, options) {
 			window.__turnstileOptions = options;
+			const widget = document.createElement("div");
+			widget.style.width = options.size === "compact" ? "150px" : "300px";
+			el.append(widget);
 			setTimeout(() => options.callback("token-" + ++issued), 0);
 			return "widget";
 		},
@@ -77,6 +80,27 @@ test.describe("signing in (ticket 99)", () => {
 			{ email: EMAIL, code: "123456", surface: "web" },
 		]);
 	});
+
+	for (const width of [320, 390]) {
+		test(`both sign-in steps fit at 200% text on a ${width}px phone (ticket 140)`, async ({
+			page,
+		}) => {
+			await page.setViewportSize({ width, height: 844 });
+			await fakeApi(page, "/api/auth/code", [200, { ok: true }]);
+			await openHydrated(page, "/account/sign-in");
+			await page.evaluate(async () => {
+				document.documentElement.style.fontSize = "200%";
+				await document.fonts.ready;
+			});
+			const pageWidth = () =>
+				page.evaluate(() => document.documentElement.scrollWidth);
+			await expect(sendButton(page)).toBeEnabled();
+			expect.soft(await pageWidth(), "email").toBe(width);
+			await sendCodeTo(page);
+			await page.getByLabel("6-digit code").fill("123456");
+			expect(await pageWidth(), "code").toBe(width);
+		});
+	}
 
 	test("asks the challenge for the sign-in action", async ({ page }) => {
 		await openHydrated(page, "/account/sign-in");
@@ -226,6 +250,25 @@ test.describe("signing in (ticket 99)", () => {
 		await expect(elsewhere).toBeFocused();
 	});
 
+	test("retries a failed Account read on the delete page (ticket 140)", async ({
+		page,
+	}) => {
+		await fakeApi(
+			page,
+			"/api/auth/sign-ins",
+			[503, {}],
+			[401, { error: "signed_out" }],
+		);
+		await openHydrated(page, "/account/delete");
+		const failure = main(page).getByText(
+			"Couldn't reach Speeedy to show your Account.",
+		);
+		await expect(failure).toBeVisible();
+		await main(page).getByRole("button", { name: "Try again" }).click();
+		await expect(main(page).getByLabel("Email address")).toBeVisible();
+		await expect(failure).toHaveCount(0);
+	});
+
 	test("moves focus to the code field on the delete page too (ticket 137)", async ({
 		page,
 	}) => {
@@ -280,6 +323,19 @@ test.describe("checkout (ticket 99)", () => {
 		await expect(page).toHaveURL(
 			/\/account\/sign-in\?next=\/account\/checkout$/,
 		);
+	});
+
+	test("keeps keyboard focus on Continue when checkout fails (ticket 140)", async ({
+		page,
+	}) => {
+		await fakeApi(page, "/api/billing/checkout", [503, {}]);
+		await openHydrated(page, "/account/checkout");
+		await page.getByLabel("I am 18 or older").check();
+		await button(page).press("Enter");
+		await expect(page.getByRole("alert")).toContainText(
+			"Checkout didn't open.",
+		);
+		await expect(button(page)).toBeFocused();
 	});
 
 	test("says checkout opens soon while the Worker refuses it", async ({
