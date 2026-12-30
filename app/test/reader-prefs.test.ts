@@ -31,6 +31,7 @@ describe("reader settings on this device", () => {
 			rampLength: 90,
 			rewindStep: 12,
 			countdown: true,
+			backToSentence: false,
 			pauseView: "context" as const,
 			showProgress: false,
 			showKeytips: false,
@@ -145,6 +146,22 @@ describe("reader settings on this device", () => {
 
 	it("stay on this device and are never synced", () => {
 		expect(SYNCED_SETTINGS).not.toContain(READER_PREFS_KEY);
+	});
+
+	it("go back to the sentence after a pause unless the reader turned it off", () => {
+		expect(DEFAULT_READER_SETTINGS.backToSentence).toBe(true);
+		expect(SYNCED_SETTINGS).not.toContain("backToSentence");
+		const storage = memory();
+		storage.data.set(
+			READER_PREFS_KEY,
+			JSON.stringify({ backToSentence: "no" }),
+		);
+		expect(loadReaderSettings(storage).backToSentence).toBe(true);
+		storage.data.set(
+			READER_PREFS_KEY,
+			JSON.stringify({ backToSentence: false }),
+		);
+		expect(loadReaderSettings(storage).backToSentence).toBe(false);
 	});
 });
 

@@ -215,6 +215,7 @@ const PACING_IDS: readonly string[] = [
 	"rampLength",
 	"rewindStep",
 	"countdown",
+	"backToSentence",
 ];
 const usesPauses = $derived(used.includes("punctuationPauses"));
 const pacing = $derived(used.filter((id) => PACING_IDS.includes(id)));

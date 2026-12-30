@@ -176,9 +176,8 @@ function showMove() {
 	const move = takeMove(keptId);
 	// Reading here goes on, and is later than the read that moved it.
 	if (!move || engine.playing) return;
-	const here = engine.position;
-	const to = move.to.position;
-	if (here?.block !== to.block || here.offset !== to.offset) engine.seek(to);
+	// Not the reader moving: a pause counts from when the other device saved this Position.
+	session?.reading.pauses.moveTo(move.to.position, move.at);
 	moved = move.from.position;
 }
 
@@ -216,6 +215,8 @@ function show(
 		| { id: string; contentHash: string; practice?: Practice }
 		| Pick<PracticeHandoff, "practice">,
 	startAt?: Position,
+	/** When `startAt` was saved, so a long pause since then goes back to its sentence. */
+	stoppedAt?: number,
 ) {
 	stopReading();
 	const kept = place && "id" in place ? place : undefined;
@@ -263,6 +264,7 @@ function show(
 			source,
 			chapters: chapters.map((chapter) => chapter.position),
 			startAt,
+			stoppedAt: stoppedAt && stoppedAt > 0 ? stoppedAt : null,
 			onposition: saver?.record,
 			onError: () => {
 				failed = true;
@@ -355,6 +357,7 @@ async function open(
 			effectiveLanguage(meta),
 			kept,
 			startAt,
+			meta.positionChangedAt,
 		);
 	} catch {
 		// The Library is out of reach (private window, storage blocked): read without keeping.
@@ -409,6 +412,7 @@ async function restore(practice?: Practice) {
 			effectiveLanguage(meta),
 			{ id, contentHash: meta.contentHash, practice },
 			startAt,
+			meta.positionChangedAt,
 		);
 	} catch {
 		// Nothing to resume: the Library shows why it cannot be read.

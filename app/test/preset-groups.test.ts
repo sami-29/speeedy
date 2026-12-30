@@ -189,3 +189,25 @@ describe("the built-in Steady (no pauses) preset", () => {
 		expect(next.speedRamp).toBe(false);
 	});
 });
+
+describe("going back to the sentence after a pause", () => {
+	const off = {
+		...full,
+		settings: { ...full.settings, backToSentence: false },
+	};
+
+	it("belongs to the pacing group", () => {
+		expect(
+			presetChanges({ ...off, groups: ["pacing"] }).settings.backToSentence,
+		).toBe(false);
+		expect(
+			presetChanges({ ...off, groups: ["display"] }).settings,
+		).not.toHaveProperty("backToSentence");
+	});
+
+	it("is left alone by Steady", () => {
+		expect(presetChanges(STEADY_PRESET).settings).not.toHaveProperty(
+			"backToSentence",
+		);
+	});
+});

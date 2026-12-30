@@ -619,6 +619,7 @@ describe("one Sync pass", () => {
 					id: DOC.id,
 					from: { position: { block: 1, offset: 0 }, progress: 0.2 },
 					to: { position: { block: 3, offset: 12 }, progress: 0.5 },
+					at: 9_000,
 				},
 			],
 		});

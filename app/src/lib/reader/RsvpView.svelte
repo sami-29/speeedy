@@ -376,7 +376,7 @@ $effect(() => {
 		{engine}
 		{doc}
 		still
-		seekable
+		seekable="sentence"
 		autoplay={false}
 		{clock}
 		{aids}

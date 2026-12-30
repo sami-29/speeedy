@@ -692,6 +692,8 @@
 	"reader_countdown": "Start countdown",
 	"reader_countdown_note": "Count 3, 2, 1 before the words start. RSVP only.",
 	"reader_countdown_cancel": "Cancel",
+	"reader_back_to_sentence": "Back to the sentence",
+	"reader_back_to_sentence_note": "After a pause of 30 seconds or more, start again at the beginning of the sentence, up to 40 words back.",
 	"reader_number_less": "Decrease {label}",
 	"reader_number_more": "Increase {label}",
 	"reader_unit_words": "words",

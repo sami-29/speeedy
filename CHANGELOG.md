@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- In RSVP's paused full text, tapping a word now takes you to the start of its sentence, so you read it whole. Reading stays paused until you press Play. In Pacer and Listen a tap still goes to the word you tapped.
 - Plus no longer lists "Priority feedback & roadmap", and the home page no longer says Plus readers help choose what is built next.
 - Pressing F keeps the word in place. Ticker marks where each word starts with two short ticks. Stats shows your reading history after your first Session, and the Theme editor shows the exact colour it uses for contrast.
 - The home page fits narrow phones with text set to 200%. When you send Speeedy a page from your phone's share menu and it holds only a link, Speeedy says how to paste the text instead.
@@ -28,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The on-device voice is free for everyone again.** Download Kokoro once to listen offline. Every feature that is or has been free in Speeedy 2.0 stays free.
 
 ### Added
+- **Back to the sentence**: after a pause of 30 seconds or more, reading starts again at the beginning of the sentence you were in, or 40 words back in a very long one. It works however you press Play (the button, a key, a tap, your headset or lock screen, the end of a Pomodoro break) and when you open a text again later. It never moves you if you went somewhere else during the pause, or in Training. Turn it off with "Back to the sentence" in the pacing settings.
 - **Each text keeps its own speed**: a speed you set while reading stays with that text, and new texts start at your usual speed. When the two differ, "Use for new texts too" beside the speed makes this text's speed your usual one. Your current speed becomes your usual speed, so nothing changes until you set one.
 - With Sync on, each text's own speed is the same on all your devices. If you change it on two devices, the later change wins. Backups and "Download my data" include it too. A text you keep on this device only keeps its speed on this device. Backups made from now on need this version of Speeedy to restore; older backups restore as before.
 - **Fade words in**: a switch in the reader's settings, under Words, turns off the short fade each word has in the Speeedy Theme. Above 750 WPM (about 575 with Smart Speed), words now appear at once even with it on.

@@ -1,6 +1,10 @@
 <script lang="ts">
 import type { Document, Position } from "@speeedy/contracts";
-import type { BackUnit } from "@speeedy/engine";
+import {
+	type BackUnit,
+	frameAtPosition,
+	sentenceBounds,
+} from "@speeedy/engine";
 import { onDestroy, onMount, tick, untrack } from "svelte";
 import { audio } from "#lib/audio/instance.ts";
 import { attachReadingSound } from "#lib/audio/reading-sound.ts";
@@ -810,16 +814,33 @@ $effect(() => {
 });
 onDestroy(() => readerBridge.clear(bridgeToken));
 
-function togglePlay() {
+/**
+ * Start reading, however it was asked for: after a pause of 30 seconds or more the Cursor
+ * first goes back to its sentence, once, so the countdown shows where reading starts.
+ */
+function startPlaying() {
 	const engine = reading.engine;
-	if (engine.playing) engine.pause();
-	else if (countdown.running) countdown.cancel();
-	else if (settings.countdown && usesCountdown) {
+	if (engine.playing || countdown.running) return;
+	// A draft in Check yourself holds the reader (the play listener pauses again): nothing moves.
+	if (!(checking && checkPanel?.hasAnswer())) {
+		reading.pauses.beforePlay({
+			enabled: settings.backToSentence,
+			training: practice !== undefined,
+		});
+	}
+	if (settings.countdown && usesCountdown) {
 		// With focus on Play the chrome goes now, not when the words start: the stage must
 		// not move between the count and the first word.
 		if (focusOnPlay) void enterFocus();
 		countdown.start();
 	} else engine.play();
+}
+
+function togglePlay() {
+	const engine = reading.engine;
+	if (engine.playing) engine.pause();
+	else if (countdown.running) countdown.cancel();
+	else startPlaying();
 }
 
 /** End the break. Reading stays paused, with the keyboard on Play. */
@@ -961,8 +982,17 @@ const OWN_PRESS =
 
 /**
  * A tap on the reading area plays or pauses. On the paused text, a tap on a word goes there
- * instead and stays paused, so the reader can find their place before reading on.
+ * instead (in RSVP, to the start of its sentence) and stays paused, so the reader can find
+ * their place before reading on.
  */
+/** Where a tap at `at` goes: the word, or the start of its sentence. */
+function seekTarget(at: Position, unit: string | null): Position {
+	if (unit !== "sentence") return at;
+	const frames = reading.engine.timeline.frames;
+	const index = frameAtPosition(frames, at);
+	return frames[sentenceBounds(frames, index).from]?.position ?? at;
+}
+
 function onReadingTap(event: MouseEvent) {
 	if (tapLeftFocus) {
 		tapLeftFocus = false;
@@ -975,7 +1005,8 @@ function onReadingTap(event: MouseEvent) {
 	const text = event.target.closest("[data-seekable]");
 	if (text && !reading.engine.playing) {
 		const at = positionAt(document, text, event.clientX, event.clientY);
-		if (at) reading.engine.seek(at);
+		if (at)
+			reading.engine.seek(seekTarget(at, text.getAttribute("data-seekable")));
 		return;
 	}
 	togglePlay();
@@ -1141,6 +1172,7 @@ const pauseView = $derived(
 				{pauseView}
 				aids={settings}
 				{count}
+				play={startPlaying}
 				clock={reading.clocks[mode.clock] ?? reading.useClock(mode.clock)}
 			/>
 			{#if firstSession && modeId === "rsvp" && !practice && !running && !checking && !finish}

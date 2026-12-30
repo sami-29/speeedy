@@ -41,6 +41,7 @@ const SWITCHES = [
 	"asidePause",
 	"speedRamp",
 	"countdown",
+	"backToSentence",
 	"showProgress",
 	"showKeytips",
 	"removeCitations",
