@@ -169,12 +169,15 @@ test.describe("/privacy", () => {
 		expect(names).toEqual([
 			"Cloudflare",
 			"Modal",
-			"OpenRouter and the AI model provider",
+			"OpenRouter",
+			"Doubleword",
+			"Inceptron",
+			"Google Cloud",
 			"PostHog",
 			"Buttondown",
 			"Polar",
 		]);
-		await expect(page.locator("table#processors tbody tr")).toHaveCount(6);
+		await expect(page.locator("table#processors tbody tr")).toHaveCount(9);
 	});
 
 	test("declares what the Android app collects for Plus", async ({ page }) => {
@@ -184,7 +187,7 @@ test.describe("/privacy", () => {
 			.evaluateAll((nodes) => nodes.map((n) => n.textContent?.trim()));
 		expect(categories).toEqual([
 			"Email address",
-			"User content (synced document text)",
+			"User content (synced document text, and the passages sent for AI features)",
 			"App activity (routes, events, Sessions)",
 			"Crash logs and diagnostics",
 			"Location, contacts, files, photos, financial info",

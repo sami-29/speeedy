@@ -137,7 +137,7 @@ test.describe("/plus", () => {
 		);
 		const voices = body.indexOf("Server Voices");
 		const pays = body.indexOf(
-			"Plus pays for sync, Server Voices, Custom Themes and the full Course. What has been free stays free.",
+			"Plus pays for sync, Server Voices, Quiz me, Custom Themes and the full Course. What has been free stays free.",
 		);
 		expect(sync).toBeGreaterThan(-1);
 		expect(voices).toBeGreaterThan(sync);
