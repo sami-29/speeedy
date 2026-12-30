@@ -21,6 +21,12 @@ export const NO_STORAGE_PROVIDER = Object.freeze({
 
 export type ChatMessage = { role: "system" | "user"; content: string };
 
+/**
+ * How much a model thinks before it answers. Readers' requests ask for none, which costs less
+ * and answers sooner. Some models refuse "none" with a 400: they can't serve readers.
+ */
+export type AiEffort = "none" | "low";
+
 /** A chat completions request with a fixed-shape answer and no tools. */
 export type AiRequest = {
 	model: string;
@@ -35,7 +41,7 @@ export type AiRequest = {
 	};
 	provider: typeof NO_STORAGE_PROVIDER;
 	max_tokens: number;
-	reasoning: { effort: "none" };
+	reasoning: { effort: AiEffort };
 };
 
 /**
@@ -49,6 +55,7 @@ export function aiRequest(options: {
 	schemaName: string;
 	schema: Record<string, unknown>;
 	maxTokens: number;
+	effort?: AiEffort;
 }): AiRequest {
 	return {
 		model: options.model,
@@ -66,7 +73,7 @@ export function aiRequest(options: {
 		},
 		provider: NO_STORAGE_PROVIDER,
 		max_tokens: options.maxTokens,
-		reasoning: { effort: "none" },
+		reasoning: { effort: options.effort ?? "none" },
 	};
 }
 

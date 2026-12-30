@@ -29,9 +29,9 @@ import {
 	REMINDER_MAX_TOKENS,
 	reminderRequest,
 } from "../../src/ai-reminder.ts";
+/** Models that answer without thinking first, as readers' requests ask (`AiEffort`). */
 export const CANDIDATES = [
 	"anthropic/claude-haiku-5.5",
-	"mistralai/mistral-5-flash",
 	"deepseek/deepseek-v4.1-flash-1214",
 ];
 export const DEFAULT_JUDGE = "anthropic/claude-sonnet-5.6";
@@ -39,8 +39,9 @@ const DEFAULT_LIMIT_USD = 5;
 /** A model passes when at least 95% of the questions a reader would see are good. */
 const PASS_PERCENT = 95;
 const LABELS = 100;
-const JUDGE_MAX_TOKENS = 600;
-const JUDGE_EXPECTED_TOKENS = 200;
+// The judge has to think before it answers, and its thinking counts toward these.
+const JUDGE_MAX_TOKENS = 3000;
+const JUDGE_EXPECTED_TOKENS = 700;
 const TIMEOUT_MS = 120_000;
 /** A rough count, on the high side: English runs nearer four characters a token. */
 const tokens = (text: string) => Math.ceil(text.length / 3);
@@ -67,7 +68,12 @@ export async function loadPassages(): Promise<Passage[]> {
 	return JSON.parse(await readFile(PASSAGES_FILE, "utf8")) as Passage[];
 }
 
-export type Io = { fetch: typeof fetch; log: (line: string) => void };
+export type Io = {
+	fetch: typeof fetch;
+	log: (line: string) => void;
+	/** Waits before a request is tried again. Tests pass one that doesn't. */
+	wait?: (ms: number) => Promise<void>;
+};
 
 type Verdict = Record<string, boolean>;
 
@@ -220,6 +226,7 @@ function judgeRequest(
 			additionalProperties: false,
 		},
 		maxTokens: JUDGE_MAX_TOKENS,
+		effort: "low",
 	});
 }
 
@@ -262,10 +269,43 @@ const good = (verdict: Verdict | null | undefined) =>
 
 type Price = { prompt: number; completion: number };
 
-class HttpError extends Error {}
+class HttpError extends Error {
+	readonly status: number;
+	constructor(message: string, status: number) {
+		super(message);
+		this.status = status;
+	}
+}
+
+/** A request refused with a 4xx never reached a model, so it cost nothing. */
+const wasRefused = (error: unknown) =>
+	error instanceof HttpError && error.status >= 400 && error.status < 500;
+
+/** New accounts get few requests a minute: a 429 is tried again this often, this far apart. */
+const RATE_RETRIES = 6;
+const RATE_WAIT_MS = 15_000;
+
+/** Why the service refused, in its own words, so that a run that fails says what to change. */
+async function reason(response: Response): Promise<string> {
+	try {
+		const body = (await response.json()) as unknown;
+		const error = isRecord(body) && isRecord(body.error) ? body.error : {};
+		if (typeof error.message === "string") return error.message.slice(0, 300);
+	} catch {
+		// Not JSON: the status says all there is.
+	}
+	return "no reason given";
+}
 
 function client(baseUrl: string, key: string, io: Io) {
-	const call = async (path: string, body?: unknown) => {
+	const wait =
+		io.wait ??
+		((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	const call = async (
+		path: string,
+		body?: unknown,
+		tries = RATE_RETRIES,
+	): Promise<unknown> => {
 		const response = await io.fetch(`${baseUrl}${path}`, {
 			method: body === undefined ? "GET" : "POST",
 			headers: {
@@ -275,8 +315,16 @@ function client(baseUrl: string, key: string, io: Io) {
 			body: body === undefined ? undefined : JSON.stringify(body),
 			signal: AbortSignal.timeout(TIMEOUT_MS),
 		});
+		if (response.status === 429 && tries > 0) {
+			await response.body?.cancel();
+			await wait(RATE_WAIT_MS);
+			return call(path, body, tries - 1);
+		}
 		if (!response.ok)
-			throw new HttpError(`${path} answered ${response.status}`);
+			throw new HttpError(
+				`${path} answered ${response.status}: ${await reason(response)}`,
+				response.status,
+			);
 		return (await response.json()) as unknown;
 	};
 	return {
@@ -630,7 +678,7 @@ async function runCommand(
 				result.cost = costOf(reply.usage, price, held);
 			} catch (error) {
 				result.error = (error as Error).message;
-				result.cost = held;
+				result.cost = wasRefused(error) ? 0 : held;
 			}
 			budget.settle(held, result.cost);
 			if (content === null)
@@ -666,7 +714,7 @@ async function runCommand(
 							result.error = "The judge's answer was not the shape asked for.";
 					} catch (error) {
 						result.error = `Judge: ${(error as Error).message}`;
-						result.judgeCost = judgeHeld;
+						result.judgeCost = wasRefused(error) ? 0 : judgeHeld;
 					}
 					budget.settle(judgeHeld, result.judgeCost);
 				}

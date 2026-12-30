@@ -396,6 +396,50 @@ describe("the passages", () => {
 // Attacks from the adversarial gate on ticket 115: ways the model test could pass a model it
 // should not, or run when it should refuse.
 
+describe("a service that refuses requests", () => {
+	const refusing = (status: number, times: number) => {
+		let left = times;
+		const waits: number[] = [];
+		const io = {
+			fetch: ((input, init) => {
+				if (String(input).endsWith("/chat/completions") && left-- > 0)
+					return Promise.resolve(
+						Response.json({ error: { message: "Slow down." } }, { status }),
+					);
+				return onlyFake(input, init);
+			}) as typeof fetch,
+			log: (line: string) => events.push(line),
+			wait: async (ms: number) => {
+				waits.push(ms);
+			},
+		};
+		return { io, waits };
+	};
+	const args = () => [
+		...["run", "--base-url", fake.baseUrl, "--out", out],
+		...["--models", QUICK, "--judge", JUDGE, "--passages", "1"],
+		...["--parallel", "1"],
+	];
+
+	it("waits and tries again when it is asked to slow down", async () => {
+		await start();
+		const { io, waits } = refusing(429, 2);
+		expect(await main(args(), { OPENROUTER_API_KEY: KEY }, io)).toBe(0);
+		expect(waits).toHaveLength(2);
+		expect(printed()).toMatch(new RegExp(`${QUICK}.*passes`));
+	});
+
+	it("reports a refusal in the service's own words, as costing nothing", async () => {
+		await start();
+		const { io, waits } = refusing(400, 1);
+		await main(args(), { OPENROUTER_API_KEY: KEY }, io);
+		expect(waits).toHaveLength(0);
+		expect(printed()).toContain("Spent: $0.0000.");
+		const results = await readFile(join(out, "results.jsonl"), "utf8");
+		expect(results).toContain("answered 400: Slow down.");
+	});
+});
+
 describe("the 95% bar", () => {
 	// The bar is 95% of the questions a reader would see: five a passage, so 100 questions
 	// over 20 passages and 250 over 50. 95 of 100 is 95%; 237 of 250 is 94.8%, and 238 is 95.2%.
