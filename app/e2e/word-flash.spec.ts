@@ -1,11 +1,16 @@
 import { expect, type Page, test } from "@playwright/test";
 import sharp from "sharp";
-import { FLASH_MAX_FONT_PX } from "../src/lib/reader/display/flash.ts";
+import {
+	FLASH_MAX_FONT_PX,
+	WORD_HOLD_AROUND_PX,
+	WORD_HOLD_PX,
+} from "../src/lib/reader/display/flash.ts";
 import {
 	AREA_LIMIT,
 	flashMasks,
 	worstFieldArea,
 } from "../test/flash-limits.ts";
+import { settings } from "./settings-panel";
 
 // WCAG 2.2 SC 2.3.1 on the RSVP word, measured on rendered pixels: a long word of the widest
 // capitals at the heaviest weight, played against a narrow one or against itself, must not
@@ -226,4 +231,122 @@ test(`Speeedy draws a long heavy word at once from ${DRAWN_AT_ONCE_AT}%, without
 	const { size, flashes } = await playLongWord(page, DRAWN_AT_ONCE_AT);
 	expect(size).toBeGreaterThan(FLASH_MAX_FONT_PX);
 	expect(flashes).toBe(0);
+});
+
+// Ticket 141: at the largest text size on a wide screen a word changing for a narrow one
+// flashes too much, so while a text plays faster than 350 WPM words are held back.
+
+/** The largest text size, and the fastest speed. */
+const LARGEST = 250;
+const FASTEST = 1600;
+
+const fontPx = (page: Page) =>
+	page
+		.getByTestId("word")
+		.evaluate((word) => Number.parseFloat(getComputedStyle(word).fontSize));
+
+/** Plays a word again and again at the largest size and the fastest speed. */
+async function playHeld(page: Page, theme: Theme, text: string) {
+	await openWord(page, theme, `${text} `.repeat(600).trim(), {
+		textSize: LARGEST,
+		fontWeight: 800,
+		wpm: FASTEST,
+	});
+	const chosen = await fontPx(page);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect(page.locator("html")).toHaveAttribute("data-reading", "playing");
+	// Let the chrome finish fading out of the stage before it is shot.
+	await page.waitForTimeout(1000);
+	return chosen;
+}
+
+for (const theme of ["speeedy", "editorial", "cozy"] as const) {
+	test(`${theme}: a large word playing fast is held within the flash area, and paused it is not`, async ({
+		browser,
+	}) => {
+		const words: State[][] = [];
+		for (const text of [LONG, "i"]) {
+			const page = await browser.newPage();
+			const chosen = await playHeld(page, theme, text);
+			expect(await fontPx(page)).toBeLessThanOrEqual(WORD_HOLD_PX + 0.01);
+			words.push([await shoot(page)]);
+			// Paused, the word is the size the reader chose again.
+			await page.keyboard.press("Space");
+			await expect(
+				page.getByRole("button", { name: "Play", exact: true }),
+			).toBeVisible();
+			expect(await fontPx(page)).toBeCloseTo(chosen, 1);
+			// A long word is fitted to the stage (132 px in Archivo), still over the hold.
+			expect(chosen).toBeGreaterThan(WORD_HOLD_PX + 10);
+			await page.close();
+		}
+		for (const frameMs of SPEEDS) {
+			expect(flashArea(words, frameMs)).toBeLessThanOrEqual(AREA_LIMIT);
+		}
+	});
+}
+
+test("Speeedy holds a large word and the words around it, drawn at once", async ({
+	page,
+}) => {
+	await page.addInitScript(() => {
+		const seen = { flashes: 0 };
+		Object.assign(window, { seen });
+		window.addEventListener("animationstart", (event) => {
+			if ((event.target as HTMLElement).matches('[data-testid="word"]'))
+				seen.flashes++;
+		});
+	});
+	await openWord(page, "speeedy", `${LONG} i `.repeat(300).trim(), {
+		textSize: LARGEST,
+		fontWeight: 800,
+		wpm: FASTEST,
+		peripheral: true,
+		peripheralCount: 3,
+	});
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await page.waitForTimeout(500);
+	expect(await fontPx(page)).toBeLessThanOrEqual(WORD_HOLD_AROUND_PX + 0.01);
+	// The words around are held at their size at 100% text size: 22.24 px at 1440 px wide.
+	const around = await page
+		.getByTestId("peripheral-after")
+		.evaluate((row) => Number.parseFloat(getComputedStyle(row).fontSize));
+	expect(around).toBeCloseTo(13.6 + 0.006 * 1440, 1);
+	const { flashes } = await page.evaluate(
+		() => (window as unknown as { seen: { flashes: number } }).seen,
+	);
+	expect(flashes).toBe(0);
+});
+
+test("a large word read at 350 WPM is not held", async ({ page }) => {
+	await openWord(page, "editorial", `${LONG} `.repeat(100).trim(), {
+		textSize: LARGEST,
+		fontWeight: 800,
+		wpm: 350,
+	});
+	const chosen = await fontPx(page);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect(page.locator("html")).toHaveAttribute("data-reading", "playing");
+	await page.waitForTimeout(300);
+	expect(await fontPx(page)).toBeCloseTo(chosen, 1);
+});
+
+test("the text size setting says when words are held, and keeps its value", async ({
+	page,
+}) => {
+	await openWord(page, "editorial", "Reading at speed.", {
+		textSize: LARGEST,
+		wpm: FASTEST,
+	});
+	const panel = await settings(page, "Display");
+	const note = panel.locator("#setting-textSize-note");
+	await expect(note).toHaveText(
+		"At this speed, large words are drawn smaller while playing, so they don't flash.",
+	);
+	await expect(
+		panel.getByRole("spinbutton", { name: "Text size" }),
+	).toHaveValue(String(LARGEST));
+	await panel.getByRole("spinbutton", { name: "Text size" }).fill("100");
+	await panel.getByRole("spinbutton", { name: "Text size" }).press("Tab");
+	await expect(note).toHaveCount(0);
 });

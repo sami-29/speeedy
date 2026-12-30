@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The home page fits narrow phones with text set to 200%. When you send Speeedy a page from your phone's share menu and it holds only a link, Speeedy says how to paste the text instead.
 - The home page compares Free and Plus in plain rows. It now lists the same free features as the Plus page, and both name more of them.
 - In the Speeedy Theme, a large word (text size above about 120% on a wide screen) now appears at once instead of fading in. Words at the default size still fade in.
+- While a text plays faster than 350 WPM (270 with Smart Speed), very large words on a wide screen are drawn smaller, so they don't flash. Pasted block characters and emoji are drawn smaller too. Your saved text size stays the same, and paused words are drawn at the size you chose.
 - The home page now has a light background. You can paste text or open a file before you reach the speed demo.
 - Your reading speed now stands out when you finish a text. It is left out when you read fewer than 20 words. You won't see the newsletter form when you sign in, check out, delete your Account or undo an email change.
 - On phones, the speed and skip buttons and the progress bar are easier to tap. A short hint shows you where to look when you first try RSVP.
