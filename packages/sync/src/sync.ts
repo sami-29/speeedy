@@ -7,6 +7,7 @@ import {
 	mergeSettings,
 	mergeTombstone,
 	mergeTombstones,
+	textSpeedFields,
 } from "./merge.ts";
 import { syncedKeys } from "./settings.ts";
 import type {
@@ -45,6 +46,7 @@ export function syncFields(doc: SyncDocument): SyncDocument {
 		position: { block: doc.position.block, offset: doc.position.offset },
 		progress: doc.progress,
 		positionChangedAt: doc.positionChangedAt,
+		...textSpeedFields(doc.wpm, doc.wpmChangedAt),
 	};
 }
 

@@ -3,6 +3,7 @@ import {
 	hasFeature,
 	hashDocument,
 	isDeletedTheme,
+	isTextSpeedPair,
 	limit,
 	THEME_KEY_PREFIX,
 	validateDocument,
@@ -24,6 +25,7 @@ import {
 	type SyncSession,
 	type SyncTombstone,
 	type TrainingResult,
+	textSpeedFields,
 } from "@speeedy/sync";
 import {
 	type AccountEnv,
@@ -274,6 +276,8 @@ interface DocRow {
 	pos_offset: number;
 	progress: number;
 	position_changed_at: number;
+	wpm: number | null;
+	wpm_changed_at: number;
 	byte_size: number;
 	status: string;
 	seq: number;
@@ -291,6 +295,7 @@ function rowToDoc(row: DocRow): SyncDocument {
 		position: { block: row.pos_block, offset: row.pos_offset },
 		progress: row.progress,
 		positionChangedAt: row.position_changed_at,
+		...textSpeedFields(row.wpm, row.wpm_changed_at),
 	};
 }
 
@@ -368,7 +373,9 @@ function validSyncDoc(doc: unknown): doc is SyncDocument {
 		isFiniteNum(d.progress) &&
 		d.progress >= 0 &&
 		d.progress <= 1 &&
-		isFiniteNum(d.positionChangedAt)
+		isFiniteNum(d.positionChangedAt) &&
+		// Both left out by an app from before Text Speeds: the stored speed stays.
+		isTextSpeedPair(d.wpm, d.wpmChangedAt)
 	);
 }
 
@@ -656,8 +663,9 @@ async function announce(request: Request, env: AccountEnv): Promise<Response> {
 		   account_id, id, content_hash, language, title, title_changed_at,
 		   language_override, language_override_changed_at,
 		   pos_block, pos_offset, progress, position_changed_at,
+		   wpm, wpm_changed_at,
 		   byte_size, status, announced_at, seq
-		 ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'pending', ?14, 0
+		 ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?15, ?16, ?13, 'pending', ?14, 0
 		 WHERE ${CONSENT_ON}
 		 ON CONFLICT (account_id, id) DO UPDATE SET
 		   byte_size = excluded.byte_size, announced_at = excluded.announced_at
@@ -678,6 +686,8 @@ async function announce(request: Request, env: AccountEnv): Promise<Response> {
 			doc.positionChangedAt,
 			byteSize,
 			now,
+			doc.wpm ?? null,
+			doc.wpmChangedAt ?? 0,
 		)
 		.run();
 	if (
@@ -1028,6 +1038,7 @@ async function push(
 				   title = ?4, title_changed_at = ?5,
 				   language_override = ?6, language_override_changed_at = ?7,
 				   pos_block = ?8, pos_offset = ?9, progress = ?10, position_changed_at = ?11,
+				   wpm = ?12, wpm_changed_at = ?13,
 				   seq = ${curSeqSub}
 				 WHERE account_id = ?1 AND id = ?3 AND status = 'live' AND ${sameGen}`,
 			).bind(
@@ -1042,6 +1053,8 @@ async function push(
 				merged.position.offset,
 				merged.progress,
 				merged.positionChangedAt,
+				merged.wpm ?? null,
+				merged.wpmChangedAt ?? 0,
 			),
 		);
 	}

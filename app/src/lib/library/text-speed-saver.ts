@@ -1,5 +1,5 @@
+import { isTextSpeed } from "@speeedy/contracts";
 import { isRecord, readJson, writeJson } from "../device-storage.ts";
-import { WPM_MAX, WPM_MIN } from "../reader/wpm.ts";
 import { LibraryError, type LibraryStore } from "./store.ts";
 
 /**
@@ -26,11 +26,7 @@ type KeyValueStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const isPending = (value: unknown): value is PendingSpeed =>
 	isRecord(value) &&
-	(value.wpm === null ||
-		(typeof value.wpm === "number" &&
-			Number.isInteger(value.wpm) &&
-			value.wpm >= WPM_MIN &&
-			value.wpm <= WPM_MAX)) &&
+	(value.wpm === null || isTextSpeed(value.wpm)) &&
 	typeof value.at === "number" &&
 	Number.isFinite(value.at) &&
 	(value.contentHash === undefined || typeof value.contentHash === "string");
@@ -157,6 +153,7 @@ export async function recoverPendingSpeeds(
 		try {
 			await store.setTextSpeed(id, speed.wpm, speed.contentHash, {
 				changedAt: speed.at,
+				recovered: true,
 			});
 			release(storage, id, speed.at);
 		} catch (error) {

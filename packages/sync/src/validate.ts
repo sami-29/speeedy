@@ -1,4 +1,4 @@
-import { isSessionLanguage } from "@speeedy/contracts";
+import { isSessionLanguage, isTextSpeedPair } from "@speeedy/contracts";
 import { SyncError } from "./errors.ts";
 import { claimsSetting, isSettingTime, isSettingValue } from "./settings.ts";
 import type { Push } from "./types.ts";
@@ -37,7 +37,9 @@ const isDocument = (doc: unknown) =>
 	isIndex(doc.position.offset) &&
 	isCount(doc.progress) &&
 	doc.progress <= 1 &&
-	isCount(doc.positionChangedAt);
+	isCount(doc.positionChangedAt) &&
+	// Both left out by an app from before Text Speeds: the merge keeps the speed held.
+	isTextSpeedPair(doc.wpm, doc.wpmChangedAt);
 
 const isTombstone = (each: unknown) =>
 	isRecord(each) &&

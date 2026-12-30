@@ -14,6 +14,7 @@ export {
 	mergeTombstone,
 	mergeTombstones,
 	pickLatest,
+	textSpeedFields,
 } from "./merge.ts";
 export {
 	claimsSetting,

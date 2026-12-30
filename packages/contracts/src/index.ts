@@ -19,3 +19,4 @@ export * from "./privacy.ts";
 export * from "./publish.ts";
 export * from "./registry";
 export * from "./surveys.ts";
+export * from "./text-speed.ts";

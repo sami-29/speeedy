@@ -27,6 +27,14 @@ export type SyncDocument = {
 	progress: number;
 	/** The local time of the read that made `position`. 0 until it is first read. */
 	positionChangedAt: number;
+	/**
+	 * The text's own speed (Text Speed) in words per minute; null when the reader cleared it,
+	 * so the text follows the Usual Speed again. Left out, with `wpmChangedAt`, while it never
+	 * changed, and by an app from before Text Speeds: the merge reads that as never set.
+	 */
+	wpm?: number | null;
+	/** When `wpm` last changed. Present exactly when `wpm` is. */
+	wpmChangedAt?: number;
 };
 
 /** A document as the device holds it. */
