@@ -1,7 +1,7 @@
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 
 /**
- * The database saved quizzes (and, later, saved reminders) are kept in. It is its own, like
+ * The database saved quizzes and reminders are kept in. It is its own, like
  * the voice's audio cache: the Library's version never changes for it, so a tab still
  * running an older app is never locked out. It is never synced and never in the backup file.
  */

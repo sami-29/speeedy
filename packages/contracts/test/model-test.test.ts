@@ -193,6 +193,28 @@ describe("the model test's cost", () => {
 });
 
 describe("a model test run", () => {
+	it("judges reminders against only the passage sent and fails on unsupported statements", async () => {
+		const reminder = "The traveller walked home.";
+		await start({
+			reply: (body) => ({
+				content: JSON.stringify(
+					body.model === JUDGE
+						? { verdicts: [{ number: 1, supported: false }] }
+						: { reminder },
+				),
+			}),
+		});
+		expect(await runTest(["--kind", "reminder", "--passages", "1"])).toBe(0);
+		const [request, judge] = chatBodies();
+		expect(request?.messages[1]?.content).toBe(passages[0]?.text);
+		expect(judge?.messages[0]?.content).toMatch(/every statement/i);
+		expect(JSON.parse(judge?.messages[1]?.content ?? "")).toEqual({
+			passage: passages[0]?.text,
+			reminders: [{ number: 1, reminder }],
+		});
+		expect(printed()).toMatch(/0%.*fails/);
+		expect(printed()).toMatch(/Catch me up waits/);
+	});
 	it("sends each model only the passage and its language, on the no-storage route", async () => {
 		await start();
 		expect(await runTest(["--models", `${QUICK},${BROKEN}`])).toBe(0);

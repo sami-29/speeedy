@@ -7,6 +7,7 @@
 export type ProcessorId =
 	| "cloudflare"
 	| "modal"
+	| "openrouter"
 	| "posthog"
 	| "buttondown"
 	| "polar";
@@ -38,6 +39,13 @@ export const PROCESSORS: readonly Processor[] = [
 		name: "Modal",
 		evidence: [
 			{ file: "voice-server/package.json", includes: "@speeedy/voice-server" },
+		],
+	},
+	{
+		id: "openrouter",
+		name: "OpenRouter and the AI model provider",
+		evidence: [
+			{ file: "packages/contracts/src/ai.ts", includes: "eu.openrouter.ai" },
 		],
 	},
 	{
@@ -84,6 +92,7 @@ export const RETENTION_ROWS = [
 	"analytics",
 	"payments",
 	"alerts",
+	"ai",
 ] as const;
 
 /** The Android app's Data safety declarations, in the order the form lists them. */

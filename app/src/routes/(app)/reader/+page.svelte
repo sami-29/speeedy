@@ -5,6 +5,7 @@ import {
 	type Position,
 } from "@speeedy/contracts";
 import { onDestroy, onMount, tick } from "svelte";
+import { awayLongEnough, enoughBefore } from "#lib/ai/catch-up.ts";
 import { deviceStorage } from "#lib/device-storage.ts";
 import { startLegacyImport } from "#lib/legacy-import/start.ts";
 import { library, recoverPositions } from "#lib/library/instance.ts";
@@ -109,6 +110,7 @@ let session = $state.raw<{
 	language: string;
 	/** The content hash of a document in the Library, which saved quizzes are kept under. */
 	contentHash?: string;
+	catchUpAt?: Position;
 }>();
 
 /** Reading starts from the Position the Library holds, unless that was the end. */
@@ -171,7 +173,7 @@ function show(
 	source: DocumentSource,
 	language: string,
 	place?:
-		| { id: string; contentHash: string; practice?: Practice }
+		| { id: string; contentHash: string; practice?: Practice; away: boolean }
 		| Pick<PracticeHandoff, "practice">,
 	startAt?: Position,
 ) {
@@ -205,6 +207,10 @@ function show(
 		chapters,
 		practice: place?.practice,
 		contentHash: kept?.contentHash,
+		catchUpAt:
+			kept?.away && !kept.practice && startAt && enoughBefore(document, startAt)
+				? startAt
+				: undefined,
 		reading: startReading({
 			timeline: built.timeline,
 			settings,
@@ -282,7 +288,11 @@ async function open(
 			sourceUrl: shared?.sourceUrl ?? null,
 		});
 		await store.setCurrent(meta.id);
-		const kept = { id: meta.id, contentHash: meta.contentHash };
+		const kept = {
+			id: meta.id,
+			contentHash: meta.contentHash,
+			away: awayLongEnough(meta, Date.now()),
+		};
 		const startAt = duplicate
 			? resumeAt(meta.position, meta.progress)
 			: undefined;
@@ -338,6 +348,7 @@ async function restore(practice?: Practice) {
 		}
 		if (!loaded || session || gone) return;
 		const { meta, document } = loaded;
+		const away = awayLongEnough(meta, Date.now());
 		const startAt = resumeAt(meta.position, meta.progress);
 		const built = await loader.build(
 			document,
@@ -351,7 +362,7 @@ async function restore(practice?: Practice) {
 			meta.title,
 			meta.source,
 			effectiveLanguage(meta),
-			{ id, contentHash: meta.contentHash, practice },
+			{ id, contentHash: meta.contentHash, practice, away },
 			startAt,
 		);
 	} catch {
@@ -462,6 +473,7 @@ async function leave() {
 			reading={session.reading}
 			doc={session.document}
 			contentHash={session.contentHash}
+			catchUpAt={session.catchUpAt}
 			chapters={session.chapters}
 			title={session.title}
 			source={session.source}

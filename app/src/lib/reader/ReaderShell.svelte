@@ -14,9 +14,11 @@ import { profile } from "#lib/profile/state.svelte.ts";
 import Tooltip from "#lib/Tooltip.svelte";
 import { trackEvent } from "#lib/telemetry.ts";
 import PracticeStrip from "#lib/training/course/PracticeStrip.svelte";
+import { quizLanguage } from "../ai/passage-text.ts";
 import { loadAiHidden, saveAiHidden } from "../ai/prefs.ts";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
 import { countWords } from "./blanks.ts";
+import CatchUpPanel from "./CatchUpPanel.svelte";
 import ChapterList from "./ChapterList.svelte";
 import CheckPanel from "./CheckPanel.svelte";
 import {
@@ -85,6 +87,7 @@ let {
 	reading,
 	doc,
 	contentHash,
+	catchUpAt,
 	chapters,
 	title,
 	source,
@@ -102,6 +105,8 @@ let {
 	doc: Document;
 	/** The document's content hash when it is in the Library: saved quizzes are kept under it. */
 	contentHash?: string;
+	/** The saved place on an eligible opening, before Sync or the timeline can move it. */
+	catchUpAt?: Position;
 	/** Its chapters, from the headings. */
 	chapters: readonly Chapter[];
 	title: string | null;
@@ -214,7 +219,23 @@ let toggle: HTMLButtonElement | undefined;
 let passages: PassageTracker | undefined;
 let checkOffered = $state(true);
 // "Hide AI features": no AI control is shown, on this device.
-let aiHidden = $state(false);
+let aiHidden = $state(loadAiHidden(deviceStorage()));
+let reminderButton = $state<HTMLButtonElement>();
+let reminderAt = $state.raw<Position>();
+let currentPlace = untrack(() => catchUpAt);
+const reminderLanguage = $derived(
+	!aiHidden && catchUpAt && !started ? quizLanguage(language) : undefined,
+);
+async function closeReminder() {
+	reminderAt = undefined;
+	await tick();
+	reminderButton?.focus();
+}
+function playFromReminder() {
+	reminderAt = undefined;
+	togglePlay();
+	void tick().then(() => toggle?.focus());
+}
 let offer = $state.raw<Offer>();
 let frequencies = $state.raw<ReadonlyMap<string, number>>();
 let checking = $state.raw<Offer>();
@@ -255,6 +276,7 @@ function setCheckOffered(on: boolean) {
 
 function setAiHidden(hidden: boolean) {
 	aiHidden = hidden;
+	if (hidden) reminderAt = undefined;
 	saveAiHidden(deviceStorage(), hidden);
 }
 
@@ -487,6 +509,7 @@ onMount(() => {
 				}
 				offer = undefined;
 				if (checking) void closeCheck("play");
+				reminderAt = undefined;
 				playing = true;
 				started = true;
 				tabPaused = false;
@@ -512,8 +535,10 @@ onMount(() => {
 			}),
 		),
 		// A seek while paused moves the place on screen; while playing it is not shown.
-		engine.on("seek", () =>
+		engine.on("seek", ({ position }) =>
 			untrack(() => {
+				currentPlace = position;
+				reminderAt = undefined;
 				if (!engine.playing) {
 					measurePlace();
 					refreshOffer();
@@ -765,6 +790,7 @@ $effect(() => {
 onDestroy(() => readerBridge.clear(bridgeToken));
 
 function togglePlay() {
+	reminderAt = undefined;
 	const engine = reading.engine;
 	if (engine.playing) engine.pause();
 	else if (countdown.running) countdown.cancel();
@@ -883,6 +909,11 @@ function onKeydown(event: KeyboardEvent) {
 	}
 	if (event.key === "Escape" && helpOpen) {
 		helpOpen = false;
+		return;
+	}
+	if (event.key === "Escape" && reminderAt) {
+		event.preventDefault();
+		void closeReminder();
 		return;
 	}
 	const target = event.target instanceof HTMLElement ? event.target : undefined;
@@ -1057,7 +1088,7 @@ const pauseView = $derived(
 		class="keytips caption text-ink-2"
 		data-chrome
 		data-testid="reader-keytips"
-		data-held={running || checking ? "" : undefined}
+		data-held={running || checking || reminderAt ? "" : undefined}
 	>
 		{m.reader_keytips()}
 	</p>
@@ -1082,7 +1113,7 @@ const pauseView = $derived(
 <div class="stage" data-stage>
 <!-- Space and K play and pause from the keyboard; this is the same for a tap. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="reading" data-reading-area inert={checking !== undefined} onclick={onReadingTap}>
+<div class="reading" data-reading-area inert={checking !== undefined || !!reminderAt} onclick={onReadingTap}>
 	{#if mode}
 		{#await mode.view() then view}
 			<view.default
@@ -1116,7 +1147,7 @@ const pauseView = $derived(
 	{/if}
 </div>
 
-<section class="controls px-gutter" data-testid="controls" data-chrome inert={checking !== undefined}>
+<section class="controls px-gutter" data-testid="controls" data-chrome inert={checking !== undefined || !!reminderAt}>
 	<div class="speed">
 		{#if usesWpm}
 			<WpmSlider wpm={settings.wpm} onchange={setWpm} />
@@ -1212,7 +1243,10 @@ const pauseView = $derived(
 		<!-- Before Go to, so that showing it moves nothing: the row is packed to the end, and
 		     while there is nothing to offer an unseen copy holds its width, so the row wraps
 		     the same way (with Undo jump beside it, say) whether the button is there or not. -->
-		{#if checkOffered && !practice}
+		{#if reminderLanguage && contentHash && !running}
+			<button type="button" class="text-button check-open" data-testid="catch-up-open"
+				bind:this={reminderButton} onclick={() => (reminderAt = currentPlace)}>{m.catch_up_name()}</button>
+		{:else if checkOffered && !practice}
 			{#if offer && !(offer.kind === "finish" && finish)}
 				{@render checkButtonView()}
 			{:else}
@@ -1230,7 +1264,9 @@ const pauseView = $derived(
 	</div>
 </section>
 
-{#if checking}
+{#if reminderAt && reminderLanguage && contentHash && !running}
+	<CatchUpPanel {doc} {chapters} {contentHash} language={reminderLanguage} at={reminderAt} onclose={closeReminder} onplay={playFromReminder}/>
+{:else if checking}
 	<CheckPanel
 		bind:this={checkPanel}
 		passage={checking.passage}

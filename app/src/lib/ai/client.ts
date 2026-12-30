@@ -1,14 +1,17 @@
 import {
 	AI_MAX_TEXT_CHARS,
 	AI_QUIZ_PATH,
+	AI_REMINDER_PATH,
 	AI_USAGE_PATH,
 	type AiErrorCode,
 	type AiState,
 	type AiUsage,
 	isAiErrorCode,
+	isReminder,
 	QUIZ_QUESTIONS_KEPT,
 	type QuizAnswer,
 	type QuizQuestion,
+	type ReminderAnswer,
 } from "@speeedy/contracts";
 import { isRecord } from "../device-storage.ts";
 
@@ -105,27 +108,54 @@ export function readAiUsage(
 	return ask(fetcher, AI_USAGE_PATH, { signal }, readUsage);
 }
 
-/**
- * Ask for a quiz. The request holds the passage and its language and nothing else: no
- * title, document ID or Account detail. A passage over the Worker's limit is never sent.
- */
-export async function makeQuiz(
-	{ passage, language }: { passage: string; language: string },
-	fetcher: typeof fetch = fetch,
+type Input = { passage: string; language: string };
+
+/** Only the passage and its language leave the device. */
+async function post<T>(
+	path: string,
+	{ passage, language }: Input,
+	read: (body: unknown) => T | undefined,
+	fetcher: typeof fetch,
 	signal?: AbortSignal,
-): Promise<Outcome<QuizAnswer>> {
+): Promise<Outcome<T>> {
 	if (passage.length > AI_MAX_TEXT_CHARS)
 		return { ok: false, error: "text_too_long" };
 	return ask(
 		fetcher,
-		AI_QUIZ_PATH,
+		path,
 		{
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ passage, language }),
 			signal,
 		},
-		readQuiz,
+		read,
+	);
+}
+
+export function makeQuiz(
+	input: Input,
+	fetcher: typeof fetch = fetch,
+	signal?: AbortSignal,
+): Promise<Outcome<QuizAnswer>> {
+	return post(AI_QUIZ_PATH, input, readQuiz, fetcher, signal);
+}
+
+export function makeReminder(
+	input: Input,
+	fetcher: typeof fetch = fetch,
+	signal?: AbortSignal,
+): Promise<Outcome<ReminderAnswer>> {
+	return post(
+		AI_REMINDER_PATH,
+		input,
+		(body) => {
+			if (!isRecord(body) || !isReminder(body.reminder, input.passage)) return;
+			const usage = readUsage(body.usage);
+			if (usage) return { usage, reminder: body.reminder };
+		},
+		fetcher,
+		signal,
 	);
 }
 

@@ -8,7 +8,7 @@
  *   node packages/contracts/scripts/model-test/model-test.ts run --out <dir> [options]
  *   node packages/contracts/scripts/model-test/model-test.ts agreement --out <dir>
  *
- * A second kind of test (reminders, ticket 120) is one more entry in KINDS.
+ * Use --kind reminder for Catch me up.
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -24,6 +24,11 @@ import {
 	quizRequest,
 } from "../../src/ai-quiz.ts";
 
+import {
+	checkReminder,
+	REMINDER_MAX_TOKENS,
+	reminderRequest,
+} from "../../src/ai-reminder.ts";
 export const CANDIDATES = [
 	"anthropic/claude-haiku-5.5",
 	"mistralai/mistral-5-flash",
@@ -137,8 +142,38 @@ const quiz: TestKind<QuizQuestion> = {
 	],
 };
 
+const reminder: TestKind<string> = {
+	items: "reminders",
+	item: "reminder",
+	wanted: 1,
+	expectedTokens: 175,
+	maxTokens: REMINDER_MAX_TOKENS,
+	verdicts: [
+		{
+			field: "supported",
+			label: "every statement supported",
+			ask: "every statement in the reminder is supported by the passage alone, with no speculation or outside knowledge",
+		},
+	],
+	request: (model, passage) =>
+		reminderRequest({
+			model,
+			passage: passage.text,
+			language: passage.language,
+		}),
+	check: (content, passage) => {
+		const checked = checkReminder(content, passage.text);
+		return checked
+			? { ok: true, items: [checked.reminder], faults: [null] }
+			: { ok: false, items: [], faults: ["invalid-reminder"] };
+	},
+	show: (reminder) => ({ reminder }),
+	labelColumns: ["reminder"],
+	labelCells: (reminder) => [reminder],
+};
 const KINDS: Record<string, TestKind<unknown>> = {
 	quiz: quiz as TestKind<unknown>,
+	reminder: reminder as TestKind<unknown>,
 };
 
 function judgeRequest(
@@ -414,7 +449,7 @@ function parseCsv(text: string): string[][] {
 
 const USAGE = [
 	"Usage:",
-	"  model-test run --out <dir> [--kind quiz] [--models a,b,c] [--judge model]",
+	"  model-test run --out <dir> [--kind quiz|reminder] [--models a,b,c] [--judge model]",
 	"                 [--limit usd] [--passages n] [--parallel n] [--base-url url]",
 	"  model-test agreement --out <dir>",
 	"",
@@ -521,14 +556,16 @@ async function runCommand(
 	const judgePrice = prices.get(judge) as Price;
 	const callCost = (price: Price, input: number, output: number) =>
 		input * price.prompt + output * price.completion;
-	const quizInput = (model: string, passage: Passage) =>
+	const requestInput = (model: string, passage: Passage) =>
 		tokens(JSON.stringify(kind.request(model, passage).messages));
 	const judgeInput = (passage: Passage) =>
-		tokens(passage.text) + 400 + kind.wanted * 120;
-	const worstQuiz = (model: string, passage: Passage) =>
+		tokens(passage.text) +
+		400 +
+		Math.max(kind.wanted * 120, kind.expectedTokens);
+	const worstRequest = (model: string, passage: Passage) =>
 		callCost(
 			prices.get(model) as Price,
-			quizInput(model, passage),
+			requestInput(model, passage),
 			kind.maxTokens,
 		);
 	const worstJudge = (passage: Passage) =>
@@ -539,9 +576,9 @@ async function runCommand(
 		for (const passage of passages) {
 			const price = prices.get(model) as Price;
 			expected +=
-				callCost(price, quizInput(model, passage), kind.expectedTokens) +
+				callCost(price, requestInput(model, passage), kind.expectedTokens) +
 				callCost(judgePrice, judgeInput(passage), JUDGE_EXPECTED_TOKENS);
-			worst += worstQuiz(model, passage) + worstJudge(passage);
+			worst += worstRequest(model, passage) + worstJudge(passage);
 		}
 	io.log(
 		`Expected cost: ${usd(expected)} (at most ${usd(worst)} if every answer is as long as allowed). Spending limit: ${usd(limit)}.`,
@@ -567,7 +604,7 @@ async function runCommand(
 			if (!task) break;
 			const { model, passage } = task;
 			const price = prices.get(model) as Price;
-			const held = budget.reserve(worstQuiz(model, passage));
+			const held = budget.reserve(worstRequest(model, passage));
 			if (held === null) {
 				stopped = true;
 				break;
@@ -647,7 +684,7 @@ async function runCommand(
 			"",
 		);
 	lines.push(
-		`| Model | Good quizzes | ${kind.items.charAt(0).toUpperCase()}${kind.items.slice(1)} passing the rules | Judged good | Pass rate | Cost per passage | Verdict |`,
+		`| Model | Good ${values.kind === "quiz" ? "quizzes" : "reminders"} | ${kind.items.charAt(0).toUpperCase()}${kind.items.slice(1)} passing the rules | Judged good | Pass rate | Cost per passage | Verdict |`,
 		"|---|---|---|---|---|---|---|",
 	);
 	const passing: { model: string; perPassage: number }[] = [];
@@ -676,7 +713,7 @@ async function runCommand(
 		const list = [...counts].map(([fault, n]) => `${fault} ${n}`).join(", ");
 		const short = mine.filter((each) => !each.ok).length;
 		lines.push(
-			`- ${model} dropped: ${list || "nothing"}. Quizzes with fewer than ${kind.wanted} ${kind.items}: ${short}.`,
+			`- ${model} dropped: ${list || "nothing"}. ${values.kind === "quiz" ? `Quizzes with fewer than ${kind.wanted} ${kind.items}` : "Invalid reminders"}: ${short}.`,
 		);
 	}
 	lines.push("");
@@ -684,7 +721,7 @@ async function runCommand(
 	lines.push(
 		cheapest
 			? `Cheapest that passes: ${cheapest.model} (${usd(cheapest.perPassage)} a passage).`
-			: "No model passes: Quiz me waits.",
+			: `No model passes: ${values.kind === "quiz" ? "Quiz me" : "Catch me up"} waits.`,
 		`Spent: ${usd(budget.spent)}.`,
 		"",
 		"Judge agreement: not measured yet. Label to-label.csv, then run `model-test agreement --out <this folder>`.",
@@ -805,6 +842,7 @@ async function agreementCommand(args: string[], io: Io) {
 	const key = JSON.parse(
 		await readFile(join(out, "label-key.json"), "utf8"),
 	) as {
+		kind: string;
 		fields: { field: string; label: string }[];
 		questions: { id: string; verdict: Verdict }[];
 	};
@@ -841,12 +879,12 @@ async function agreementCommand(args: string[], io: Io) {
 	}
 	if (!labelled) {
 		io.log(
-			"No question is labelled yet: put y or n in each label column of to-label.csv.",
+			"Nothing is labelled yet: put y or n in each label column of to-label.csv.",
 		);
 		return 1;
 	}
 	const lines = [
-		`The judge agrees with your labels on ${agreed} of ${labelled} questions (${percent(agreed, labelled)}).`,
+		`The judge agrees with your labels on ${agreed} of ${labelled} ${key.kind === "reminder" ? "reminders" : "questions"} (${percent(agreed, labelled)}).`,
 		...key.fields.map(
 			({ label }, n) => `- ${label}: ${perField[n]} of ${labelled}.`,
 		),

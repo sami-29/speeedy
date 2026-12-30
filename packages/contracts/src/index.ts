@@ -1,6 +1,7 @@
 export * from "./activation.ts";
 export * from "./ai.ts";
 export * from "./ai-quiz.ts";
+export * from "./ai-reminder.ts";
 export * from "./ai-service.ts";
 export * from "./analytics.ts";
 export * from "./auth.ts";

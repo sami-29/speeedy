@@ -6,6 +6,7 @@
 import type { QuizQuestion } from "./ai-quiz.ts";
 
 export const AI_QUIZ_PATH = "/api/ai/quiz";
+export const AI_REMINDER_PATH = "/api/ai/reminder";
 export const AI_USAGE_PATH = "/api/ai/usage";
 
 /** What an AI action makes. Quizzes and reminders share one monthly limit. */
@@ -74,6 +75,7 @@ export type AiUsage = {
 	state: AiState;
 };
 
+export type ReminderAnswer = { reminder: string; usage: AiUsage };
 /** `POST /api/ai/quiz` with `{ passage, language }`: five questions that passed every rule. */
 export type QuizAnswer = { questions: QuizQuestion[]; usage: AiUsage };
 

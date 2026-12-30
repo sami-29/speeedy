@@ -51,7 +51,7 @@ test.describe("Quiz me", () => {
 			"an AI service in the EU, through OpenRouter",
 		);
 		await expect(notice).toContainText("isn't stored");
-		await expect(notice).toContainText("isn't used for training");
+		await expect(notice).toContainText("It isn't stored or used for training");
 		await expect(page.getByTestId("quiz-usage")).toHaveText(
 			"14 of 60 used this month. More arrive on 1 Jan.",
 		);

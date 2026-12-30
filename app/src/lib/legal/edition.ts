@@ -15,7 +15,7 @@ import {
 type RetentionRow = (typeof RETENTION_ROWS)[number];
 type PlayRow = (typeof PLAY_ROWS)[number];
 
-const PLUS_ONLY_PROCESSORS = new Set(["modal", "polar"]);
+const PLUS_ONLY_PROCESSORS = new Set(["modal", "polar", "openrouter"]);
 /**
  * Data that exists only once Plus is on sale. Sign-in's codes, sessions and limits, an
  * email change's undo link, and the Account that never paid, exist from launch.
@@ -26,6 +26,7 @@ const PLUS_ONLY_RETENTION = new Set<RetentionRow>([
 	"deleted",
 	"payments",
 	"alerts",
+	"ai",
 ]);
 /** Declared only once the Android app has sign-in and Sync (ticket 96). */
 const PLUS_ONLY_PLAY = new Set<PlayRow>(["email", "content"]);
@@ -36,6 +37,7 @@ const PRIVACY_SECTIONS_PLUS = [
 	"account",
 	"sync",
 	"voices",
+	"ai",
 	"analytics",
 	"newsletter",
 	"payments",

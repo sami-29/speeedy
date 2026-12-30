@@ -207,6 +207,7 @@ describe("the processor table", () => {
 			"buttondown",
 			"cloudflare",
 			"modal",
+			"openrouter",
 			"polar",
 			"posthog",
 		]);
@@ -529,7 +530,7 @@ describe("the published event list is generated from the registry", () => {
 });
 
 describe("the launch and Plus editions (ticket 95)", () => {
-	const PLUS_ONLY_SECTIONS = ["sync", "voices", "payments"];
+	const PLUS_ONLY_SECTIONS = ["sync", "voices", "ai", "payments"];
 
 	it("leaves the Plus-only privacy sections and processors out of the launch edition", () => {
 		const launch = legalEdition(false);

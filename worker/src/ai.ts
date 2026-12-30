@@ -1,5 +1,6 @@
 import {
 	AI_ERRORS,
+	AI_KINDS,
 	AI_LANGUAGES,
 	AI_MAX_TEXT_CHARS,
 	type AiErrorCode,
@@ -9,6 +10,7 @@ import {
 	type AiState,
 	type AiUsage,
 	checkQuiz,
+	checkReminder,
 	type EntitlementAccount,
 	hasFeature,
 	isSessionLanguage,
@@ -17,6 +19,9 @@ import {
 	QUIZ_MAX_TOKENS,
 	type QuizAnswer,
 	quizRequest,
+	REMINDER_MAX_TOKENS,
+	type ReminderAnswer,
+	reminderRequest,
 } from "@speeedy/contracts";
 import { clock, requireSession } from "./auth";
 import { entitlementOf } from "./billing/entitlement";
@@ -109,7 +114,7 @@ function estimateOf(body: AiRequest, prices: Prices): number {
 
 /** What the smallest request costs: with less than this left, AI is paused. */
 const smallestEstimate = (prices: Prices) =>
-	Math.ceil(QUIZ_MAX_TOKENS * prices.completion);
+	Math.ceil(Math.min(QUIZ_MAX_TOKENS, REMINDER_MAX_TOKENS) * prices.completion);
 
 const calendarMonth = (now: number) => new Date(now).toISOString().slice(0, 7);
 
@@ -550,10 +555,11 @@ const quizTask = (
 });
 
 /**
- * `POST /api/ai/quiz` with `{ passage, language }`. Guards in order: same-site, signed in,
+ * `POST /api/ai/quiz` or `POST /api/ai/reminder` with `{ passage, language }`. Guards in order: same-site, signed in,
  * Plus, AI switched on, size, then the reservations.
  */
-async function quiz(
+async function generate(
+	kind: AiKind,
 	request: Request,
 	env: AiEnv,
 	ctx: ExecutionContext,
@@ -565,7 +571,7 @@ async function quiz(
 
 	const events = createServerEvents(env, ctx);
 	const capture = (outcome: AiOutcome) =>
-		events.capture("ai_action", { kind: "quiz", outcome });
+		events.capture("ai_action", { kind, outcome });
 	const now = clock.now();
 	const entitlement = await entitlementOf(env, signedIn.account.id, now);
 	const account = entitlement ? { entitlement } : null;
@@ -605,15 +611,16 @@ async function quiz(
 		return refuse("language_unsupported");
 	}
 
-	return runTask(
-		env,
-		events,
-		signedIn,
-		account,
-		now,
-		request.signal,
-		quizTask(env.AI_MODEL || DEFAULT_MODEL, passage, language),
-	);
+	const model = env.AI_MODEL || DEFAULT_MODEL;
+	const task: Task<Omit<QuizAnswer, "usage"> | Omit<ReminderAnswer, "usage">> =
+		kind === "quiz"
+			? quizTask(model, passage, language)
+			: {
+					kind,
+					request: reminderRequest({ model, passage, language }),
+					check: (content) => checkReminder(content, passage),
+				};
+	return runTask(env, events, signedIn, account, now, request.signal, task);
 }
 
 /** `GET /api/ai/usage`: this month's AI actions, the limit, when it resets, and AI's state. */
@@ -634,7 +641,7 @@ async function usage(request: Request, env: AiEnv): Promise<Response> {
 	);
 }
 
-/** `/api/ai/<action>`: the AI service (ticket 116). Catch me up adds `reminder` (ticket 120). */
+/** `/api/ai/<action>`: the AI service. */
 export async function handleAi(
 	request: Request,
 	env: AiEnv,
@@ -645,11 +652,14 @@ export async function handleAi(
 		return request.method === "GET"
 			? usage(request, env)
 			: json(405, { error: "method_not_allowed" }, { allow: "GET" });
-	if (action === "quiz") {
+	const kind = AI_KINDS.find((each) => each === action);
+	if (kind) {
 		if (request.method !== "POST")
 			return json(405, { error: "method_not_allowed" }, { allow: "POST" });
 		// Cloudflare may stop a request whose reader has gone: its action must still be settled.
-		const answer = quiz(request, env, ctx).catch(() => refuse("ai_failed"));
+		const answer = generate(kind, request, env, ctx).catch(() =>
+			refuse("ai_failed"),
+		);
 		ctx.waitUntil(answer);
 		return answer;
 	}
