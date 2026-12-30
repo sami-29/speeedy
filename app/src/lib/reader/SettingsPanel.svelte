@@ -34,7 +34,6 @@ import {
 import ReadingSettings from "./ReadingSettings.svelte";
 import SpeedZones from "./SpeedZones.svelte";
 import {
-	DEFAULT_READER_SETTINGS,
 	PAUSE_VIEWS,
 	type PauseView,
 	type ReaderSettings,
@@ -60,6 +59,9 @@ let {
 	oncheckoffered,
 	snapshot,
 	onapply,
+	onreset,
+	offersUsual = false,
+	onusual,
 }: {
 	open: boolean;
 	settings: ReaderSettings;
@@ -83,6 +85,11 @@ let {
 	/** Everything a preset keeps, as it is now. */
 	snapshot: () => PresetSnapshot;
 	onapply: (preset: PresetSource) => void;
+	/** "Reset all settings": every setting to its default, the Usual Speed with them. */
+	onreset: () => void;
+	/** The open text's speed is not the Usual Speed: offer to make it so. */
+	offersUsual?: boolean;
+	onusual?: () => void;
 } = $props();
 
 let close: HTMLButtonElement | undefined = $state();
@@ -149,7 +156,7 @@ function closeResetDialog() {
 }
 
 function confirmResetAll() {
-	onchange({ ...DEFAULT_READER_SETTINGS });
+	onreset();
 	onfocusonplay(false);
 	oncheckoffered(true);
 	status = m.reader_reset_done();
@@ -396,6 +403,20 @@ function remove(preset: Preset) {
 		{#snippet pacingRows()}
 			{#if usesWpm}
 				<SpeedZones wpm={settings.wpm} onpick={onwpm} />
+				{#if offersUsual}
+					<button
+						type="button"
+						class="text-button usual-speed justify-self-start"
+						data-testid="use-for-new-texts"
+						onclick={async (event) => {
+							// The button goes once the speeds agree: focus moves to the Speed Zones.
+							const rows = event.currentTarget.parentElement;
+							onusual?.();
+							await tick();
+							rows?.querySelector<HTMLElement>("button")?.focus();
+						}}>{m.reader_use_for_new_texts()}</button
+					>
+				{/if}
 			{/if}
 			{#if usesPauses}
 				<div class="steady">

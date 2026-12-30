@@ -204,7 +204,7 @@ test.describe("the settings panel", () => {
 			.check();
 		await page.keyboard.press("Escape");
 
-		await page.getByRole("button", { name: "New text" }).click();
+		await page.getByRole("button", { name: "New text", exact: true }).click();
 		await page
 			.getByRole("textbox", { name: "Text to read" })
 			.fill("Water boils [1] here (Walker, 2017) today.");

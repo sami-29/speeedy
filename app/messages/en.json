@@ -508,6 +508,8 @@
 	"hero_cta": "Open the reader",
 	"app_shared_title": "Shared text.",
 	"reader_wpm_unit": "WPM",
+	"reader_use_for_new_texts": "Use for new texts too",
+	"reader_usual_speed_set": "New texts now start at {wpm} WPM.",
 	"reader_speed_label": "Reading speed",
 	"reader_speed_text": "{wpm} words per minute, {zone} zone",
 	"reader_faster": "Faster",

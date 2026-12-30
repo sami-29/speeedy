@@ -913,7 +913,7 @@ test.describe("Sessions", () => {
 		await start(page);
 		await page.waitForTimeout(2500);
 		// Leaving the reader ends the recording, which saves the Session.
-		await page.getByRole("button", { name: "New text" }).click();
+		await page.getByRole("button", { name: "New text", exact: true }).click();
 		await expect
 			.poll(async () => (await stored(page)).sessionDocs.length, {
 				timeout: 10_000,

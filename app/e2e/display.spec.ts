@@ -243,7 +243,7 @@ test.describe("display settings", () => {
 		await expect.poll(() => css(side, "color")).toBe("rgb(17, 102, 17)");
 
 		await open.getByRole("button", { name: "Close settings" }).click();
-		await page.getByRole("button", { name: "New text" }).click();
+		await page.getByRole("button", { name: "New text", exact: true }).click();
 		await start(page, "(Aside) words.");
 		await expect(word(page)).toHaveText("(Aside)");
 		await expect.poll(() => css(side, "color")).toBe("rgb(102, 17, 102)");

@@ -63,7 +63,11 @@ import SettingsPanel from "./SettingsPanel.svelte";
 import Shortcuts from "./Shortcuts.svelte";
 import SpeedZones from "./SpeedZones.svelte";
 import { createSessionFinish, type Finish } from "./session-finish.ts";
-import { enginePatch, type ReaderSettings } from "./settings.ts";
+import {
+	DEFAULT_READER_SETTINGS,
+	enginePatch,
+	type ReaderSettings,
+} from "./settings.ts";
 import {
 	commandForKey,
 	nextMode,
@@ -74,9 +78,18 @@ import {
 } from "./shortcuts.ts";
 import { recordSyncedChanges } from "./synced-settings.ts";
 import { positionAt } from "./tap.ts";
+import { speedInUse } from "./text-speed.ts";
 import { applyTint } from "./tint/apply.ts";
 import { type UrlHintKey, type UrlHints, urlHintKeys } from "./url-hints.ts";
-import { editVisit, resetVisit } from "./visit-settings.ts";
+import {
+	editVisit,
+	offersUsualSpeed,
+	resetSettings,
+	resetVisit,
+	useForNewTexts,
+	type VisitEdit,
+	type VisitState,
+} from "./visit-settings.ts";
 import WpmSlider from "./WpmSlider.svelte";
 import { clampWpm } from "./wpm.ts";
 
@@ -94,6 +107,8 @@ let {
 	onNewText,
 	practice,
 	moved,
+	textSpeed = null,
+	ontextspeed,
 }: {
 	reading: Reading;
 	/** The text being read, for the seek bar and the paused text. */
@@ -115,6 +130,10 @@ let {
 	practice?: PracticeHandoff["practice"];
 	/** Sync moved this text's Position: the reader can go back to where they were. */
 	moved?: { onback: () => void };
+	/** The text's own speed as it opened, or null while it follows the Usual Speed. */
+	textSpeed?: number | null;
+	/** The reader set the text's own speed: the page keeps it with the text. */
+	ontextspeed?: (wpm: number | null) => void;
 } = $props();
 
 const modes = readerModes.modes();
@@ -139,6 +158,32 @@ const mode = $derived(readerModes.get(modeId));
 // Visit only until the reader edits an overridden setting or resets to their own.
 let saved = $state<ReaderSettings>({ ...initialSaved });
 let overridden = $state<UrlHintKey[]>(urlHintKeys(initialHints));
+// The open text's own speed (its Text Speed): every speed control here writes it, and only
+// "Use for new texts too" moves the Usual Speed (`saved.wpm`).
+let text = $state<number | null>(untrack(() => textSpeed));
+// A Lesson's speeds, and any speed in Training, never change either speed.
+const visitOnly: (keyof ReaderSettings)[] = untrack(() =>
+	practice ? ["wpm"] : [],
+);
+const visitState = (): VisitState => ({
+	saved,
+	active: settings,
+	overridden,
+	mode: modeHint,
+	text,
+});
+const offersUsual = $derived(
+	!practice &&
+		offersUsualSpeed({
+			saved,
+			active: settings,
+			overridden,
+			mode: modeHint,
+			text,
+		}),
+);
+// Said to a screen reader when the button has made the Usual Speed the text's speed.
+let usualStatus = $state("");
 const urlHintsActive = $derived(
 	overridden.length > 0 || modeHint !== undefined,
 );
@@ -634,15 +679,22 @@ function previewSettings(change: Partial<ReaderSettings>) {
  */
 function setSettings(change: Partial<ReaderSettings>) {
 	if (previewBase) cancelPreview();
-	// Lesson 5's speeds apply to this visit alone: they never enter the saved settings.
-	const next = editVisit(
-		{ saved, active: settings, overridden, mode: modeHint },
-		change,
-		practice?.visitSpeed ? ["wpm"] : [],
-	);
+	keepEdit(editVisit(visitState(), change, visitOnly), change);
+}
+
+/**
+ * Apply an edit: it shows at once and is kept on this device. The reading preferences among
+ * it are kept in the Library too, which Sync sends (ticket 55); the text's own speed goes to
+ * the page, which keeps it with the text.
+ */
+function keepEdit(next: VisitEdit, change: Partial<ReaderSettings>) {
 	saved = next.saved;
 	settings = next.active;
 	overridden = next.overridden;
+	if (next.text !== text) {
+		text = next.text;
+		ontextspeed?.(text);
+	}
 	reading.live.change(enginePatch(change, settings));
 	saveReaderSettings(deviceStorage(), saved);
 	pomodoro.follow();
@@ -651,15 +703,28 @@ function setSettings(change: Partial<ReaderSettings>) {
 		.catch(() => undefined);
 }
 
+/** "Reset all settings": the Usual Speed goes back too, and this text follows it. */
+function resetAllSettings() {
+	if (previewBase) cancelPreview();
+	const next = resetSettings(visitState(), DEFAULT_READER_SETTINGS, visitOnly);
+	keepEdit(next, settingsDiff(settings, next.active));
+}
+
+/** "Use for new texts too": the text's speed becomes the Usual Speed. Text Speeds stay. */
+function useSpeedForNewTexts() {
+	const next = useForNewTexts(visitState());
+	saved = next.saved;
+	saveReaderSettings(deviceStorage(), saved);
+	usualStatus = m.reader_usual_speed_set({ wpm: String(saved.wpm) });
+	void Promise.resolve()
+		.then(() => recordSyncedChanges(library(), next.sync))
+		.catch(() => undefined);
+}
+
 /** Restore the reader's saved baseline and drop every Visit-only URL hint. */
 function resetUrlHints() {
 	const hadModeHint = modeHint !== undefined;
-	const next = resetVisit({
-		saved,
-		active: settings,
-		overridden,
-		mode: modeHint,
-	});
+	const next = resetVisit(visitState());
 	settings = next.active;
 	overridden = next.overridden;
 	modeHint = next.mode;
@@ -931,6 +996,7 @@ const pauseView = $derived(
 
 <p role="status" class="sr-only">{focused ? m.reader_focus_status() : ""}</p>
 <p role="status" class="sr-only">{muteStatus}</p>
+<p role="status" class="sr-only">{usualStatus}</p>
 {#if focused}
 	<span class="focus-start" tabindex="-1" bind:this={focusStart}></span>
 	<!-- Hidden until a keyboard reaches it: the one control left in focus. -->
@@ -1101,6 +1167,9 @@ const pauseView = $derived(
 	<div class="speed">
 		{#if usesWpm}
 			<WpmSlider wpm={settings.wpm} onchange={setWpm} />
+			{#if offersUsual}
+				{@render usualButton("speed")}
+			{/if}
 		{/if}
 	</div>
 	<div class="transport">
@@ -1185,6 +1254,9 @@ const pauseView = $derived(
 	<div class="zones" data-held={running ? "" : undefined}>
 		{#if usesWpm}
 			<SpeedZones wpm={settings.wpm} onpick={setWpm} compact />
+			{#if offersUsual}
+				{@render usualButton("zones")}
+			{/if}
 		{/if}
 	</div>
 	<!-- Go to and its undo sit here, not in the strip: four modes already fill a 320 px
@@ -1237,6 +1309,23 @@ const pauseView = $derived(
 	/>
 {/if}
 
+<!-- Beside the Speed Zones on a phone held upright, beside the speed where the bar is one row
+     wide (a wide screen, a sideways phone): either way it takes no row of its own. -->
+{#snippet usualButton(at: "speed" | "zones")}
+	<button
+		type="button"
+		class="text-button usual-speed at-{at}"
+		data-testid="use-for-new-texts"
+		onclick={async (event) => {
+			// The button goes once the speeds agree: keyboard focus moves to the speed itself.
+			const bar = event.currentTarget.closest("section");
+			useSpeedForNewTexts();
+			await tick();
+			bar?.querySelector<HTMLElement>("[role='slider']")?.focus();
+		}}>{m.reader_use_for_new_texts()}</button
+	>
+{/snippet}
+
 {#snippet checkButtonView()}
 	<button
 		type="button"
@@ -1266,12 +1355,16 @@ const pauseView = $derived(
 		{checkOffered}
 		oncheckoffered={setCheckOffered}
 		snapshot={() => ({
-			settings: saved,
+			// The text's own speed, never a Share Link's for this visit.
+			settings: { ...saved, wpm: speedInUse({ text, usual: saved.wpm }) },
 			sound: audio().prefs,
 			// The mode on screen, unless a URL hint put it there for this Visit only.
 			mode: modeHint === undefined ? modeId : savedModeId,
 		})}
 		onapply={applyPreset}
+		onreset={resetAllSettings}
+		{offersUsual}
+		onusual={useSpeedForNewTexts}
 	/>
 </div>
 
@@ -1531,6 +1624,15 @@ const pauseView = $derived(
 			display: none;
 		}
 
+		/* "Use for new texts too" goes beside the speed, where the bar is one row. */
+		.speed > .usual-speed.at-speed {
+			display: inline-flex;
+		}
+
+		.zones > .usual-speed.at-zones {
+			display: none;
+		}
+
 		.strip {
 			column-gap: var(--spacing-s-1);
 		}
@@ -1587,6 +1689,66 @@ const pauseView = $derived(
 	.zones {
 		grid-area: zones;
 		min-width: 0;
+		/* "Use for new texts too" sits beside the Speed Zones, so the bar keeps its height. */
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		column-gap: var(--spacing-s-2);
+	}
+
+	.speed {
+		container: speed / inline-size;
+		display: flex;
+		align-items: center;
+		column-gap: var(--spacing-s-1);
+	}
+
+	/* The speed keeps its width: only the button beside it gives way. */
+	.speed > :global(:not(.usual-speed)) {
+		flex-shrink: 0;
+	}
+
+	/* On a narrow screen the label takes two short lines rather than a row of its own. */
+	.usual-speed {
+		line-height: 1.2;
+		text-align: start;
+	}
+
+	.usual-speed.at-zones {
+		flex: 1 1 6em;
+		max-width: max-content;
+	}
+
+	/* As tall as the speed it sits beside, so the row keeps its height. */
+	.usual-speed.at-speed {
+		display: none;
+		flex: 0 1 auto;
+		align-self: stretch;
+		min-width: 0;
+		min-height: 0;
+	}
+
+	@container reader (width < 400px) {
+		.zones {
+			column-gap: var(--spacing-s-1);
+		}
+	}
+
+	@container reader (min-width: 861px) {
+		.usual-speed.at-speed {
+			display: inline-flex;
+		}
+
+		.usual-speed.at-zones {
+			display: none;
+		}
+	}
+
+	/* No room beside the speed on the smallest sideways phones: the settings panel offers it. */
+	@container speed (width < 260px) {
+		.speed > .usual-speed.at-speed {
+			display: none;
+		}
 	}
 
 	.place {

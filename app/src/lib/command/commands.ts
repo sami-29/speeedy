@@ -149,10 +149,26 @@ const route = (path: string, label: string): CommandItem => ({
 	action: { kind: "route", path },
 });
 
+/** Set WPM: the open text's speed, or the Usual Speed when no text is open. */
+const setWpm = (wpm: number): CommandItem => ({
+	id: "set-wpm",
+	label: m.command_set_wpm(),
+	aliases: ["speed", "words per minute", "set speed"],
+	input: {
+		kind: "wpm",
+		label: m.command_set_wpm(),
+		initial: String(wpm),
+		unit: m.reader_wpm_unit(),
+		placeholder: m.command_wpm_placeholder(),
+	},
+});
+
 /** The command roster for the app shell: global commands, plus reader commands when a text is open. */
 export function buildCommands(ctx: CommandCatalogContext): CommandItem[] {
 	const commands: CommandItem[] = [];
 
+	// With no text open, Set WPM sets the Usual Speed. Listen has no reading speed to set.
+	if (!ctx.reader) commands.push(setWpm(ctx.settings.wpm));
 	if (ctx.reader) {
 		const reader = ctx.reader;
 		if (reader.usesWpm) {
@@ -185,20 +201,7 @@ export function buildCommands(ctx: CommandCatalogContext): CommandItem[] {
 				action: { kind: "chapter", index },
 			});
 		});
-		if (reader.usesWpm) {
-			commands.push({
-				id: "set-wpm",
-				label: m.command_set_wpm(),
-				aliases: ["speed", "words per minute", "set speed"],
-				input: {
-					kind: "wpm",
-					label: m.command_set_wpm(),
-					initial: String(ctx.settings.wpm),
-					unit: m.reader_wpm_unit(),
-					placeholder: m.command_wpm_placeholder(),
-				},
-			});
-		}
+		if (reader.usesWpm) commands.push(setWpm(ctx.settings.wpm));
 		commands.push({
 			id: "jump-percent",
 			label: m.command_jump_percent(),
