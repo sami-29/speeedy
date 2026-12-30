@@ -56,6 +56,15 @@ const positionName = (position: (typeof FOCUS_POSITIONS)[number]) =>
 			<p id="setting-focusPosition-note" class="caption text-ink-2">{m.reader_position_note()}</p>
 		</fieldset>
 	{/if}
+	{#if has("fadeWords")}
+		<SwitchRow
+			id="setting-fadeWords"
+			label={m.reader_fade()}
+			note={m.reader_fade_note()}
+			checked={settings.fadeWords}
+			onchange={(fadeWords) => onchange({ fadeWords })}
+		/>
+	{/if}
 	{#if has("peripheral")}
 		<SwitchRow
 			id="setting-peripheral"

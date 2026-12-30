@@ -2,6 +2,7 @@ import { type Frame, resolveSettings, smartSpeedRule } from "@speeedy/engine";
 import { describe, expect, it } from "vitest";
 import {
 	FLASH_MAX_FONT_PX,
+	fadesIn,
 	HOLD_FRAME_MS,
 	heldNow,
 	SMART_SPEED_FASTEST,
@@ -16,6 +17,19 @@ import { DEFAULT_TRAINING_SETTINGS } from "../src/lib/training/drills/settings.t
 
 const pace = (patch: Parameters<typeof resolveSettings>[0] = {}) =>
 	resolveSettings(patch);
+
+describe("fadesIn", () => {
+	it("fades words while the fastest one lasts as long as the fade", () => {
+		expect(fadesIn(pace({ wpm: 750 }), true)).toBe(true);
+		expect(fadesIn(pace({ wpm: 751 }), true)).toBe(false);
+		expect(fadesIn(pace({ wpm: 576, smartSpeed: true }), true)).toBe(true);
+		expect(fadesIn(pace({ wpm: 577, smartSpeed: true }), true)).toBe(false);
+	});
+
+	it("never fades words when the reader turned it off", () => {
+		expect(fadesIn(pace({ wpm: 250 }), false)).toBe(false);
+	});
+});
 
 describe("shortestFrameMs", () => {
 	it("is one word's time at the set speed", () => {

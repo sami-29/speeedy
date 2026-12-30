@@ -5,8 +5,10 @@ import { MARK_CONTRAST, TEXT_CONTRAST } from "#lib/colour.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { fitScale } from "./display/fit.ts";
 import {
+	FADE_MS,
 	FLASH_MAX_AROUND_PX,
 	FLASH_MAX_FONT_PX,
+	fadesIn,
 	wordHold,
 } from "./display/flash.ts";
 import { readableColour, readGround } from "./display/readable.ts";
@@ -86,6 +88,7 @@ const stageStyle = $derived.by(() => {
 	return Object.entries({
 		...textStyle(aids),
 		"--offset": `${aids.pivotOffset}cqi`,
+		"--fade": `${FADE_MS}ms`,
 		...(orp && { "--aid-pivot": orp }),
 		"--aid-quote":
 			readableColour(aids.quoteColour, ground, TEXT_CONTRAST) ||
@@ -267,6 +270,10 @@ $effect(() => {
  */
 function flash() {
 	if (!word) return;
+	if (!fadesIn(engine.settings, aids.fadeWords)) {
+		delete word.dataset.flash;
+		return;
+	}
 	const ceiling =
 		held && aids.peripheral ? FLASH_MAX_AROUND_PX : FLASH_MAX_FONT_PX;
 	if (Number.parseFloat(getComputedStyle(word).fontSize) > ceiling) {
@@ -478,7 +485,7 @@ $effect(() => {
 	/* 1.x's flash, where the Theme names one (app.css). The box is centred on the line, so
 	   the pivot letter holds still while the word grows to size. */
 	.word:global([data-flash]) {
-		animation-duration: 0.08s;
+		animation-duration: var(--fade);
 		animation-timing-function: ease;
 	}
 

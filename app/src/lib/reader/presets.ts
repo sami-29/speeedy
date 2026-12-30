@@ -30,6 +30,7 @@ const SETTING_GROUPS = {
 	hidePunctuation: "display",
 	bionic: "display",
 	focusPosition: "display",
+	fadeWords: "display",
 	peripheral: "display",
 	peripheralCount: "display",
 	colourQuotes: "display",

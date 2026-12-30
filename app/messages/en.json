@@ -565,6 +565,8 @@
 	"reader_position_early": "Early",
 	"reader_position_balanced": "Balanced",
 	"reader_position_late": "Late",
+	"reader_fade": "Fade words in",
+	"reader_fade_note": "In the Speeedy Theme, each new word fades in. Above 750 WPM, or about 575 with Smart Speed, words appear at once.",
 	"reader_peripheral": "Peripheral context",
 	"reader_peripheral_note": "Faint words before and after the one on screen.",
 	"reader_peripheral_count": "Words each side",

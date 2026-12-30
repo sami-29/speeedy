@@ -181,7 +181,11 @@ const FADES_AT = 120;
 const DRAWN_AT_ONCE_AT = 130;
 
 /** Plays the long word again and again: its size, and how many flash animations it starts. */
-async function playLongWord(page: Page, textSize: number) {
+async function playLongWord(
+	page: Page,
+	textSize: number,
+	reader: Record<string, unknown> = {},
+) {
 	await page.addInitScript(() => {
 		const seen = { flashes: 0 };
 		Object.assign(window, { seen });
@@ -193,6 +197,7 @@ async function playLongWord(page: Page, textSize: number) {
 	await openWord(page, "speeedy", `${LONG} `.repeat(40).trim(), {
 		textSize,
 		fontWeight: 800,
+		...reader,
 	});
 	const size = await page
 		.getByTestId("word")
@@ -232,6 +237,41 @@ test(`Speeedy draws a long heavy word at once from ${DRAWN_AT_ONCE_AT}%, without
 	const { size, flashes } = await playLongWord(page, DRAWN_AT_ONCE_AT);
 	expect(size).toBeGreaterThan(FLASH_MAX_FONT_PX);
 	expect(flashes).toBe(0);
+});
+
+test("Speeedy shows each word at once above 750 WPM, or when the reader turns the fade off", async ({
+	browser,
+}) => {
+	for (const [reader, fades] of [
+		[{ wpm: 750 }, true],
+		[{ wpm: 800 }, false],
+		[{ wpm: 250, fadeWords: false }, false],
+	] as const) {
+		const page = await browser.newPage();
+		const { flashes } = await playLongWord(page, 100, reader);
+		expect(flashes > 0, JSON.stringify(reader)).toBe(fades);
+		await page.close();
+	}
+});
+
+test("the Fade words in switch stops the fade and is kept", async ({
+	page,
+}) => {
+	await openWord(page, "speeedy", LONG, {});
+	const panel = await settings(page);
+	const fade = panel.getByRole("checkbox", {
+		name: "Fade words in",
+		exact: true,
+	});
+	await expect(fade).toBeChecked();
+	await fade.click();
+	await expect(fade).not.toBeChecked();
+	expect(
+		await page.evaluate(
+			() =>
+				JSON.parse(localStorage.getItem("speeedy.reader") ?? "{}").fadeWords,
+		),
+	).toBe(false);
 });
 
 // Ticket 141: at the largest text size on a wide screen a word changing for a narrow one
@@ -302,7 +342,8 @@ for (const textSize of [100, 110, 120, LARGEST]) {
 		await openWord(page, "speeedy", `${LONG} i `.repeat(300).trim(), {
 			textSize,
 			fontWeight: 800,
-			wpm: FASTEST,
+			// The fastest speed that still fades words, and fast enough to hold them.
+			wpm: 750,
 			peripheral: true,
 			peripheralCount: 3,
 		});
