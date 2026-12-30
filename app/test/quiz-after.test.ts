@@ -222,3 +222,42 @@ describe("quizResult", () => {
 		]);
 	});
 });
+
+// Attacks from the adversarial gate on ticket 115: the suggested speed at every speed the
+// control offers, against integer arithmetic worked by hand rather than the code's own floats.
+describe("the suggested speed, at every speed", () => {
+	// Slower: 90% of the speed, to the nearest 10, a half going up. 90% of w is 9w/100 tens, and
+	// rounding half up is floor((9w + 50) / 100). Faster: 105% is 21w/200 tens: floor((21w + 100) / 200).
+	it("is 10% less, rounded half up to the step, from 100 to 1,600 words a minute", () => {
+		for (let wpm = 100; wpm <= 1600; wpm++) {
+			const want = Math.max(100, Math.floor((9 * wpm + 50) / 100) * 10);
+			expect(
+				suggestSpeed({ right: 0, counted: 5, wpm, usesWpm: true })?.wpm,
+				`slower from ${wpm}`,
+			).toBe(want < wpm ? want : undefined);
+		}
+	});
+
+	it("is 5% more, rounded half up to the step, and never above 450", () => {
+		for (let wpm = 100; wpm <= 1600; wpm++) {
+			const rounded = Math.floor((21 * wpm + 100) / 200) * 10;
+			const want = wpm >= 450 ? undefined : Math.min(450, rounded);
+			const got = suggestSpeed({ right: 5, counted: 5, wpm, usesWpm: true });
+			expect(got?.wpm, `faster from ${wpm}`).toBe(
+				want !== undefined && want > wpm ? want : undefined,
+			);
+		}
+	});
+
+	it("is 40% right or less for slower, and four counted for faster", () => {
+		const slow = (right: number, counted: number) =>
+			suggestSpeed({ right, counted, wpm: 300, usesWpm: true })?.direction;
+		expect(slow(2, 5)).toBe("slower");
+		expect(slow(3, 7)).toBeUndefined();
+		expect(slow(1, 2)).toBeUndefined();
+		expect(slow(0, 1)).toBe("slower");
+		expect(slow(4, 4)).toBe("faster");
+		expect(slow(3, 3)).toBeUndefined();
+		expect(slow(0, 0)).toBeUndefined();
+	});
+});

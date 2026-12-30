@@ -1,6 +1,7 @@
 import {
 	AI_MAX_TEXT_CHARS,
 	blockText,
+	comparePositions,
 	type Document,
 	isReminder,
 	type Position,
@@ -8,6 +9,7 @@ import {
 import type { DocumentMeta } from "../library/store.ts";
 import { type Chapter, chapterAt } from "../reader/navigation.ts";
 import type { AiCache } from "./cache.ts";
+import { wordTailStart } from "./passage-text.ts";
 
 const MIN_WORDS = 500;
 const MAX_WORDS = 6000;
@@ -21,6 +23,18 @@ export function awayLongEnough(
 }
 
 type Book = Pick<Document, "blocks">;
+
+/**
+ * The place a reminder ends at: the earlier of where the reader is now and the place saved
+ * when the document opened. A move back, by Sync or by the reader, is followed; a move
+ * forward is not, so nothing past where they stopped is ever sent.
+ */
+export function catchUpPlace(
+	present: Position | undefined,
+	saved: Position,
+): Position {
+	return present && comparePositions(present, saved) < 0 ? present : saved;
+}
 
 /** Walk backwards. Even the first block yielded ends strictly before the saved offset. */
 function* before(
@@ -52,7 +66,7 @@ function* before(
 }
 
 /** Count across chapter boundaries, stopping as soon as the link is earned. */
-export function enoughBefore(doc: Book, at: Position) {
+function enoughBefore(doc: Book, at: Position) {
 	const words = new Intl.Segmenter("en", { granularity: "word" });
 	let count = 0;
 	for (const block of before(doc, at)) {
@@ -72,9 +86,14 @@ export function catchUpPassage(
 	const parts: string[] = [];
 	let left = AI_MAX_TEXT_CHARS;
 	for (const block of before(doc, at, first)) {
-		const tail = block.slice(-left).replace(/^[\udc00-\udfff]/u, "");
-		parts.push(tail);
-		left -= tail.length + 2;
+		if (block.length > left) {
+			// Too long to keep whole: its end, from a whole word, and nothing before it.
+			const tail = block.slice(wordTailStart(block, left));
+			if (tail) parts.push(tail);
+			break;
+		}
+		parts.push(block);
+		left -= block.length + 2;
 		if (left <= 0) break;
 	}
 	const text = parts.reverse().join("\n\n").trim();

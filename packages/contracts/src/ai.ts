@@ -74,8 +74,12 @@ const SINGLE_QUOTES =
 	/^['\u2018\u2019\u201a\u201b\u2032\u0060\u00b4\u2039\u203a]$/u;
 const DOUBLE_QUOTES = /^["\u201c\u201d\u201e\u201f\u2033\u00ab\u00bb]$/u;
 const SPACE = /^[\s\p{Z}]+$/u;
-/** Invisible formatting: soft hyphens, zero-width spaces, direction marks. */
-const FORMAT = /\p{Cf}/gu;
+/**
+ * Invisible marks: soft hyphens, zero-width spaces and joiners, direction marks, variation
+ * selectors and the combining grapheme joiner. A reader never sees them, so two texts are
+ * compared without them.
+ */
+const FORMAT = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 // Made on first use, so that importing these rules never fails where Intl.Segmenter is missing.
 let graphemer: Intl.Segmenter | undefined;
 const graphemes = () => {
@@ -129,7 +133,23 @@ const WORDISH = /[\p{L}\p{N}\p{M}]/u;
  * word never counts.
  */
 export function findQuote(text: string, quote: string): string | null {
+	return quoteFinder(text)(quote);
+}
+
+/**
+ * `findQuote` for many quotes in one text: the text's comparison form is built once, here,
+ * rather than once a quote.
+ */
+export function quoteFinder(text: string): (quote: string) => string | null {
 	const haystack = quoteForm(text);
+	return (quote) => findIn(text, haystack, quote);
+}
+
+function findIn(
+	text: string,
+	haystack: ReturnType<typeof quoteForm>,
+	quote: string,
+): string | null {
 	const needle = quoteForm(quote).text;
 	if (!needle) return null;
 	const wordStart = WORDISH.test(needle.charAt(0));
@@ -169,6 +189,19 @@ export const wordCount = (text: string) => wordsOf(text).length;
 const NOT_PLAIN = /[\p{Cc}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}]/u;
 /** Invisible formatting, except the joiners some languages need inside words. */
 const HIDDEN = /(?![\u200c\u200d])\p{Cf}/u;
+/**
+ * A combining mark with no letter before it, or thirty in a row: Unicode's stream-safe limit,
+ * which no language needs.
+ */
+const STACKED = /^\p{M}|\p{M}{30}/u;
+/** Fullwidth Latin letters, which look like the plain ones in an English text. */
+const FULLWIDTH_LATIN = /[\uff21-\uff3a\uff41-\uff5a]/u;
+/**
+ * A link: a scheme with `//`, `www.`, or a scheme that runs code. Taken as far as the next
+ * space.
+ */
+const LINK =
+	/(?:\b[a-z][a-z\d+.-]*:\/\/|\bwww\.|\b(?:javascript|vbscript):)\S+/giu;
 
 const SCRIPT_NAMES = [
 	"Latin",
@@ -223,7 +256,8 @@ function kindOf(char: string): string | null {
 	const known = kinds.get(char);
 	if (known !== undefined) return known;
 	let kind: string | null = null;
-	if (/\p{L}/u.test(char))
+	if (FULLWIDTH_LATIN.test(char)) kind = "Fullwidth";
+	else if (/\p{L}/u.test(char))
 		kind = scripts().find(({ test }) => test.test(char))?.name ?? char;
 	else if (/\p{N}/u.test(char) && !/[0-9]/.test(char)) kind = char;
 	else if (char === "<" || char === ">") kind = char;
@@ -242,17 +276,32 @@ export function textKinds(text: string): Set<string> {
 }
 
 /**
+ * Whether model-made text holds a link the text it is about does not: a model may repeat a
+ * link from the passage, never bring one of its own.
+ */
+export function hasForeignLink(made: string, passage: string): boolean {
+	for (const [link] of made.matchAll(LINK))
+		if (!passage.includes(link)) return true;
+	return false;
+}
+
+/**
  * Whether model-made text is one line of plain, visible text within `max` characters, with
  * at least one letter or digit, using only the alphabets (and unusual digits and angle
- * brackets) of the text it is about. A letter that only looks like one of the text's own
- * never passes.
+ * brackets) of the text it is about, and no pile of combining marks. A letter that only looks
+ * like one of the text's own never passes.
  */
 export function isPlainLine(
 	text: string,
 	max: number,
 	allowed: ReadonlySet<string>,
 ): boolean {
-	if (text.length > max || NOT_PLAIN.test(text) || HIDDEN.test(text))
+	if (
+		text.length > max ||
+		NOT_PLAIN.test(text) ||
+		HIDDEN.test(text) ||
+		STACKED.test(text)
+	)
 		return false;
 	if (!/[\p{L}\p{N}]/u.test(text)) return false;
 	for (const kind of textKinds(text)) if (!allowed.has(kind)) return false;

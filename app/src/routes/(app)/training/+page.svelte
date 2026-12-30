@@ -1,5 +1,7 @@
 <script lang="ts">
 import { formatNumber } from "@speeedy/engine";
+import { aiFeatures } from "#lib/ai/features.svelte.ts";
+import { QUIZ_KIND } from "#lib/ai/quiz-after.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { lessons } from "#lib/training/course/lessons.ts";
@@ -52,8 +54,11 @@ $effect(() => {
 });
 
 // Quiz me's scores have a trend of their own, apart from the Drills. It shows once there is one,
-// and stays for a reader whose Plus ended.
-const quizTrend = $derived(results && buildTrend(results, "quiz-me"));
+// and stays for a reader whose Plus ended, but only while Quiz me's flag is on. It is the last
+// section, so a flag that arrives late moves nothing above it.
+const quizTrend = $derived(
+	aiFeatures.quiz && results ? buildTrend(results, QUIZ_KIND) : undefined,
+);
 
 const latest = $derived(
 	new Map(
@@ -129,6 +134,7 @@ const latest = $derived(
 			countText={(total) => m.training_quiz_count({ count: total })}
 			chartLabel={(total, latest) => m.training_quiz_chart_label({ count: total, latest })}
 			chartNote={m.training_quiz_chart_note()}
+			note={m.training_quiz_note()}
 		/>
 	{/if}
 </div>

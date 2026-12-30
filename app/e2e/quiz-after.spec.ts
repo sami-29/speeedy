@@ -376,6 +376,41 @@ test.describe("Saved quizzes", () => {
 		expect(seen.leaks).toEqual([]);
 	});
 
+	test("a finished quiz is saved once when the page is hidden for good, and not again on coming back", async ({
+		page,
+	}) => {
+		await consented(page);
+		const sent = await captureEvents(page);
+		await standIn(page);
+		await takeQuiz(page, 3);
+		await expect(score(page)).toHaveText("3 of 5 right");
+		expect(await storedResults(page)).toEqual([]);
+
+		// The tab closes, or goes into the back/forward cache, on the results.
+		const hide = () =>
+			page.evaluate(() =>
+				window.dispatchEvent(
+					new PageTransitionEvent("pagehide", { persisted: true }),
+				),
+			);
+		await hide();
+		await expect.poll(() => storedResults(page)).toHaveLength(1);
+		expect((await storedResults(page))[0]?.scores.comprehension).toBe(60);
+
+		// Back from the cache, hidden again, then left: still one result.
+		await page.evaluate(() =>
+			window.dispatchEvent(
+				new PageTransitionEvent("pageshow", { persisted: true }),
+			),
+		);
+		await hide();
+		await inPanel(page, "Keep reading").click();
+		await expect(panel(page)).toHaveCount(0);
+		await page.clock.fastForward(500);
+		expect(await storedResults(page)).toHaveLength(1);
+		await expect.poll(() => eventsNamed(sent, "quiz_finished").length).toBe(1);
+	});
+
 	test("a quiz left unanswered can be opened again, and its first score is saved then", async ({
 		page,
 	}) => {
@@ -528,6 +563,30 @@ test.describe("The Training page", () => {
 		await expect(
 			page.getByTestId("hub-sprints").getByTestId("hub-latest"),
 		).toContainText("No result yet.");
+	});
+
+	test("shows Quiz me's scores and saved quizzes only while its flag is on", async ({
+		page,
+	}) => {
+		await consented(page);
+		await standIn(page);
+		await takeQuiz(page, 4);
+		await inPanel(page, "Close").click();
+		await expect.poll(() => storedResults(page)).toHaveLength(1);
+		await expect.poll(() => storedQuizzes(page)).toHaveLength(1);
+
+		// No config on the next loads: the trend and the saved quiz are out of sight.
+		await page.evaluate(() => localStorage.setItem("e2e.ai", "off"));
+		await page.goto("/training");
+		await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+		await expect(page.getByTestId("hub-quiz-me")).toHaveCount(0);
+		await expect(page.getByTestId("quiz-me-trend")).toHaveCount(0);
+
+		// Kept all the while: back on, both are there again.
+		await page.evaluate(() => localStorage.removeItem("e2e.ai"));
+		await page.goto("/training");
+		await expect(page.getByTestId("quiz-me-trend")).toBeVisible();
+		expect(await storedQuizzes(page)).toHaveLength(1);
 	});
 
 	test("shows no Quiz me section before a first quiz", async ({ page }) => {

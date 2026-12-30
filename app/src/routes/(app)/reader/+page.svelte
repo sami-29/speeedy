@@ -5,7 +5,8 @@ import {
 	type Position,
 } from "@speeedy/contracts";
 import { onDestroy, onMount, tick } from "svelte";
-import { awayLongEnough, enoughBefore } from "#lib/ai/catch-up.ts";
+import { awayLongEnough, catchUpPassage } from "#lib/ai/catch-up.ts";
+import { aiFeatures } from "#lib/ai/features.svelte.ts";
 import { deviceStorage } from "#lib/device-storage.ts";
 import { startLegacyImport } from "#lib/legacy-import/start.ts";
 import { library, recoverPositions } from "#lib/library/instance.ts";
@@ -207,8 +208,14 @@ function show(
 		chapters,
 		practice: place?.practice,
 		contentHash: kept?.contentHash,
+		// Catch me up is offered only while its flag is on as the document opens, and only
+		// when there is a passage to send.
 		catchUpAt:
-			kept?.away && !kept.practice && startAt && enoughBefore(document, startAt)
+			aiFeatures.catchUp &&
+			kept?.away &&
+			!kept.practice &&
+			startAt &&
+			catchUpPassage(document, chapters, startAt) !== undefined
 				? startAt
 				: undefined,
 		reading: startReading({

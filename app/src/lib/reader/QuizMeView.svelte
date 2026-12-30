@@ -9,7 +9,7 @@ import {
 	type QuizQuestion,
 } from "@speeedy/contracts";
 import { localDate } from "@speeedy/engine";
-import { onDestroy, onMount, tick } from "svelte";
+import { onDestroy, onMount } from "svelte";
 import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { trackEvent } from "#lib/telemetry.ts";
@@ -40,6 +40,7 @@ import {
 import Quiz from "../training/Quiz.svelte";
 import AiAction from "./AiAction.svelte";
 import AiUsageLine from "./AiUsageLine.svelte";
+import { holdsFocus as keyboardIn, moveFocus } from "./hand-focus.ts";
 import type { Passage } from "./passage.ts";
 
 let {
@@ -113,12 +114,7 @@ const tag = $derived(
 /** The language of the quiz on screen: a saved one keeps its own. */
 const shownTag = $derived(current?.language ?? tag);
 /** Whether the keyboard is in this view: only then does a replaced button hand its focus on. */
-const holdsFocus = () => root?.contains(document.activeElement) ?? false;
-
-async function moveFocus(held: boolean, target: () => HTMLElement | undefined) {
-	await tick();
-	if (held) target()?.focus();
-}
+const holdsFocus = () => keyboardIn(root);
 
 /** Whether a quiz is being made, answered or marked: the panel's first step is behind us. */
 export function started() {
@@ -270,9 +266,9 @@ async function restore(n: number) {
 }
 
 /**
- * Called when the reader leaves the quiz (and again, harmlessly, as the panel goes): the
- * score of a first attempt is saved now and not before, so a question thrown out while the
- * results were on screen is already out of it. Saved results are never rewritten, so this
+ * Called when the reader leaves the quiz or the page is hidden for good (and again,
+ * harmlessly, as the panel goes): the score of a first attempt is saved now and not before,
+ * so a question thrown out while the results were on screen is already out of it. Saved results are never rewritten, so this
  * is the one time one is written. A second try is saved nowhere.
  */
 export async function settle() {
@@ -309,7 +305,7 @@ export async function settle() {
 	try {
 		await library().addTrainingResult(saving);
 	} catch {
-		// The Library can't be written right now: the quiz stays on screen and in the cache.
+		// The Library can't be written right now: the score stays in the cache with the quiz.
 	}
 }
 
@@ -328,6 +324,12 @@ async function loadSaved() {
 
 onMount(() => {
 	void loadSaved();
+	// A tab closed on the results never reaches onDestroy: the score is saved as the page is
+	// hidden for good. `settle` runs once, so coming back from the back/forward cache and
+	// leaving again saves nothing more.
+	const hidden = () => void settle();
+	window.addEventListener("pagehide", hidden);
+	return () => window.removeEventListener("pagehide", hidden);
 });
 
 onDestroy(() => {

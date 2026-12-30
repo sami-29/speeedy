@@ -135,7 +135,7 @@ describe("toPostHogSurvey: PostHog's documented `survey sent` event", () => {
 		const { surveyId, questions } = SURVEY_DEFINITIONS.survey_found;
 		const sent = toPostHogSurvey(
 			"survey_found",
-			{ answer: "ai", exp_pipeline_check: "off" },
+			{ answer: "ai", exp_quiz_me: "off" },
 			"11111111-2222-4333-8444-555555555555",
 		);
 		expect(sent).toEqual({
@@ -152,7 +152,7 @@ describe("toPostHogSurvey: PostHog's documented `survey sent` event", () => {
 				],
 				[`$survey_response_${questions[0].questionId}`]:
 					"ChatGPT or another AI",
-				exp_pipeline_check: "off",
+				exp_quiz_me: "off",
 			},
 		});
 	});
@@ -199,7 +199,7 @@ describe("sending feedback", () => {
 		const analytics = createAnalytics({
 			randomUUID: () => "visit-0000-0000",
 			schedule: () => undefined,
-			experiments: () => ({ exp_pipeline_check: "off" }),
+			experiments: () => ({ exp_quiz_me: "off" }),
 			fetch: (async (url: string, init: RequestInit) => {
 				requests.push({ url, init });
 				return new Response(null, { status });
@@ -227,7 +227,7 @@ describe("sending feedback", () => {
 			events: [
 				{
 					event: FEEDBACK_EVENT,
-					properties: { ...feedback, exp_pipeline_check: "off" },
+					properties: { ...feedback, exp_quiz_me: "off" },
 				},
 			],
 		});

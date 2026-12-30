@@ -77,6 +77,29 @@ export function goodQuiz(passage: string) {
 	return JSON.stringify({ questions });
 }
 
+/**
+ * Seven good questions about any of the 50 passages, taking clauses as well as sentences, so
+ * that every passage gives a quiz of five. Each proves its answer with a clause of the passage.
+ */
+export function fullQuiz(passage: string) {
+	const clauses = passage
+		.split(/(?<=[.!?,;:])\s+/)
+		.map((part) => part.trim())
+		.filter((part) => part.split(/\s+/).length >= 4 && part.length <= 400);
+	const questions = [...new Set(clauses)].slice(0, 7).map((evidence, n) => ({
+		question: `What does clause number ${n + 1} say?`,
+		options: [
+			`Alpha ${n + 1}`,
+			`Beta ${n + 1}`,
+			`Gamma ${n + 1}`,
+			`Delta ${n + 1}`,
+		],
+		answer: 0,
+		evidence,
+	}));
+	return JSON.stringify({ questions });
+}
+
 /** The judge's verdicts on every question it is sent. */
 export function judgeAll(body: AiRequest, answerable = true, oneAnswer = true) {
 	const sent = JSON.parse(body.messages[1]?.content ?? "{}") as {
@@ -89,6 +112,26 @@ export function judgeAll(body: AiRequest, answerable = true, oneAnswer = true) {
 			one_answer: oneAnswer,
 		})),
 	});
+}
+
+/**
+ * A reply function whose judge finds the first question of its first `count` requests not
+ * to have one answer, and whose models write good quizzes. For testing the pass bar.
+ */
+export function judgeFailingFirst(count: number, judge: string) {
+	let calls = 0;
+	return (body: AiRequest): FakeReply => {
+		if (body.model !== judge)
+			return { content: fullQuiz(body.messages[1]?.content ?? ""), usage };
+		const failing = calls++ < count;
+		const verdicts = (
+			JSON.parse(judgeAll(body)) as { verdicts: Record<string, unknown>[] }
+		).verdicts.map((verdict, n) => ({
+			...verdict,
+			one_answer: !(failing && n === 0),
+		}));
+		return { content: JSON.stringify({ verdicts }), usage };
+	};
 }
 
 const usage = { prompt_tokens: 1000, completion_tokens: 500, cost: 0.0004 };

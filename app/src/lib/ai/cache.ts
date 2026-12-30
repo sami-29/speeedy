@@ -1,3 +1,4 @@
+import type { AiKind } from "@speeedy/contracts";
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 
 /**
@@ -7,15 +8,13 @@ import { type DBSchema, type IDBPDatabase, openDB } from "idb";
  */
 export const AI_CACHE_NAME = "speeedy-ai-cache";
 
-export type CacheKind = "quiz" | "reminder";
-
 /**
  * One saved result of an AI action, under the content hash of the document it is about so
  * that deleting the document can find it. `data` is the kind's own record.
  */
 export type CacheItem = {
 	id: string;
-	kind: CacheKind;
+	kind: AiKind;
 	contentHash: string;
 	/** Epoch milliseconds. */
 	savedAt: number;
@@ -28,7 +27,7 @@ export type AiCache = {
 	put(item: CacheItem): Promise<boolean>;
 	get(id: string): Promise<CacheItem | undefined>;
 	/** One document's items, the newest first. */
-	byHash(contentHash: string, kind?: CacheKind): Promise<CacheItem[]>;
+	byHash(contentHash: string, kind?: AiKind): Promise<CacheItem[]>;
 	remove(id: string): Promise<void>;
 	/** Every item of one document. */
 	removeByHash(contentHash: string): Promise<void>;

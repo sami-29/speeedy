@@ -79,8 +79,40 @@ export function quizFrom(
 	};
 }
 
-/** A stand-in for the Worker: the plan, the usage and the quiz route. Nothing leaves the page. */
-export async function standIn(page: Page, start: Partial<World> = {}) {
+/** The flag config that switches Quiz me and Catch me up on. */
+export const AI_FLAGS_ON = {
+	version: 1,
+	flags: {
+		quiz_me: { percent: 100, variant: "on" },
+		catch_up: { percent: 100, variant: "on" },
+	},
+};
+
+/**
+ * Injects `AI_FLAGS_ON` on every load, as the app reads `__speeedyFlags`, until the page sets
+ * `e2e.ai` to `off` in local storage: then the next load has no config at all.
+ */
+export async function aiFlagsOn(page: Page) {
+	await page.addInitScript((config) => {
+		try {
+			if (localStorage.getItem("e2e.ai") === "off") return;
+		} catch {
+			// No storage on this page: the flags go on.
+		}
+		(window as unknown as Record<string, unknown>).__speeedyFlags = config;
+	}, AI_FLAGS_ON);
+}
+
+/**
+ * A stand-in for the Worker: the plan, the usage and the quiz route. Nothing leaves the page.
+ * Quiz me's and Catch me up's flags are on unless `flags` is false.
+ */
+export async function standIn(
+	page: Page,
+	start: Partial<World> = {},
+	{ flags = true }: { flags?: boolean } = {},
+) {
+	if (flags) await aiFlagsOn(page);
 	const world: World = {
 		plan: "plus",
 		usage: usageOf(14),

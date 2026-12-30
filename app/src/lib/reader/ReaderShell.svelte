@@ -14,6 +14,7 @@ import { profile } from "#lib/profile/state.svelte.ts";
 import Tooltip from "#lib/Tooltip.svelte";
 import { trackEvent } from "#lib/telemetry.ts";
 import PracticeStrip from "#lib/training/course/PracticeStrip.svelte";
+import { catchUpPlace } from "../ai/catch-up.ts";
 import { quizLanguage } from "../ai/passage-text.ts";
 import { loadAiHidden, saveAiHidden } from "../ai/prefs.ts";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
@@ -222,7 +223,6 @@ let checkOffered = $state(true);
 let aiHidden = $state(loadAiHidden(deviceStorage()));
 let reminderButton = $state<HTMLButtonElement>();
 let reminderAt = $state.raw<Position>();
-let currentPlace = untrack(() => catchUpAt);
 const reminderLanguage = $derived(
 	!aiHidden && catchUpAt && !started ? quizLanguage(language) : undefined,
 );
@@ -231,10 +231,16 @@ async function closeReminder() {
 	await tick();
 	reminderButton?.focus();
 }
-function playFromReminder() {
+/** Play from the reminder: the keyboard goes to Play first, as Keep reading does. */
+async function playFromReminder() {
 	reminderAt = undefined;
+	await tick();
+	toggle?.focus();
 	togglePlay();
-	void tick().then(() => toggle?.focus());
+}
+/** The reminder ends at the earlier of the place now and the place saved on opening. */
+function openReminder() {
+	if (catchUpAt) reminderAt = catchUpPlace(reading.engine.position, catchUpAt);
 }
 let offer = $state.raw<Offer>();
 let frequencies = $state.raw<ReadonlyMap<string, number>>();
@@ -535,9 +541,8 @@ onMount(() => {
 			}),
 		),
 		// A seek while paused moves the place on screen; while playing it is not shown.
-		engine.on("seek", ({ position }) =>
+		engine.on("seek", () =>
 			untrack(() => {
-				currentPlace = position;
 				reminderAt = undefined;
 				if (!engine.playing) {
 					measurePlace();
@@ -1245,7 +1250,7 @@ const pauseView = $derived(
 		     the same way (with Undo jump beside it, say) whether the button is there or not. -->
 		{#if reminderLanguage && contentHash && !running}
 			<button type="button" class="text-button check-open" data-testid="catch-up-open"
-				bind:this={reminderButton} onclick={() => (reminderAt = currentPlace)}>{m.catch_up_name()}</button>
+				bind:this={reminderButton} onclick={openReminder}>{m.catch_up_name()}</button>
 		{:else if checkOffered && !practice}
 			{#if offer && !(offer.kind === "finish" && finish)}
 				{@render checkButtonView()}

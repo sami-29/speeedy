@@ -15,7 +15,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import worker from "../src";
 import { network } from "./network";
 
-const FLAG = "pipeline_check";
+const FLAG = "quiz_me";
 const KEY = "config";
 
 async function call(request: Request): Promise<Response> {

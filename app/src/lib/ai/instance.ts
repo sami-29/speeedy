@@ -7,7 +7,7 @@ import { reconcileQuizzes } from "./forget.ts";
  * Set once something has been kept in the AI cache on this device. Until then there is
  * nothing to remove, so a delete never opens the database for a reader who never used it.
  */
-export const AI_CACHE_USED_KEY = "speeedy.ai.cache";
+const AI_CACHE_USED_KEY = "speeedy.ai.cache";
 
 let instance: AiCache | undefined;
 

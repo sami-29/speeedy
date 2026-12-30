@@ -62,7 +62,7 @@ const LEASE_MARGIN_MS = 20_000;
 const MAX_IN_FLIGHT = 2;
 const BURST_WINDOW_MS = 5 * 60 * 1000;
 const BURST_MAX = 10;
-/** Rows older than this are pruned: no period lasts that long. */
+/** Rows older than this are cleared by the daily job: no period lasts that long. */
 const KEEP_ROWS_MS = 90 * 24 * 60 * 60 * 1000;
 /** Room for the longest passage even if every character arrives escaped as `\uXXXX`. */
 const MAX_BODY_BYTES = AI_MAX_TEXT_CHARS * 6 + 4096;
@@ -286,8 +286,16 @@ async function settleBudget(
 }
 
 /**
- * Takes one action, one of the Account's two slots and room in its burst limit, in one
- * statement: two requests at once cannot both take the last of any of them.
+ * An action that was or may yet be given back: refunded, or pending with its lease running.
+ * An Account gets at most its monthly limit of these in a period, so failures it can cause
+ * on purpose cannot drain the global budget.
+ */
+const GIVEN_BACK = `(state = 'refunded' OR (state = 'pending' AND lease_until > ?3))`;
+
+/**
+ * Takes one action, one of the Account's two slots, room in its burst limit and room in its
+ * actions given back, in one statement: two requests at once cannot both take the last of
+ * any of them.
  */
 async function reserveAction(
 	env: AiEnv,
@@ -298,20 +306,19 @@ async function reserveAction(
 	now: number,
 ): Promise<{ id: string } | { refused: AiErrorCode; outcome: AiOutcome }> {
 	const id = crypto.randomUUID();
-	const [, inserted] = await env.DB.batch([
-		env.DB.prepare(
-			"DELETE FROM ai_actions WHERE account_id = ?1 AND created_at < ?2",
-		).bind(accountId, now - KEEP_ROWS_MS),
-		env.DB.prepare(
-			`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
-			 SELECT ?4, ?1, ?5, ?2, 'pending', ?3, ?6
-			 WHERE (SELECT COUNT(*) FROM ai_actions
-			        WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}) < ?7
-			   AND (SELECT COUNT(*) FROM ai_actions
-			        WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) < ?8
-			   AND (SELECT COUNT(*) FROM ai_actions
-			        WHERE account_id = ?1 AND created_at > ?3 - ?9) < ?10`,
-		).bind(
+	const inserted = await env.DB.prepare(
+		`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
+		 SELECT ?4, ?1, ?5, ?2, 'pending', ?3, ?6
+		 WHERE (SELECT COUNT(*) FROM ai_actions
+		        WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}) < ?7
+		   AND (SELECT COUNT(*) FROM ai_actions
+		        WHERE account_id = ?1 AND period_key = ?2 AND ${GIVEN_BACK}) < ?7
+		   AND (SELECT COUNT(*) FROM ai_actions
+		        WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) < ?8
+		   AND (SELECT COUNT(*) FROM ai_actions
+		        WHERE account_id = ?1 AND created_at > ?3 - ?9) < ?10`,
+	)
+		.bind(
 			accountId,
 			periodKey,
 			now,
@@ -322,19 +329,21 @@ async function reserveAction(
 			MAX_IN_FLIGHT,
 			BURST_WINDOW_MS,
 			BURST_MAX,
-		),
-	]);
-	if ((inserted?.meta.changes ?? 0) === 1) return { id };
+		)
+		.run();
+	if ((inserted.meta.changes ?? 0) === 1) return { id };
 	const counts = await env.DB.prepare(
 		`SELECT
 		   (SELECT COUNT(*) FROM ai_actions
 		    WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}) AS used,
 		   (SELECT COUNT(*) FROM ai_actions
+		    WHERE account_id = ?1 AND period_key = ?2 AND ${GIVEN_BACK}) AS given_back,
+		   (SELECT COUNT(*) FROM ai_actions
 		    WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) AS running`,
 	)
 		.bind(accountId, periodKey, now)
-		.first<{ used: number; running: number }>();
-	if ((counts?.used ?? 0) >= monthly)
+		.first<{ used: number; given_back: number; running: number }>();
+	if ((counts?.used ?? 0) >= monthly || (counts?.given_back ?? 0) >= monthly)
 		return { refused: "ai_limit_reached", outcome: "quota_exceeded" };
 	if ((counts?.running ?? 0) >= MAX_IN_FLIGHT)
 		return { refused: "too_many_in_flight", outcome: "too_many_in_flight" };
@@ -487,7 +496,15 @@ async function runTask<Answer>(
 			if (attempt > 1 && left < aiTiming.minRetryMs) break;
 			if (!(await reserveBudget(env, month, estimate, cap))) {
 				await action.giveBack(sent);
-				await notifyBudget(env, month, cap, now, true);
+				// One large request can miss while smaller ones still fit: only a real pause
+				// sends the 100% email.
+				await notifyBudget(
+					env,
+					month,
+					cap,
+					now,
+					(await stateOf(env, now)) === "paused",
+				);
 				capture("budget_paused");
 				return refuse("ai_budget_paused");
 			}
@@ -521,15 +538,17 @@ async function runTask<Answer>(
 				return refuse("ai_failed");
 			}
 			if (answer !== null) {
-				await action.use();
-				capture("ok");
+				// Read first: a failure here gives the action back. The count already holds this
+				// action, as its lease is running. Success is reported last.
 				const usage = await usageFor(env, accountId, account, now);
+				await action.use();
 				const response = json(
 					200,
 					{ ...answer, usage },
 					{ "set-cookie": signedIn.cookie },
 				);
 				response.headers.set("x-content-type-options", "nosniff");
+				capture("ok");
 				return response;
 			}
 		}
@@ -639,6 +658,13 @@ async function usage(request: Request, env: AiEnv): Promise<Response> {
 		),
 		{ "set-cookie": signedIn.cookie },
 	);
+}
+
+/** Clears every Account's AI usage rows older than 90 days. Run by the daily job. */
+export async function pruneAiActions(env: Env, now: number): Promise<void> {
+	await env.DB.prepare("DELETE FROM ai_actions WHERE created_at < ?1")
+		.bind(now - KEEP_ROWS_MS)
+		.run();
 }
 
 /** `/api/ai/<action>`: the AI service. */

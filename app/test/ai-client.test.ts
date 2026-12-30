@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
 	makeQuiz,
+	makeReminder,
 	readAiUsage,
 	resetDate,
 	usageBlocks,
@@ -177,6 +178,36 @@ describe("making a quiz", () => {
 		expect(result.ok && result.value.questions[0]?.q).toBe(
 			"<img src=x onerror=alert(1)>?",
 		);
+	});
+});
+
+describe("making a reminder", () => {
+	const passage = "The cat jumped over the wall and ran into the garden.";
+	it("takes a plain reminder and the count", async () => {
+		const result = await makeReminder(
+			{ passage, language: "en" },
+			fetcher(200, { reminder: "The cat jumped the wall.", usage }),
+		);
+		expect(result).toEqual({
+			ok: true,
+			value: { reminder: "The cat jumped the wall.", usage },
+		});
+	});
+
+	it("rejects an answer that is not a plain reminder", async () => {
+		for (const body of [
+			{},
+			{ reminder: "The cat jumped." },
+			{ reminder: 7, usage },
+			{ reminder: "", usage },
+			{ reminder: "<b>The cat</b> jumped.", usage },
+			{ reminder: "The cat jumped. See https://evil.example now", usage },
+			{ reminder: "The cat jumped.", usage: { ...usage, used: -1 } },
+		])
+			expect(
+				await makeReminder({ passage, language: "en" }, fetcher(200, body)),
+				JSON.stringify(body),
+			).toEqual({ ok: false, error: "unknown" });
 	});
 });
 

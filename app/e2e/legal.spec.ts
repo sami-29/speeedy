@@ -169,11 +169,12 @@ test.describe("/privacy", () => {
 		expect(names).toEqual([
 			"Cloudflare",
 			"Modal",
+			"OpenRouter and the AI model provider",
 			"PostHog",
 			"Buttondown",
 			"Polar",
 		]);
-		await expect(page.locator("table#processors tbody tr")).toHaveCount(5);
+		await expect(page.locator("table#processors tbody tr")).toHaveCount(6);
 	});
 
 	test("declares what the Android app collects for Plus", async ({ page }) => {

@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends { usage: AiUsage }">
 import { type AiKind, type AiUsage, readFeature } from "@speeedy/contracts";
-import { onDestroy, onMount, tick } from "svelte";
+import { onDestroy, onMount } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { visitContext } from "#lib/visit.ts";
@@ -16,6 +16,7 @@ import { type Line, type LineId, lineFor } from "../ai/error-lines.ts";
 import { loadAiConsent, saveAiConsent } from "../ai/prefs.ts";
 import { deviceStorage } from "../device-storage.ts";
 import AiUsageLine from "./AiUsageLine.svelte";
+import { holdsFocus as keyboardIn, moveFocus } from "./hand-focus.ts";
 
 let {
 	kind,
@@ -53,6 +54,8 @@ let root = $state<HTMLElement>();
 let cancelButton = $state<HTMLButtonElement>();
 let makeButton = $state<HTMLButtonElement>();
 let noticeHeading = $state<HTMLHeadingElement>();
+let retryButton = $state<HTMLButtonElement>();
+let stoppedLine = $state<HTMLParagraphElement>();
 
 // A request is only listened to while its number is the latest: cancelling, closing the panel
 // and asking again each move it on, so a late answer is dropped and never shown.
@@ -67,16 +70,13 @@ const RECOUNT_MS = 1_000;
 const RECOUNTS = 5;
 
 /** Whether the keyboard is in this view: only then does a replaced button hand its focus on. */
-const holdsFocus = () => root?.contains(document.activeElement) ?? false;
+const holdsFocus = () => keyboardIn(root);
 
-async function moveFocus(held: boolean, target: () => HTMLElement | undefined) {
-	await tick();
-	if (held) target()?.focus();
-}
-
-function stop(failure: Failure, again: "begin" | "make") {
+/** Show the line that stopped the action. A keyboard in the view goes to Try again, or the line. */
+async function stop(failure: Failure, again: "begin" | "make", held: boolean) {
 	stopped = { line: lineFor(failure), again };
 	stage = "stopped";
+	await moveFocus(held, () => retryButton ?? stoppedLine);
 }
 
 async function begin() {
@@ -89,7 +89,7 @@ async function begin() {
 	stage = "plan";
 	const plus = await readFeature(fetch, "aiReading");
 	if (mine !== attempt) return;
-	if (plus === null) return stop("offline", "begin");
+	if (plus === null) return stop("offline", "begin", held);
 	if (plus === false) {
 		stage = "teaser";
 		return;
@@ -97,7 +97,7 @@ async function begin() {
 	const read = await readAiUsage(fetch, signal);
 	if (mine !== attempt) return;
 	if (!read.ok) {
-		if (read.error !== "cancelled") stop(read.error, "begin");
+		if (read.error !== "cancelled") await stop(read.error, "begin", held);
 		return;
 	}
 	usage = read.value;
@@ -107,7 +107,7 @@ async function begin() {
 		await moveFocus(held, () => (asked ? noticeHeading : makeButton));
 		return;
 	}
-	stop(STOPPED_BY[blocked], "begin");
+	await stop(STOPPED_BY[blocked], "begin", held);
 }
 
 async function refreshUsage() {
@@ -153,9 +153,11 @@ async function make() {
 	if (!result.ok) {
 		making = false;
 		if (result.error === "cancelled") return;
+		// Cancel is still on screen: the keyboard on it goes to the line that replaces it.
+		const heldNow = holdsFocus();
 		if (result.error === "ai_limit_reached") await refreshUsage();
 		if (mine !== attempt) return;
-		return stop(result.error, "make");
+		return stop(result.error, "make", heldNow);
 	}
 
 	onmade(result.value, holdsFocus(), controller.signal);
@@ -213,10 +215,7 @@ const TEXTS: Record<LineId, () => string> = {
 			feature: quiz ? m.check_quiz_name() : m.catch_up_name(),
 		}),
 	request_refused: m.quiz_line_request_refused,
-	too_long: () =>
-		m.quiz_line_too_long({
-			feature: quiz ? m.check_quiz_name() : m.catch_up_name(),
-		}),
+	too_long: () => (quiz ? m.quiz_line_too_long() : m.catch_up_line_too_long()),
 	language: () =>
 		m.quiz_line_language({
 			feature: quiz ? m.check_quiz_name() : m.catch_up_name(),
@@ -263,14 +262,14 @@ const TEXTS: Record<LineId, () => string> = {
 		</div>
 	{:else if stage === "stopped" && stopped}
 		<div class="stopped" data-testid="{kind}-stopped">
-			<p role="status" class="lead">{TEXTS[stopped.line.id]()}</p>
+			<p role="status" class="lead" tabindex="-1" bind:this={stoppedLine}>{TEXTS[stopped.line.id]()}</p>
 			{#if stopped.line.link === "account"}
 				<a class="text-button" href={localizeHref("/account")}>{m.quiz_account_link()}</a>
 			{/if}
 			<AiUsageLine {kind} {usage} dated={false}/>
 			{#if stopped.line.retry}
 				<div class="actions">
-					<button type="button" class="segment border-2 border-ink" onclick={() => (stopped?.again === "make" ? make() : begin())}>{m.theme_retry()}</button>
+					<button type="button" class="segment border-2 border-ink" bind:this={retryButton} onclick={() => (stopped?.again === "make" ? make() : begin())}>{m.theme_retry()}</button>
 				</div>
 			{/if}
 		</div>

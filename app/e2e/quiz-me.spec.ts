@@ -29,6 +29,30 @@ import {
 import { settings } from "./settings-panel.ts";
 import { type Family, saveTheme } from "./theme.ts";
 
+test("with no flag config there is no Quiz me, no AI setting, and nothing is asked", async ({
+	page,
+}) => {
+	const { seen } = await standIn(page, {}, { flags: false });
+	await open(page);
+	await readFor(page, "03:10");
+	await check(page).click();
+	await expect(choice(page, "Type it")).toBeVisible();
+	await expect(choice(page, "Just think")).toBeVisible();
+	await expect(choice(page, "Quiz me")).toHaveCount(0);
+	await expect(panel(page)).not.toContainText("Plus");
+	await inPanel(page, "Close").click();
+	const drawer = await settings(page);
+	await expect(
+		drawer.getByRole("checkbox", { name: "Offer Check yourself", exact: true }),
+	).toBeVisible();
+	await expect(
+		drawer.getByRole("checkbox", { name: "Hide AI features", exact: true }),
+	).toHaveCount(0);
+	await expect(drawer).not.toContainText("Quiz me");
+	// The plan is read for Sync as well; the AI service is never asked.
+	expect([seen.usage, seen.quiz.length]).toEqual([0, 0]);
+});
+
 test.describe("Quiz me", () => {
 	test("asks first, makes the quiz from the passage, shows each proof, and the jump can be undone", async ({
 		page,

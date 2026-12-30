@@ -13,7 +13,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `route` | one of `/`, `/reader`, `/library`, `/stats`, `/training`, `/training/course`, `/training/course/[lesson]`, `/training/sprints`, `/training/chunk-width`, `/s`, `/account/[page]`, `/reading-speed-test`, `/pdf-speed-reader`, `/epub-speed-reader`, `/adhd-reading-tool`, `/text-to-speech-reader`, `/spreeder-alternative`, `/learn`, `/learn/[slug]`, `/share-link`, `/support`, `/plus`, `/privacy`, `/privacy/events`, `/terms`, `/changelog`, `/classic`, `other` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `feature_survey_answered`
 
@@ -36,7 +37,8 @@ Sent by: the app. Schema version 1.
 | `idea_ai_help` | yes or no | no |
 | `own_idea` | free text, up to 500 characters (typed into a survey or feedback form only) | no |
 | `reads` | one of `articles`, `books`, `papers`, `documents`, `fiction`, `news`, `other` | no |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `survey_found`
 
@@ -47,7 +49,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `answer` | one of `google`, `ai`, `reddit`, `school`, `friend`, `other` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `survey_reading`
 
@@ -58,7 +61,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `answer` | one of `study`, `work`, `leisure`, `training` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `survey_disappointment`
 
@@ -69,7 +73,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `answer` | one of `very`, `somewhat`, `not` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `survey_voice_rating`
 
@@ -80,7 +85,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `answer` | one of `good`, `ok`, `bad` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `survey_next`
 
@@ -91,7 +97,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `answer` | one of `ai`, `languages`, `voices`, `other`, `nothing` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `feedback_sent`
 
@@ -107,7 +114,8 @@ Sent by: the app. Schema version 1.
 | `app_version` | free text, up to 32 characters (typed into a survey or feedback form only) | yes |
 | `route` | one of `/`, `/reader`, `/library`, `/stats`, `/training`, `/training/course`, `/training/course/[lesson]`, `/training/sprints`, `/training/chunk-width`, `/s`, `/account/[page]`, `/reading-speed-test`, `/pdf-speed-reader`, `/epub-speed-reader`, `/adhd-reading-tool`, `/text-to-speech-reader`, `/spreeder-alternative`, `/learn`, `/learn/[slug]`, `/share-link`, `/support`, `/plus`, `/privacy`, `/privacy/events`, `/terms`, `/changelog`, `/classic`, `other` | yes |
 | `surface` | one of `web`, `pwa`, `twa`, `share-link` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `daily_goal_met`
 
@@ -119,7 +127,8 @@ Sent by: the app. Schema version 1.
 | --- | --- | --- |
 | `goal_minutes` | one of `1-5`, `6-10`, `11-20`, `21-30`, `31-60`, `61-plus` | yes |
 | `streak_days` | one of `1`, `2-3`, `4-7`, `8-14`, `15-30`, `31-plus` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `lesson_started`
 
@@ -130,7 +139,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `lesson` | whole number from 1 to 7 | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `lesson_finished`
 
@@ -141,7 +151,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `lesson` | whole number from 1 to 7 | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `check_shown`
 
@@ -151,7 +162,8 @@ Sent by: the app. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `check_opened`
 
@@ -161,7 +173,8 @@ Sent by: the app. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `check_finished`
 
@@ -172,7 +185,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `way` | one of `type`, `blanks`, `think` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `quiz_finished`
 
@@ -183,7 +197,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `score_band` | one of `0-40`, `41-79`, `80-99`, `100` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `quiz_bad_question`
 
@@ -194,7 +209,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `reason` | one of `wrong_answer`, `unclear`, `not_in_text` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `listen_start`
 
@@ -205,7 +221,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `document_language` | one of `en`, `es`, `fr`, `de`, `it`, `pt`, `nl`, `sv`, `da`, `no`, `fi`, `pl`, `cs`, `sk`, `sl`, `hr`, `sr`, `ru`, `uk`, `bg`, `tr`, `el`, `hu`, `ro`, `ar`, `he`, `hi`, `ja`, `ko`, `zh`, `other` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `session_started`
 
@@ -221,7 +238,8 @@ Sent by: the app. Schema version 1.
 | `first_this_month` | yes or no | yes |
 | `days_since_first` | one of `0`, `1-6`, `7-29`, `30-89`, `90-plus` | yes |
 | `lifetime_sessions` | one of `1`, `2-5`, `6-20`, `21-plus` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `theme_editor_opened`
 
@@ -231,7 +249,8 @@ Sent by: the app. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `theme_saved`
 
@@ -241,7 +260,8 @@ Sent by: the app. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `file_uploaded`
 
@@ -252,7 +272,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `format` | one of `txt`, `markdown`, `csv`, `html`, `docx`, `epub`, `odt`, `rtf`, `doc`, `pdf`, `mobi`, `azw3`, `fb2`, `other` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `parse_failed`
 
@@ -263,7 +284,8 @@ Sent by: the app. Schema version 1.
 | Property | Value | Required |
 | --- | --- | --- |
 | `reason` | one of `drm`, `scanned-pdf`, `unsupported`, `empty`, `encoding-suspect`, `too-big` | yes |
-| `exp_pipeline_check` | one of `off`, `on` | no |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
 
 ## `checkout_started`
 

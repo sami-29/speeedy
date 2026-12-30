@@ -101,8 +101,9 @@ export const PLANS = {
 			serverVoices: true,
 			customThemes: true,
 			course: true,
-			// Quiz me and Catch me up (tickets 116 to 120). The Worker keeps AI switched off
-			// until launch (ticket 119), and no page lists it before then.
+			// Quiz me and Catch me up (tickets 116 to 120). Until launch (tickets 119 and 121) the
+			// app hides each behind its flag, `quiz_me` and `catch_up`, and the Worker's `ai`
+			// switch stays off. The privacy page lists both already, as Plus is on sale.
 			aiReading: true,
 		},
 		limits: {

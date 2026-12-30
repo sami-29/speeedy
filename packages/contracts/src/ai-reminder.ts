@@ -1,4 +1,10 @@
-import { aiRequest, isPlainLine, textKinds, wordCount } from "./ai.ts";
+import {
+	aiRequest,
+	hasForeignLink,
+	isPlainLine,
+	textKinds,
+	wordCount,
+} from "./ai.ts";
 import { isSessionLanguage } from "./language.ts";
 
 export const REMINDER_MAX_TOKENS = 400;
@@ -35,12 +41,16 @@ export function reminderRequest({
 	});
 }
 
-/** Reject markup even when it was present in the source. The view renders text only. */
+/**
+ * Reject markup even when it was present in the source, and any link the source does not
+ * hold. The view renders text only.
+ */
 export function isReminder(value: unknown, passage: string): value is string {
 	return (
 		typeof value === "string" &&
 		isPlainLine(value, 1500, textKinds(passage)) &&
-		!/[<>[\]`]|https?:\/\//iu.test(value) &&
+		!/[<>[\]`]/u.test(value) &&
+		!hasForeignLink(value, passage) &&
 		wordCount(value) <= MAX_WORDS
 	);
 }

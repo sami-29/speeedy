@@ -1,9 +1,10 @@
 <script lang="ts">
-import { type Snippet, tick } from "svelte";
+import { type Snippet, tick, untrack } from "svelte";
 import SoundSettings from "#lib/audio/SoundSettings.svelte";
 import Icon from "#lib/Icon.svelte";
 import PromotionSetting from "#lib/PromotionSetting.svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { aiFeatures } from "../ai/features.svelte.ts";
 import {
 	deviceStorage,
 	isRecord,
@@ -89,6 +90,13 @@ let {
 	snapshot: () => PresetSnapshot;
 	onapply: (preset: PresetSource) => void;
 } = $props();
+
+// Which AI features are on, read each time the panel opens: a flag that arrives while it is
+// open never adds a setting under the reader's pointer. With neither on, there is no AI setting.
+let aiOn = $state({ quiz: false, catchUp: false });
+$effect.pre(() => {
+	if (open) aiOn = untrack(() => ({ ...aiFeatures }));
+});
 
 let close: HTMLButtonElement | undefined = $state();
 let resetDialog: HTMLDialogElement | undefined = $state();
@@ -503,16 +511,24 @@ function remove(preset: Preset) {
 				{m.check_setting()}
 			</label>
 			<p id="check-offer-note" class="caption text-ink-2">{m.check_setting_note()}</p>
-			<label class="check label">
-				<input
-					type="checkbox"
-					checked={aiHidden}
-					aria-describedby="ai-hide-note"
-					onchange={(event) => onaihidden(event.currentTarget.checked)}
-				/>
-				{m.ai_hide_setting()}
-			</label>
-			<p id="ai-hide-note" class="caption text-ink-2">{m.ai_hide_note()}</p>
+			{#if aiOn.quiz || aiOn.catchUp}
+				<label class="check label">
+					<input
+						type="checkbox"
+						checked={aiHidden}
+						aria-describedby="ai-hide-note"
+						onchange={(event) => onaihidden(event.currentTarget.checked)}
+					/>
+					{m.ai_hide_setting()}
+				</label>
+				<p id="ai-hide-note" class="caption text-ink-2">
+					{aiOn.quiz && aiOn.catchUp
+						? m.ai_hide_note()
+						: aiOn.quiz
+							? m.ai_hide_note_quiz()
+							: m.ai_hide_note_catch_up()}
+				</p>
+			{/if}
 			<label class="check label">
 				<input
 					type="checkbox"

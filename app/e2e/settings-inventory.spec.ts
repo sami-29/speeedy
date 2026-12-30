@@ -50,7 +50,6 @@ for (const mode of ["RSVP", "Pacer", "Ticker", "Listen"]) {
 			"Keyboard hints",
 			"Focus when I press Play",
 			"Offer Check yourself",
-			"Hide AI features",
 			"Remove citations",
 			"Show what else the maker of Speeedy is working on",
 		);

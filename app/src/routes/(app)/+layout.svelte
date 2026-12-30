@@ -1,5 +1,6 @@
 <script lang="ts">
 import { onMount } from "svelte";
+import { loadAiFeatures } from "#lib/ai/features.svelte.ts";
 import { attachInterfaceSounds } from "#lib/audio/interface-sounds.ts";
 import type { AudioSystem } from "#lib/audio/system.ts";
 import CommandPalette from "#lib/command/CommandPalette.svelte";
@@ -26,6 +27,9 @@ onMount(() => {
 		stop();
 	};
 });
+
+// Quiz me and Catch me up follow their flags, asked for as the app shows. Nothing waits.
+onMount(loadAiFeatures);
 
 // Sync starts with the app, once it has shown: it reads the plan and the Account's consent,
 // and pulls only for a signed-in Account with Plus that agreed to it.

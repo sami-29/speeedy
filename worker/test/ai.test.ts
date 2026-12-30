@@ -2,6 +2,7 @@
 // No request ever leaves for the real service: every OpenRouter host answers from here.
 import {
 	createExecutionContext,
+	createScheduledController,
 	waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -16,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
 import { aiTiming } from "../src/ai";
 import { clock, requireSession } from "../src/auth";
+import { DAILY_CRON } from "../src/lifecycle";
 import { network } from "./network";
 import { acceptAll, POSTHOG_CAPTURE_URL, readCapture } from "./posthog-capture";
 
@@ -214,6 +216,39 @@ async function useActions(accountId: string, count: number) {
 		).bind(`seed-${accountId}-${n}`, accountId, period, NOW - 86_400_000),
 	);
 	if (rows.length) await env.DB.batch(rows);
+}
+
+/** Leaves `count` actions this month that were given back, older than the burst window. */
+async function giveBackActions(accountId: string, count: number) {
+	const period = `sub:${PERIOD_END}`;
+	const rows = Array.from({ length: count }, (_, n) =>
+		env.DB.prepare(
+			`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
+			 VALUES (?1, ?2, 'quiz', ?3, 'refunded', ?4, ?4)`,
+		).bind(`seed-back-${accountId}-${n}`, accountId, period, NOW - 86_400_000),
+	);
+	if (rows.length) await env.DB.batch(rows);
+}
+
+/** A database that fails every read of an Account's monthly count. */
+function failingCounts() {
+	const real = env.DB;
+	return new Proxy(real, {
+		get(target, name) {
+			if (name === "prepare")
+				return (sql: string) => {
+					if (
+						sql
+							.trimStart()
+							.startsWith("SELECT COUNT(*) AS used FROM ai_actions")
+					)
+						throw new Error("count unavailable");
+					return target.prepare(sql);
+				};
+			const value = Reflect.get(target, name);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
 }
 
 async function spent(month = "2026-12") {
@@ -867,6 +902,88 @@ describe("POST /api/ai/quiz: limits when requests race", () => {
 	});
 });
 
+describe("POST /api/ai/quiz: actions given back", () => {
+	it("are given back as before, up to the monthly limit, then refused as the limit is", async () => {
+		const { cookie, accountId } = await signIn("given-back@example.com");
+		await giveBackActions(accountId, 58);
+		// A failure still gives the action back: 59 given back, none used.
+		reply = () => completion("not a quiz");
+		expect((await quiz(cookie)).status).toBe(502);
+		expect(await usage(cookie)).toMatchObject({ used: 0 });
+		// The 60th is given back too. After it even a quiz that would pass is refused.
+		expect((await quiz(cookie)).status).toBe(502);
+		const sentBefore = chats.length;
+		reply = good;
+		const refused = await quiz(cookie);
+		expect(refused.status).toBe(429);
+		expect(await refused.json()).toEqual({ error: "ai_limit_reached" });
+		expect(chats).toHaveLength(sentBefore);
+		expect(aiEvents().at(-1)).toEqual({
+			kind: "quiz",
+			outcome: "quota_exceeded",
+		});
+		expect(await states(accountId)).toEqual(["refunded", "refunded"]);
+	});
+
+	it("lets only one of two requests at once take the last one", async () => {
+		const { cookie, accountId } = await signIn("given-back-race@example.com");
+		await giveBackActions(accountId, 59);
+		const held = gate();
+		reply = async () => {
+			await held.opened;
+			return HttpResponse.json({}, { status: 500 });
+		};
+		const both = [quiz(cookie), quiz(cookie)];
+		const first = await Promise.race(both);
+		expect(first.status).toBe(429);
+		expect(await first.json()).toEqual({ error: "ai_limit_reached" });
+		held.open();
+		const statuses = (await Promise.all(both)).map((res) => res.status).sort();
+		expect(statuses).toEqual([429, 502]);
+		expect(chats).toHaveLength(1);
+		expect(await states(accountId)).toEqual(["refunded"]);
+	});
+});
+
+describe("POST /api/ai/quiz: a failure after the answer passed", () => {
+	it("gives the action back when the count can't be read, and reports no success", async () => {
+		const { cookie, accountId } = await signIn("count-down@example.com");
+		const res = await quiz(cookie, undefined, {
+			bindings: { DB: failingCounts() },
+		});
+		expect(res.status).toBe(502);
+		expect(await res.json()).toEqual({ error: "ai_failed" });
+		expect(await states(accountId)).toEqual(["refunded"]);
+		expect(aiEvents()).not.toContainEqual({ kind: "quiz", outcome: "ok" });
+	});
+});
+
+describe("old AI usage", () => {
+	it("is cleared by the daily job after 90 days, for every Account", async () => {
+		const a = await signIn("old-usage-a@example.com");
+		const b = await signIn("old-usage-b@example.com", false);
+		const DAY = 86_400_000;
+		const seed = (id: string, accountId: string, at: number) =>
+			env.DB.prepare(
+				`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
+				 VALUES (?1, ?2, 'quiz', 'old', 'used', ?3, ?3)`,
+			).bind(id, accountId, at);
+		await env.DB.batch([
+			seed("a-old", a.accountId, NOW - 91 * DAY),
+			seed("a-edge", a.accountId, NOW - 89 * DAY),
+			seed("b-old", b.accountId, NOW - 200 * DAY),
+		]);
+		await worker.scheduled(
+			createScheduledController({ scheduledTime: NOW, cron: DAILY_CRON }),
+			env,
+		);
+		const { results } = await env.DB.prepare(
+			"SELECT id FROM ai_actions WHERE id IN ('a-old', 'a-edge', 'b-old')",
+		).all<{ id: string }>();
+		expect(results.map((row) => row.id)).toEqual(["a-edge"]);
+	});
+});
+
 describe("the global AI budget", () => {
 	it("emails the owner once each at 50%, 80% and 100%, and pauses AI at 100%", async () => {
 		const { cookie, accountId } = await signIn("owner-mail@example.com");
@@ -911,6 +1028,29 @@ describe("the global AI budget", () => {
 		vi.spyOn(clock, "now").mockReturnValue(Date.UTC(2027, 0, 1, 0, 0, 1));
 		expect((await quiz(cookie, undefined, { bindings })).status).toBe(200);
 		expect(await spent("2027-01")).toBe(250_000);
+	});
+
+	it("sends the 100% email only when AI really is paused, not when one large request doesn't fit", async () => {
+		const { cookie } = await signIn("early-pause@example.com");
+		const bindings = { AI_GLOBAL_BUDGET_USD: "1" };
+		// Room for the smallest request ($0.002) but not a quiz's estimate.
+		await setSpent(995_000);
+		const tooBig = await quiz(cookie, undefined, { bindings });
+		expect(tooBig.status).toBe(503);
+		expect(mail.map((each) => each.subject)).not.toContain(
+			"Speeedy AI global budget reached 100%: AI paused (2026-12)",
+		);
+		expect(await usage(cookie, bindings)).toMatchObject({ state: "on" });
+		// Now it is really paused: the email goes.
+		await setSpent(999_000);
+		expect((await quiz(cookie, undefined, { bindings })).status).toBe(503);
+		expect(
+			mail.filter(
+				(each) =>
+					each.subject ===
+					"Speeedy AI global budget reached 100%: AI paused (2026-12)",
+			),
+		).toHaveLength(1);
 	});
 
 	it("is $20 a month by default", async () => {

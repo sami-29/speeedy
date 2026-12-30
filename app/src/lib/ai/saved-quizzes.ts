@@ -2,11 +2,16 @@ import {
 	BAD_QUESTION_REASONS,
 	type BadQuestionReason,
 	type Position,
+	QUIZ_EVIDENCE_CHARS,
+	QUIZ_OPTION_CHARS,
+	QUIZ_QUESTION_CHARS,
 	QUIZ_QUESTIONS_KEPT,
 	type QuizQuestion,
 } from "@speeedy/contracts";
 import { isRecord } from "../device-storage.ts";
 import type { AiCache, CacheItem } from "./cache.ts";
+import { readQuestion } from "./client.ts";
+import { countScore } from "./quiz-after.ts";
 
 /**
  * Quizzes kept on this device so one can be opened again without using an action. They hold
@@ -58,22 +63,32 @@ const readPosition = (value: unknown): Position | undefined =>
 		? { block: value.block, offset: value.offset }
 		: undefined;
 
-function readQuestion(value: unknown): QuizQuestion | undefined {
-	if (!isRecord(value)) return undefined;
-	const { q, options, answer, evidence } = value;
-	if (typeof q !== "string" || typeof evidence !== "string") return undefined;
-	if (
-		!Array.isArray(options) ||
-		options.length !== 4 ||
-		!options.every((each) => typeof each === "string")
-	)
-		return undefined;
-	if (answer !== 0 && answer !== 1 && answer !== 2 && answer !== 3)
-		return undefined;
-	return { q, options: options as QuizQuestion["options"], answer, evidence };
+/** Text a reader can be shown: not empty, and no longer than the quiz rules allow. */
+const fits = (text: string, max: number) =>
+	text.trim() !== "" && text.length <= max;
+
+/**
+ * The questions as the quiz rules keep them: each fits, and no question or option repeats,
+ * as the quiz view keys its lists by their text.
+ */
+function soundQuestions(questions: readonly QuizQuestion[]): boolean {
+	if (new Set(questions.map((each) => each.q)).size !== questions.length)
+		return false;
+	return questions.every(
+		(each) =>
+			fits(each.q, QUIZ_QUESTION_CHARS) &&
+			fits(each.evidence, QUIZ_EVIDENCE_CHARS) &&
+			each.options.every((option) => fits(option, QUIZ_OPTION_CHARS)) &&
+			new Set(each.options).size === each.options.length,
+	);
 }
 
-function readAttempt(value: unknown, total: number): Attempt | undefined {
+/** A first attempt, when its numbers are the ones its answers and marks give. */
+function readAttempt(
+	value: unknown,
+	questions: readonly QuizQuestion[],
+): Attempt | undefined {
+	const total = questions.length;
 	if (!isRecord(value)) return undefined;
 	const { answers, thrown, right, counted } = value;
 	if (
@@ -97,7 +112,14 @@ function readAttempt(value: unknown, total: number): Attempt | undefined {
 			reason: mark.reason as BadQuestionReason,
 		});
 	}
-	if (!isCount(right) || !isCount(counted) || right > counted) return undefined;
+	const out = new Set(marks.map((mark) => mark.question));
+	if (out.size !== marks.length) return undefined;
+	const score = countScore(
+		questions.map((each) => each.answer),
+		answers as (number | null)[],
+		out,
+	);
+	if (right !== score.right || counted !== score.counted) return undefined;
 	return {
 		answers: answers as (number | null)[],
 		thrown: marks,
@@ -119,6 +141,7 @@ function readQuiz(item: CacheItem): SavedQuiz | undefined {
 		return undefined;
 	const read = questions.map(readQuestion);
 	if (read.some((each) => each === undefined)) return undefined;
+	if (!soundQuestions(read as QuizQuestion[])) return undefined;
 	if (!Array.isArray(places) || places.length !== questions.length)
 		return undefined;
 	const where = places.map((each) =>
@@ -137,7 +160,7 @@ function readQuiz(item: CacheItem): SavedQuiz | undefined {
 		places: where as (Position | null)[],
 	};
 	if (attempt !== undefined) {
-		const settled = readAttempt(attempt, questions.length);
+		const settled = readAttempt(attempt, quiz.questions);
 		if (!settled) return undefined;
 		quiz.attempt = settled;
 	}
@@ -154,8 +177,11 @@ export async function saveQuiz(
 	const { id, contentHash, savedAt, ...data } = saved;
 	if (!(await cache.put({ id, kind: "quiz", contentHash, savedAt, data })))
 		return undefined;
-	const all = await cache.byHash(contentHash, "quiz");
-	for (const old of all.slice(SAVED_QUIZZES_PER_DOCUMENT)) {
+	// The cap removes the oldest of the others, never the quiz just made, whatever the clock.
+	const others = (await cache.byHash(contentHash, "quiz")).filter(
+		(each) => each.id !== id,
+	);
+	for (const old of others.slice(SAVED_QUIZZES_PER_DOCUMENT - 1)) {
 		await cache.remove(old.id);
 	}
 	return saved;

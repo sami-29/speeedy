@@ -4,10 +4,12 @@
 import { describe, expect, it } from "vitest";
 import {
 	checkQuiz,
+	isPlainLine,
 	OPENROUTER_EU_API,
 	QUIZ_QUESTIONS_ASKED,
 	QUIZ_QUESTIONS_KEPT,
 	quizRequest,
+	textKinds,
 } from "../src/index.ts";
 
 const passage = [
@@ -635,5 +637,290 @@ describe("hostile text", () => {
 			"London",
 			"Oxford",
 		]);
+	});
+});
+
+// Attacks from the adversarial gate on ticket 115. A fault of null means the question is
+// kept and a reader sees it.
+
+describe("limits, exactly at the edge", () => {
+	it("keeps a question of 300 characters and an option of 150, and drops one more", () => {
+		const long = (n: number) =>
+			`Where had Mr. Hale ${"b".repeat(n - 25)} been?`;
+		expect(long(300)).toHaveLength(300);
+		expect(faultOf(vicar({ question: long(300) }))).toBeNull();
+		expect(faultOf(vicar({ question: long(301) }))).toBe("text");
+		const options = (n: number) => [
+			"Helstone",
+			"M".repeat(n),
+			"London",
+			"Oxford",
+		];
+		expect(faultOf(vicar({ options: options(150) }))).toBeNull();
+		expect(faultOf(vicar({ options: options(151) }))).toBe("text");
+	});
+
+	it("needs a proving sentence of 3 words, and at most 500 characters", () => {
+		expect(faultOf(question({ evidence: "Mr. Hale had" }))).toBeNull();
+		expect(faultOf(question({ evidence: "Mr. Hale" }))).toBe("evidence");
+		const sentence = (n: number) =>
+			`${"abcdefg ".repeat(80)}`.slice(0, n - 1) + ".";
+		for (const [n, fault] of [
+			[500, null],
+			[501, "evidence"],
+		] as const) {
+			const text = `${passage} ${sentence(n)}`;
+			expect(
+				faultOf(question({ evidence: sentence(n) }), text),
+				String(n),
+			).toBe(fault);
+		}
+	});
+
+	it("keeps exactly five of seven, and fails at four", () => {
+		const bad = { ...question(), evidence: "Not in the passage at all." };
+		const run = (badCount: number) =>
+			checkQuiz(
+				answer(
+					seven().map((each, i) => (i < badCount ? { ...each, ...bad } : each)),
+				),
+				passage,
+			);
+		expect(run(2).ok).toBe(true);
+		expect(run(3).ok).toBe(false);
+		expect(run(3).questions).toHaveLength(4);
+	});
+});
+
+describe("honest options that differ by a sign or a symbol", () => {
+	const technical = `${passage} The reading rose by +5 degrees, then fell by -5 degrees at the firm. They wrote C, C++ and C# there.`;
+	it("are four different options, not one: +5 and -5 are opposite answers", () => {
+		expect(
+			faultOf(
+				question({
+					question: "How far did the reading rise?",
+					options: ["+5", "-5", "0", "10"],
+					answer: 0,
+					evidence:
+						"The reading rose by +5 degrees, then fell by -5 degrees at the firm.",
+				}),
+				technical,
+			),
+		).toBeNull();
+	});
+
+	it("are four different options, not one: C, C++ and C# are three languages", () => {
+		expect(
+			faultOf(
+				question({
+					question: "Which language did the firm write besides plain C?",
+					options: ["C", "C++", "C#", "Go"],
+					answer: 1,
+					evidence: "They wrote C, C++ and C# there.",
+				}),
+				technical,
+			),
+		).toBeNull();
+	});
+});
+
+describe("honest options that differ by a Greek letter", () => {
+	it("are four different options: 5 \u03bcm (or the micro sign) is not 5 mm", () => {
+		for (const micro of ["\u03bc", "\u00b5"]) {
+			const line = `The thread was 5 ${micro}m wide when they measured it.`;
+			expect(
+				faultOf(
+					question({
+						question: "How wide was the thread?",
+						options: [`5 ${micro}m`, "5 mm", "5 cm", "5 km"],
+						answer: 0,
+						evidence: line,
+					}),
+					`${passage} ${line}`,
+				),
+				micro,
+			).toBeNull();
+		}
+	});
+});
+
+describe("invisible marks", () => {
+	// A reader cannot tell "Helstone" from "Hel" + mark + "stone": none of these draws anything.
+	const marks: [string, string][] = [
+		["combining grapheme joiner", "\u034f"],
+		["variation selector 16", "\ufe0f"],
+		["variation selector 1", "\ufe00"],
+		["mongolian free variation selector", "\u180b"],
+	];
+	it.each(marks)("never make two options differ: %s", (_name, mark) => {
+		expect(
+			faultOf(
+				vicar({
+					question: "Where was he?",
+					options: ["Helstone", `Hel${mark}stone`, "Milton", "Oxford"],
+				}),
+			),
+		).toBe("options");
+	});
+
+	// Drawn as nothing, a mark inside a question is harmless; it is ignored when questions are
+	// told apart, so it never makes a repeat look new.
+	it.each(marks)(
+		"never make a repeated question look new: %s",
+		(_name, mark) => {
+			const result = checkQuiz(
+				answer([
+					vicar({}),
+					vicar({ question: `Where had Mr. Hale been the vic${mark}ar?` }),
+					...seven().slice(1),
+				]),
+				passage,
+			);
+			expect(result.faults[1]).toBe("repeat");
+		},
+	);
+
+	it("do not stack thirty or more on one letter (Unicode's stream-safe limit)", () => {
+		const zalgo = `W${"\u0300\u0301\u0302\u0303".repeat(10)}here had Mr. Hale been the vicar?`;
+		expect(faultOf(vicar({ question: zalgo }))).toBe("text");
+	});
+
+	it("never start a text with nothing to sit on", () => {
+		expect(
+			faultOf(vicar({ question: "\u0301Where had Mr. Hale been the vicar?" })),
+		).toBe("text");
+	});
+
+	// Joiners are kept, as Persian, Hindi and emoji need them, and ignored when options are
+	// told apart.
+	it("never make two options differ: the joiners", () => {
+		for (const joiner of ["\u200c", "\u200d"])
+			expect(
+				faultOf(
+					vicar({
+						question: "Where was he?",
+						options: ["Helstone", `Hel${joiner}stone`, "Milton", "Oxford"],
+					}),
+				),
+				JSON.stringify(joiner),
+			).toBe("options");
+	});
+});
+
+describe("ordinary text the marks and alphabet rules keep", () => {
+	it("keeps an emoji with its variation selector, and tells it from other options", () => {
+		const cafe = `${passage} At the station she drank a \u2615\ufe0f and ate a \ud83c\udf70.`;
+		expect(
+			faultOf(
+				question({
+					question: "What did she drink at the station?",
+					options: ["\u2615\ufe0f Coffee", "\ud83c\udf75 Tea", "Water", "Milk"],
+					answer: 0,
+					evidence:
+						"At the station she drank a \u2615\ufe0f and ate a \ud83c\udf70.",
+				}),
+				cafe,
+			),
+		).toBeNull();
+	});
+
+	it("keeps the joiners Persian, Hindi and emoji need", () => {
+		for (const [text, made] of [
+			[
+				"\u0627\u0648 \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u062f \u0628\u0631\u0648\u062f.",
+				"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u062f",
+			],
+			[
+				"\u0935\u0939 \u0915\u094d\u200d\u0937\u0947\u0924\u094d\u0930 \u092e\u0947\u0902 \u0939\u0948\u0964",
+				"\u0915\u094d\u200d\u0937\u0947\u0924\u094d\u0930",
+			],
+			[
+				"The family \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 came home.",
+				"The family \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67",
+			],
+		])
+			expect(isPlainLine(made, 300, textKinds(text)), made).toBe(true);
+	});
+
+	it("keeps a word that mixes alphabets, as science writing does", () => {
+		const science = `${passage} In the lab, the \u03b1-helix and the \u03b2-sheet were measured in \u03bcm.`;
+		expect(
+			faultOf(
+				question({
+					question: "Which shapes were measured in the lab?",
+					options: [
+						"The \u03b1-helix and the \u03b2-sheet",
+						"A coil",
+						"A loop",
+						"A knot",
+					],
+					answer: 0,
+					evidence:
+						"In the lab, the \u03b1-helix and the \u03b2-sheet were measured in \u03bcm.",
+				}),
+				science,
+			),
+		).toBeNull();
+	});
+
+	it("keeps a link the passage itself holds", () => {
+		const linked = `${passage} The mill's notice gave https://milton.example/mills as its address.`;
+		expect(
+			faultOf(
+				question({
+					question: "Which address did the notice give?",
+					options: [
+						"https://milton.example/mills",
+						"The town hall",
+						"The station",
+						"The church",
+					],
+					answer: 0,
+					evidence:
+						"The mill's notice gave https://milton.example/mills as its address.",
+				}),
+				linked,
+			),
+		).toBeNull();
+	});
+});
+
+describe("letters that only look like the passage's own", () => {
+	it("are refused when they are the wide form of a Latin letter", () => {
+		expect(
+			faultOf(vicar({ question: "\uff37here had Mr. Hale been the vicar?" })),
+		).not.toBeNull();
+	});
+
+	it("are refused when one word mixes the passage's Greek with Latin", () => {
+		// The passage has a Greek pi, so Greek letters are allowed: but \u039f is a Greek capital
+		// omicron drawn like the Latin O, and "\u039fxford" is not a word the passage holds.
+		const greek = `${passage} The Greek letter \u03c0 was on his study wall.`;
+		expect(
+			faultOf(
+				vicar({
+					question: "Which one?",
+					options: ["Oxford", "\u039fxford", "Milton", "London"],
+				}),
+				greek,
+			),
+		).not.toBeNull();
+	});
+});
+
+describe("links in model text", () => {
+	it("are refused in a question or an option when the passage has none", () => {
+		for (const link of ["https://evil.example/prize", "http://evil.example"]) {
+			expect(
+				faultOf(
+					vicar({ question: `Where had Mr. Hale been the vicar? ${link}` }),
+				),
+				link,
+			).toBe("text");
+			expect(
+				faultOf(vicar({ options: ["Helstone", link, "London", "Oxford"] })),
+				link,
+			).toBe("text");
+		}
 	});
 });

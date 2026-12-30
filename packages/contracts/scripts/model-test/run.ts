@@ -330,7 +330,9 @@ async function eligiblePrice(
 				(each) =>
 					(each.model_id ?? String(each.name ?? "").split(" | ")[1]) === model,
 			)
-			.map((each) => each.tag),
+			.map((each) => each.tag)
+			// An entry with no tag names no endpoint: it never matches one that has none.
+			.filter((tag): tag is string => typeof tag === "string" && tag !== ""),
 	);
 	let price = null as Price | null;
 	for (const endpoint of await api.endpoints(model)) {
@@ -340,11 +342,14 @@ async function eligiblePrice(
 		const pricing = isRecord(endpoint.pricing) ? endpoint.pricing : {};
 		const prompt = Number(pricing.prompt);
 		const completion = Number(pricing.completion);
+		// A price that can't be read is not free: the limit could never stop the run.
 		if (
+			typeof endpoint.tag !== "string" ||
 			!tags.has(endpoint.tag) ||
 			!params.includes("structured_outputs") ||
 			!params.includes("response_format") ||
-			!(prompt >= 0 && completion >= 0)
+			!(Number.isFinite(prompt) && prompt > 0) ||
+			!(Number.isFinite(completion) && completion > 0)
 		)
 			continue;
 		price = {
@@ -862,13 +867,17 @@ async function agreementCommand(args: string[], io: Io) {
 	let labelled = 0;
 	let agreed = 0;
 	const perField = key.fields.map(() => 0);
+	// A row copied in the sheet is still one question: the first labelled copy counts.
+	const counted = new Set<string>();
 	for (const row of rows) {
-		const judged = verdicts.get(row[0] ?? "");
-		if (!judged) continue;
+		const id = row[0] ?? "";
+		const judged = verdicts.get(id);
+		if (!judged || counted.has(id)) continue;
 		const marks = columns.map((column) =>
 			(row[column] ?? "").trim().toLowerCase(),
 		);
 		if (!marks.every((mark) => YES.has(mark) || NO.has(mark))) continue;
+		counted.add(id);
 		labelled++;
 		const same = key.fields.map(
 			({ field }, n) => YES.has(marks[n] ?? "") === judged[field],

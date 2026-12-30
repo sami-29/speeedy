@@ -6,8 +6,9 @@
  */
 import {
 	aiRequest,
-	findQuote,
+	hasForeignLink,
 	isPlainLine,
+	quoteFinder,
 	quoteText,
 	textKinds,
 	wordCount,
@@ -21,10 +22,10 @@ export const QUIZ_QUESTIONS_KEPT = 5;
 export const QUIZ_MAX_TOKENS = 1600;
 /** A proving sentence is at least this many words, and at most this many characters. */
 const EVIDENCE_WORDS = 3;
-const EVIDENCE_CHARS = 500;
+export const QUIZ_EVIDENCE_CHARS = 500;
 /** The longest question and option a reader is shown. */
-const QUESTION_CHARS = 300;
-const OPTION_CHARS = 150;
+export const QUIZ_QUESTION_CHARS = 300;
+export const QUIZ_OPTION_CHARS = 150;
 
 /** A question a reader may see: the Drills' question form plus its proving sentence. */
 export type QuizQuestion = {
@@ -118,29 +119,71 @@ function exactly(
 }
 
 /**
- * Text as a reader tells two options or questions apart: spacing, quote style, case, width
- * and the punctuation at either end ignored, and the letters and digits that look alike in
- * many fonts (I, l and 1; O and 0; rn and m; vv and w) taken as one.
+ * Greek and Cyrillic letters drawn like Latin ones, as their Latin twins. Greek letters a
+ * reader can tell apart stay out: 5 μm is not 5 mm.
+ */
+const LATIN_TWIN: Readonly<Record<string, string>> = {
+	ι: "i",
+	ν: "v",
+	ο: "o",
+	а: "a",
+	в: "b",
+	е: "e",
+	к: "k",
+	м: "m",
+	н: "h",
+	о: "o",
+	р: "p",
+	с: "c",
+	т: "t",
+	у: "y",
+	х: "x",
+	і: "i",
+	ј: "j",
+	ѕ: "s",
+	ԁ: "d",
+	һ: "h",
+	ԛ: "q",
+	ԝ: "w",
+};
+const TWINS = new RegExp(`[${Object.keys(LATIN_TWIN).join("")}]`, "gu");
+/** Punctuation at either end that changes no meaning: unlike +, -, # or %. */
+const EDGE = /^[\s.,;:!?'"()[\]{}…]+|[\s.,;:!?'"()[\]{}…]+$/gu;
+
+/**
+ * Text as a reader tells two options or questions apart: spacing, quote style, case, width,
+ * invisible marks and the punctuation at either end that carries no meaning ignored, and the
+ * letters and digits that look alike in many fonts (I, l and 1; O and 0; rn and m; vv and w;
+ * a Greek or Cyrillic o and a Latin one) taken as one.
  */
 const looksLike = (text: string) =>
 	quoteText(text)
 		.normalize("NFKC")
 		.toLowerCase()
+		.replace(TWINS, (char) => LATIN_TWIN[char] ?? char)
 		.replace(/rn/g, "m")
 		.replace(/vv/g, "w")
 		.replace(/[1i|]/g, "l")
 		.replace(/0/g, "o")
-		.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+		.replace(EDGE, "");
 
 /** The words of a text as a reader sees them, lookalikes taken as one. */
 const lookWords = (text: string) =>
 	wordsOf(quoteText(text).normalize("NFKC").toLowerCase()).map(looksLike);
 
-/** Whether the words of `part` appear together, in order, among the words of `whole`. */
+/** A sign a word leaves out but a reader reads: the + of C++, the # of C#. */
+const SIGN = /[^\p{L}\p{N}\p{M}\s.,;:!?'"()…-]/u;
+
+/**
+ * Whether the words of `part` appear together, in order, among the words of `whole`. When
+ * `part` holds a sign, `whole` must hold it too: "plain C" does not give away "C++".
+ */
 function holdsWords(whole: string, part: string): boolean {
 	const big = lookWords(whole);
 	const small = lookWords(part);
 	if (small.length === 0) return false;
+	const shown = looksLike(part);
+	if (SIGN.test(shown) && !looksLike(whole).includes(shown)) return false;
 	for (let at = 0; at + small.length <= big.length; at++)
 		if (small.every((word, i) => big[at + i] === word)) return true;
 	return false;
@@ -149,6 +192,9 @@ function holdsWords(whole: string, part: string): boolean {
 /** The checks for one passage: each question against it and the questions kept so far. */
 function questionChecker(passage: string) {
 	const allowed = textKinds(passage);
+	const findProof = quoteFinder(passage);
+	const plain = (text: string, max: number) =>
+		isPlainLine(text, max, allowed) && !hasForeignLink(text, passage);
 	return (
 		candidate: unknown,
 		kept: readonly QuizQuestion[],
@@ -173,18 +219,16 @@ function questionChecker(passage: string) {
 			options[3],
 		];
 		if (
-			!isPlainLine(question, QUESTION_CHARS, allowed) ||
-			!four.every((option) => isPlainLine(option, OPTION_CHARS, allowed))
+			!plain(question, QUIZ_QUESTION_CHARS) ||
+			!four.every((option) => plain(option, QUIZ_OPTION_CHARS))
 		)
 			return { fault: "text" };
 		if (new Set(four.map(looksLike)).size !== 4) return { fault: "options" };
 		const proof =
-			evidence.length <= EVIDENCE_CHARS * 2
-				? findQuote(passage, evidence)
-				: null;
+			evidence.length <= QUIZ_EVIDENCE_CHARS * 2 ? findProof(evidence) : null;
 		if (
 			!proof ||
-			proof.length > EVIDENCE_CHARS ||
+			proof.length > QUIZ_EVIDENCE_CHARS ||
 			wordCount(proof) < EVIDENCE_WORDS
 		)
 			return { fault: "evidence" };

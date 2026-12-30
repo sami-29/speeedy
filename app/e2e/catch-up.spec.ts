@@ -9,6 +9,7 @@ import {
 	FRENCH,
 	open,
 	paragraph,
+	placeWord,
 	standIn,
 	storedQuizzes,
 	TAGS,
@@ -25,8 +26,13 @@ const reminder =
 	"The traveller followed the old road. Along the way, he saw how wide the river was.";
 const day = 86400000;
 
-async function returning(page: Page, days = 2, source = TRAVEL) {
-	const { world, seen } = await standIn(page);
+async function returning(
+	page: Page,
+	days = 2,
+	source = TRAVEL,
+	{ flags = true }: { flags?: boolean } = {},
+) {
+	const { world, seen } = await standIn(page, {}, { flags });
 	const posts: Body[] = [];
 	let aborted = 0;
 	page.on("requestfailed", (req) => {
@@ -170,6 +176,120 @@ test("a Sync move after opening keeps the offer but sends only up to the new pla
 	await page.reload();
 	await expect(button(page, "Play")).toBeVisible();
 	await expect(link(page)).toHaveCount(0);
+});
+
+test("with no flag config there is no Catch me up, and no AI setting", async ({
+	page,
+}) => {
+	const { posts } = await returning(page, 3, TRAVEL, { flags: false });
+	await expect(link(page)).toHaveCount(0);
+	const drawer = await settings(page);
+	await expect(
+		drawer.getByRole("checkbox", { name: "Hide AI features", exact: true }),
+	).toHaveCount(0);
+	await expect(drawer).not.toContainText("Catch me up");
+	expect(posts).toHaveLength(0);
+});
+
+test("a move forward on this device keeps the reminder at the saved place", async ({
+	page,
+}) => {
+	await consented(page);
+	const { posts } = await returning(page);
+	const before = await placeWord(page);
+	for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowRight");
+	await expect.poll(() => placeWord(page)).toBeGreaterThan(before);
+	await expect(link(page)).toBeVisible();
+	await link(page).click();
+	await button(page, "Make a reminder").click();
+	await expect(text(page)).toHaveText(reminder);
+	expect(posts[0]?.passage).toBe(
+		[
+			...Array.from({ length: 8 }, (_, i) => paragraph(i)),
+			"The traveller",
+		].join("\n\n"),
+	);
+});
+
+test("a Sync move back as the document opens is followed, whenever it lands", async ({
+	page,
+}) => {
+	await consented(page);
+	// Three days away, and the other device read two days ago: still away long enough, so
+	// the place Sync brings is used whether it lands before the reader shows or after.
+	const { posts } = await returning(page, 3);
+	const record = await page.evaluate(
+		() =>
+			new Promise<{ id: string; contentHash: string; title: string }>(
+				(resolve, reject) => {
+					const open = indexedDB.open("speeedy-library");
+					open.onsuccess = () => {
+						const db = open.result;
+						const rows = db
+							.transaction("documents")
+							.objectStore("documents")
+							.getAll();
+						rows.onsuccess = () => {
+							db.close();
+							resolve(rows.result[0]);
+						};
+						rows.onerror = () => reject(rows.error);
+					};
+					open.onerror = () => reject(open.error);
+				},
+			),
+	);
+	await fakeApi(page, "/api/sync/consent", [
+		200,
+		{ sync: true, consent: "on", account: "acct-1" },
+	]);
+	await fakeApi(page, "/api/sync/push", [
+		200,
+		{ cursor: "gen-1.2", refused: [] },
+	]);
+	const positionChangedAt = await page.evaluate(
+		() => Date.now() - 2 * 86400000,
+	);
+	await page.route("**/api/sync/pull", (route) =>
+		route.fulfill({
+			json: {
+				generation: "gen-1",
+				documents: [
+					{
+						id: record.id,
+						contentHash: record.contentHash,
+						title: record.title,
+						language: "en",
+						titleChangedAt: 0,
+						languageOverride: null,
+						languageOverrideChangedAt: 0,
+						position: { block: 6, offset: 0 },
+						progress: 0.2,
+						positionChangedAt,
+					},
+				],
+				tombstones: [],
+				sessions: [],
+				settings: {},
+				dailyGoalChanges: [],
+				trainingResults: [],
+				cursor: "gen-1.1",
+				reset: false,
+				hasMore: false,
+				usedBytes: 0,
+				account: "acct-1",
+			},
+		}),
+	);
+	await page.reload();
+	await expect(link(page)).toBeVisible();
+	await expect(page.getByTestId("sync-moved")).toBeVisible();
+	await link(page).click();
+	await button(page, "Make a reminder").click();
+	await expect(text(page)).toBeVisible();
+	expect(posts[0]?.passage).toBe(
+		Array.from({ length: 6 }, (_, i) => paragraph(i)).join("\n\n"),
+	);
 });
 
 test("does not offer a reminder for a French document", async ({ page }) => {

@@ -18,6 +18,7 @@ import {
 	goodQuiz,
 	goodReply,
 	judgeAll,
+	judgeFailingFirst,
 	startFakeOpenRouter,
 	zdrFor,
 } from "./fake-openrouter.ts";
@@ -337,8 +338,8 @@ describe("the questions to label", () => {
 			reply: (body) => {
 				if (body.model === JUDGE) return goodReply(body);
 				const quiz = JSON.parse(goodQuiz(body.messages[1]?.content ?? ""));
-				quiz.questions[0].question =
-					'=HYPERLINK("http://evil.example","Click") what does it say?';
+				// A link would be refused by the quiz rules before it reached the sheet.
+				quiz.questions[0].question = '=CONCAT("Cl","ick") what does it say?';
 				quiz.questions[1].options[1] = "+1, said the model";
 				return { content: JSON.stringify(quiz) };
 			},
@@ -346,9 +347,7 @@ describe("the questions to label", () => {
 		expect(await runTest()).toBe(0);
 		const csv = await readFile(join(out, "to-label.csv"), "utf8");
 		expect(csv).not.toMatch(/(^|,)"?[=+\-@]/m);
-		expect(csv).toContain(
-			`"'=HYPERLINK(""http://evil.example"",""Click"") what does it say?"`,
-		);
+		expect(csv).toContain(`"'=CONCAT(""Cl"",""ick"") what does it say?"`);
 	});
 
 	it("give the judge's agreement with a person once labelled, with no key and no request", async () => {
@@ -391,5 +390,135 @@ describe("the passages", () => {
 			expect(words, passage.id).toBeGreaterThanOrEqual(200);
 			expect(passage.text.length, passage.id).toBeLessThanOrEqual(50_000);
 		}
+	});
+});
+
+// Attacks from the adversarial gate on ticket 115: ways the model test could pass a model it
+// should not, or run when it should refuse.
+
+describe("the 95% bar", () => {
+	// The bar is 95% of the questions a reader would see: five a passage, so 100 questions
+	// over 20 passages and 250 over 50. 95 of 100 is 95%; 237 of 250 is 94.8%, and 238 is 95.2%.
+	it.each([
+		[20, 5, "passes"],
+		[20, 6, "fails"],
+		[50, 12, "passes"],
+		[50, 13, "fails"],
+	] as const)(
+		"%i passages with %i questions the judge rejects: %s",
+		async (passagesCount, rejected, verdict) => {
+			await start({ reply: judgeFailingFirst(rejected, JUDGE) });
+			expect(await runTest(["--passages", String(passagesCount)])).toBe(0);
+			expect(printed()).toMatch(new RegExp(`${QUICK}.*${verdict}`));
+			expect(printed()).toMatch(
+				verdict === "passes" ? /Cheapest that passes/ : /No model passes/,
+			);
+		},
+		60_000,
+	);
+});
+
+describe("a judge answer that is not exactly the shape asked for", () => {
+	const verdict = { number: 1, answerable: true, one_answer: true };
+	const fives = (
+		change: (each: Record<string, unknown>, n: number) => unknown,
+	) =>
+		JSON.stringify({
+			verdicts: [1, 2, 3, 4, 5].map((number, n) =>
+				change({ ...verdict, number }, n),
+			),
+		});
+	it.each([
+		["a verdict missing", () => JSON.stringify({ verdicts: [verdict] })],
+		["a number out of order", fives((each, n) => ({ ...each, number: 5 - n }))],
+		[
+			"a number as text",
+			fives((each) => ({ ...each, number: String(each.number) })),
+		],
+		["a verdict as text", fives((each) => ({ ...each, one_answer: "true" }))],
+		["a verdict as a number", fives((each) => ({ ...each, answerable: 1 }))],
+		[
+			"a verdict left out",
+			fives((each) => ({ number: each.number, answerable: true })),
+		],
+		[
+			"an extra field in place of one",
+			fives((each) => ({ number: each.number, answerable: true, extra: true })),
+		],
+		["an extra field", fives((each) => ({ ...each, extra: true }))],
+		[
+			"an extra top-level key",
+			() =>
+				`{"verdicts":${fives((each) => each)
+					.replace(/^\{"verdicts":/, "")
+					.replace(/\}$/, "")},"all_good":true}`,
+		],
+		[
+			"a verdict list inside a list",
+			() => JSON.stringify({ verdicts: [fives((each) => each)] }),
+		],
+	] as const)("counts against the model: %s", async (_name, content) => {
+		await start({
+			reply: (body) =>
+				body.model === JUDGE
+					? { content: typeof content === "function" ? content() : content }
+					: goodReply(body),
+		});
+		expect(await runTest()).toBe(0);
+		expect(printed()).toMatch(new RegExp(`${QUICK}.*0%.*fails`));
+	});
+});
+
+describe("the model test, given a route that answers oddly", () => {
+	it("does not count a price it cannot read as free", async () => {
+		// Without a price the cost of a call is unknown: the limit could never stop it.
+		const unreadable = {
+			...euEndpoint(),
+			pricing: { prompt: null, completion: null },
+		} as unknown as ReturnType<typeof euEndpoint>;
+		await start({
+			euEndpoints: () => [unreadable],
+			reply: (body) => {
+				const reply = goodReply(body);
+				return "content" in reply
+					? { ...reply, usage: { prompt_tokens: 1000, completion_tokens: 500 } }
+					: reply;
+			},
+		});
+		expect(await runTest(["--limit", "0.0001"])).not.toBe(0);
+		expect(fake.chats()).toEqual([]);
+	});
+
+	it("does not take an endpoint with no tag for one that stores nothing", async () => {
+		const untagged = {
+			...euEndpoint(),
+			tag: undefined,
+		} as unknown as ReturnType<typeof euEndpoint>;
+		await start({
+			euEndpoints: () => [untagged],
+			zdrEndpoints: () =>
+				[QUICK, JUDGE].map((model) => ({
+					name: `Fake Cloud | ${model}`,
+					model_id: model,
+				})),
+		});
+		expect(await runTest()).not.toBe(0);
+		expect(fake.chats()).toEqual([]);
+	});
+});
+
+describe("the judge's agreement with a person", () => {
+	it("counts each question once, even when its row is copied", async () => {
+		await start();
+		expect(await runTest()).toBe(0);
+		const file = join(out, "to-label.csv");
+		const rows = (await readFile(file, "utf8")).trim().split("\n");
+		// The judge passed every question: a person agrees on the first, not on the second.
+		rows[1] = rows[1]?.replace(/,,,$/, ",y,y,") ?? "";
+		rows[2] = rows[2]?.replace(/,,,$/, ",n,y,") ?? "";
+		rows.push(rows[1] ?? "");
+		await writeFile(file, `${rows.join("\n")}\n`);
+		expect(await run(["agreement", "--out", out], {})).toBe(0);
+		expect(printed()).toMatch(/agrees with your labels on 1 of 2 questions/);
 	});
 });

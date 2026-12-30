@@ -42,15 +42,25 @@ export function quizLanguage(tag: string): string | undefined {
 		: undefined;
 }
 
-/** The last `max` characters of a paragraph, starting at a whole word. */
-function tail(block: PassageBlock, max: number): PassageBlock | undefined {
-	const { text } = block;
+/**
+ * Where the last `max` characters of `text` begin, moved on to a whole word. A cut in the
+ * middle of a word drops the rest of that word, so it never splits a surrogate pair either.
+ * `text.length` when nothing is left.
+ */
+export function wordTailStart(text: string, max: number): number {
 	let start = text.length - max;
-	// A cut in the middle of a word drops the rest of that word.
-	if (start > 0 && !SPACE.test(text.charAt(start - 1))) {
+	if (start <= 0) start = 0;
+	else if (!SPACE.test(text.charAt(start - 1))) {
 		while (start < text.length && !SPACE.test(text.charAt(start))) start++;
 	}
 	while (start < text.length && SPACE.test(text.charAt(start))) start++;
+	return start;
+}
+
+/** The last `max` characters of a paragraph, starting at a whole word. */
+function tail(block: PassageBlock, max: number): PassageBlock | undefined {
+	const { text } = block;
+	const start = wordTailStart(text, max);
 	if (start >= text.length) return undefined;
 	return {
 		text: text.slice(start),
@@ -146,6 +156,12 @@ export function placeStillHolds(
 	if (!block || evidence.trim() === "") return undefined;
 	const text = blockText(block);
 	if (at.offset >= text.length) return undefined;
+	// A place inside a word is not where the sentence begins.
+	if (
+		WORDISH.test(firstCharacter(evidence.trim())) &&
+		WORDISH.test(lastCharacter(text.slice(0, at.offset)))
+	)
+		return undefined;
 	const window = text.slice(at.offset, at.offset + evidence.length * 2 + 40);
 	const found = findQuote(window, evidence);
 	return found !== null && window.startsWith(found) ? at : undefined;

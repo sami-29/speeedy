@@ -67,7 +67,8 @@ function readUsage(body: unknown): AiUsage | undefined {
 	return { used, limit, resetsAt, state: state as AiState };
 }
 
-function readQuestion(body: unknown): QuizQuestion | undefined {
+/** A question as the Worker sends it and the cache keeps it, or nothing when it is not one. */
+export function readQuestion(body: unknown): QuizQuestion | undefined {
 	if (!isRecord(body)) return undefined;
 	const { q, options, answer, evidence } = body;
 	if (typeof q !== "string" || typeof evidence !== "string") return undefined;

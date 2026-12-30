@@ -1,7 +1,8 @@
 <script lang="ts">
 import type { Document, Position } from "@speeedy/contracts";
-import { onMount, tick } from "svelte";
+import { onMount, tick, untrack } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { aiFeatures } from "../ai/features.svelte.ts";
 import { quizOffered } from "../ai/prefs.ts";
 import { deviceStorage } from "../device-storage.ts";
 import { acceptsAnswer } from "./blank-answer.ts";
@@ -146,7 +147,9 @@ const blanks = $derived(
 			)
 		: [],
 );
-const quizShown = $derived(quizOffered(language, aiHidden));
+// Read once, as the panel opens: a flag that arrives later never adds a choice to the row.
+const quizOn = untrack(() => aiFeatures.quiz);
+const quizShown = $derived(quizOn && quizOffered(language, aiHidden));
 const ways = $derived([
 	...CHECK_WAYS.filter((choice) => choice !== "blanks" || blanks.length),
 	...(quizShown ? (["quiz"] as const) : []),

@@ -13,6 +13,7 @@ let {
 	chartLabel,
 	chartNote,
 	chunks = false,
+	note = m.benchmark_results_note(),
 }: {
 	testid: string;
 	/** Undefined while the results load, or when the device's storage cannot be read. */
@@ -23,6 +24,8 @@ let {
 	chartNote: string;
 	/** Show the words per flash of each run (chunk-width practice). */
 	chunks?: boolean;
+	/** Where these results are kept. */
+	note?: string;
 } = $props();
 </script>
 
@@ -66,6 +69,6 @@ let {
 		{:else if trend}
 			<p class="caption text-ink-2" data-testid="{testid}-empty">{m.benchmark_results_empty()}</p>
 		{/if}
-		<p class="caption mt-s-2 text-ink-2">{m.benchmark_results_note()}</p>
+		<p class="caption mt-s-2 text-ink-2">{note}</p>
 	</div>
 </section>

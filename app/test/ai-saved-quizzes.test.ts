@@ -260,3 +260,200 @@ describe("the lead of a quiz", () => {
 		expect(leadOf("   ")).toBe("");
 	});
 });
+
+// Attacks from the adversarial gate on ticket 115: what is read back from the device may be
+// damaged, and the quiz view keys its questions by their text and its options by theirs, so
+// a repeat in either breaks it (the ticket's "the app's question form also breaks on repeats").
+describe("reading back a quiz that breaks the rules", () => {
+	const good = {
+		language: "en",
+		lead: "Sentence 1.",
+		start: { block: 0, offset: 0 },
+		wpm: 240,
+		questions: [1, 2, 3, 4, 5].map(question),
+		places: [null, null, null, null, null],
+	};
+	/** Plants a record the public API would refuse, straight into the cache. */
+	const plant = async (data: Record<string, unknown>) => {
+		const env = setup();
+		await env.cache.put({
+			id: "planted",
+			kind: "quiz",
+			contentHash: "h1",
+			savedAt: 5,
+			data: { ...good, ...data },
+		});
+		return env.cache;
+	};
+	const withQuestion = (n: number, change: Record<string, unknown>) =>
+		[1, 2, 3, 4, 5].map((each, i) =>
+			i === n ? { ...question(each), ...change } : question(each),
+		);
+
+	it("skips a quiz that asks the same question twice", async () => {
+		const cache = await plant({ questions: [1, 1, 3, 4, 5].map(question) });
+		expect(await listQuizzes(cache, "h1")).toEqual([]);
+	});
+
+	it("skips a quiz with two options the same", async () => {
+		const cache = await plant({
+			questions: withQuestion(0, { options: ["a", "b", "b", "d"] }),
+		});
+		expect(await listQuizzes(cache, "h1")).toEqual([]);
+	});
+
+	it("skips a quiz with a question or an option that is empty or enormous", async () => {
+		for (const change of [
+			{ q: "" },
+			{ q: "x".repeat(1_000_000) },
+			{ options: ["a", "", "c", "d"] },
+			{ options: ["a", "b", "c", "x".repeat(1_000_000)] },
+			{ evidence: "" },
+		])
+			expect(
+				await listQuizzes(
+					await plant({ questions: withQuestion(2, change) }),
+					"h1",
+				),
+				JSON.stringify(change).slice(0, 40),
+			).toEqual([]);
+	});
+
+	const attempt = (change: Record<string, unknown>) => ({
+		answers: [1, 1, 1, 1, 1],
+		thrown: [],
+		right: 5,
+		counted: 5,
+		...change,
+	});
+	it("skips an attempt that counts more questions than the quiz holds", async () => {
+		const cache = await plant({ attempt: attempt({ right: 99, counted: 99 }) });
+		expect(await listQuizzes(cache, "h1")).toEqual([]);
+	});
+
+	it("skips an attempt whose count ignores the questions thrown out", async () => {
+		// Two of five thrown out leaves three to count, not five.
+		const cache = await plant({
+			attempt: attempt({
+				thrown: [
+					{ question: 0, reason: "unclear" },
+					{ question: 1, reason: "unclear" },
+				],
+			}),
+		});
+		expect(await listQuizzes(cache, "h1")).toEqual([]);
+	});
+
+	it("skips an attempt that throws one question out twice", async () => {
+		const cache = await plant({
+			attempt: attempt({
+				thrown: [
+					{ question: 0, reason: "unclear" },
+					{ question: 0, reason: "not_in_text" },
+				],
+				// Four count (the first is out), and all four are right.
+				right: 4,
+				counted: 4,
+			}),
+		});
+		expect(await listQuizzes(cache, "h1")).toEqual([]);
+	});
+
+	it("skips an attempt whose right answers are not the ones it recorded", async () => {
+		// Every question's right option is 1 (see `question`); these answers are all 0.
+		const cache = await plant({
+			attempt: attempt({ answers: [0, 0, 0, 0, 0], right: 5, counted: 5 }),
+		});
+		expect(await listQuizzes(cache, "h1")).toEqual([]);
+	});
+
+	it("keeps an attempt whose numbers agree with its answers", async () => {
+		const cache = await plant({
+			attempt: attempt({
+				answers: [1, 0, 1, null, 1],
+				thrown: [{ question: 1, reason: "unclear" }],
+				right: 3,
+				counted: 4,
+			}),
+		});
+		expect(await listQuizzes(cache, "h1")).toHaveLength(1);
+	});
+});
+
+describe("keeping a quiz made just now", () => {
+	it("is never the one the cap removes, however the clock moved", async () => {
+		const env = setup();
+		for (let i = 0; i < SAVED_QUIZZES_PER_DOCUMENT; i++)
+			await saveQuiz(
+				{ ...env, now: () => 5_000 + i, newId: () => `old${i}` },
+				quiz(),
+			);
+		// The clock was set back (a time sync, a new time zone typed in by hand).
+		const saved = await saveQuiz(
+			{ ...env, now: () => 1_000, newId: () => "new" },
+			quiz(),
+		);
+		const ids = (await listQuizzes(env.cache, "h1")).map((each) => each.id);
+		// Either it is reported as not kept, or it is there: never "kept" and gone.
+		expect(saved === undefined || ids.includes("new")).toBe(true);
+		expect(ids).toHaveLength(SAVED_QUIZZES_PER_DOCUMENT);
+	});
+
+	it("is never the one the cap removes, when two are made in the same millisecond", async () => {
+		const env = setup();
+		let last: string | undefined;
+		for (let i = 0; i <= SAVED_QUIZZES_PER_DOCUMENT; i++) {
+			const saved = await saveQuiz(
+				{ ...env, now: () => 7, newId: () => `s${i}` },
+				quiz(),
+			);
+			last = saved?.id;
+		}
+		const ids = (await listQuizzes(env.cache, "h1")).map((each) => each.id);
+		expect(ids).toContain(last);
+	});
+
+	it("can still record its first attempt", async () => {
+		const env = setup();
+		for (let i = 0; i < SAVED_QUIZZES_PER_DOCUMENT; i++)
+			await saveQuiz(
+				{ ...env, now: () => 5_000 + i, newId: () => `old${i}` },
+				quiz(),
+			);
+		const saved = await saveQuiz(
+			{ ...env, now: () => 1_000, newId: () => "new" },
+			quiz(),
+		);
+		if (saved)
+			expect(
+				await recordAttempt(env.cache, saved.id, {
+					answers: [1, 1, 1, 1, 1],
+					thrown: [],
+					right: 5,
+					counted: 5,
+				}),
+			).toBe("first");
+	});
+});
+
+describe("placing a proving sentence again, from a place that has slipped", () => {
+	const doc = {
+		blocks: [
+			{
+				kind: "paragraph" as const,
+				text: "xHale had been here today.",
+				spans: [],
+			},
+		],
+	};
+	it("gives nothing when the place is in the middle of a word", () => {
+		// One character too far: the link would land inside "xHale", not on a sentence.
+		expect(
+			placeStillHolds(
+				doc,
+				{ block: 0, offset: 1 },
+				"Hale had been here today.",
+			),
+		).toBeUndefined();
+	});
+});

@@ -1,4 +1,5 @@
 import { type AccountEnv, accountR2Prefix, purgeR2Prefix } from "./account";
+import { pruneAiActions } from "./ai";
 import { sweepAuth } from "./auth";
 import { eraseAccountProviders } from "./billing";
 import { ENDED_PLUS_GRACE_MS, PERIOD_GRACE_MS } from "./billing/entitlement";
@@ -330,6 +331,7 @@ export async function runDailyLifecycle(
 		() => finishPendingR2Erasures(env),
 		() => clearStaleSyncAnnouncements(env, now, hooks.clearStaleAnnouncements),
 		() => sendForcedSwitchEmails(env, now),
+		() => pruneAiActions(env, now),
 	];
 	let firstError: unknown;
 	for (const run of jobs) {
