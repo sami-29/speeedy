@@ -60,6 +60,7 @@ import {
 	type Offer,
 	type PassageTracker,
 } from "./passage.ts";
+import { pastedText } from "./paste.ts";
 import { pointerWakes } from "./pointer-wake.ts";
 import { followPomodoro } from "./pomodoro/follow.ts";
 import PomodoroBreak from "./pomodoro/PomodoroBreak.svelte";
@@ -126,6 +127,9 @@ let {
 	moved,
 	textSpeed = null,
 	ontextspeed,
+	onpastetext,
+	pasted,
+	pasteError,
 }: {
 	reading: Reading;
 	/** The text being read, for the seek bar and the paused text. */
@@ -151,6 +155,12 @@ let {
 	textSpeed?: number | null;
 	/** The reader set the text's own speed: the page keeps it with the text. */
 	ontextspeed?: (wpm: number | null) => void;
+	/** The reader pasted text on the reader: the page opens it in place of this one. */
+	onpastetext?: (text: string) => void;
+	/** A paste opened this text: Undo goes back to the one before. */
+	pasted?: { onundo: () => void; ondismiss: () => void };
+	/** Why the last paste could not be opened. */
+	pasteError?: { message: string; ondismiss: () => void };
 } = $props();
 
 const modes = readerModes.modes();
@@ -1099,9 +1109,21 @@ function onReadingTap(event: MouseEvent) {
 const pauseView = $derived(
 	focused || settingsOpen ? "focus" : settings.pauseView,
 );
+
+/**
+ * A paste on the reader opens its text in place of this one. A field and a dialog take their
+ * own paste, and Check yourself and a Lesson's practice keep their text.
+ */
+function onPaste(event: ClipboardEvent) {
+	if (!onpastetext || practice || checking) return;
+	const text = pastedText(event);
+	if (text === null) return;
+	event.preventDefault();
+	if (text.trim() !== "") onpastetext(text);
+}
 </script>
 
-<svelte:window onkeydown={onKeydown} onpointerdown={onPointerDown} />
+<svelte:window onkeydown={onKeydown} onpointerdown={onPointerDown} onpaste={onPaste} />
 
 <h1 class="sr-only" data-testid="reader-source" data-source={source}>
 	{title ?? m.reader_reading()}
@@ -1174,6 +1196,24 @@ const pauseView = $derived(
 			<span role="status">{m.sync_moved()}</span>
 			<span aria-hidden="true">·</span>
 			<button type="button" class="segment" onclick={moved.onback}>{m.sync_moved_back()}</button>
+		</p>
+	{/if}
+	<!-- The page says these to screen readers: this reader is made anew for each text. A failed
+	     paste's message stands in for the Undo offer until it is dismissed, so a small phone
+	     never stacks the two. The dot after the message wraps with it, never alone. -->
+	{#if pasteError}
+		<p class="caption shared moved text-ink-2" data-testid="paste-error">
+			<span>{pasteError.message}<span class="paste-dot" aria-hidden="true">·</span></span>
+			<button type="button" class="segment" onclick={pasteError.ondismiss}>{m.reader_paste_dismiss()}</button>
+		</p>
+	{:else if pasted}
+		<p class="caption shared moved text-ink-2" data-testid="paste-notice">
+			<span>{m.reader_pasted()}<span class="paste-dot" aria-hidden="true">·</span></span>
+			<span class="paste-actions">
+				<button type="button" class="segment" onclick={pasted.onundo}>{m.reader_pasted_undo()}</button>
+				<span aria-hidden="true">·</span>
+				<button type="button" class="segment" onclick={pasted.ondismiss}>{m.reader_paste_dismiss()}</button>
+			</span>
 		</p>
 	{/if}
 	{#if urlHintsActive && !practice}
@@ -1584,6 +1624,17 @@ const pauseView = $derived(
 	.hints {
 		flex-basis: 100%;
 		margin: 0;
+	}
+
+	.paste-dot {
+		margin-inline-start: 0.5rem;
+	}
+
+	.paste-actions {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		white-space: nowrap;
 	}
 
 	/* A square button with one of Speeedy's icons, named for the screen reader. */
