@@ -23,6 +23,7 @@ export const PUBLIC_PAGES: PublicPage[] = [
 	{ path: "/adhd-reading-tool", lastmod: "2026-12-16" },
 	{ path: "/text-to-speech-reader", lastmod: "2026-12-16" },
 	{ path: "/spreeder-alternative", lastmod: "2026-12-23" },
+	{ path: "/swiftread-alternative", lastmod: "2026-12-31" },
 	{ path: "/learn", lastmod: "2026-12-16" },
 	{ path: "/learn/how-to-read-faster", lastmod: "2026-11-03" },
 	{ path: "/learn/what-is-rsvp", lastmod: "2026-12-16" },

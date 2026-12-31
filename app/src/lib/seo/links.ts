@@ -15,6 +15,7 @@ export const READ_LINKS: readonly GuideLink[] = [
 	{ path: "/adhd-reading-tool", labelKey: "guides_adhd" },
 	{ path: "/reading-speed-test", labelKey: "guides_test" },
 	{ path: "/spreeder-alternative", labelKey: "guides_spreeder" },
+	{ path: "/swiftread-alternative", labelKey: "guides_swiftread" },
 ];
 
 /** The /learn hub and its articles, named by their headlines. */
@@ -74,6 +75,12 @@ export const RELATED: Readonly<Record<string, readonly string[]>> = {
 		"/reading-speed-test",
 		"/learn/what-is-rsvp",
 		"/pdf-speed-reader",
+	],
+	"/swiftread-alternative": [
+		"/pdf-speed-reader",
+		"/text-to-speech-reader",
+		"/rsvp-reader",
+		"/spreeder-alternative",
 	],
 };
 

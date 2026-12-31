@@ -18,6 +18,7 @@ const publicRoutes = [
 	"/reading-speed-test",
 	"/text-to-speech-reader",
 	"/spreeder-alternative",
+	"/swiftread-alternative",
 	"/learn",
 	"/privacy",
 	"/terms",
