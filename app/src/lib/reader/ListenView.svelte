@@ -18,11 +18,8 @@ import { library } from "#lib/library/instance.ts";
 import { languageName } from "#lib/library/languages.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { trackEvent } from "#lib/telemetry.ts";
-import {
-	canUseOnDeviceVoice,
-	onDeviceVoice,
-	voiceCache,
-} from "#lib/voice/instance.ts";
+import { voiceCache } from "#lib/voice/audio-cache.ts";
+import { canUseOnDeviceVoice, onDeviceVoice } from "#lib/voice/instance.ts";
 import {
 	createKokoroSpeaker,
 	type FallbackReason,

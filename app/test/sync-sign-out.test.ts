@@ -10,6 +10,7 @@ import {
 } from "../src/lib/library/store.ts";
 import { downloadTexts, runSync } from "../src/lib/sync/engine.ts";
 import { removeSyncedLibrary } from "../src/lib/sync/sign-out.ts";
+import { memoryAudioCache } from "../src/lib/voice/audio-cache.ts";
 import { fakeAccount } from "./fake-account.ts";
 
 // "Also remove my synced Library from this device" (tickets 49, 56). Only what the account
@@ -17,6 +18,8 @@ import { fakeAccount } from "./fake-account.ts";
 // stay, and the reader learns how many changes stayed.
 
 const ME = "acct-me";
+/** No saved audio to clear: the Library is what these tests are about. */
+const clearVoiceAudio = async () => {};
 let counter = 0;
 let store: LibraryStore;
 let clock = 1_000;
@@ -123,6 +126,7 @@ describe("removing the synced Library on sign-out", () => {
 		).meta;
 
 		const result = await removeSyncedLibrary({
+			clearVoiceAudio,
 			store,
 			fetcher: pulling(server),
 			account: ME,
@@ -149,6 +153,7 @@ describe("removing the synced Library on sign-out", () => {
 			settings: { "customTheme:a": { value: linen, changedAt: clock } },
 		};
 		const result = await removeSyncedLibrary({
+			clearVoiceAudio,
 			store,
 			fetcher: pulling(server),
 			account: ME,
@@ -173,6 +178,7 @@ describe("removing the synced Library on sign-out", () => {
 		await store.savePosition(meta.id, { block: 0, offset: 2 }, 0.5);
 
 		const result = await removeSyncedLibrary({
+			clearVoiceAudio,
 			store,
 			fetcher: pulling(server),
 			account: ME,
@@ -194,10 +200,16 @@ describe("removing the synced Library on sign-out", () => {
 			throw new TypeError("network down");
 		}) as unknown as typeof fetch;
 		expect(
-			await removeSyncedLibrary({ store, fetcher: offline, account: ME }),
+			await removeSyncedLibrary({
+				clearVoiceAudio,
+				store,
+				fetcher: offline,
+				account: ME,
+			}),
 		).toBe("unreachable");
 		expect(
 			await removeSyncedLibrary({
+				clearVoiceAudio,
 				store,
 				fetcher: pulling(server, "acct-other"),
 				account: ME,
@@ -221,7 +233,12 @@ describe("removing the synced Library on sign-out", () => {
 			await store.rename(meta.id, "Renamed meanwhile");
 			return pulling(server)(input);
 		}) as typeof fetch;
-		const result = await removeSyncedLibrary({ store, fetcher, account: ME });
+		const result = await removeSyncedLibrary({
+			clearVoiceAudio,
+			store,
+			fetcher,
+			account: ME,
+		});
 		expect(result).toEqual({ removed: 0, unsynced: 1 });
 		expect((await store.get(meta.id))?.title).toBe("Renamed meanwhile");
 	});
@@ -272,7 +289,12 @@ describe("Sync still at work while the Library is removed", () => {
 			account: ME,
 		});
 	const remove = () =>
-		removeSyncedLibrary({ store, fetcher: account.fetcher, account: ME });
+		removeSyncedLibrary({
+			clearVoiceAudio,
+			store,
+			fetcher: account.fetcher,
+			account: ME,
+		});
 
 	beforeEach(async () => {
 		store.close();
@@ -372,7 +394,76 @@ it("removes what the last pass found synced, without reading the account again",
 		throw new TypeError("network down");
 	}) as unknown as typeof fetch;
 	expect(
-		await removeSyncedLibrary({ store, fetcher: offline, account: ME, server }),
+		await removeSyncedLibrary({
+			clearVoiceAudio,
+			store,
+			fetcher: offline,
+			account: ME,
+			server,
+		}),
 	).toEqual({ removed: 1, unsynced: 0 });
 	expect(await store.list()).toEqual([]);
+});
+
+// Ticket 122: the saved voice audio is the reader's text as sound, so it leaves with the Library.
+describe("removing the saved voice audio on sign-out", () => {
+	const savedAudio = async () => {
+		const audio = memoryAudioCache();
+		await audio.put("sentence", {
+			samples: new Float32Array(10),
+			sampleRate: 24_000,
+			words: [],
+		});
+		return audio;
+	};
+
+	it("clears the saved audio along with the synced Library", async () => {
+		const audio = await savedAudio();
+		const server = await accountAsHere();
+		const result = await removeSyncedLibrary({
+			clearVoiceAudio: () => audio.clear(),
+			store,
+			fetcher: pulling(server),
+			account: ME,
+		});
+		expect(result).toEqual({ removed: 0, unsynced: 0 });
+		expect(await audio.size()).toBe(0);
+	});
+
+	it("leaves the Library in place and says it could not remove it, when the audio will not clear", async () => {
+		const synced = (
+			await store.addDocument({
+				document: doc("synced"),
+				title: "Synced",
+				language: "en",
+			})
+		).meta;
+		const server = await accountAsHere();
+		const result = await removeSyncedLibrary({
+			clearVoiceAudio: () => Promise.reject(new Error("stuck")),
+			store,
+			fetcher: pulling(server),
+			account: ME,
+		});
+		expect(result).toBe("unreachable");
+		expect(await store.get(synced.id)).not.toBeNull();
+		// Not signing out: Sync may still write, as after any other failed removal.
+		await expect(store.applySync([], 0)).resolves.toBeUndefined();
+	});
+
+	it("keeps the saved audio when the account could not be read, since nothing was removed", async () => {
+		const audio = await savedAudio();
+		const offline = (async () => {
+			throw new TypeError("network down");
+		}) as unknown as typeof fetch;
+		expect(
+			await removeSyncedLibrary({
+				clearVoiceAudio: () => audio.clear(),
+				store,
+				fetcher: offline,
+				account: ME,
+			}),
+		).toBe("unreachable");
+		expect(await audio.size()).toBeGreaterThan(0);
+	});
 });
