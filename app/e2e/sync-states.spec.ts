@@ -246,6 +246,58 @@ test("a text still on its way when the Library is removed does not come back", a
 	await expect(page.getByTestId("recent-card")).toHaveCount(0);
 });
 
+/** Saves one clip as Listen's audio cache does, for sign-out to clear (ticket 122). */
+async function saveVoiceAudio(page: Page) {
+	await page.evaluate(
+		() =>
+			new Promise<void>((resolve, reject) => {
+				const open = indexedDB.open("speeedy-voice-audio", 1);
+				open.onupgradeneeded = () => {
+					open.result.createObjectStore("clips", { keyPath: "key" });
+					open.result
+						.createObjectStore("meta", { keyPath: "key" })
+						.createIndex("byUsed", "used");
+				};
+				open.onerror = () => reject(open.error);
+				open.onsuccess = () => {
+					const db = open.result;
+					const tx = db.transaction(["clips", "meta"], "readwrite");
+					tx.objectStore("clips").put({
+						key: "sentence",
+						samples: new Float32Array(10),
+						sampleRate: 24_000,
+						words: [],
+					});
+					tx.objectStore("meta").put({ key: "sentence", bytes: 40, used: 1 });
+					tx.oncomplete = () => {
+						db.close();
+						resolve();
+					};
+					tx.onerror = () => reject(tx.error);
+				};
+			}),
+	);
+}
+
+/** How many clips the saved voice audio holds, read in the page. */
+async function savedClips(page: Page) {
+	return page.evaluate(
+		() =>
+			new Promise<number>((resolve, reject) => {
+				const open = indexedDB.open("speeedy-voice-audio", 1);
+				open.onerror = () => reject(open.error);
+				open.onsuccess = () => {
+					const db = open.result;
+					const count = db.transaction("clips").objectStore("clips").count();
+					count.onsuccess = () => {
+						db.close();
+						resolve(count.result);
+					};
+				};
+			}),
+	);
+}
+
 test("signing out can remove the synced Library from this device", async ({
 	page,
 }) => {
@@ -257,6 +309,7 @@ test("signing out can remove the synced Library from this device", async ({
 	).not.toContainText("Not downloaded yet");
 
 	await openHydrated(page, "/account");
+	await saveVoiceAudio(page);
 	const remove = page.getByRole("checkbox", {
 		name: "Also remove my synced Library from this device",
 	});
@@ -269,11 +322,27 @@ test("signing out can remove the synced Library from this device", async ({
 		"Signed out. Your synced Library is removed from this device and stays in your account.",
 	);
 	expect(signOuts).toHaveLength(1);
+	expect(await savedClips(page)).toBe(0);
 
 	await openHydrated(page, "/library");
 	await expect(
 		page.getByTestId("recent-card").filter({ hasText: TITLE }),
 	).toHaveCount(0);
+});
+
+test("a plain sign-out keeps the Library and the saved voice audio", async ({
+	page,
+}) => {
+	await syncing(page, { pulls: [[200, await pullAnswer([await record()])]] });
+	const signOuts = await signOutEnds(page);
+	await openHydrated(page, "/account");
+	await saveVoiceAudio(page);
+	await page.getByRole("button", { name: "Sign out", exact: true }).click();
+	await expect(
+		page.getByRole("status").filter({ hasText: "Signed out." }),
+	).toHaveText("Signed out. Your Library and settings stay on this device.");
+	expect(signOuts).toHaveLength(1);
+	expect(await savedClips(page)).toBe(1);
 });
 
 test("a removal that fails keeps the reader signed in, to try again or sign out anyway", async ({
@@ -285,6 +354,7 @@ test("a removal that fails keeps the reader signed in, to try again or sign out 
 	const signOuts = await signOutEnds(page);
 	await openHydrated(page, "/account");
 	await expect(status(page)).toContainText("Last synced");
+	await saveVoiceAudio(page);
 	await page
 		.getByRole("checkbox", {
 			name: "Also remove my synced Library from this device",
@@ -312,6 +382,7 @@ test("a removal that fails keeps the reader signed in, to try again or sign out 
 		"Couldn't reach Speeedy, so your synced Library stays on this device.",
 	);
 	expect(signOuts).toHaveLength(1);
+	expect(await savedClips(page)).toBe(1);
 	await openHydrated(page, "/library");
 	await expect(
 		page.getByTestId("recent-card").filter({ hasText: TITLE }),
