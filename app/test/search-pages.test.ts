@@ -74,7 +74,7 @@ const PAGES = [
 		path: "/rsvp-reader",
 		title: "RSVP Reader: Free, Open Source, in Your Browser | Speeedy",
 		description:
-			"Read any text with RSVP: one word at a time in one spot, each word lined up on a red letter. 100 to 1600 WPM. Free, no account, nothing uploaded.",
+			"Read any text with RSVP: one word at a time in one spot, each word lined up on a red letter. 50 to 1600 WPM. Free, no account, nothing uploaded.",
 	},
 	{
 		prefix: "docx",

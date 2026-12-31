@@ -12,10 +12,11 @@ import {
 
 describe("a Text Speed", () => {
 	it("is a whole number of words per minute in the reader's range", () => {
-		expect([WPM_MIN, WPM_MAX]).toEqual([100, 1600]);
-		for (const wpm of [100, 250, 1600]) expect(isTextSpeed(wpm)).toBe(true);
+		expect([WPM_MIN, WPM_MAX]).toEqual([50, 1600]);
+		for (const wpm of [50, 99, 100, 250, 1600])
+			expect(isTextSpeed(wpm)).toBe(true);
 		for (const wpm of [
-			99,
+			49,
 			1601,
 			300.5,
 			Number.NaN,
@@ -59,7 +60,7 @@ describe("the two fields of a record", () => {
 	});
 
 	it("are damage when either is out of range", () => {
-		expect(isTextSpeedPair(99, 5_000)).toBe(false);
+		expect(isTextSpeedPair(49, 5_000)).toBe(false);
 		expect(isTextSpeedPair(450, 0)).toBe(false);
 		expect(isTextSpeedPair(null, 0)).toBe(false);
 		expect(isTextSpeedPair(450, -1)).toBe(false);

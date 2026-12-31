@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The on-device voice is free for everyone again.** Download Kokoro once to listen offline. Every feature that is or has been free in Speeedy 2.0 stays free.
 
 ### Added
+- **Slower speeds**: the slowest reading speed is now 50 WPM instead of 100, as it was in 1.x.
 - **One word in Listen**: choose "One word" in Listen's controls to see each word alone, in RSVP's spot, as the voice says it. Speeedy remembers your choice on this device, and switching never stops the voice.
 - **Voices that can't follow words**: some voices only tell Speeedy when a sentence ends, not which word they're on. With one of these, One word shows the full text instead, with a note saying why, and the voice keeps reading. For English text, the note offers the on-device voice if your device can run it. Speeedy remembers these voices on this device (an unnamed browser default only until you leave), and One word comes back when you pick a voice that can follow words.
 - **Voice button in RSVP**: press Voice to hear the text from the word you're on, shown one word at a time. Nothing plays until you press Play. "Back to RSVP", in the same spot, takes you back to silent reading at the word the voice reached. Both are in the Command Palette too.

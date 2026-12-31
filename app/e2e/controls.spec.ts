@@ -119,7 +119,7 @@ test.describe("WPM slider", () => {
 	}) => {
 		await start(page);
 		const control = slider(page);
-		await expect(control).toHaveAttribute("aria-valuemin", "100");
+		await expect(control).toHaveAttribute("aria-valuemin", "50");
 		await expect(control).toHaveAttribute("aria-valuemax", "1600");
 		await expect(control).toHaveAttribute("aria-valuenow", "250");
 		await expect(control).toHaveAttribute(
@@ -150,7 +150,7 @@ test.describe("WPM slider", () => {
 		await expect(control).toHaveAttribute("aria-valuenow", "1600");
 		await expect(control).toHaveAttribute("aria-valuetext", /skim/i);
 		await page.keyboard.press("Home");
-		await expect(control).toHaveAttribute("aria-valuenow", "100");
+		await expect(control).toHaveAttribute("aria-valuenow", "50");
 		await expect(control).toHaveAttribute("aria-valuetext", /study/i);
 	});
 

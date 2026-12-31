@@ -16,7 +16,7 @@ export const zoneNote = (id: SpeedZoneId): string =>
 		skim: m.zone_skim_note,
 	})[id]();
 
-/** "100 to 199", or "350 and up" for the top zone. */
+/** "50 to 199", or "350 and up" for the top zone. */
 export const zoneRange = (zone: SpeedZone): string =>
 	zone.max >= WPM_MAX
 		? m.zone_range_open({ min: zone.min })

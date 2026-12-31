@@ -153,9 +153,9 @@ describe("settings carried over, by group", () => {
 			wpm: 450,
 			chunkSize: 3,
 		});
-		// 1.x allowed 50; 2.0's lowest is 100.
+		// 1.x's slowest speed is 2.0's too.
 		expect(carry({ wpm: 50, chunkSize: 9 }).reader).toEqual({
-			wpm: 100,
+			wpm: 50,
 			chunkSize: 5,
 		});
 	});

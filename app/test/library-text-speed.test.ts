@@ -101,9 +101,15 @@ describe("a text's own speed", () => {
 		);
 	});
 
+	it("keeps the slowest speed, and lists the text", async () => {
+		const meta = await add("one two three");
+		await store.setTextSpeed(meta.id, 50);
+		expect((await store.list()).map((each) => each.wpm)).toEqual([50]);
+	});
+
 	it("refuses a speed outside the reader's range", async () => {
 		const meta = await add("one two three");
-		for (const wpm of [99, 1601, 300.5, Number.NaN, Number.POSITIVE_INFINITY])
+		for (const wpm of [49, 1601, 300.5, Number.NaN, Number.POSITIVE_INFINITY])
 			await expect(store.setTextSpeed(meta.id, wpm)).rejects.toMatchObject({
 				code: "invalid-argument",
 			});

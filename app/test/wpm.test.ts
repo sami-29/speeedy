@@ -9,13 +9,13 @@ import {
 import { SPEED_ZONES, zoneFor } from "../src/lib/reader/zones.ts";
 
 describe("WPM range", () => {
-	it("runs from 100 to 1600", () => {
-		expect(WPM_MIN).toBe(100);
+	it("runs from 50 to 1600", () => {
+		expect(WPM_MIN).toBe(50);
 		expect(WPM_MAX).toBe(1600);
 	});
 
 	it("clamps and rounds to a whole number", () => {
-		expect(clampWpm(5)).toBe(100);
+		expect(clampWpm(5)).toBe(50);
 		expect(clampWpm(99999)).toBe(1600);
 		expect(clampWpm(250.4)).toBe(250);
 		expect(clampWpm(Number.NaN)).toBe(250);
@@ -40,12 +40,12 @@ describe("slider keys", () => {
 	});
 
 	it("Home and End go to the ends", () => {
-		expect(wpmForKey(key("Home"), 250)).toBe(100);
+		expect(wpmForKey(key("Home"), 250)).toBe(50);
 		expect(wpmForKey(key("End"), 250)).toBe(1600);
 	});
 
 	it("stops at the ends", () => {
-		expect(wpmForKey(key("ArrowLeft"), 100)).toBe(100);
+		expect(wpmForKey(key("ArrowLeft"), 50)).toBe(50);
 		expect(wpmForKey(key("ArrowRight"), 1600)).toBe(1600);
 	});
 
@@ -66,7 +66,7 @@ describe("dragging the numeral", () => {
 	it("rounds to the nearest 10 and stays in range", () => {
 		expect(wpmFromDrag(250, 11)).toBe(260);
 		expect(wpmFromDrag(250, 13)).toBe(270);
-		expect(wpmFromDrag(250, -100000)).toBe(100);
+		expect(wpmFromDrag(250, -100000)).toBe(50);
 		expect(wpmFromDrag(250, 100000)).toBe(1600);
 	});
 });
@@ -95,7 +95,7 @@ describe("Speed Zones", () => {
 		expect(zoneFor(349).id).toBe("read");
 		expect(zoneFor(350).id).toBe("skim");
 		expect(zoneFor(1600).id).toBe("skim");
-		expect(zoneFor(100).id).toBe("study");
+		expect(zoneFor(50).id).toBe("study");
 	});
 
 	it("give each zone a target inside its range", () => {

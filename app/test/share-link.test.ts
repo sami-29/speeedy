@@ -24,7 +24,8 @@ describe("Share Link URL options", () => {
 	});
 
 	it("clamps the shared speed to the reader's bounds", () => {
-		expect(shareQuery({ wpm: 50 })).toBe("?wpm=100");
+		expect(shareQuery({ wpm: 50 })).toBe("?wpm=50");
+		expect(shareQuery({ wpm: 49 })).toBe("?wpm=50");
 		expect(shareQuery({ wpm: 9999 })).toBe("?wpm=1600");
 	});
 

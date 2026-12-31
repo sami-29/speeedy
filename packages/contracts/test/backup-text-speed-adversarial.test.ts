@@ -90,13 +90,13 @@ describe("the version of a file", () => {
 });
 
 describe("the speed in a file of version 2", () => {
-	it("takes the edges 100 and 1600 and refuses the values just outside them", () => {
-		for (const wpm of [100, 1600])
+	it("takes the edges 50 and 1600 and refuses the values just outside them", () => {
+		for (const wpm of [50, 1600])
 			expect(
 				verdict(file([doc({ wpm, wpmChangedAt: 5_000 })])),
 				String(wpm),
 			).toBe("ok");
-		for (const wpm of [99, 1601, 0, -100, 99.999, 1600.0001, 300.5])
+		for (const wpm of [49, 1601, 0, -100, 49.999, 1600.0001, 300.5])
 			expect(
 				verdict(file([doc({ wpm, wpmChangedAt: 5_000 })])),
 				String(wpm),
@@ -211,7 +211,7 @@ describe("the pair check on its own", () => {
 		const speeds: unknown[] = [
 			undefined,
 			null,
-			99,
+			49,
 			100,
 			1600,
 			1601,
