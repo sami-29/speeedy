@@ -29,9 +29,15 @@ const kinds: [string, (cap: number) => AudioCache][] = [
 	["memory", (cap) => memoryAudioCache({ cap, ...clock() })],
 ];
 
+/** A cache on a page where Listen has opened a text. */
+async function listening(cache: AudioCache) {
+	await cache.startSaving();
+	return cache;
+}
+
 describe.each(kinds)("The voice's audio cache (%s)", (_, make) => {
 	it("gives back the audio and word times it was given", async () => {
-		const cache = make(10_000);
+		const cache = await listening(make(10_000));
 		await cache.saver()("a", clip(400, 7));
 		const back = await cache.get("a");
 		expect(back?.samples.length).toBe(100);
@@ -42,7 +48,7 @@ describe.each(kinds)("The voice's audio cache (%s)", (_, make) => {
 	});
 
 	it("drops the oldest clips first to stay under its cap", async () => {
-		const cache = make(2_500);
+		const cache = await listening(make(2_500));
 		await cache.saver()("a", clip(1_000));
 		await cache.saver()("b", clip(1_000));
 		await cache.saver()("c", clip(1_000));
@@ -53,7 +59,7 @@ describe.each(kinds)("The voice's audio cache (%s)", (_, make) => {
 	});
 
 	it("counts a clip played again as new, so the one left unplayed goes first", async () => {
-		const cache = make(2_500);
+		const cache = await listening(make(2_500));
 		await cache.saver()("a", clip(1_000));
 		await cache.saver()("b", clip(1_000));
 		await cache.get("a");
@@ -63,7 +69,7 @@ describe.each(kinds)("The voice's audio cache (%s)", (_, make) => {
 	});
 
 	it("keeps nothing bigger than the whole cap", async () => {
-		const cache = make(1_000);
+		const cache = await listening(make(1_000));
 		await cache.saver()("a", clip(400));
 		await cache.saver()("huge", clip(4_000));
 		expect(await cache.get("huge")).toBeUndefined();
@@ -71,7 +77,7 @@ describe.each(kinds)("The voice's audio cache (%s)", (_, make) => {
 	});
 
 	it("replaces a clip kept under the same name without counting it twice", async () => {
-		const cache = make(2_500);
+		const cache = await listening(make(2_500));
 		await cache.saver()("a", clip(1_000));
 		await cache.saver()("a", clip(1_000, 2));
 		expect(await cache.size()).toBe(1_000);
@@ -86,7 +92,10 @@ describe("The voice's audio cache", () => {
 
 	it("is shared by every cache opened under the same name", async () => {
 		const name = fresh();
-		await createAudioCache({ name, cap: 10_000 }).saver()("a", clip(400));
+		await (await listening(createAudioCache({ name, cap: 10_000 }))).saver()(
+			"a",
+			clip(400),
+		);
 		expect(
 			await createAudioCache({ name, cap: 10_000 }).get("a"),
 		).toBeDefined();
@@ -112,7 +121,7 @@ const handKinds: [string, (clock: { now: () => number }) => AudioCache][] = [
 // Ticket 122: signing out and removing the synced Library clears the saved audio.
 describe.each(handKinds)("Clearing the voice's audio (%s)", (_, make) => {
 	it("leaves no clip and no size behind", async () => {
-		const cache = make(handClock());
+		const cache = await listening(make(handClock()));
 		await cache.saver()("a", clip(400));
 		await cache.saver()("b", clip(400));
 		await cache.clear();
@@ -163,6 +172,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const time = handClock();
 		const here = createAudioCache({ name, now: time.now });
 		const other = createAudioCache({ name, now: time.now });
+		await other.startSaving();
 		await other.saver()("a", clip(400));
 		expect(await here.get("a")).toBeDefined();
 		await here.clear();
@@ -175,6 +185,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const time = handClock();
 		const here = createAudioCache({ name, now: time.now });
 		const other = createAudioCache({ name, now: time.now });
+		await other.startSaving();
 		await other.saver()("a", clip(400));
 		await here.clear();
 		await other.saver()("late", clip(400));
@@ -200,6 +211,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const name = fresh();
 		await createAudioCache({ name }).clear();
 		const later = createAudioCache({ name });
+		await later.startSaving();
 		await later.saver()("a", clip(400));
 		expect(await later.size()).toBe(400);
 	});
@@ -226,6 +238,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const cache = createAudioCache({ name, clearTimeoutMs: 1_000 });
 		await expect(cache.clear()).rejects.toBeDefined();
 		await deleteDB(name);
+		await cache.startSaving();
 		await cache.saver()("a", clip(400));
 		expect(await cache.size()).toBe(400);
 		await expect(cache.clear()).resolves.toBeUndefined();
@@ -267,5 +280,23 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		await cache.get("a");
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(await createAudioCache({ name }).get("a")).toBeDefined();
+	});
+
+	it("does not keep a sentence asked before it knew the last clear, when another tab clears meanwhile", async () => {
+		const name = fresh();
+		const other = createAudioCache({ name });
+		await other.startSaving();
+		const here = createAudioCache({ name });
+		// Another tab's clear lands before this page has read which clear it is under.
+		const asked = here.saver();
+		await other.clear();
+		const starting = here.startSaving();
+		const stillStarting = here.saver();
+		await starting;
+		await asked("one", clip(400));
+		await stillStarting("two", clip(400));
+		expect(await here.size()).toBe(0);
+		await here.saver()("three", clip(400));
+		expect(await here.size()).toBe(400);
 	});
 });

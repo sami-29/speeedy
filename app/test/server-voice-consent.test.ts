@@ -22,8 +22,8 @@ it("keeps the consent of a reader who agreed before it was tied to an Account", 
 
 it("waits to know the Account before it lets an Account's consent count", () => {
 	expect(consentFor({ accounts: ["acc_a"] }, undefined).agreed).toBe(false);
-	// A Worker that does not name the Account yet: the old consent still counts, untied.
-	expect(consentFor(true, undefined)).toEqual({ agreed: true, stored: true });
+	// The old consent waits too, and stays as it is until then.
+	expect(consentFor(true, undefined)).toEqual({ agreed: false, stored: true });
 });
 
 it("keeps every Account that agreed, and drops only the one that declines", () => {

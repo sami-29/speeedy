@@ -39,8 +39,8 @@ type Store = {
 	/** Bytes of audio kept. */
 	size(): Promise<number>;
 	/**
-	 * Saves from here on follow the last clear. Listen calls it when it opens a text. Until the
-	 * first call a page follows the clear it found when it first opened the cache.
+	 * Saves from here on follow the last clear. Listen calls it when it opens a text. Until
+	 * it has answered, the page saves nothing.
 	 */
 	startSaving(): Promise<void>;
 	/**
@@ -171,17 +171,12 @@ export function createAudioCache(
 		return opened;
 	};
 	/**
-	 * The generation of the clear this page saves under, read when it first opens the cache.
-	 * `null`: it could not be read, so nothing is saved under it.
+	 * The clear this page saves under: `generation` is undefined before the first one. Not set
+	 * until it has been read, so a clear in another tab meanwhile cannot pass for an earlier one.
 	 */
-	let saving: Promise<string | undefined | null> | undefined;
-	const generationNow = () =>
-		db()
-			.then((database) => database?.get("meta", CLEARED_KEY))
-			.then(
-				(cleared) => cleared?.generation,
-				() => null,
-			);
+	let saving: { generation: string | undefined } | undefined;
+	/** Counts starts and clears, so a read that began before one is dropped. */
+	let turn = 0;
 
 	return audioCache({
 		async get(key) {
@@ -206,13 +201,11 @@ export function createAudioCache(
 			}
 		},
 		saver() {
-			saving ??= generationNow();
-			const asked = saving;
+			const under = saving;
 			return async (key, clip) => {
 				const bytes = bytesOf(clip);
-				if (bytes > cap) return;
+				if (!under || bytes > cap) return;
 				try {
-					const under = await asked;
 					const database = await db();
 					if (!database) return;
 					const tx = database.transaction(["clips", "meta"], "readwrite");
@@ -220,7 +213,7 @@ export function createAudioCache(
 					const clips = tx.objectStore("clips");
 					// Read inside this transaction, so a clear is either before it or after it.
 					const cleared = await meta.get(CLEARED_KEY);
-					if (cleared?.generation !== under) {
+					if (cleared?.generation !== under.generation) {
 						await tx.done;
 						return;
 					}
@@ -256,14 +249,21 @@ export function createAudioCache(
 			}
 		},
 		async startSaving() {
-			saving = generationNow();
-			await saving;
+			const mine = ++turn;
+			saving = undefined;
+			try {
+				const cleared = await (await db())?.get("meta", CLEARED_KEY);
+				if (mine === turn) saving = { generation: cleared?.generation };
+			} catch {
+				// Not read, so nothing is saved until Listen opens another text.
+			}
 		},
 		async clear() {
 			// Emptied, not deleted: a connection another tab holds open cannot block that.
 			if (typeof indexedDB === "undefined") return;
 			// Whatever is still being saved here waits for the next text Listen opens.
-			saving = Promise.resolve(undefined);
+			turn++;
+			saving = undefined;
 			const late = new Error("The saved audio did not answer in time.");
 			let gaveUp = false;
 			let stop = () => {};

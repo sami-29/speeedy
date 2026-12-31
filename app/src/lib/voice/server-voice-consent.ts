@@ -18,21 +18,15 @@ function accountsOf(stored: unknown): string[] | undefined {
 
 /**
  * Whether `account` agreed, and what to keep from now on. `account` undefined: this page does
- * not know who is signed in yet, so only an answer given before Accounts had one counts.
+ * not know who is signed in yet, so no answer counts.
  */
 export function consentFor(
 	stored: unknown,
 	account: string | undefined,
 ): { agreed: boolean; stored: unknown } {
-	if (stored === true)
-		return account === undefined
-			? { agreed: true, stored }
-			: { agreed: true, stored: { accounts: [account] } };
-	const accounts = accountsOf(stored);
-	return {
-		agreed: account !== undefined && (accounts?.includes(account) ?? false),
-		stored,
-	};
+	if (account === undefined) return { agreed: false, stored };
+	if (stored === true) return { agreed: true, stored: { accounts: [account] } };
+	return { agreed: accountsOf(stored)?.includes(account) ?? false, stored };
 }
 
 /** What to keep once `account` answers. The other Accounts' answers stay. */

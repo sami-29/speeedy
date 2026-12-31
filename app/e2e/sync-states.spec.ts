@@ -336,6 +336,56 @@ test("signing out can remove the synced Library from this device", async ({
 	).toHaveCount(0);
 });
 
+test("says the Library is removed only once the saved voice audio is cleared again", async ({
+	page,
+}) => {
+	await syncing(page, { pulls: [[200, await pullAnswer([await record()])]] });
+	await signOutEnds(page, () =>
+		// Another tab holds the saved audio, so the page's next clear waits for it.
+		page.evaluate(
+			() =>
+				new Promise<void>((resolve) => {
+					const open = indexedDB.open("speeedy-voice-audio", 1);
+					open.onsuccess = () => {
+						let held = true;
+						Object.assign(window, {
+							freeAudio: () => {
+								held = false;
+							},
+						});
+						const meta = open.result
+							.transaction(["clips", "meta"], "readwrite")
+							.objectStore("meta");
+						const hold = () => {
+							resolve();
+							if (held) meta.count().onsuccess = hold;
+						};
+						meta.count().onsuccess = hold;
+					};
+				}),
+		),
+	);
+	await openHydrated(page, "/account");
+	await expect(status(page)).toContainText("Last synced");
+	await page
+		.getByRole("checkbox", {
+			name: "Also remove my synced Library from this device",
+		})
+		.check();
+	await page.getByRole("button", { name: "Sign out", exact: true }).click();
+	const said = page.getByRole("status").filter({ hasText: "Signed out." });
+	await expect(
+		page.getByRole("heading", { name: "Account", exact: true, level: 2 }),
+	).toHaveCount(0);
+	await expect(said).toHaveCount(0);
+	await page.evaluate(() =>
+		(window as unknown as { freeAudio: () => void }).freeAudio(),
+	);
+	await expect(said).toContainText(
+		"Your synced Library is removed from this device",
+	);
+});
+
 test("says so when voice audio saved during the sign-out cannot be cleared, and clears it on another try", async ({
 	page,
 }) => {

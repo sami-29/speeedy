@@ -316,11 +316,15 @@ function signedOut(
 	account = { kind: "signed_out" };
 	// The audio was cleared before the session ended. Clear it again now it has: a Listen in
 	// another tab could have saved a sentence while the sign-out was on its way (security L1).
-	if (removal.audio) void clearAudio();
+	// Only then is it said to be removed, so a reader who leaves on that word leaves no audio.
 	const lead = removal.removed
 		? m.account_signed_out_removed()
 		: m.account_signed_out();
-	note = removal.extra ? `${lead} ${removal.extra}` : lead;
+	const say = () => {
+		note = removal.extra ? `${lead} ${removal.extra}` : lead;
+	};
+	if (removal.audio) void clearAudio().then(say);
+	else say();
 	sync = null;
 	// Signed out here on purpose: no "You were signed out on this device" line follows.
 	forgetSyncStatus();

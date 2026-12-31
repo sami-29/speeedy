@@ -507,6 +507,7 @@ test("with no browser voice, a saved Server Voice plays once Plus is known", asy
 				usedSeconds: 0,
 				limitSeconds: 72000,
 				periodKey: "sub:1796256000000",
+				account: "acc_a",
 			},
 		}),
 	);
@@ -619,6 +620,58 @@ test("a sign-in change stops Listen, and the next Account is asked before its te
 	expect(asked).toHaveLength(before);
 });
 
+test("consent from before it had an Account sends no text until the page knows the Account", async ({
+	page,
+}) => {
+	await stubSpeech(page, { msPerWord: 300 });
+	await page.addInitScript(() => {
+		localStorage.setItem("speeedy.server-voices", "true");
+		localStorage.setItem(
+			"speeedy.listen",
+			JSON.stringify({ rate: 1, voices: { en: "speeedy:server/af_heart" } }),
+		);
+	});
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({
+			json: planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+		}),
+	);
+	let answer = () => {};
+	const held = new Promise<void>((resolve) => {
+		answer = resolve;
+	});
+	let waiting = false;
+	await page.route("**/api/voice/usage", async (route) => {
+		waiting = true;
+		await held;
+		await route.fulfill({
+			json: {
+				usedSeconds: 0,
+				limitSeconds: 72_000,
+				periodKey: "sub:1796256000000",
+				account: "acc_a",
+			},
+		});
+	});
+	await page.route("**/api/voice/warm", (route) =>
+		route.fulfill({ status: 204 }),
+	);
+	const asked: { account?: string }[] = [];
+	await page.route("**/api/voice/speak", (route) => {
+		asked.push(route.request().postDataJSON());
+		return route.fulfill({ status: 503, json: { error: "busy" } });
+	});
+	await openListen(page, ENGLISH);
+	// The plan is in, so only the Account is missing.
+	await expect.poll(() => waiting).toBe(true);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+	expect(asked).toEqual([]);
+	answer();
+	await expect.poll(() => asked.length, { timeout: 15_000 }).toBeGreaterThan(0);
+	expect(asked.every(({ account }) => account === "acc_a")).toBe(true);
+});
+
 test("an answer given before the page knows the Account waits for it, and is never the next Account's", async ({
 	page,
 }) => {
@@ -701,6 +754,7 @@ test("A reader given extra Voice Hours sees their real limit, running low and us
 				usedSeconds: 27.2 * 3600,
 				limitSeconds: 30 * 3600,
 				periodKey: "sub:1796256000000",
+				account: "acc_a",
 			},
 		}),
 	);
