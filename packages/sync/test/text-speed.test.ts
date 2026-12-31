@@ -231,7 +231,7 @@ describe("the server's guard", () => {
 
 	it("refuses a speed or a time out of range", () => {
 		for (const wpm of [
-			99,
+			49,
 			1601,
 			300.5,
 			Number.NaN,

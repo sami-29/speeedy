@@ -6,7 +6,7 @@ import {
 
 describe("inline numeric parsing", () => {
 	it("accepts whole WPM values inside the reader's range", () => {
-		expect(parseWpmInput("100")).toEqual({ ok: true, value: 100 });
+		expect(parseWpmInput("50")).toEqual({ ok: true, value: 50 });
 		expect(parseWpmInput(" 340 ")).toEqual({ ok: true, value: 340 });
 		expect(parseWpmInput("1600")).toEqual({ ok: true, value: 1600 });
 	});
@@ -15,7 +15,7 @@ describe("inline numeric parsing", () => {
 		expect(parseWpmInput("")).toEqual({ ok: false, reason: "invalid" });
 		expect(parseWpmInput("3.5")).toEqual({ ok: false, reason: "invalid" });
 		expect(parseWpmInput("fast")).toEqual({ ok: false, reason: "invalid" });
-		expect(parseWpmInput("99")).toEqual({ ok: false, reason: "range" });
+		expect(parseWpmInput("49")).toEqual({ ok: false, reason: "range" });
 		expect(parseWpmInput("1601")).toEqual({ ok: false, reason: "range" });
 	});
 

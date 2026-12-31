@@ -33,9 +33,9 @@ export const DEFAULT_SETTINGS: EngineSettings = {
 const MIN_WPM = 1;
 const MAX_WPM = 3000;
 const MAX_CHUNK_SIZE = 10;
-/** A ramp may start or end at a sixteenth of the speed, or sixteen times it. */
-const MIN_RAMP_FRACTION = 1 / 16;
-const MAX_RAMP_FRACTION = 16;
+/** A ramp may run between any two of the reader's speeds: 50 to 1600 WPM is 32 times. */
+const MIN_RAMP_FRACTION = 1 / 32;
+const MAX_RAMP_FRACTION = 32;
 
 const finiteOr = (value: unknown, fallback: number): number =>
 	typeof value === "number" && !Number.isNaN(value) ? value : fallback;

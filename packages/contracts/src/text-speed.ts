@@ -5,7 +5,7 @@
  */
 
 /** The reading speed range, in words per minute. */
-export const WPM_MIN = 100;
+export const WPM_MIN = 50;
 export const WPM_MAX = 1600;
 
 /** The latest time a JavaScript Date can hold, in ms since the epoch. */

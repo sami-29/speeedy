@@ -676,7 +676,7 @@ describe("a text's own speed (ticket 143)", () => {
 			{ wpm: 450 },
 			{ wpm: null },
 			{ wpmChangedAt: 5_000 },
-			{ wpm: 99, wpmChangedAt: 5_000 },
+			{ wpm: 49, wpmChangedAt: 5_000 },
 			{ wpm: 1601, wpmChangedAt: 5_000 },
 			{ wpm: 300.5, wpmChangedAt: 5_000 },
 			{ wpm: "450", wpmChangedAt: 5_000 },

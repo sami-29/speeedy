@@ -20,7 +20,7 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 
 | # | 1.x field | Group | 2.0 | Where, or why not |
 |---|---|---|---|---|
-| 1 | wpm | core | built | `WpmSlider.svelte`; range 100 to 1600, default 250 (1.x: 50, 300) |
+| 1 | wpm | core | built | `WpmSlider.svelte`; range 50 to 1600 as in 1.x, default 250 (1.x: 300) |
 | 2 | fontSize | Display | built (#29) | "Text size", 50 to 250% of the usual size, which already follows the screen's width (1.x: 16 to 256px) |
 | 3 | fontFamily | Display | built (#29) | "Font": the theme's own (the default) or JetBrains Mono, Fira Mono, Source Code Pro, Inconsolata, IBM Plex Mono, all self-hosted |
 | 4 | highlightColor (ORP pivot) | Display | built (#29) | "ORP colour", the theme's red until the reader picks one. "Colour the ORP" turns the marking off (new) |
@@ -35,7 +35,7 @@ The panel that holds them is `app/src/lib/reader/SettingsPanel.svelte`.
 | 13 | bionicMode | Words | built (#29) | "Bionic emphasis", RSVP only, off by default |
 | 14 | smartSpeed | Pacing | built | `ReadingSettings.svelte` |
 | 15 | speedRampEnabled | Pacing | built (#74) | "Speed ramp" in `ReadingSettings.svelte`; from your speed to the target, counted from Play |
-| 16 | speedRampTarget | Pacing | built (#74) | "Target speed", 100 to 1600 WPM in steps of 25, default 500 as in 1.x (1.x's lowest is 50). "Ramp length" is new: 10 to 200 words, default 30 (1.x's fixed 30) |
+| 16 | speedRampTarget | Pacing | built (#74) | "Target speed", 50 to 1600 WPM in steps of 25, default 500 as in 1.x. "Ramp length" is new: 10 to 200 words, default 30 (1.x's fixed 30) |
 | 17 | dyslexiaMode | Display | built (#29) | "Dyslexia font": OpenDyslexic with 1.x's wider spacing, described as a comfort choice. 1.x named the font but never loaded it |
 | 18 | peripheralContext | Words | built (#29) | "Peripheral context", RSVP only, off by default (1.x: on) |
 | 19 | peripheralContextCount | Words | built (#29) | "Words each side", 1 to 3, default 1 |
@@ -85,7 +85,7 @@ On a device's first 2.0 load, the import (`app/src/lib/legacy-import/`) reads 1.
 
 | 1.x | 2.0 | Rule |
 |---|---|---|
-| `wpm`, `chunkSize` | `wpm`, `chunkSize` | Clamped: 1.x's 50 becomes 100 |
+| `wpm`, `chunkSize` | `wpm`, `chunkSize` | Clamped to 2.0's range. 1.x's slowest speed, 50, is 2.0's too |
 | `theme` (`light`, `dark`, `system`) | appearance | The Theme stays Speeedy, the default |
 | `fontSize` | `textSize` | A share of 1.x's 80 px. 48 and 80 are 1.x's defaults and are not carried |
 | `pivotOffset` | `pivotOffset` | Halved (1.x counts from half the reading area). -10 and -20 are 1.x's defaults and are not carried |

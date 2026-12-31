@@ -60,7 +60,7 @@ for (const mode of ["RSVP", "Pacer", "Ticker", "Listen"]) {
 			await visible(
 				panel,
 				"button",
-				"Study 100 to 199",
+				"Study 50 to 199",
 				"Read 200 to 349",
 				"Skim 350 and up",
 				"Steady (no pauses)",

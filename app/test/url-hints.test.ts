@@ -39,7 +39,8 @@ describe("URL reader hints", () => {
 	});
 
 	it("clamps wpm to the reader's bounds and rounds it", () => {
-		expect(parseUrlHints("?wpm=50").settings.wpm).toBe(100);
+		expect(parseUrlHints("?wpm=50").settings.wpm).toBe(50);
+		expect(parseUrlHints("?wpm=49").settings.wpm).toBe(50);
 		expect(parseUrlHints("?wpm=9999").settings.wpm).toBe(1600);
 		expect(parseUrlHints("?wpm=220.6").settings.wpm).toBe(221);
 	});

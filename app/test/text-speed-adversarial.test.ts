@@ -12,7 +12,7 @@ import { clock, memoryStorage, text, useFleet } from "./text-speed-fleet.ts";
 // values come from the ticket and the spec: the later change wins in either order, an app from
 // before Text Speeds never loses a speed it did not know, a text kept on this device only sends
 // nothing, and every time and speed the app keeps must be one the account and the backup
-// reader accept (a whole millisecond from 1 to 8.64e15; a whole speed from 100 to 1600).
+// reader accept (a whole millisecond from 1 to 8.64e15; a whole speed from 50 to 1600).
 
 const fleet = useFleet();
 

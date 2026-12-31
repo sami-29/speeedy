@@ -7,7 +7,7 @@ import { call, NOW, signIn, UNLIMITED, useSyncHarness } from "./sync-harness";
 // Attacks on a text's own speed at the Worker (ticket 143, gate:adversarial). Expected values
 // come from the ticket: the Worker accepts a record without the speed fields and leaves the stored
 // speed as it is, refuses a speed or time not a number in range, and the later change wins in
-// either order. The spec's range: a whole speed from 100 to 1600, a whole millisecond from 1 to
+// either order. The spec's range: a whole speed from 50 to 1600, a whole millisecond from 1 to
 // 8.64e15.
 
 useSyncHarness();
@@ -162,7 +162,7 @@ describe("a record's speed at the edges", () => {
 
 	it("takes the edges of both ranges, and reads them back exactly", async () => {
 		for (const [wpm, at] of [
-			[100, 1],
+			[50, 1],
 			[1600, LATEST],
 			[null, LATEST],
 			[null, 1],
@@ -182,7 +182,7 @@ describe("a record's speed at the edges", () => {
 	it("refuses the values beside the edges, and the odd ones, and changes nothing", async () => {
 		const { cookie, doc } = await stored("speed-beside@example.com");
 		const bad: [unknown, unknown][] = [
-			[99, NOW + 1],
+			[49, NOW + 1],
 			[1601, NOW + 1],
 			[100.5, NOW + 1],
 			[450, 0],

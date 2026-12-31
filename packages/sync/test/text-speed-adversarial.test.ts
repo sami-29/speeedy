@@ -44,7 +44,7 @@ const copyOf = (speed: Copy) =>
 // Few distinct times so that ties are the usual case, not the rare one.
 const speedArb = fc.option(
 	fc.record({
-		wpm: fc.constantFrom<number | null>(null, 100, 300, 450, 1000, 1600),
+		wpm: fc.constantFrom<number | null>(null, 50, 300, 450, 1000, 1600),
 		at: fc.integer({ min: 1, max: 3 }),
 	}),
 	{ nil: undefined },

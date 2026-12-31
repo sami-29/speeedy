@@ -204,7 +204,7 @@ describe("a malformed speed", () => {
 		{ wpm: 450 },
 		{ wpm: null },
 		{ wpmChangedAt: NOW },
-		{ wpm: 99, wpmChangedAt: NOW },
+		{ wpm: 49, wpmChangedAt: NOW },
 		{ wpm: 1601, wpmChangedAt: NOW },
 		{ wpm: 300.5, wpmChangedAt: NOW },
 		{ wpm: "450", wpmChangedAt: NOW },

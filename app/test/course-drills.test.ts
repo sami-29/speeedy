@@ -11,7 +11,7 @@ describe("Course sprints", () => {
 	it("starts just above Lesson 1, otherwise at the reader's speed", () => {
 		expect(startSpeed("sprints", 350, 200)).toBe(220);
 		expect(startSpeed("sprints", 350)).toBe(350);
-		expect(startSpeed("sprints", 200, 40)).toBe(100);
+		expect(startSpeed("sprints", 200, 40)).toBe(50);
 		expect(startSpeed("sprints", 200, 1700)).toBe(1600);
 	});
 	it("steps the setting up by 20% after three of five, up to the ceiling", () => {
