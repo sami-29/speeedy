@@ -273,6 +273,18 @@ test.describe("/swiftread-alternative content", () => {
 		expect(body).toContain("10 pages a day");
 		expect(html).toMatch(/href="https:\/\/swiftread\.com\/pricing"/);
 	});
+
+	test("shows both paid plans on the web and no price in the Android app", async ({
+		page,
+	}) => {
+		const paid = page.getByRole("row", { name: /^Paid plan/ });
+		await page.goto("/swiftread-alternative");
+		await expect(paid).toContainText("$6 a month");
+		await expect(paid).toContainText("$19.99 a month");
+		await page.goto("/swiftread-alternative?ref=twa");
+		await expect(page.getByRole("table")).toBeVisible();
+		await expect(paid).toHaveCount(0);
+	});
 });
 
 test.describe("FAQ structured data", () => {

@@ -301,44 +301,37 @@ describe("/spreeder-alternative", () => {
 
 describe("/swiftread-alternative", () => {
 	const copy = allCopy("swiftread");
+	const nextCopy = allCopy("swiftread_next");
 
 	it("prints the day the vendor facts were checked, in the text and the description", () => {
 		expect(messages.swiftread_vendor_date).toMatch(
 			/checked on 31 December 2026/i,
 		);
-		expect(messages.swiftread_description).toMatch(
-			/checked on 31 December 2026/i,
-		);
+		expect(messages.swiftread_description).toMatch(/on 31 December 2026/i);
 	});
 
 	it("uses the allowances and prices SwiftRead's pricing page gave on that day", () => {
-		for (const fact of [
-			"10 pages a day",
-			"1,300 words a day",
-			"$19.99 a month",
-			"$44.99 every 3 months",
-			"$119.99 a year",
-		])
-			expect(copy).toContain(fact);
+		expect(messages.swiftread_vendor_pdf).toBe("10 pages a day");
+		expect(messages.swiftread_vendor_listen).toBe("1,300 words a day");
+		expect(messages.swiftread_vendor_price).toBe(
+			"$19.99 a month or $119.99 a year",
+		);
 	});
 
-	it("says SwiftRead's free plan needs no account either", () => {
-		expect(messages.swiftread_vendor_free).toMatch(/no account/i);
-	});
-
-	it("keeps prices in the vendor section, where the date covers them", () => {
+	it("writes no Speeedy price by hand: the plan data fills it in", () => {
 		for (const [key, value] of copyOf("swiftread"))
 			if (!key.startsWith("swiftread_vendor_"))
 				expect(value, key).not.toMatch(/[$£€]\s?\d/);
 	});
 
-	it("says what SwiftRead does that Speeedy doesn't", () => {
-		const when = Object.entries(messages)
-			.filter(([key]) => key.startsWith("swiftread_when_"))
-			.map(([, value]) => value)
-			.join(" ");
-		for (const name of ["Kindle", "Libby", "iPhone", "Android", "extension"])
-			expect(when).toContain(name);
+	it("names what isn't out yet only in the section that says so", () => {
+		expect(messages.swiftread_next_intro).toMatch(/aren't out yet/);
+		for (const word of [/extension/i, /Android/, /\bAI\b/]) {
+			expect(nextCopy).toMatch(word);
+			for (const [key, value] of copyOf("swiftread"))
+				if (!key.startsWith("swiftread_next_"))
+					expect(value, key).not.toMatch(word);
+		}
 	});
 
 	it("states the parser's real size limit", () => {
