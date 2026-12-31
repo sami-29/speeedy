@@ -253,8 +253,9 @@ for (const viewport of [
 				page.getByTestId("reader-bar"),
 				page.getByTestId("reader-strip"),
 				page.getByTestId("seek-bar"),
-				page.locator("header").first(),
 			];
+			// A phone's reader has no site header.
+			if (viewport.width > 860) chrome.push(page.locator("header").first());
 			for (const part of chrome) await expect(part).toBeVisible();
 			const paused = await rect(controls(page));
 

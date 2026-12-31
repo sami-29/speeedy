@@ -16,6 +16,7 @@ const session = {
 	tipDismissed: false,
 	dismissed: [],
 	promotions: [first, second],
+	day: 0,
 } as const;
 const page = { ...session, place: "page" } as const;
 
@@ -43,6 +44,13 @@ describe("what to show after reading and on the Library and Stats pages", () => 
 				first,
 			);
 		}
+	});
+
+	it("gives each project a day in turn, and every day to the last one left", () => {
+		expect(chooseSupport({ ...page, day: 1 })).toBe(second);
+		expect(chooseSupport({ ...page, day: 2 })).toBe(first);
+		for (const day of [0, 1])
+			expect(chooseSupport({ ...page, day, dismissed: ["b"] })).toBe(first);
 	});
 
 	it("skips dismissed ids and runs out quietly", () => {

@@ -400,11 +400,11 @@ for (const size of SIZES) {
 		}
 		expect(inListen.box?.x).toBe(inRsvp.box?.x);
 		for (const back of [true, false]) {
-			const feedback = await page
+			const goTo = await page
 				.getByTestId("controls")
-				.getByRole("button", { name: "Send feedback" })
+				.getByRole("button", { name: "Go to", exact: true })
 				.boundingBox();
-			expect(feedback?.width).toBeGreaterThanOrEqual(44);
+			expect(goTo?.width).toBeGreaterThanOrEqual(44);
 			if (back) await backButton(page).click();
 		}
 		expect(

@@ -683,7 +683,11 @@ for (const viewport of [
 				.click();
 			// The phone sheet covers the controls; close it first.
 			await page.keyboard.press("Escape");
-			await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+			// The keys work in a small window too, where the bar has no button for them.
+			await page.keyboard.press("?");
+			await expect(
+				page.getByRole("list", { name: "Keyboard shortcuts" }),
+			).toBeVisible();
 			await check(page);
 		});
 

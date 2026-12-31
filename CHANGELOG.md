@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The reader is calmer on a phone. The site menu, mute, the keyboard shortcuts, Study / Read / Skim and feedback no longer take room there: "New text" leads to the Library, and the rest is in the settings. Every skip button stays, Play sits in the middle of them, and the chapter buttons appear only in a text that has chapters.
+- The small card about my other projects now takes turns between two of them. It still stays out of reading, and Plus still turns it off.
 - The line under the home page headline now says you can listen along and that Speeedy keeps your place. Speeedy also counts, anonymously, whether Listen started on the full text or on one word at a time.
 - With each text keeping its own speed: "Set WPM" in the Command Palette works with no text open and sets your usual speed. "Reset all settings" also clears the open text's own speed. A Preset with a speed changes only the open text's speed. When you make a Share Link for a text already in your Library, it offers that text's speed.
 - In RSVP's paused full text, tapping a word now takes you to the start of its sentence, so you read it whole. Reading stays paused until you press Play. In Pacer and Listen a tap still goes to the word you tapped.

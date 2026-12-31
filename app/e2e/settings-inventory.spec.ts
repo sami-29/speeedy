@@ -306,10 +306,11 @@ for (const theme of ["speeedy", "cozy", "editorial"] as const) {
 	});
 }
 
-test("a phone held sideways keeps the Reading Modes in Settings", async ({
+test("where the settings cover the Reading Modes, they hold them", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 844, height: 320 });
+	// A sideways phone with its keyboard up, as while naming a Preset.
+	await page.setViewportSize({ width: 844, height: 170 });
 	await read(page);
 	await page.getByRole("button", { name: "Settings", exact: true }).click();
 	const sheet = page.getByTestId("settings-panel");

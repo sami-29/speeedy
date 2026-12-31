@@ -1128,7 +1128,7 @@ const pauseView = $derived(
 	<div class="tools">
 		<button
 			type="button"
-			class="tool tooltip-trigger"
+			class="tool tooltip-trigger mute"
 			aria-label={m.reader_mute()}
 			aria-pressed={muted}
 			aria-keyshortcuts="Shift+S"
@@ -1144,7 +1144,7 @@ const pauseView = $derived(
 			onclick={enterFocus}
 			><Icon name="focus" /><Tooltip text={m.reader_focus()} side="bottom" /></button
 		>
-		<Shortcuts bind:open={helpOpen} />
+		<div class="keys"><Shortcuts bind:open={helpOpen} /></div>
 		<button
 			type="button"
 			class="tool tooltip-trigger"
@@ -1287,7 +1287,7 @@ const pauseView = $derived(
 			{/if}
 		{/if}
 	</div>
-	<div class="transport">
+	<div class="transport" class:chapterless={chapters.length === 0}>
 		<button
 			type="button"
 			class="play"
@@ -1326,6 +1326,7 @@ const pauseView = $derived(
 					<button
 						type="button"
 						class="segment border-2 border-ink icon-skip tooltip-trigger"
+						data-unit={entry.unit}
 						aria-label={shortcutName(entry.shortcut)}
 						aria-keyshortcuts={entry.keyshortcuts}
 						disabled={entry.unit === "chapter" && chapters.length === 0}
@@ -1335,7 +1336,10 @@ const pauseView = $derived(
 							name={entry.unit === "paragraph" ? "paragraph_back" : "chapter_back"}
 							size={20}
 						/>
-						<Tooltip text={shortcutName(entry.shortcut)} side="top" align="center" />
+						{#if entry.unit === "paragraph"}
+							<span class="words"><span aria-hidden="true">←</span> {rewindName(entry.unit)}</span>
+						{/if}
+						<Tooltip text={shortcutName(entry.shortcut)} side="top" align="end" />
 					</button>
 				{/if}
 			{/each}
@@ -1345,6 +1349,7 @@ const pauseView = $derived(
 				<button
 					type="button"
 					class="segment border-2 border-ink icon-skip tooltip-trigger"
+					data-unit={entry.unit}
 					aria-label={shortcutName(entry.shortcut)}
 					aria-keyshortcuts={entry.keyshortcuts}
 					disabled={entry.unit === "chapter" && chapters.length === 0}
@@ -1354,6 +1359,9 @@ const pauseView = $derived(
 						name={entry.unit === "paragraph" ? "paragraph_forward" : "chapter_forward"}
 						size={20}
 					/>
+					{#if entry.unit === "paragraph"}
+						<span class="words">{rewindName(entry.unit)} <span aria-hidden="true">→</span></span>
+					{/if}
 					<Tooltip text={shortcutName(entry.shortcut)} side="top" align="end" />
 				</button>
 			{/each}
@@ -1364,7 +1372,8 @@ const pauseView = $derived(
 		{#if timeLeft}
 			<span data-testid="time-left">{timeLeft}</span>
 		{/if}
-		<span data-testid="word-count">{wordCount}</span>
+		<!-- On a phone the count shows only where there is no time left to show. -->
+		<span class:second={timeLeft} data-testid="word-count">{wordCount}</span>
 	</div>
 	<div class="zones" data-held={running ? "" : undefined}>
 		{#if usesWpm}
@@ -1398,7 +1407,7 @@ const pauseView = $derived(
 		{#if failed}
 			<p role="status" class="caption text-red-ink">{m.reader_rebuild_failed()}</p>
 		{/if}
-		<FeedbackButton onopen={pauseReading} icon />
+		<div class="feedback"><FeedbackButton onopen={pauseReading} icon /></div>
 	</div>
 	</div>
 </section>
@@ -1429,8 +1438,8 @@ const pauseView = $derived(
 	/>
 {/if}
 
-<!-- Beside the Speed Zones on a phone held upright, beside the speed where the bar is one row
-     wide (a wide screen, a sideways phone): either way it takes no row of its own. -->
+<!-- Beside the speed, or beside the Speed Zones where the settings sidebar leaves the bar
+     narrow: either way it takes no row of its own. -->
 {#snippet usualButton(at: "speed" | "zones")}
 	<button
 		type="button"
@@ -1505,6 +1514,7 @@ const pauseView = $derived(
 		})}
 		onapply={applyPreset}
 		onreset={resetAllSettings}
+		onfeedback={pauseReading}
 		{offersUsual}
 		onusual={useSpeedForNewTexts}
 	/>
@@ -1897,8 +1907,8 @@ const pauseView = $derived(
 		}
 	}
 
-	/* No room beside the speed on the smallest sideways phones: the settings panel offers it. */
-	@container speed (width < 260px) {
+	/* No room beside the speed on the smallest phones: the settings panel offers it. */
+	@container speed (width < 255px) {
 		.speed > .usual-speed.at-speed {
 			display: none;
 		}
@@ -2142,6 +2152,110 @@ const pauseView = $derived(
 
 	.skips > :nth-child(2) {
 		grid-area: 2 / 4;
+	}
+
+	/* A phone shows what a thumb needs while reading, and no more. Muting, the Speed Zones and
+	   feedback are in the settings panel; the keys need a keyboard. */
+	@media (max-width: 860px), (max-width: 999px) and (max-height: 480px) {
+		.tools > .mute,
+		/* The list itself stays: a small window with a keyboard opens it with "?". */
+		.keys > :global(button),
+		.feedback,
+		.place > .second {
+			display: none;
+		}
+
+		.speed {
+			column-gap: 4px;
+		}
+
+		.usual-speed.at-speed {
+			font-size: var(--type-caption);
+		}
+
+		/* Play stays in the middle: the buttons on its right are together as wide as the
+		   rewinds on its left. */
+		.transport {
+			--side: 7.75rem;
+			/* The buttons on the right give way first, where the text is set very large. */
+			grid-template-columns:
+				minmax(min-content, var(--side)) auto
+				repeat(2, minmax(44px, calc((var(--side) - var(--spacing-s-1)) / 2)));
+		}
+
+		/* A text with no Chapters has no Chapter buttons: the paragraph pair takes their room,
+		   back over forward, as the rewinds are. */
+		.chapterless [data-unit="chapter"] {
+			display: none;
+		}
+
+		/* Not with very large text, whose own layout is below. */
+		@container reader (width >= 19.5rem) {
+			.chapterless .rewinds > [data-unit="paragraph"] {
+				grid-area: 1 / 3 / 2 / 5;
+			}
+
+			.chapterless .skips > [data-unit="paragraph"] {
+				grid-area: 2 / 3 / 3 / 5;
+			}
+		}
+	}
+
+	@media (max-width: 359px), (640px <= width < 1000px) and (max-height: 480px) {
+		.transport {
+			--side: 6.5rem;
+		}
+	}
+
+	/* With the room of a Chapter pair, the paragraph buttons say what they are. */
+	.words {
+		display: none;
+	}
+
+	/* In rem, so very large text goes back to the icon. */
+	@container reader (22.5rem <= width < 861px) {
+		.chapterless .words {
+			display: inline;
+		}
+
+		.chapterless :global(.icon):has(~ .words) {
+			display: none;
+		}
+	}
+
+	@media (min-width: 861px), (min-width: 640px) and (max-height: 480px) {
+		.chapterless .words {
+			display: none;
+		}
+
+		.chapterless :global(.icon):has(~ .words) {
+			display: block;
+		}
+	}
+
+	/* A phone held upright. On its side the Speed Zones take no height of their own. */
+	@media (max-width: 860px) and (min-height: 481px), (max-width: 639px) {
+		.controls,
+		.controls:has(> .zones:empty) {
+			grid-template-areas:
+				"transport transport"
+				"speed place"
+				"more more";
+		}
+
+		.controls {
+			column-gap: var(--spacing-s-1);
+		}
+
+		/* Listen marks the place in its text, and has no speed to share a row with. */
+		.zones,
+		.controls:has(> .zones:empty) > .place {
+			display: none;
+		}
+
+		.usual-speed.at-speed {
+			display: inline-flex;
+		}
 	}
 
 	@container reader (min-width: 1200px) {

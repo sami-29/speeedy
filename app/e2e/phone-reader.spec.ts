@@ -161,3 +161,65 @@ test("a reader with earlier Sessions never sees the cue flash", async ({
 	await sample(page);
 	await expect(page.locator("html")).not.toHaveAttribute("data-saw-cue", "yes");
 });
+
+for (const [width, height] of [
+	[320, 568],
+	[390, 844],
+	[844, 390],
+] as const) {
+	test(`at ${width}x${height} the reader shows only what a thumb needs, and the settings hold the rest`, async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width, height });
+		await page.goto("/library");
+		await page
+			.getByRole("textbox", { name: "Text to read" })
+			.fill("A plain sentence with no heading. ".repeat(60));
+		await page.getByRole("button", { name: "Start", exact: true }).click();
+		await expect(page.getByTestId("word")).toHaveText(/\S/);
+
+		const button = (name: string) =>
+			page.getByRole("button", { name, exact: true });
+		for (const name of [
+			"Theme",
+			"Mute sounds",
+			"Keyboard shortcuts",
+			"Send feedback",
+			"Back one chapter",
+			"Forward one chapter",
+		])
+			await expect(button(name), name).toHaveCount(0);
+		await expect(page.getByRole("link", { name: "Library" })).toHaveCount(0);
+
+		// Every skip that does something here stays, with Play in the middle of them.
+		for (const name of [
+			"Back 5 words",
+			"Back one sentence",
+			"Back one paragraph",
+			"Forward one paragraph",
+		])
+			await checkTarget(button(name));
+		const play = await button("Play").boundingBox();
+		const left = await button("Back one sentence").boundingBox();
+		const right = await button("Forward one paragraph").boundingBox();
+		if (!play || !left || !right) throw new Error("A button is missing");
+		expect(
+			Math.abs(
+				play.x - (left.x + left.width) - (right.x - play.x - play.width),
+			),
+		).toBeLessThan(1);
+
+		await button("Settings").click();
+		const panel = page.getByTestId("settings-panel");
+		await expect(
+			panel.getByRole("checkbox", { name: "Mute all sounds" }),
+		).toBeVisible();
+		await panel.getByRole("button", { name: "Change Theme" }).click();
+		await expect(page.getByRole("group", { name: "Theme" })).toBeVisible();
+		await page.keyboard.press("Escape");
+		await panel.getByRole("button", { name: "Send feedback" }).click();
+		await expect(
+			page.getByRole("dialog", { name: "Send feedback." }),
+		).toBeVisible();
+	});
+}

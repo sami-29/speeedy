@@ -159,7 +159,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 >
 
 <!-- A container: with the reader's settings beside the page, the header is narrower than the screen. -->
-<header class="@container flex flex-wrap items-center justify-between gap-x-s-2 px-gutter py-s-2 max-[400px]:gap-x-s-1">
+<header class:reading={path === "/reader"} class="@container flex flex-wrap items-center justify-between gap-x-s-2 px-gutter py-s-2 max-[400px]:gap-x-s-1">
 	<!-- Inside the app, home is the Library; on a public page, the front door. -->
 	<a href={localizeHref(inApp ? "/library" : "/")} class="wordmark inline-flex min-h-11 items-center" aria-label={m.site_name()}>
 
@@ -180,7 +180,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 		{#if inApp}
 			<button
 				type="button"
-				class="segment border-2 border-ink max-[400px]:px-s-1"
+				class="theme-button segment border-2 border-ink max-[400px]:px-s-1"
 				bind:this={themeButton}
 				popovertarget="theme-picker">{m.theme_button()}</button
 			>
@@ -248,7 +248,7 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 				</div>
 			</div>
 			<!-- The avatar: the (app) layout puts it here, so public pages never load it. -->
-			{@render headerEnd.snippet?.()}
+			<div class="avatar contents">{@render headerEnd.snippet?.()}</div>
 		{/if}
 	</div>
 </header>
@@ -308,6 +308,21 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 {/if}
 
 <style>
+	/* In the reader a phone's height goes to the words. "New text" leads to the Library, which
+	   has all of this, and the settings open the Theme picker, so the picker itself stays. */
+	@media (max-width: 860px), (max-width: 999px) and (max-height: 480px) {
+		.reading {
+			padding: 0;
+		}
+
+		.reading .wordmark,
+		.reading nav,
+		.reading .theme-button,
+		.reading .avatar {
+			display: none;
+		}
+	}
+
 	/* A popover sits in the top layer, so it is placed against the viewport: under the
 	   header, on the right edge, like a menu dropped from the toggle. */
 	.picker {
