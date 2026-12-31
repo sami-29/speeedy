@@ -4,6 +4,7 @@ import { openHydrated } from "./hydrated.ts";
 import { settled } from "./motion.ts";
 import { storedSessions } from "./sessions.ts";
 import { settings } from "./settings-panel.ts";
+import { stubSpeech } from "./speech-stub.ts";
 import { type Family, saveTheme } from "./theme.ts";
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -228,6 +229,9 @@ test.describe("Check yourself", () => {
 		blanks = false,
 		away = "",
 	) {
+		// Headless Chromium's own voice fails at once where the machine has no speech service,
+		// and Listen then pauses itself: a voice that speaks keeps Listen playing.
+		await stubSpeech(page);
 		// Keep the handler Listen gives the device, to press play as a headset would.
 		await page.addInitScript(() => {
 			const set = navigator.mediaSession.setActionHandler.bind(
