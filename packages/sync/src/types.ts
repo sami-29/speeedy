@@ -27,6 +27,14 @@ export type SyncDocument = {
 	progress: number;
 	/** The local time of the read that made `position`. 0 until it is first read. */
 	positionChangedAt: number;
+	/**
+	 * The text's own speed (Text Speed) in words per minute; null when the reader cleared it,
+	 * so the text follows the Usual Speed again. Left out, with `wpmChangedAt`, while it never
+	 * changed, and by an app from before Text Speeds: the merge reads that as never set.
+	 */
+	wpm?: number | null;
+	/** When `wpm` last changed. Present exactly when `wpm` is. */
+	wpmChangedAt?: number;
 };
 
 /** A document as the device holds it. */
@@ -187,8 +195,11 @@ export type Push = {
 export type LocalWrite =
 	/** A document from the account. Its text is downloaded afterwards (see `downloads`). */
 	| { kind: "add-document"; document: SyncDocument }
-	/** Take the merged synced fields, keeping each field's own change time. */
-	| { kind: "update-document"; document: SyncDocument }
+	/**
+	 * Take the merged synced fields, keeping each field's own change time. With `replace`, the
+	 * document is the account's copy and wins whole: what was changed signed out stays out of it.
+	 */
+	| { kind: "update-document"; document: SyncDocument; replace?: true }
 	/** Move a document to the ID its twin has in the account, with the current-document pointer. */
 	| { kind: "rekey-document"; from: string; to: string }
 	/** Deleted elsewhere. Its Sessions stay. */

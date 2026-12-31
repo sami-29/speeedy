@@ -35,6 +35,11 @@ export type ModeProps = {
 	aids?: DisplaySettings;
 	/** The number on show while the start countdown runs, or null (RSVP). */
 	count?: number | null;
+	/**
+	 * Start reading as the Play button does, going back to the sentence after a long pause:
+	 * for a play that comes from outside the page (Listen's lock screen and headset).
+	 */
+	play?: () => void;
 };
 
 /**
@@ -73,6 +78,7 @@ readerModes.register({
 		"rampLength",
 		"rewindStep",
 		"countdown",
+		"backToSentence",
 		"pauseView",
 		...DISPLAY_SETTING_IDS,
 	],
@@ -95,6 +101,7 @@ const RUNNING_TEXT = {
 		"rampTarget",
 		"rampLength",
 		"rewindStep",
+		"backToSentence",
 		...TEXT_SETTING_IDS,
 	],
 } as const;
@@ -123,7 +130,7 @@ readerModes.register({
 	// The voice sets the pace, not the reader's speed, so no pacing rule shapes its time.
 	pacingRules: [],
 	clock: "web-speech",
-	settingsUsed: ["voice", "voiceRate", ...TEXT_SETTING_IDS],
+	settingsUsed: ["voice", "voiceRate", "backToSentence", ...TEXT_SETTING_IDS],
 });
 
 /**

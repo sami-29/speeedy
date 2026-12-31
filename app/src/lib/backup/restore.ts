@@ -3,6 +3,7 @@ import {
 	type BackupFailure,
 	type BackupLimits,
 	parseBackup,
+	speedTimeAt,
 } from "@speeedy/contracts";
 import { hashDocument, type LibraryStore } from "../library/store.ts";
 import { planRestore } from "./plan.ts";
@@ -21,6 +22,8 @@ export type RestoreOptions = {
 	limits?: BackupLimits;
 	/** A fresh ID, for a document whose own is taken here. */
 	newId?: () => string;
+	/** This device's clock. */
+	now?: () => number;
 };
 
 /**
@@ -41,6 +44,14 @@ export async function restoreBackup(
 		if ((await hashDocument(entry.document)) !== entry.contentHash) {
 			return { ok: false, failure: "damaged" };
 		}
+	}
+	// A speed time later than this clock is the file's word, not a change made here: it comes
+	// down to now, so a file can never put a time at the limit into the account, where no
+	// later change could beat it.
+	const now = speedTimeAt((options.now ?? Date.now)());
+	for (const entry of backup.documents) {
+		if (entry.wpmChangedAt !== undefined && entry.wpmChangedAt > now)
+			entry.wpmChangedAt = now;
 	}
 	const newId = options.newId ?? (() => crypto.randomUUID());
 	try {

@@ -27,7 +27,7 @@ export type TokenContext = {
 
 const OPENERS = new Set(["(", "[", "{", "“", "„", "«", "‹", "‘", "¿", "¡"]);
 const CLOSERS = /[)\]}"'”’»›]$/u;
-const TRAILING_PUNCTUATION = /[,.;:!?…。！？؟，；：]+$/u;
+const TRAILING_PUNCTUATION = /[,.;:!?…。！？؟।॥۔，；：]+$/u;
 
 type Piece = { text: string; start: number };
 

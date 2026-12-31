@@ -83,6 +83,7 @@ let {
 	language,
 	title,
 	aids,
+	play,
 }: ModeProps = $props();
 
 /** A drag along the progress bar speaks once it has stopped for this long. */
@@ -431,6 +432,7 @@ function follow(view: PacerDom, pane: HTMLElement) {
 	// Listen plays on with the page hidden, where the browser lets it: the device shows it.
 	const stopMedia = attachMediaSession({
 		engine: current,
+		play: untrack(() => play),
 		title: untrack(() => title) ?? m.reader_reading(),
 		artist: m.site_name(),
 		device: browserMediaDevice(),

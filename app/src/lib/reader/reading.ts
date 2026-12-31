@@ -17,6 +17,7 @@ import { type EndedSession, recordSessions } from "#lib/stats/record.ts";
 import { visitContext } from "#lib/visit.ts";
 import { createLiveTimeline, type LiveTimeline } from "./live-timeline.ts";
 import { pausesWhenHidden } from "./modes.ts";
+import { type PauseTracker, trackPauses } from "./pauses.ts";
 import { engineSettings, type ReaderSettings } from "./settings.ts";
 import type { TimelineClient } from "./timeline-client.ts";
 
@@ -36,6 +37,8 @@ export type Reading = {
 	 * the Engine is paused. Throws for a kind that has no Clock here.
 	 */
 	useClock(kind: ClockKind): Clock;
+	/** When playback stopped and whether the reader moved since, for where to start again. */
+	pauses: PauseTracker;
 	/** Told as each Session of this reading ends (see `recordSessions`). */
 	onSessionEnd(listener: (ended: EndedSession) => void): () => void;
 	dispose(): void;
@@ -68,6 +71,8 @@ type StartOptions = {
 	chapters?: readonly Position[];
 	/** Where to start reading. Without it reading starts at the first Frame. */
 	startAt?: Position;
+	/** When `startAt` was saved, in ms since the epoch: a pause that long ago. */
+	stoppedAt?: number | null;
 	/** Told where the reader is: on each Frame, and `final` on a pause, the end or a seek while paused. */
 	onposition?: (position: Position, final: boolean) => void;
 };
@@ -87,6 +92,7 @@ export function startReading({
 	source,
 	chapters,
 	startAt,
+	stoppedAt = null,
 	onposition,
 }: StartOptions): Reading {
 	const timer = createTimerClock();
@@ -121,6 +127,12 @@ export function startReading({
 		},
 	});
 	if (startAt) engine.seek(startAt);
+	// Made after the opening seek, which is not the reader moving.
+	const pauses = trackPauses({
+		engine,
+		now: () => Date.now(),
+		stoppedAt: startAt ? stoppedAt : null,
+	});
 	let previous: "wpm" | "window" | "tail" | undefined;
 	const measure = (name: string, latencyMs: number) => {
 		try {
@@ -161,6 +173,7 @@ export function startReading({
 		engine,
 		live,
 		clocks,
+		pauses,
 		useClock(wanted) {
 			const next = clocks[wanted];
 			if (!next) {
@@ -180,6 +193,7 @@ export function startReading({
 			// Pause first, so the Position of a pause reaches `onposition` before it is detached.
 			engine.pause();
 			for (const stop of stops) stop();
+			pauses.dispose();
 			recording.end();
 			live.dispose();
 		},

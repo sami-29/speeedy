@@ -24,10 +24,11 @@ type Extras = {
 	 */
 	still?: boolean;
 	/**
-	 * A tap on a word takes the reader there (the reader shell reads `data-seekable`). A view
-	 * that plays the Engine itself takes taps whenever it is paused.
+	 * A tap on a word takes the reader there, or to the start of its sentence (the reader
+	 * shell reads `data-seekable`). A view that plays the Engine itself takes taps on a word
+	 * whenever it is paused.
 	 */
-	seekable?: boolean;
+	seekable?: "word" | "sentence";
 };
 
 let {
@@ -40,7 +41,7 @@ let {
 	testid = "pacer",
 	below,
 	still = false,
-	seekable = false,
+	seekable,
 }: ModeProps & Extras = $props();
 
 // The face, size and spacing the reader picked, as custom properties for the styles below.
@@ -159,7 +160,7 @@ $effect(() => {
 		data-testid={testid}
 		data-surface
 		aria-label={label ?? m.reader_pacer_label()}
-		data-seekable={seekable || (!still && idle) ? "" : undefined}
+		data-seekable={seekable ?? (!still && idle ? "word" : undefined)}
 		tabindex="0"
 		bind:this={pane}
 	>

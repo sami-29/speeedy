@@ -1,9 +1,11 @@
 <script lang="ts">
-import { onMount } from "svelte";
+import { onDestroy, onMount } from "svelte";
 import { deviceStorage } from "#lib/device-storage.ts";
+import { library, recoverPositions } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { modeName } from "#lib/reader/copy.ts";
 import { DEFAULT_MODE_ID, type ModeId } from "#lib/reader/modes.ts";
+import { createReaderLoader, type ReaderLoader } from "#lib/reader/open.ts";
 import { loadReaderMode, loadReaderSettings } from "#lib/reader/prefs.ts";
 import { DEFAULT_READER_SETTINGS } from "#lib/reader/settings.ts";
 import { type CreateResult, createSharePayload } from "./codec.ts";
@@ -12,6 +14,7 @@ import {
 	shareLinkIsLong,
 	shareLinkUrl,
 } from "./link.ts";
+import { sharedTextSpeed } from "./shared-speed.ts";
 
 let text = $state("");
 let measured = $state.raw<CreateResult>();
@@ -21,12 +24,66 @@ let copiedLink = $state("");
 let includeMode = $state(false);
 let includeWpm = $state(false);
 let includeSteady = $state(false);
-let currentWpm = $state(DEFAULT_READER_SETTINGS.wpm);
+let usualWpm = $state(DEFAULT_READER_SETTINGS.wpm);
+// The speed of the text being shared: its own, when the Library holds the same text.
+let textWpm = $state<number | null>(null);
+const currentWpm = $derived(textWpm ?? usualWpm);
 let currentMode = $state<ModeId>(DEFAULT_MODE_ID);
 
 onMount(() => {
-	currentWpm = loadReaderSettings(deviceStorage()).wpm;
+	usualWpm = loadReaderSettings(deviceStorage()).wpm;
 	currentMode = loadReaderMode(deviceStorage());
+});
+
+// Parsing runs in a worker, made only once there is text to look up, and never once the page
+// is gone.
+let loader: ReaderLoader | undefined;
+let gone = false;
+onDestroy(() => {
+	gone = true;
+	loader?.dispose();
+});
+const parse = async (pasted: string) => {
+	if (gone) return null;
+	loader ??= createReaderLoader();
+	const parsed = await loader.parse(
+		{ kind: "text", text: pasted },
+		loadReaderSettings(deviceStorage()),
+	);
+	return parsed.ok ? parsed.document : null;
+};
+
+/** Looks the current text up now, or waits for the lookup already on its way. */
+let lookUp: () => Promise<void> = async () => undefined;
+
+// Once the writer stops typing, look the text up in the Library for its own speed.
+$effect(() => {
+	const current = text;
+	let stale = false;
+	textWpm = null;
+	if (current.trim() === "") {
+		lookUp = async () => undefined;
+		return;
+	}
+	let found: Promise<void> | undefined;
+	const look = () => {
+		// A speed set just before coming here may still be waiting for the Library.
+		found ??= recoverPositions()
+			.then(() =>
+				stale ? null : sharedTextSpeed(current, { parse, library: library() }),
+			)
+			.then((wpm) => {
+				if (!stale) textWpm = wpm;
+			})
+			.catch(() => undefined);
+		return found;
+	};
+	lookUp = look;
+	const wait = setTimeout(look, 300);
+	return () => {
+		stale = true;
+		clearTimeout(wait);
+	};
 });
 
 const link = $derived(
@@ -63,7 +120,10 @@ $effect(() => {
 
 async function onSubmit(event: SubmitEvent) {
 	event.preventDefault();
-	const result = await createSharePayload(text);
+	const submitted = text;
+	const result = await createSharePayload(submitted);
+	// The text changed meanwhile: this link would hold the old one.
+	if (text !== submitted) return;
 	if (!result.ok) {
 		payload = "";
 		error =
@@ -72,14 +132,20 @@ async function onSubmit(event: SubmitEvent) {
 				: m.share_too_long({ percent: String(percent(result.used)) });
 		return;
 	}
+	// A text pasted just now may not be looked up yet: the link offers its own speed, never
+	// the Usual Speed by mistake.
+	await lookUp();
+	if (text !== submitted) return;
 	error = "";
 	payload = result.payload;
 }
 
 async function onCopy() {
+	// The link as the reader sees it when they copy it.
+	const copying = link;
 	try {
-		await navigator.clipboard.writeText(link);
-		copiedLink = link;
+		await navigator.clipboard.writeText(copying);
+		copiedLink = copying;
 	} catch {
 		copiedLink = "";
 	}

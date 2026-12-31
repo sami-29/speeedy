@@ -86,6 +86,9 @@ export function syncFields(doc: SyncDocument): SyncDocument {
 		position: doc.position,
 		progress: doc.progress,
 		positionChangedAt: doc.positionChangedAt,
+		...(doc.wpmChangedAt === undefined
+			? {}
+			: { wpm: doc.wpm ?? null, wpmChangedAt: doc.wpmChangedAt }),
 	};
 }
 

@@ -113,8 +113,16 @@ describe("global commands", () => {
 		expect(commandIds).not.toContain("zone-study");
 		expect(commandIds).not.toContain("mode-rsvp");
 		expect(commandIds).not.toContain("chapter-0");
-		expect(commandIds).not.toContain("set-wpm");
 		expect(commandIds).not.toContain("jump-percent");
+	});
+
+	it("offers Set WPM with no text open, for the Usual Speed", () => {
+		const commands = buildCommands(base);
+		const wpm = commands.find((command) => command.id === "set-wpm");
+		expect(wpm?.input).toMatchObject({
+			kind: "wpm",
+			initial: String(base.settings.wpm),
+		});
 	});
 
 	it("filters by word prefix across labels and aliases", () => {

@@ -6,6 +6,7 @@ import {
 	type SyncSession,
 	type SyncTombstone,
 	syncFields,
+	textSpeedFields,
 } from "@speeedy/sync";
 import type { SyncPort } from "../sync/engine.ts";
 import { ownedBy } from "./owner.ts";
@@ -153,6 +154,7 @@ function deviceDocument(meta: DocumentMeta): DeviceDocument {
 		position: meta.position,
 		progress: meta.progress,
 		positionChangedAt: meta.positionChangedAt,
+		...textSpeedFields(meta.wpm, meta.wpmChangedAt),
 		deviceOnly: meta.deviceOnly,
 		deviceOnlyChangedAt: meta.deviceOnlyChangedAt,
 	};

@@ -73,7 +73,7 @@ test.describe("the Session-end panel", () => {
 		await expect(twenty.getByTestId("session-words")).toHaveText("20 words");
 		await expect(twenty.getByTestId("session-wpm")).toHaveText(/^\d+ WPM$/);
 
-		await page.getByRole("button", { name: "New text" }).click();
+		await page.getByRole("button", { name: "New text", exact: true }).click();
 		// The old text has gone once there is a box for a new one.
 		await expect(
 			page.getByRole("textbox", { name: "Text to read" }),
@@ -161,7 +161,7 @@ test.describe("the Session-end panel", () => {
 			timeout: 10_000,
 		});
 		await page.getByRole("button", { name: "Pause" }).click();
-		await page.getByRole("button", { name: "New text" }).click();
+		await page.getByRole("button", { name: "New text", exact: true }).click();
 		// Leaving the text saves the Session.
 		await expect.poll(async () => (await storedSessions(page)).length).toBe(2);
 

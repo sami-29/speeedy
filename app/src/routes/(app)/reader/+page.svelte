@@ -19,7 +19,12 @@ import {
 	type DocumentMeta,
 	type DocumentSource,
 	effectiveLanguage,
+	textSpeed,
 } from "#lib/library/store.ts";
+import {
+	createTextSpeedSaver,
+	type TextSpeedSaver,
+} from "#lib/library/text-speed-saver.ts";
 import { documentTitle } from "#lib/library/title.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
@@ -43,7 +48,12 @@ import { listenForOpenDocument } from "#lib/reader/open-request.ts";
 import { loadReaderSettings } from "#lib/reader/prefs.ts";
 import ReaderShell from "#lib/reader/ReaderShell.svelte";
 import { type Reading, startReading } from "#lib/reader/reading.ts";
-import { type ReaderSettings, withPreset } from "#lib/reader/settings.ts";
+import {
+	READER_PRESETS,
+	type ReaderSettings,
+	withPreset,
+} from "#lib/reader/settings.ts";
+import { speedInUse } from "#lib/reader/text-speed.ts";
 import {
 	applyUrlHints,
 	mergeUrlHints,
@@ -65,6 +75,7 @@ onDestroy(() => {
 	gone = true;
 	session?.reading.dispose();
 	saver?.dispose();
+	speeds?.dispose();
 	loader.dispose();
 });
 
@@ -75,10 +86,40 @@ let keptId: string | undefined;
 let moved = $state.raw<Position>();
 // The reader's settings are kept on this device, across texts and visits. The shell saves
 // each change the reader makes; a page preset or URL hint applies for this text only.
-const savedSettings = loadReaderSettings(deviceStorage());
+const loadedSettings = loadReaderSettings(deviceStorage());
+let savedSettings = $state.raw(loadedSettings);
 const pageHints = parseUrlHints(page.url.search);
 let urlHints = $state<UrlHints>(pageHints);
-let settings = $state<ReaderSettings>(applyUrlHints(savedSettings, pageHints));
+let settings = $state<ReaderSettings>(applyUrlHints(loadedSettings, pageHints));
+/** This visit's own speed (a Share Link's or a page preset's): it wins over the Text Speed. */
+let visitWpm: number | undefined = pageHints.settings.wpm;
+/** The open text's own speed (Text Speed), or null while it follows the Usual Speed. */
+let textWpm = $state<number | null>(null);
+/** Keeps the open Library text's speed as the reader changes it. */
+let speeds: TextSpeedSaver | undefined;
+
+/**
+ * The text about to be read: its speed is worked out before its Timeline is built, so the
+ * Timeline is built at the speed it is read at. `null`: a text the Library does not hold.
+ */
+function followText(meta: Pick<DocumentMeta, "wpm"> | null) {
+	savedSettings = loadReaderSettings(deviceStorage());
+	textWpm = meta ? textSpeed(meta) : null;
+	settings = {
+		...settings,
+		wpm: speedInUse({
+			visit: visitWpm,
+			text: textWpm,
+			usual: savedSettings.wpm,
+		}),
+	};
+}
+
+/** The reader changed the text's speed: one not in the Library keeps it for this visit. */
+function setTextSpeed(wpm: number | null) {
+	textWpm = wpm;
+	speeds?.set(wpm);
+}
 let failed = $state(false);
 /**
  * The current document came from the account and its text has not arrived (ticket 55): it is
@@ -119,6 +160,8 @@ function stopReading() {
 	session = undefined;
 	saver?.dispose();
 	saver = undefined;
+	speeds?.dispose();
+	speeds = undefined;
 	keptId = undefined;
 	moved = undefined;
 }
@@ -133,9 +176,8 @@ function showMove() {
 	const move = takeMove(keptId);
 	// Reading here goes on, and is later than the read that moved it.
 	if (!move || engine.playing) return;
-	const here = engine.position;
-	const to = move.to.position;
-	if (here?.block !== to.block || here.offset !== to.offset) engine.seek(to);
+	// Not the reader moving: a pause counts from when the other device saved this Position.
+	session?.reading.pauses.moveTo(move.to.position, move.at);
 	moved = move.from.position;
 }
 
@@ -151,6 +193,12 @@ onMount(() =>
 		if (gone || opening) return;
 		stopReading();
 		awaiting = undefined;
+		// A Share Link's hints were for its text: the next one opens on the reader's own
+		// settings, with no link cue.
+		visitWpm = undefined;
+		urlHints = { settings: {} };
+		savedSettings = loadReaderSettings(deviceStorage());
+		settings = savedSettings;
 		void restore().finally(() => toLibrary());
 	}),
 );
@@ -172,7 +220,11 @@ function show(
 		| { id: string; contentHash: string; practice?: Practice }
 		| Pick<PracticeHandoff, "practice">,
 	startAt?: Position,
+	/** When `startAt` was saved, so a long pause since then goes back to its sentence. */
+	stoppedAt?: number,
 ) {
+	// Left during an import or a rebuild: nothing may start reading after the page is gone.
+	if (gone) return;
 	stopReading();
 	const kept = place && "id" in place ? place : undefined;
 	if (kept) {
@@ -189,6 +241,15 @@ function show(
 				if (final) libraryChanged("pause");
 			},
 		});
+		// A Lesson's speeds stay in the Lesson: nothing keeps them with the text.
+		if (!kept.practice)
+			speeds = createTextSpeedSaver({
+				id,
+				contentHash,
+				storage: deviceStorage(),
+				save: (wpm, changedAt) =>
+					store.setTextSpeed(id, wpm, contentHash, { changedAt }),
+			});
 		keptId = id;
 		// A document opened: Sync pulls, in case it was read further on another device.
 		void pullSync();
@@ -210,6 +271,7 @@ function show(
 			source,
 			chapters: chapters.map((chapter) => chapter.position),
 			startAt,
+			stoppedAt: stoppedAt && stoppedAt > 0 ? stoppedAt : null,
 			onposition: saver?.record,
 			onError: () => {
 				failed = true;
@@ -263,6 +325,8 @@ async function open(
 		source.kind === "sample"
 			? await openSample(source.sample)
 			: await loader.open(source, settings);
+	// Left while the text was read in: nothing more to show, nowhere to send the reader.
+	if (gone) return;
 	if (!result.ok) {
 		opening = false;
 		toLibrary(result.message);
@@ -283,14 +347,17 @@ async function open(
 		const startAt = duplicate
 			? resumeAt(meta.position, meta.progress)
 			: undefined;
-		// A text that is already in the Library carries on from its Position.
-		const resumed = startAt
-			? await loader.build(
-					result.document,
-					{ language: effectiveLanguage(meta), anchor: startAt },
-					settings,
-				)
-			: null;
+		// A text that is already in the Library carries on from its Position, at its own speed.
+		const builtAt = settings.wpm;
+		followText(meta);
+		const resumed =
+			startAt || settings.wpm !== builtAt
+				? await loader.build(
+						result.document,
+						{ language: effectiveLanguage(meta), anchor: startAt },
+						settings,
+					)
+				: null;
 		show(
 			resumed ?? result,
 			result.document,
@@ -299,9 +366,12 @@ async function open(
 			effectiveLanguage(meta),
 			kept,
 			startAt,
+			meta.positionChangedAt,
 		);
 	} catch {
 		// The Library is out of reach (private window, storage blocked): read without keeping.
+		// A speed the reader sets lasts for this visit.
+		followText(null);
 		show(result, result.document, result.title, from, result.language);
 	}
 	opening = false;
@@ -336,6 +406,7 @@ async function restore(practice?: Practice) {
 		if (!loaded || session || gone) return;
 		const { meta, document } = loaded;
 		const startAt = resumeAt(meta.position, meta.progress);
+		followText(meta);
 		const built = await loader.build(
 			document,
 			{ language: effectiveLanguage(meta), anchor: startAt },
@@ -350,6 +421,7 @@ async function restore(practice?: Practice) {
 			effectiveLanguage(meta),
 			{ id, contentHash: meta.contentHash, practice },
 			startAt,
+			meta.positionChangedAt,
 		);
 	} catch {
 		// Nothing to resume: the Library shows why it cannot be read.
@@ -387,6 +459,7 @@ onMount(() => {
 				return;
 			}
 			urlHints = queryHints;
+			visitWpm = urlHints.settings.wpm;
 			settings = applyUrlHints(savedSettings, urlHints);
 			void open({ kind: "text", text: share.text }, "own", {
 				title: share.title,
@@ -395,6 +468,7 @@ onMount(() => {
 			return;
 		}
 		urlHints = queryHints;
+		visitWpm = urlHints.settings.wpm;
 		settings = applyUrlHints(savedSettings, urlHints);
 		void restore().finally(() => toLibrary());
 		return;
@@ -413,6 +487,7 @@ onMount(() => {
 		// Build directly. Practice never enters the Library or installs a Position saver.
 		const { document, language, title, source, practice, hints } = handed;
 		if (hints) urlHints = hints;
+		textWpm = null;
 		opening = true;
 		void loader.build(document, { language }, settings).then((built) => {
 			opening = false;
@@ -423,6 +498,9 @@ onMount(() => {
 		return;
 	}
 	urlHints = mergeUrlHints(queryHints, handed.hints);
+	visitWpm =
+		urlHints.settings.wpm ??
+		(handed.preset ? READER_PRESETS[handed.preset].wpm : undefined);
 	settings = applyUrlHints(withPreset(savedSettings, handed.preset), urlHints);
 	const source =
 		"sample" in handed
@@ -467,6 +545,8 @@ async function leave() {
 			hints={urlHints}
 			{failed}
 			practice={session.practice}
+			textSpeed={textWpm}
+			ontextspeed={setTextSpeed}
 			onNewText={leave}
 			moved={moved ? { onback: goBack } : undefined}
 		/>

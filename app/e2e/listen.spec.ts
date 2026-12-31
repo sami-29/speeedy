@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { planSnapshot } from "@speeedy/contracts";
+import { tapWord } from "./tap-word.ts";
 import { chooseTheme } from "./theme.ts";
 
 // Headless Chromium has no browser voices, so these tests replace speechSynthesis with a
@@ -280,6 +281,44 @@ test.describe("Listen with browser voices", () => {
 		for (const entry of await spoken(page)) {
 			expect(entry.text.match(/\./g)?.length).toBe(1);
 		}
+	});
+
+	test("after a long pause, the headset's Play starts the voice at the sentence", async ({
+		page,
+	}) => {
+		await stubSpeech(page);
+		// Keep the handler Listen gives the device, to press play as a headset would.
+		await page.addInitScript(() => {
+			const set = navigator.mediaSession.setActionHandler.bind(
+				navigator.mediaSession,
+			);
+			navigator.mediaSession.setActionHandler = (action, handler) => {
+				if (action === "play" && handler) {
+					Object.assign(window, { pressPlay: () => handler({ action }) });
+				}
+				set(action, handler);
+			};
+		});
+		await page.clock.install();
+		await openListen(page);
+		await page.waitForFunction(() => "pressPlay" in window);
+		// Paused, Listen marks the whole sentence: the voice says where the Cursor is.
+		await tapWord(page, pane(page), "s5b");
+		// The clock held still: the voice starts and stops on s5b.
+		const stopped = (await page.evaluate(() => Date.now())) + 1_000;
+		await page.clock.pauseAt(stopped);
+		await page.getByRole("button", { name: "Play", exact: true }).click();
+		await page.getByRole("button", { name: "Pause", exact: true }).click();
+		expect((await spoken(page)).at(-1)?.text).toBe("s5b s5c.");
+
+		await page.clock.pauseAt(stopped + 31_000);
+		await page.evaluate(() =>
+			(window as unknown as { pressPlay: () => void }).pressPlay(),
+		);
+		await expect(
+			page.getByRole("button", { name: "Pause", exact: true }),
+		).toBeVisible();
+		expect((await spoken(page)).at(-1)?.text).toBe("s5a s5b s5c.");
 	});
 
 	test("switching to Listen from a playing mode waits for Play", async ({

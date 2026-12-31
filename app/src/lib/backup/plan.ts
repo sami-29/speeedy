@@ -12,7 +12,8 @@ import {
 	mergeSettings,
 	pickLatest,
 	type SettingEntry,
-	type SyncDocument,
+	syncFields,
+	textSpeedFields,
 } from "@speeedy/sync";
 import { ownedBy } from "../library/owner.ts";
 import type {
@@ -35,36 +36,6 @@ const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 const byId = <T extends { id: string }>(a: T, b: T) =>
 	a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
-/** Only the fields Sync's rules merge. */
-function syncFields(
-	doc: Pick<
-		DocumentMeta,
-		| "id"
-		| "contentHash"
-		| "language"
-		| "title"
-		| "titleChangedAt"
-		| "languageOverride"
-		| "languageOverrideChangedAt"
-		| "position"
-		| "progress"
-		| "positionChangedAt"
-	>,
-): SyncDocument {
-	return {
-		id: doc.id,
-		contentHash: doc.contentHash,
-		language: doc.language,
-		title: doc.title,
-		titleChangedAt: doc.titleChangedAt,
-		languageOverride: doc.languageOverride,
-		languageOverrideChangedAt: doc.languageOverrideChangedAt,
-		position: { block: doc.position.block, offset: doc.position.offset },
-		progress: doc.progress,
-		positionChangedAt: doc.positionChangedAt,
-	};
-}
-
 const later = (a: number | null, b: number | null): number | null =>
 	a === null ? b : b === null ? a : Math.max(a, b);
 
@@ -74,7 +45,7 @@ const later = (a: number | null, b: number | null): number | null =>
  * apart from one: a Session held here keeps its document and its language.
  *
  * - A document whose text (content hash) is already here keeps its copy: the later Position,
- *   title and language override win, and its own source address stays. The file's new Sessions move to it.
+ *   title, language override and Text Speed win, and its own source address stays. The file's new Sessions move to it.
  * - A new document keeps its ID unless this Library already uses it, for a document or a
  *   delete; then it takes a fresh one, so a file can never overwrite another document.
  * - Sessions only grow. One held here stays on its document, in its language, whatever the
@@ -271,6 +242,7 @@ function newDocument(
 		position,
 		positionChangedAt: entry.positionChangedAt,
 		progress: entry.progress,
+		...textSpeedFields(entry.wpm, entry.wpmChangedAt),
 		createdAt: entry.createdAt ?? exportedAt,
 		lastReadAt:
 			entry.lastReadAt !== undefined

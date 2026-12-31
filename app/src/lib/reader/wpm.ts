@@ -1,6 +1,7 @@
-/** The reading speed range, in words per minute. */
-export const WPM_MIN = 100;
-export const WPM_MAX = 1600;
+import { WPM_MAX, WPM_MIN } from "@speeedy/contracts";
+
+/** The reading speed range, in words per minute: the one the backup file and Sync check too. */
+export { WPM_MAX, WPM_MIN };
 /** One arrow key, stepper press or 8 pixels of drag. */
 export const WPM_STEP = 10;
 /** Shift with an arrow, or a Page key. */

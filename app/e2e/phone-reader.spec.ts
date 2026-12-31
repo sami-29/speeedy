@@ -62,7 +62,7 @@ for (const viewport of [
 				page.getByRole("button", { name: "Play", exact: true }),
 			).toBeVisible();
 			await expect(hint).toBeHidden();
-			await page.getByRole("button", { name: "New text" }).click();
+			await page.getByRole("button", { name: "New text", exact: true }).click();
 			await expect
 				.poll(async () => (await storedSessions(page)).length)
 				.toBe(1);

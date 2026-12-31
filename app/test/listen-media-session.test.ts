@@ -98,6 +98,29 @@ describe("Listen's Media Session", () => {
 		expect(sound.playing).toBe(false);
 	});
 
+	it("starts the reader's way when given one, so a long pause goes back to the sentence", () => {
+		const engine = createEngine({
+			clock: createSpeechClock(),
+			timeline: buildTimeline(DOC, { wpm: 300 }),
+		});
+		const fake = fakeDevice();
+		const starts: string[] = [];
+		const stop = attachMediaSession({
+			engine,
+			play: () => {
+				starts.push("reader");
+				engine.play();
+			},
+			title: "A long walk",
+			artist: "Speeedy",
+			device: fake.device,
+		});
+		fake.press("play");
+		expect(starts).toEqual(["reader"]);
+		expect(engine.playing).toBe(true);
+		stop();
+	});
+
 	it("says it is paused once the text ends", () => {
 		const { clock, engine, device, sound } = setup();
 		engine.play();

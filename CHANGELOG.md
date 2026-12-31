@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- With each text keeping its own speed: "Set WPM" in the Command Palette works with no text open and sets your usual speed. "Reset all settings" also clears the open text's own speed. A Preset with a speed changes only the open text's speed. When you make a Share Link for a text already in your Library, it offers that text's speed.
+- In RSVP's paused full text, tapping a word now takes you to the start of its sentence, so you read it whole. Reading stays paused until you press Play. In Pacer and Listen a tap still goes to the word you tapped.
+- Plus no longer lists "Priority feedback & roadmap", and the home page no longer says Plus readers help choose what is built next.
 - Pressing F keeps the word in place. Ticker marks where each word starts with two short ticks. Stats shows your reading history after your first Session, and the Theme editor shows the exact colour it uses for contrast.
 - The home page fits narrow phones with text set to 200%. When you send Speeedy a page from your phone's share menu and it holds only a link, Speeedy says how to paste the text instead.
 - The home page compares Free and Plus in plain rows. It now lists the same free features as the Plus page, and both name more of them.
@@ -27,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The on-device voice is free for everyone again.** Download Kokoro once to listen offline. Every feature that is or has been free in Speeedy 2.0 stays free.
 
 ### Added
+- **Back to the sentence**: after a pause of 30 seconds or more, reading starts again at the beginning of the sentence you were in, or 40 words back in a very long one. It works however you press Play (the button, a key, a tap, your headset or lock screen, the end of a Pomodoro break) and when you open a text again later. It never moves you if you went somewhere else during the pause, or in Training. Turn it off with "Back to the sentence" in the pacing settings.
+- **Each text keeps its own speed**: a speed you set while reading stays with that text, and new texts start at your usual speed. When the two differ, "Use for new texts too" beside the speed makes this text's speed your usual one. Your current speed becomes your usual speed, so nothing changes until you set one.
+- With Sync on, each text's own speed is the same on all your devices. If you change it on two devices, the later change wins. Backups and "Download my data" include it too. A text you keep on this device only keeps its speed on this device. Backups made from now on need this version of Speeedy to restore; older backups restore as before.
 - A page for people looking for a free SwiftRead alternative. It puts Speeedy's free plan beside SwiftRead's daily limits and prices, with the date they were checked, and lists what is coming next.
 - **Fade words in**: a switch in the reader's settings, under Words, turns off the short fade each word has in the Speeedy Theme. Above 750 WPM (about 575 with Smart Speed), words now appear at once even with it on.
 - **Check yourself**: when you pause after a few minutes of reading, or finish a longer text, a button beside Go to or under your numbers lets you see what you remember. The text is covered while you type it out, fill in missing words or just think. Then you see the text again, with the words you remembered underlined and the ones you missed filled in. Nothing you write is saved or scored. "Don't offer this again" turns the button off, and the reader's settings turn it back on.
@@ -65,6 +71,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **You always know where Sync stands**: the account page says when Sync last ran, with Sync now, and what happened when it can't run: Speeedy unreachable, Plus ended (with the date your synced copy is kept until), signed out on this device, or an app too old to keep syncing. Your changes stay on the device meanwhile. Turning Sync off asks first and deletes the server copy, texts included; turning it on again shows the consent screen. Signing out can also remove your synced Library from that device, keeping anything not synced yet. If that removal fails, you stay signed in and can try again or sign out anyway. Your Server Voice and voice speed now sync too, while a Device Voice stays on its device. A document whose text never reached a device before its synced copy was deleted says so instead of waiting forever, and one saved by a newer Speeedy asks you to update.
 
 ### Fixed
+- On a computer, the Play button no longer sits against the button to its right. It has the same room on both sides at every width.
+- The menu at the top stays on one line on narrow windows and beside the reader's open settings.
+- "Reset all settings" also puts back a usual speed you changed in another tab.
+- If you change the text while its Share Link is being made, the page no longer shows a link to the old text.
+- In Hindi and Urdu texts, the danda (।, ॥) and the Urdu full stop (۔) now end a sentence. Pauses there are a sentence's, and going back a sentence, Listen and Back to the sentence stop at the right word.
 - On Linux, a long word at a large text size stays exactly the same size after you play and pause.
 - Large text now opens at the right size in RSVP. When you turn your phone sideways, the word and the controls fit on screen together.
 - Listen and Pacer show Hebrew paragraphs from right to left.

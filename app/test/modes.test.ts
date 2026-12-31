@@ -131,3 +131,9 @@ it("offers the start countdown in RSVP only", () => {
 	expect(readerModes.get("pacer")?.settingsUsed).not.toContain("countdown");
 	expect(readerModes.get("listen")?.settingsUsed).not.toContain("countdown");
 });
+
+it("offers going back to the sentence after a pause in every Reading Mode", () => {
+	for (const id of ["rsvp", "pacer", "ticker", "listen"]) {
+		expect(readerModes.get(id)?.settingsUsed, id).toContain("backToSentence");
+	}
+});

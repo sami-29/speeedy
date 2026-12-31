@@ -1,3 +1,4 @@
+import { isTextSpeedTime, speedTimeAt } from "@speeedy/contracts";
 import {
 	canonicalJson,
 	mergeDocument,
@@ -7,6 +8,7 @@ import {
 	mergeSettings,
 	mergeTombstone,
 	mergeTombstones,
+	textSpeedFields,
 } from "./merge.ts";
 import { syncedKeys } from "./settings.ts";
 import type {
@@ -23,7 +25,11 @@ import type {
 	SyncSession,
 	SyncTombstone,
 } from "./types.ts";
-import { checkPush, isPushableSetting } from "./validate.ts";
+import {
+	checkPush,
+	isPushableDocument,
+	isPushableSetting,
+} from "./validate.ts";
 
 const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 
@@ -45,7 +51,21 @@ export function syncFields(doc: SyncDocument): SyncDocument {
 		position: { block: doc.position.block, offset: doc.position.offset },
 		progress: doc.progress,
 		positionChangedAt: doc.positionChangedAt,
+		...textSpeedFields(doc.wpm, doc.wpmChangedAt),
 	};
+}
+
+/**
+ * A document of this device as a merge should see it at `now`. A speed time the account would
+ * refuse (a fraction, 0 or less, past the last Date) came from an earlier build or a damaged
+ * record: it becomes a change made now, so the speed this device shows is kept and goes up,
+ * instead of stopping every pass.
+ */
+export function believedHere<T extends SyncDocument>(doc: T, now: number): T {
+	const at = doc.wpmChangedAt;
+	return at === undefined || isTextSpeedTime(at)
+		? doc
+		: { ...doc, wpmChangedAt: speedTimeAt(now) };
 }
 
 /** What becomes of one document on this device. */
@@ -325,21 +345,30 @@ export function syncDevice(input: SyncInput): SyncResult {
 		deviceOnlyAfter.add(id);
 	};
 
+	/** Merges one document here with the account's copy. False when it cannot go up. */
 	const settle = (
-		local: SyncDocument,
+		stored: SyncDocument,
 		account: SyncDocument | undefined,
 		mine: boolean,
-	) => {
+	): boolean => {
 		if (keepUnowned && !mine && account !== undefined) {
-			if (!same(account, local))
-				writes.push({ kind: "update-document", document: account });
-			return;
+			if (!same(account, stored))
+				writes.push({
+					kind: "update-document",
+					document: account,
+					replace: true,
+				});
+			return true;
 		}
+		const local = believedHere(stored, now);
 		const merged = account ? mergeDocument(local, account) : local;
-		if (!same(merged, local))
+		if (!same(merged, stored))
 			writes.push({ kind: "update-document", document: merged });
+		// One the account would refuse stays here, and the rest of the pass goes on without it.
+		if (!isPushableDocument(merged)) return false;
 		if (account === undefined || !same(merged, account))
 			pushed.set(merged.id, merged);
+		return true;
 	};
 
 	for (const doc of localDocs) {
@@ -406,10 +435,9 @@ export function syncDevice(input: SyncInput): SyncResult {
 					const fresh = input.newId();
 					writes.push({ kind: "rekey-document", from: doc.id, to: fresh });
 					rekeyed.set(doc.id, fresh);
-					settle({ ...fields, id: fresh }, undefined, mine);
-					uploads.push(fresh);
-				} else {
-					settle(fields, undefined, mine);
+					if (settle({ ...fields, id: fresh }, undefined, mine))
+						uploads.push(fresh);
+				} else if (settle(fields, undefined, mine)) {
 					uploads.push(doc.id);
 				}
 				break;

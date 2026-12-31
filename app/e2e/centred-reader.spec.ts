@@ -276,7 +276,7 @@ for (const viewport of [
 }
 
 test.describe("paused", () => {
-	test("the word area shows the running text as a centred column, and a tap on a word goes there", async ({
+	test("the word area shows the running text as a centred column, and a tap on a word goes to its sentence", async ({
 		page,
 	}) => {
 		await page.setViewportSize({ width: 1440, height: 900 });
@@ -290,13 +290,13 @@ test.describe("paused", () => {
 		expect(Math.abs(column.x + column.width / 2 - 720)).toBeLessThanOrEqual(2);
 		expect(column.width).toBeLessThan(900);
 
-		// A word further on, by its own text.
+		// A word further on, by its own text: RSVP goes to the start of its sentence.
 		await clickWord(page, text, "s9b");
-		await expect(text.locator('[data-state="now"]')).toHaveText("s9b");
+		await expect(text.locator('[data-state="now"]')).toHaveText("s9a");
 		// It stays paused, and Play reads on from there.
 		await expect(playButton(page)).toBeVisible();
 		await playButton(page).click();
-		await expect(word(page)).toHaveText(/^s(9b|9c|1\d)/, { timeout: 5000 });
+		await expect(word(page)).toHaveText(/^s(9[abc]|1\d)/, { timeout: 5000 });
 	});
 
 	test("in Pacer, a tap on a word goes there too", async ({ page }) => {

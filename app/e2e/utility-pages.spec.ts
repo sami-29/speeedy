@@ -178,6 +178,35 @@ test.describe("/plus", () => {
 	});
 });
 
+test("the home page and Plus promise no queue or say in the roadmap, and keep every other row", async ({
+	page,
+}) => {
+	for (const path of ["/", "/plus"]) {
+		await page.goto(path);
+		const main = page.locator("main");
+		await expect(main).not.toContainText(
+			/priority|roadmap|front of the queue|help choose|what we build next|shape what/i,
+		);
+		for (const row of [
+			"Sync",
+			"Server Voices",
+			"Custom Themes",
+			"The full Course",
+		]) {
+			await expect(main).toContainText(row);
+		}
+	}
+	await page.goto("/");
+	await expect(page.locator("main")).toContainText(
+		"Plus pays for servers and new features.",
+	);
+	await page.goto("/plus");
+	await expect(page.locator("#priority")).toHaveCount(0);
+	for (const id of ["sync", "voices", "themes", "course", "promotions"]) {
+		await expect(page.locator(`#${id}`)).toHaveCount(1);
+	}
+});
+
 test("the home page and Plus list Custom Themes and the Course, and announce nothing as next", async ({
 	page,
 }) => {

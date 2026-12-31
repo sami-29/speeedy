@@ -100,7 +100,7 @@ describe("Lesson 5's own texts", () => {
 
 describe("Lesson 5's speeds", () => {
 	const saved = { ...DEFAULT_READER_SETTINGS, wpm: 250 };
-	const visit = { saved, active: saved, overridden: [] };
+	const visit = { saved, active: saved, overridden: [], text: null };
 
 	it("never reach the saved settings or Sync during the visit", () => {
 		const skim = editVisit(visit, { wpm: 450 }, ["wpm"]);
@@ -118,7 +118,9 @@ describe("Lesson 5's speeds", () => {
 		expect(edit.saved.chunkSize).toBe(2);
 		expect(edit.saved.wpm).toBe(250);
 		expect(edit.sync).toEqual([["chunkSize", 2]]);
-		expect(editVisit(visit, { wpm: 450 }).saved.wpm).toBe(450);
+		// Outside a Lesson the speed is the text's own, and the Usual Speed stays.
+		expect(editVisit(visit, { wpm: 450 }).text).toBe(450);
+		expect(editVisit(visit, { wpm: 450 }).saved.wpm).toBe(250);
 	});
 
 	it("are saved and synced only when the reader keeps one", async () => {

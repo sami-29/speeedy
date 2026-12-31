@@ -14,11 +14,18 @@
 import { type Document, validateDocument } from "./document";
 import { isSessionLanguage } from "./language.ts";
 import type { Position } from "./position";
+import { isTextSpeedPair } from "./text-speed.ts";
 
 export const BACKUP_FORMAT = "speeedy-backup";
 
-/** Bump when the shape changes. A reader refuses every newer version. */
-export const BACKUP_VERSION = 1;
+/**
+ * Bump when the shape changes. A reader refuses every newer version. 2 added a document's own
+ * speed (`wpm`, `wpmChangedAt`); a file of version 1 reads as before.
+ */
+export const BACKUP_VERSION = 2;
+
+/** The first version whose documents may carry their own speed. */
+const TEXT_SPEED_VERSION = 2;
 
 /** Where a document came from. Session analytics report it as an enum. */
 export type BackupDocumentSource = "own" | "demo" | "share";
@@ -49,6 +56,12 @@ export type BackupDocument = {
 	/** The share of the text before `position`, 0 to 1. */
 	progress: number;
 	positionChangedAt: number;
+	/**
+	 * The text's own speed (Text Speed), null when cleared, with the time it changed. Both left
+	 * out while it never changed, and in every file of version 1.
+	 */
+	wpm?: number | null;
+	wpmChangedAt?: number;
 	source?: BackupDocumentSource;
 	createdAt?: number;
 	lastReadAt?: number | null;
@@ -273,10 +286,15 @@ const list = (value: unknown, name: string, max: number): unknown[] => {
 	return value;
 };
 
-function readDocument(value: unknown, at: string): BackupDocument {
+function readDocument(
+	value: unknown,
+	at: string,
+	version: number,
+): BackupDocument {
 	if (!isRecord(value)) return fail(`${at} is not an object`);
 	if (
 		!hasOnlyKeys(value, [
+			...(version >= TEXT_SPEED_VERSION ? ["wpm", "wpmChangedAt"] : []),
 			"id",
 			"title",
 			"titleChangedAt",
@@ -332,6 +350,9 @@ function readDocument(value: unknown, at: string): BackupDocument {
 		return fail(`${at}.progress`);
 	}
 	if (!isTime(value.positionChangedAt)) return fail(`${at}.positionChangedAt`);
+	if (!isTextSpeedPair(value.wpm, value.wpmChangedAt)) {
+		return fail(`${at}.wpm is not a Text Speed with its time`);
+	}
 	const checked = validateDocument(value.document);
 	if (!checked.ok) return fail(`${at}.document: ${checked.error}`);
 
@@ -351,6 +372,10 @@ function readDocument(value: unknown, at: string): BackupDocument {
 		positionChangedAt: value.positionChangedAt,
 		document: checked.document,
 	};
+	if (value.wpmChangedAt !== undefined) {
+		out.wpm = value.wpm as number | null;
+		out.wpmChangedAt = value.wpmChangedAt as number;
+	}
 	if (value.source !== undefined) {
 		if (
 			value.source !== "own" &&
@@ -649,7 +674,7 @@ export function validateBackup(
 			value.documents,
 			"documents",
 			limits.documents,
-			readDocument,
+			(each, at) => readDocument(each, at, version),
 			(each) => [`id:${each.id}`, `hash:${each.contentHash}`],
 		);
 		const sessions = readAll(

@@ -51,6 +51,7 @@ for (const mode of ["RSVP", "Pacer", "Ticker", "Listen"]) {
 			"Focus when I press Play",
 			"Offer Check yourself",
 			"Remove citations",
+			"Back to the sentence",
 			"Show what else the maker of Speeedy is working on",
 		);
 		await number("Text size", " %");

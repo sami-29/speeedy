@@ -52,7 +52,7 @@ export function pickLatest<T>(a: Stamped<T>, b: Stamped<T>): Stamped<T> {
 
 /**
  * Two copies of one document. Each field group keeps whichever side changed it last: the
- * title, the language override, and the Position with its progress. Two different
+ * title, the language override, the Text Speed, and the Position with its progress. Two different
  * documents (another ID or another text) are refused, never blended.
  */
 export function mergeDocument(a: SyncDocument, b: SyncDocument): SyncDocument {
@@ -69,6 +69,11 @@ export function mergeDocument(a: SyncDocument, b: SyncDocument): SyncDocument {
 	const override = pickLatest(
 		{ value: a.languageOverride, at: a.languageOverrideChangedAt },
 		{ value: b.languageOverride, at: b.languageOverrideChangedAt },
+	);
+	// A copy without a speed never had one: it loses to any change, which is always later than 0.
+	const speed = pickLatest(
+		{ value: a.wpm ?? null, at: a.wpmChangedAt ?? 0 },
+		{ value: b.wpm ?? null, at: b.wpmChangedAt ?? 0 },
 	);
 	const read = pickLatest(
 		{
@@ -92,8 +97,18 @@ export function mergeDocument(a: SyncDocument, b: SyncDocument): SyncDocument {
 		position: read.value.position,
 		progress: read.value.progress,
 		positionChangedAt: read.at,
+		...textSpeedFields(speed.value, speed.at),
 	};
 }
+
+/** A Text Speed as a record carries it: both fields, or neither while it never changed. */
+export const textSpeedFields = (
+	wpm: number | null | undefined,
+	changedAt: number | undefined,
+): Pick<SyncDocument, "wpm" | "wpmChangedAt"> =>
+	changedAt === undefined || changedAt <= 0
+		? {}
+		: { wpm: wpm ?? null, wpmChangedAt: changedAt };
 
 /**
  * The copy whose language a Session keeps: the one a document delete rewrote last; between

@@ -19,6 +19,8 @@ export type MediaDevice = {
 
 export type MediaSessionOptions = {
 	engine: Engine;
+	/** Start reading, as the Play button does. Defaults to playing the Engine. */
+	play?: () => void;
 	/** The text's title, as the device shows it. */
 	title: string;
 	artist: string;
@@ -44,7 +46,7 @@ export function attachMediaSession(options: MediaSessionOptions): () => void {
 	};
 
 	const actions: Record<Action, () => void> = {
-		play: () => engine.play(),
+		play: options.play ?? (() => engine.play()),
 		pause: () => engine.pause(),
 		seekbackward: () => engine.back("sentence"),
 		seekforward: nextSentence,
