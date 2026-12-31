@@ -247,7 +247,7 @@ test("after a long pause, Play and the headset start the One-word view at the se
 	await expect(stageWord(page)).toHaveText("s7a");
 });
 
-test("the word is not announced to a screen reader, and stays readable to one", async ({
+test("the spoken word sits in no live region and is not hidden from a screen reader", async ({
 	page,
 }) => {
 	await openListen(page, { msPerWord: 300 });

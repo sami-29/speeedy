@@ -117,6 +117,41 @@ test("Voice opens the One-word view at the first word of the flash, says nothing
 	await expect(play(page)).toBeVisible();
 });
 
+test("with this device's storage full, Voice still opens the One-word view", async ({
+	page,
+}) => {
+	await page.addInitScript(() => {
+		const setItem = Storage.prototype.setItem;
+		Storage.prototype.setItem = function (key: string, value: string) {
+			if (key === "speeedy.listen")
+				throw new DOMException("full", "QuotaExceededError");
+			setItem.call(this, key, value);
+		};
+	});
+	await openRsvp(page, { text: SENTENCES });
+	await voiceButton(page).click();
+	await expect(stageWord(page)).toHaveText("This");
+	await expect(oneWord(page)).toHaveAttribute("aria-pressed", "true");
+});
+
+test("turning the phone with the keyboard on Voice keeps it on Voice", async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 360, height: 740 });
+	await openRsvp(page, { text: SENTENCES });
+	await voiceButton(page).focus();
+	await page.setViewportSize({ width: 740, height: 360 });
+	await expect(
+		page.locator('[data-testid="voice-switch"]:visible'),
+	).toBeFocused();
+	await page.setViewportSize({ width: 360, height: 740 });
+	await expect(
+		page.locator('[data-testid="voice-switch"]:visible'),
+	).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(stageWord(page)).toHaveText("This");
+});
+
 test("Back to RSVP while the voice speaks pauses at the word the voice reached", async ({
 	page,
 }) => {
@@ -267,6 +302,7 @@ test("the Command Palette has the same action, in the same words, each way", asy
 
 const SIZES = [
 	{ width: 320, height: 640 },
+	{ width: 360, height: 740 },
 	{ width: 390, height: 844 },
 	{ width: 667, height: 375 },
 	{ width: 844, height: 390 },
@@ -363,6 +399,14 @@ for (const size of SIZES) {
 			expect(box?.width).toBeGreaterThanOrEqual(44);
 		}
 		expect(inListen.box?.x).toBe(inRsvp.box?.x);
+		for (const back of [true, false]) {
+			const feedback = await page
+				.getByTestId("controls")
+				.getByRole("button", { name: "Send feedback" })
+				.boundingBox();
+			expect(feedback?.width).toBeGreaterThanOrEqual(44);
+			if (back) await backButton(page).click();
+		}
 		expect(
 			Math.abs((inListen.box?.y ?? 0) - (inRsvp.box?.y ?? 0)),
 		).toBeLessThanOrEqual(1);
@@ -392,10 +436,14 @@ for (const width of [390, 320]) {
 		await expect(stageWord(page)).toHaveText("This");
 		await shot(page, `listen-${width}-200pc`);
 		const inListen = await measure(page);
-		await page.locator("main").evaluate((main) => {
-			main.scrollTop = main.scrollHeight;
+		await page.locator("[data-stage]").evaluate((stage) => {
+			stage.scrollTop = stage.scrollHeight;
 		});
 		await shot(page, `listen-${width}-200pc-end`);
+		const controls = page
+			.getByTestId("controls")
+			.locator("button:visible, [role='slider']:visible");
+		await expect(controls.last()).toBeInViewport({ ratio: 1 });
 		expect(inRsvp.hits).toEqual([]);
 		expect(inListen.hits).toEqual([]);
 	});

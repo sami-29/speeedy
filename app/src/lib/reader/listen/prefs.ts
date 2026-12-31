@@ -98,6 +98,47 @@ export function loadPrefs(
 	};
 }
 
+/**
+ * Keep only what changed from `before` to `after`, over what is stored now, so another tab's
+ * speed, voices or view stay. A voice is one language's: the others stay as stored. Nothing
+ * changed: nothing is written.
+ */
+export function saveChangedPrefs(
+	storage: Pick<Storage, "getItem" | "setItem"> | undefined,
+	before: ListenPrefs,
+	after: ListenPrefs,
+): void {
+	const next: ListenPrefs = { ...loadPrefs(storage) };
+	next.voices = { ...next.voices };
+	let changed = false;
+	if (after.rate !== before.rate) {
+		next.rate = after.rate;
+		changed = true;
+	}
+	if (after.view !== before.view && after.view !== undefined) {
+		next.view = after.view;
+		changed = true;
+	}
+	if (
+		after.englishChosenAt !== before.englishChosenAt &&
+		after.englishChosenAt !== undefined
+	) {
+		next.englishChosenAt = after.englishChosenAt;
+		changed = true;
+	}
+	for (const key of new Set([
+		...Object.keys(before.voices),
+		...Object.keys(after.voices),
+	])) {
+		const uri = after.voices[key];
+		if (uri === before.voices[key]) continue;
+		if (uri === undefined) delete next.voices[key];
+		else next.voices[key] = uri;
+		changed = true;
+	}
+	if (changed) savePrefs(storage, next);
+}
+
 /** Keep the preferences. A blocked or full store is not an error: Listen works without it. */
 export function savePrefs(
 	storage: Pick<Storage, "setItem"> | undefined,

@@ -18,7 +18,7 @@ const ENGLISH =
 	"The quick brown fox jumps over the lazy dog. We will see what happens when the rain stops and the sun comes out again. It is not a long text, but it has enough of the common words to be known by the reader.";
 
 /** The worker stand-in. `fail` answers every sentence with a failure. */
-const stubWorker = (mode: "ok" | "fail") => `
+const stubWorker = (mode: "ok" | "fail", downloadMs = 600) => `
 const RATE = 24000;
 const EACH = 0.3;
 const MODE = ${JSON.stringify(mode)};
@@ -30,7 +30,7 @@ self.addEventListener("message", ({ data }) => {
 			return;
 		case "download":
 			post({ type: "progress", loaded: 12000000, totalBytes: 37271123 });
-			setTimeout(() => post({ type: "ready", threads: 1, crossOriginIsolated: true }), 600);
+			setTimeout(() => post({ type: "ready", threads: 1, crossOriginIsolated: true }), ${downloadMs});
 			return;
 		case "load":
 			post({ type: "ready", threads: 1, crossOriginIsolated: true });
@@ -138,14 +138,18 @@ function watchVoiceRequests(page: Page) {
 	return seen;
 }
 
-async function serveWorker(page: Page, mode: "ok" | "fail") {
+async function serveWorker(
+	page: Page,
+	mode: "ok" | "fail",
+	downloadMs?: number,
+) {
 	await page.route("**/kokoro.worker-*.js", (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: "text/javascript",
 			// As production serves it (static/_headers): a worker under an isolated page needs it.
 			headers: { "Cross-Origin-Embedder-Policy": "credentialless" },
-			body: stubWorker(mode),
+			body: stubWorker(mode, downloadMs),
 		}),
 	);
 	await page.route(MODEL_HOSTS, (route) => route.abort());
@@ -246,6 +250,53 @@ test.describe("Listen on the on-device voice", () => {
 		const paused = await nowText(page);
 		await page.waitForTimeout(700);
 		expect(await nowText(page)).toBe(paused);
+	});
+
+	test("a download that ends after the reader chose another voice leaves their choice", async ({
+		page,
+	}) => {
+		await stubSpeech(page);
+		await serveWorker(page, "ok", 1500);
+		await openListen(page);
+		const keptVoice = () =>
+			page.evaluate(
+				() =>
+					JSON.parse(localStorage.getItem("speeedy.listen") ?? "{}").voices?.en,
+			);
+		await page.getByRole("button", { name: "Download 37.3 MB" }).click();
+		await expect(page.getByTestId("listen-device")).toContainText(
+			"Downloading",
+		);
+		await voiceSelect(page).selectOption("local-en-us");
+		// The download goes on and finishes.
+		await expect(
+			voiceSelect(page).getByRole("option", {
+				name: "Speeedy voice (on this device)",
+			}),
+		).toHaveCount(1, { timeout: 5000 });
+		await page.waitForTimeout(300);
+		await expect(voiceSelect(page)).toHaveValue("local-en-us");
+		expect(await keptVoice()).toBe("local-en-us");
+	});
+
+	test("a download that ends after the reader left Listen chooses nothing", async ({
+		page,
+	}) => {
+		await stubSpeech(page);
+		await serveWorker(page, "ok", 1500);
+		await openListen(page);
+		await page.getByRole("button", { name: "Download 37.3 MB" }).click();
+		await page
+			.getByRole("group", { name: "Reading Mode" })
+			.getByRole("button", { name: "RSVP" })
+			.click();
+		await page.waitForTimeout(2500);
+		expect(
+			await page.evaluate(
+				() =>
+					JSON.parse(localStorage.getItem("speeedy.listen") ?? "{}").voices?.en,
+			),
+		).toBeUndefined();
 	});
 
 	test("gives way to the browser's voice with a plain line when it fails", async ({

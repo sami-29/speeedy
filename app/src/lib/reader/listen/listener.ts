@@ -13,7 +13,10 @@ import {
 import type { Speaker } from "./speaker.ts";
 import type { VoiceLike } from "./voices.ts";
 
-/** How long a voice may go without reporting a word before Listen stops expecting it to. */
+/**
+ * How long a voice may go without reporting a word before Listen marks the whole sentence. A
+ * guess for the highlight only: what is known of the voice waits for the sentence's end.
+ */
 export const WATCHDOG_MS = 1500;
 
 /** How many sentences after the one being said a Speaker is told about, to prepare ahead. */
@@ -30,7 +33,10 @@ export type Highlight = {
 
 export type ListenStatus = "idle" | "speaking" | "blocked" | "failed";
 
-/** What is known of the voice in use: that it reports words, that it does not, or neither yet. */
+/**
+ * What is known of the voice in use: it reported a word (`word`), it finished a sentence of
+ * two words or more without one or this device remembers that (`sentence`), or neither yet.
+ */
 export type WordSync = "unknown" | "word" | "sentence";
 
 export type Timers = {
@@ -102,6 +108,32 @@ const wordSegmenter =
 		? new Intl.Segmenter(undefined, { granularity: "word" })
 		: undefined;
 
+/**
+ * Where the word that holds `offset` starts, no further back than `floor`: a voice may report
+ * a boundary inside a word ("don't" at its apostrophe, the second half of "well-known"). In a
+ * text with no spaces, two words side by side are two words, so a boundary between them stays.
+ */
+function wordStart(text: string, offset: number, floor: number): number {
+	const space = (at: number) => /\s/u.test(text[at] ?? "");
+	if (!wordSegmenter) {
+		let from = offset;
+		while (from > floor && !space(from - 1)) from--;
+		return from;
+	}
+	const piece = text.slice(floor, offset + 1);
+	const segments = [...wordSegmenter.segment(piece)];
+	let at = segments.length - 1;
+	while (at > 0) {
+		const before = segments[at - 1] as Intl.SegmentData;
+		const here = segments[at] as Intl.SegmentData;
+		if (/^\s/u.test(before.segment)) break;
+		// Two words with nothing between them: a script written without spaces.
+		if (before.isWordLike && here.isWordLike) break;
+		at--;
+	}
+	return floor + (segments[at] as Intl.SegmentData).index;
+}
+
 /** Whether a text has two words or more: a voice that says one word may never report it. */
 function severalWords(text: string): boolean {
 	if (!wordSegmenter) return text.trim().split(/\s+/u).length >= 2;
@@ -136,6 +168,8 @@ type Utterance = {
 	heardWord: boolean;
 	/** Two words or more: a sentence long enough to say whether the voice reports words. */
 	telling: boolean;
+	/** The whole sentence, marked: what is shown while no word of it is known. */
+	sentence: Highlight;
 };
 
 /**
@@ -262,7 +296,10 @@ export function createListener(options: ListenerOptions): Listener {
 	): Highlight => {
 		const text = textOf(block);
 		const limit = Math.min(frame.end.offset, text.length);
-		let from = offset;
+		let from =
+			offset < limit && !/\s/u.test(text[offset] ?? "")
+				? wordStart(text, offset, Math.min(frame.position.offset, offset))
+				: offset;
 		while (from < limit && /\s/u.test(text[from] ?? "")) from++;
 		let to = from;
 		while (to < limit && !/\s/u.test(text[to] ?? "")) to++;
@@ -369,6 +406,12 @@ export function createListener(options: ListenerOptions): Listener {
 			return;
 		}
 		const mine = ++token;
+		const wholeSentence: Highlight = {
+			kind: "sentence",
+			block: first.position.block,
+			from: first.position.offset,
+			to: end,
+		};
 		const said: Utterance = {
 			token: mine,
 			block,
@@ -378,19 +421,13 @@ export function createListener(options: ListenerOptions): Listener {
 			started: false,
 			heardWord: false,
 			telling: severalWords(text),
+			sentence: wholeSentence,
 		};
 		current = said;
 		resumeAt = { block, offset: start };
 		const knownWords = reportsWords.get(speakingKey());
 		setHighlight(
-			knownWords === true
-				? wordHighlight(block, start, frame)
-				: {
-						kind: "sentence",
-						block: first.position.block,
-						from: first.position.offset,
-						to: end,
-					},
+			knownWords === true ? wordHighlight(block, start, frame) : wholeSentence,
 		);
 		setStatus("speaking");
 		const sentenceStart = first.position.offset;
@@ -410,24 +447,21 @@ export function createListener(options: ListenerOptions): Listener {
 				start() {
 					if (mine !== token || disposed) return;
 					said.started = true;
-					if (reportsWords.get(keyOf(said.by)) === undefined) {
-						clearWatchdog();
-						watchdog = timers.set(() => {
-							watchdog = undefined;
-							if (mine !== token || disposed) return;
-							// Long enough without a word to stop expecting one here; only a sentence
-							// heard to its end is remembered.
-							if (reportsWords.get(keyOf(said.by)) === undefined) {
-								reportsWords.set(keyOf(said.by), false);
-								notify();
-							}
-						}, WATCHDOG_MS);
-					}
+					clearWatchdog();
+					if (said.heardWord) return;
+					watchdog = timers.set(() => {
+						watchdog = undefined;
+						if (mine !== token || disposed || said.heardWord) return;
+						// Long enough without a word: the first one is no longer the one being said.
+						setHighlight(said.sentence);
+					}, WATCHDOG_MS);
 				},
 				voice(by) {
 					if (mine !== token || disposed) return;
 					said.by = by;
 					speakingNow(by);
+					// A voice not known to report words took over: its words will not be marked.
+					if (reportsWords.get(keyOf(by)) !== true) setHighlight(said.sentence);
 				},
 				boundary(charIndex) {
 					if (mine !== token || disposed) return;

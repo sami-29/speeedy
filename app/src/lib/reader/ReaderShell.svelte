@@ -815,13 +815,47 @@ function switchVoice() {
 	if (!to) return;
 	pauseReading();
 	if (to === "listen") {
-		// Listen reads its view from here as it opens. A voice that reports only sentences
-		// shows the full text with its note, and the choice stays.
+		// Listen opens on the view handed to it, and it is kept for later. A voice that reports
+		// only sentences shows the full text with its note, and the choice stays.
+		listenView.asked = "word";
 		const storage = deviceStorage();
 		saveListenPrefs(storage, withView(loadListenPrefs(storage), "word"));
 	}
 	selectMode(to);
 }
+
+/**
+ * Turning a narrow phone moves the Voice button between the bottom row and the top bar: two
+ * copies, one shown. The keyboard follows it to the copy that shows. Same query as the CSS.
+ */
+let voiceHidFocus = false;
+function voiceBlurred(event: FocusEvent) {
+	const button = event.currentTarget as HTMLElement;
+	voiceHidFocus = event.relatedTarget === null && !button.checkVisibility();
+}
+$effect(() => {
+	const sideways = window.matchMedia(
+		"(640px <= width < 830px) and (max-height: 480px)",
+	);
+	const follow = () =>
+		requestAnimationFrame(() => {
+			const active = document.activeElement;
+			const lost =
+				voiceHidFocus ||
+				(active instanceof HTMLElement &&
+					active.classList.contains("voice") &&
+					!active.checkVisibility());
+			voiceHidFocus = false;
+			if (!lost) return;
+			for (const button of document.querySelectorAll<HTMLElement>(
+				"button.voice",
+			)) {
+				if (button.checkVisibility()) button.focus();
+			}
+		});
+	sideways.addEventListener("change", follow);
+	return () => sideways.removeEventListener("change", follow);
+});
 
 function jumpToChapter(index: number) {
 	const chapter = chapters[index];
@@ -1418,6 +1452,7 @@ const pauseView = $derived(
 			class="segment border-2 border-ink voice at-{at}"
 			data-testid="voice-switch"
 			onclick={switchVoice}
+			onblur={voiceBlurred}
 		>
 			<Icon name={voice.to === "listen" ? "voice" : "rsvp"} size={20} />
 			<!-- Two lines at most where the row is short: the break is before the last word. -->
@@ -1915,6 +1950,15 @@ const pauseView = $derived(
 
 	.voice .line {
 		white-space: nowrap;
+	}
+
+	/* The button takes the free room first, so "Back to RSVP" takes one line where it fits (a
+	   390px phone). Both still start from their narrowest, so the row wraps where it did. */
+	@container reader (width < 861px) {
+		.voice {
+			flex-grow: 100;
+			padding-inline-end: var(--spacing-s-1);
+		}
 	}
 
 	.voice.at-bar {

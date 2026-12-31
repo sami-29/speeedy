@@ -484,6 +484,59 @@ test("Server Voices ask once, continue on this device and return with word timin
 	expect(requests.filter((text) => text.startsWith("We will"))).toHaveLength(1);
 });
 
+test("with no browser voice, a saved Server Voice plays once Plus is known", async ({
+	page,
+}) => {
+	await stubSpeech(page, { missing: true });
+	await page.addInitScript(() => {
+		localStorage.setItem("speeedy.server-voices", "true");
+		localStorage.setItem(
+			"speeedy.listen",
+			JSON.stringify({ rate: 1, voices: { en: "speeedy:server/af_heart" } }),
+		);
+	});
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({
+			json: planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+		}),
+	);
+	await page.route("**/api/voice/usage", (route) =>
+		route.fulfill({
+			json: {
+				usedSeconds: 0,
+				limitSeconds: 72000,
+				periodKey: "sub:1796256000000",
+			},
+		}),
+	);
+	await page.route("**/api/voice/warm", (route) =>
+		route.fulfill({ status: 204 }),
+	);
+	const requests: string[] = [];
+	await page.route("**/api/voice/speak", (route) => {
+		const { text } = route.request().postDataJSON() as { text: string };
+		requests.push(text);
+		const timings = [...text.matchAll(/\S+/g)].map((match, index) => [
+			match.index,
+			index * 0.3,
+			(index + 1) * 0.3,
+		]);
+		return route.fulfill({
+			path: "static/sample-audio/welcome.af_heart.m4a",
+			contentType: "audio/mp4",
+			headers: { "x-word-timings": JSON.stringify(timings) },
+		});
+	});
+	await openListen(page, ENGLISH);
+	await expect(page.getByText("This browser cannot read aloud")).toHaveCount(0);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect
+		.poll(() => requests.length, { timeout: 8000 })
+		.toBeGreaterThan(0);
+	await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+	expect(requests[0]).toMatch(/^The quick/);
+});
+
 test("A reader given extra Voice Hours sees their real limit, running low and used up", async ({
 	page,
 }) => {

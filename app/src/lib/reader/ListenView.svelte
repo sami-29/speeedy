@@ -63,7 +63,7 @@ import {
 	type ListenPrefs,
 	type ListenViewChoice,
 	loadPrefs,
-	savePrefs,
+	saveChangedPrefs,
 	stepRate,
 	withRate,
 	withView,
@@ -87,7 +87,11 @@ import { pickVoice, type VoiceLike } from "./listen/voices.ts";
 import type { ModeProps } from "./modes.ts";
 import PacerView from "./PacerView.svelte";
 import type { PacerDom } from "./pacer/dom.ts";
-import { type PausedSentence, pausedSentence } from "./paused.ts";
+import {
+	type PausedPlace,
+	type PausedSentence,
+	pausedSentence,
+} from "./paused.ts";
 import WordStage from "./WordStage.svelte";
 
 let {
@@ -123,7 +127,11 @@ let sleepChoice = $state<SleepChoice>("off");
 let sleepMinutes = $state<number | null>(null);
 // The view the reader chose: the running text, or the spoken word alone. Kept on this device
 // only. A voice that reports sentences only shows the full text instead, and the choice stays.
-let wanted = $state<ListenViewChoice>(untrack(() => prefs.view ?? "fulltext"));
+// The Voice button hands its view over directly, so a store that is full or blocked keeps it.
+let wanted = $state<ListenViewChoice>(
+	untrack(() => listenView.asked ?? prefs.view ?? "fulltext"),
+);
+listenView.asked = undefined;
 /** The One-word view was chosen, and the voice speaking cannot say which word it is on. */
 const sentenceOnly = $derived(wanted === "word" && wordSync === "sentence");
 /** The view on the page. */
@@ -133,7 +141,8 @@ let playing = $state(false);
 // Paused, the One-word view shows the paused view chosen for RSVP. Like RSVP, it opens on
 // a pause: a text not played yet shows its word.
 let paused = $state(false);
-let sentence = $state.raw<PausedSentence | null>(null);
+/** Where the word on the stage sits in the text. */
+let place = $state.raw<PausedPlace | null>(null);
 let wordStage = $state.raw<WordStage>();
 /** The full text's marking, when it is on the page. */
 const markers = new Set<(mark: Highlight) => void>();
@@ -142,13 +151,14 @@ const counting = $derived(count !== null);
 const pausedFull = $derived(
 	oneWord && paused && !counting && pauseView === "fulltext",
 );
-const inContext = $derived(
-	oneWord &&
-		paused &&
-		!counting &&
-		pauseView === "context" &&
-		sentence !== null,
+const contextView = $derived(
+	oneWord && paused && !counting && pauseView === "context",
 );
+/** The paused sentence, worked out only while the paused view shows it. */
+const sentence = $derived<PausedSentence | null>(
+	contextView && place ? pausedSentence(doc, place) : null,
+);
+const inContext = $derived(contextView && sentence !== null);
 /** The word drawn with the page, so a prerendered page already shows it. */
 const firstWord = untrack(() =>
 	stageWord(doc, engine.timeline.frames, undefined, engine.index),
@@ -524,7 +534,8 @@ $effect(() => {
 		// A rewind, a tap or a seek moves the Cursor, inside the sentence too.
 		current.on("seek", () => untrack(drawWord)),
 	];
-	if (!untrack(() => canSpeak)) {
+	// Tracked: a Server Voice that becomes usable once Plus is known makes the Listener then.
+	if (!canSpeak) {
 		// Nothing can speak, so nothing plays: Play shows the notice and the Cursor stays.
 		stops.push(current.on("play", () => current.pause()));
 		return () => {
@@ -641,7 +652,7 @@ function drawWord() {
 			listener?.highlight,
 			engine.index,
 		);
-		sentence = shown ? pausedSentence(doc, shown.place) : null;
+		place = shown?.place ?? null;
 		if (!wordStage || !shown) return;
 		wordStage.show(shown);
 		// A voice says short words in quick bursts: words appear at once, never faded.
@@ -662,7 +673,15 @@ function useDeviceVoice() {
 	else chooseVoice(KOKORO_VOICE.voiceURI);
 }
 
+/** Counts the reader's voice choices, so a download that ends later knows if one came after it. */
+let voiceChoices = 0;
+let gone = false;
+onDestroy(() => {
+	gone = true;
+});
+
 function chooseVoice(uri: string | undefined) {
+	voiceChoices++;
 	pending = undefined;
 	if (serverVoice(uri)) {
 		if (!plus || code !== "en") return;
@@ -685,7 +704,8 @@ function chooseVoice(uri: string | undefined) {
 function keepPrefs(next: ListenPrefs) {
 	const before = prefs;
 	prefs = next;
-	savePrefs(storage, prefs);
+	// Only what changed: another tab's speed, voices or view stay.
+	saveChangedPrefs(storage, before, next);
 	void Promise.resolve()
 		.then(() => recordListenPrefs(library(), before, next))
 		.catch(() => undefined);
@@ -703,7 +723,12 @@ function answerConsent(allow: boolean) {
 async function downloadVoice() {
 	if (!onDevice) return;
 	gaveWay = null;
-	if (await onDevice.download()) chooseVoice(KOKORO_VOICE.voiceURI);
+	const asked = voiceChoices;
+	// The download carries on whatever happens meanwhile. It picks the voice only if the reader
+	// is still in Listen and chose no other voice since.
+	const done = await onDevice.download();
+	if (done && !gone && asked === voiceChoices)
+		chooseVoice(KOKORO_VOICE.voiceURI);
 }
 
 function changeRate(direction: 1 | -1) {

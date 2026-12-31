@@ -419,6 +419,40 @@ describe("Listen: the highlight", () => {
 		expect(textOf(DOC, listener)).toBe("One");
 	});
 
+	it("marks the whole word when a voice reports a boundary inside it", () => {
+		const doc = paragraphs("I don't know a well-known word.");
+		const { engine, speech, listener } = setup(doc);
+		engine.play();
+		speech.start();
+		speech.boundary("I don".length);
+		expect(textOf(doc, listener)).toBe("don't");
+		speech.boundary("I don't kn".length);
+		expect(textOf(doc, listener)).toBe("know");
+		// The text's own words: "well-" and "known" are two, as RSVP shows them.
+		speech.boundary("I don't know a well-kn".length);
+		expect(textOf(doc, listener)).toBe("known");
+	});
+
+	it("marks the whole word in groups of words, written with spaces or without", () => {
+		const doc = paragraphs("One two three four.");
+		const spaced = setup(doc, { settings: { chunkSize: 3 } });
+		spaced.engine.play();
+		spaced.speech.start();
+		spaced.speech.boundary("One tw".length);
+		expect(textOf(doc, spaced.listener)).toBe("two");
+
+		const ja = paragraphs("私は日本語を話します。");
+		const unspaced = setup(ja, { language: "ja", settings: { chunkSize: 3 } });
+		unspaced.engine.play();
+		unspaced.speech.start();
+		// Inside 日本語: back to its start, never back to the start of the group.
+		unspaced.speech.boundary("私は日本".length);
+		expect(unspaced.listener.highlight?.from).toBe("私は".length);
+		// A boundary at a word that sits right after another stays where it is.
+		unspaced.speech.boundary("私は日本語".length);
+		expect(unspaced.listener.highlight?.from).toBe("私は日本語".length);
+	});
+
 	it("never moves the Cursor backwards on a late boundary", () => {
 		const { engine, speech } = setup(DOC);
 		engine.play();
@@ -430,14 +464,52 @@ describe("Listen: the highlight", () => {
 });
 
 describe("Listen: word boundaries that may never come", () => {
-	it("knows nothing about word timing until a boundary arrives, and says so plainly after 1.5 s without one", () => {
-		const { engine, speech, listener, timers } = setup(DOC);
+	it("knows nothing about word timing until a sentence ends: 1.5 s without a word is only a guess", () => {
+		const { engine, speech, listener, timers, learned } = setup(DOC);
 		expect(WATCHDOG_MS).toBe(1500);
 		engine.play();
 		speech.start();
 		expect(listener.wordSync).toBe("unknown");
 		timers.fire();
+		expect(listener.wordSync).toBe("unknown");
+		expect(listener.highlight?.kind).toBe("sentence");
+		speech.end();
 		expect(listener.wordSync).toBe("sentence");
+		expect(learned).toEqual([]);
+	});
+
+	it("leaves nothing behind from a guess when the sentence is paused or fails", () => {
+		const paused = setup(DOC);
+		paused.engine.play();
+		paused.speech.start();
+		paused.timers.fire();
+		paused.engine.pause();
+		expect(paused.listener.wordSync).toBe("unknown");
+		paused.engine.play();
+		expect(paused.listener.wordSync).toBe("unknown");
+
+		const failed = setup(DOC);
+		failed.engine.play();
+		failed.speech.start();
+		failed.timers.fire();
+		failed.speech.error("failed");
+		expect(failed.listener.wordSync).toBe("unknown");
+	});
+
+	it("marks the whole sentence when a voice that reports words is silent about one for 1.5 s", () => {
+		const { engine, speech, listener, timers } = setup(DOC);
+		engine.play();
+		speech.start();
+		speech.boundary(0);
+		speech.end();
+		expect(textOf(DOC, listener)).toBe("Three");
+		speech.start();
+		timers.fire();
+		expect(listener.highlight?.kind).toBe("sentence");
+		expect(textOf(DOC, listener)).toBe("Three four five.");
+		expect(listener.wordSync).toBe("word");
+		speech.boundary("Three ".length);
+		expect(textOf(DOC, listener)).toBe("four");
 	});
 
 	it("does not call the voice sentence-only once a boundary has come", () => {
@@ -449,13 +521,16 @@ describe("Listen: word boundaries that may never come", () => {
 		expect(listener.wordSync).toBe("word");
 	});
 
-	it("changes its mind if boundaries start late", () => {
+	it("takes a late first boundary as words, with no change of mind on the way", () => {
 		const { engine, speech, listener, timers } = setup(DOC);
+		const told: string[] = [];
+		listener.subscribe(() => told.push(listener.wordSync));
 		engine.play();
 		speech.start();
 		timers.fire();
-		expect(listener.wordSync).toBe("sentence");
+		expect(listener.wordSync).toBe("unknown");
 		speech.boundary(4);
+		expect(told).not.toContain("sentence");
 		expect(listener.wordSync).toBe("word");
 		expect(listener.highlight?.kind).toBe("word");
 	});
@@ -496,6 +571,8 @@ describe("Listen: word boundaries that may never come", () => {
 		expect(listener.wordSync).toBe("unknown");
 		speech.start();
 		timers.fire();
+		expect(listener.wordSync).toBe("unknown");
+		speech.end();
 		expect(listener.wordSync).toBe("sentence");
 		listener.setVoice(a);
 		expect(listener.wordSync).toBe("word");
@@ -1022,8 +1099,11 @@ describe("Listen: voices that only report sentences", () => {
 		speech.boundary(0);
 		expect(listener.wordSync).toBe("word");
 		speech.end();
+		expect(listener.highlight?.kind).toBe("word");
 		speech.gaveWay(local);
 		expect(listener.wordSync).toBe("sentence");
+		expect(listener.highlight?.kind).toBe("sentence");
+		expect(textOf(DOC, listener)).toBe("Three four five.");
 	});
 
 	it("keeps the browser's default to this visit when it takes over", () => {
