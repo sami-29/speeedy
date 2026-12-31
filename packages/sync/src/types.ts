@@ -195,8 +195,11 @@ export type Push = {
 export type LocalWrite =
 	/** A document from the account. Its text is downloaded afterwards (see `downloads`). */
 	| { kind: "add-document"; document: SyncDocument }
-	/** Take the merged synced fields, keeping each field's own change time. */
-	| { kind: "update-document"; document: SyncDocument }
+	/**
+	 * Take the merged synced fields, keeping each field's own change time. With `replace`, the
+	 * document is the account's copy and wins whole: what was changed signed out stays out of it.
+	 */
+	| { kind: "update-document"; document: SyncDocument; replace?: true }
 	/** Move a document to the ID its twin has in the account, with the current-document pointer. */
 	| { kind: "rekey-document"; from: string; to: string }
 	/** Deleted elsewhere. Its Sessions stay. */

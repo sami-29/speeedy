@@ -353,7 +353,11 @@ export function syncDevice(input: SyncInput): SyncResult {
 	): boolean => {
 		if (keepUnowned && !mine && account !== undefined) {
 			if (!same(account, stored))
-				writes.push({ kind: "update-document", document: account });
+				writes.push({
+					kind: "update-document",
+					document: account,
+					replace: true,
+				});
 			return true;
 		}
 		const local = believedHere(stored, now);

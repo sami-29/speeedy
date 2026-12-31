@@ -1477,9 +1477,10 @@ export function createLibraryStore(
 						const held = await documents.get(write.document.id);
 						if (!isMeta(held)) break;
 						// The pass merged from what the Library held when it read it. A change the
-						// reader made since is later, so merging with what is held now keeps it.
+						// reader made since is later, so merging with what is held now keeps it. A copy
+						// that replaces this one is not merged: the reader kept theirs out of the account.
 						const theirs =
-							held.contentHash === write.document.contentHash
+							!write.replace && held.contentHash === write.document.contentHash
 								? mergeDocument(
 										believedHere(syncFields(held), now()),
 										write.document,
