@@ -134,6 +134,29 @@ test.describe("creating a Share Link", () => {
 		await expect(box).toHaveValue("kept text");
 	});
 
+	test("a text changed while its link is being made leaves no link to the old one", async ({
+		page,
+	}) => {
+		await page.goto("/s");
+		const box = page.getByRole("textbox", { name: "Text to share" });
+		await box.fill(TEXT);
+		await box.evaluate((field: HTMLTextAreaElement) => {
+			field.form?.requestSubmit();
+			field.value = "Another text.";
+			field.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		// Long enough for the first link to have been made.
+		await page.waitForTimeout(1_000);
+		await expect(
+			page.getByRole("textbox", { name: "Share Link", exact: true }),
+		).toHaveCount(0);
+		await page.getByRole("button", { name: "Create Share Link" }).click();
+		const link = page.getByRole("textbox", { name: "Share Link", exact: true });
+		await expect(link).toHaveValue(/\/s#1\./);
+		const url = new URL(await link.inputValue());
+		expect(textOf(url.hash.slice(1))).toBe("Another text.");
+	});
+
 	test("states the size cap and refuses text over it", async ({ page }) => {
 		await page.goto("/s");
 		const box = page.getByRole("textbox", { name: "Text to share" });

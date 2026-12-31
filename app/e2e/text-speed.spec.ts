@@ -244,6 +244,27 @@ test("a Share Link created straight after pasting still carries the text's own s
 	).toHaveValue(/wpm=180/);
 });
 
+test("Reset all settings puts back a Usual Speed another tab set", async ({
+	page,
+	context,
+}) => {
+	await paste(page, NOVEL);
+	await page.getByRole("button", { name: "New text", exact: true }).click();
+	await paste(page, TEXTBOOK);
+	const other = await context.newPage();
+	await other.goto("/library");
+	await reopen(other, "Novel");
+	await nudge(other, 5);
+	await usualButton(other).click();
+	await expect(usualButton(other)).toHaveCount(0);
+
+	await settings(page);
+	await page.getByRole("button", { name: "Reset all settings" }).click();
+	await page.getByRole("button", { name: "Reset settings" }).click();
+	await paste(page, ESSAY);
+	await expect(speed(page)).toHaveText("250 WPM");
+});
+
 test("Set WPM with no text open sets the Usual Speed; in a text, that text's speed", async ({
 	page,
 }) => {
