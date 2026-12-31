@@ -45,7 +45,10 @@ function wordTimings(header: string | null, text: string): ClipWord[] {
 }
 
 const RETRY_AFTER_MS = 1000;
-/** Each covers one thing: how long a sentence waits to be sent, then how long its request takes. */
+/**
+ * Each covers one thing: how long a sentence waits to be sent, then how long its request takes.
+ * Together, the longest silence before a Device Voice takes over is about 45 s.
+ */
 const WAIT_MS = 20_000;
 /** Longer than the Worker's own 20 seconds, so audio it charges for is not given up on. */
 const REQUEST_MS = 25_000;
