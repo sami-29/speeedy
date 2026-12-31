@@ -223,13 +223,13 @@ export function createServerRenderer({
 			return { clip, sound, cached: false };
 		} finally {
 			const forget = () => from.making.delete(key);
-			if (saving) {
-				const stuck = setTimeout(forget, SAVE_MS);
-				void saving.then(() => {
-					clearTimeout(stuck);
-					forget();
-				});
-			} else forget();
+			// Once only: a sentence asked again after a stuck save is a new entry under the same key.
+			if (saving)
+				void Promise.race([
+					saving,
+					new Promise((resolve) => setTimeout(resolve, SAVE_MS)),
+				]).then(forget);
+			else forget();
 		}
 	}
 

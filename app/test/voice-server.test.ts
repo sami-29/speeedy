@@ -574,3 +574,36 @@ it("never sends the second half of a long sentence once the reader signs out", a
 	await expect(heard).rejects.toMatchObject({ message: "ended" });
 	expect(worker.sent).toEqual([head]);
 });
+
+it("keeps sharing a sentence asked again after its first save got stuck, when that save ends", async () => {
+	fakeClock();
+	try {
+		const saves: (() => void)[] = [];
+		const { worker, render } = await cappedReader({
+			...memoryAudioCache(),
+			put: () => new Promise<void>((resolve) => saves.push(resolve)),
+		});
+		const first = render("Slow.", 1);
+		await vi.waitFor(() => expect(worker.sent).toEqual(["Slow."]));
+		worker.finish();
+		await first;
+		await vi.advanceTimersByTimeAsync(10_000);
+		const second = render("Slow.", 1);
+		await vi.waitFor(() => expect(worker.sent).toEqual(["Slow.", "Slow."]));
+		// The first save ends late, while the second request is still being made.
+		saves[0]?.();
+		await vi.advanceTimersByTimeAsync(0);
+		let heard = false;
+		void render("Slow.", 1).then(() => {
+			heard = true;
+		});
+		await vi.waitFor(() => {
+			worker.finish();
+			expect(heard).toBe(true);
+		});
+		expect((await second).words).toHaveLength(1);
+		expect(worker.sent).toEqual(["Slow.", "Slow."]);
+	} finally {
+		realClock();
+	}
+});
