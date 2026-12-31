@@ -8,6 +8,7 @@ import {
 } from "#lib/reader/listen/voices.ts";
 import { canUseOnDeviceVoice, onDeviceVoice } from "#lib/voice/instance.ts";
 import { KOKORO_VOICE } from "#lib/voice/kokoro-speaker.ts";
+import { anyoneAgreed } from "#lib/voice/server-voice-consent.ts";
 import { serverVoice } from "#lib/voice/server-voices.ts";
 
 /** What Listen would choose a voice from. */
@@ -75,7 +76,7 @@ export async function listenVoice(language: string): Promise<boolean> {
 	const serverVoices =
 		code === "en" &&
 		serverVoice(picked) !== undefined &&
-		readJson(storage, "speeedy.server-voices") === true &&
+		anyoneAgreed(readJson(storage, "speeedy.server-voices")) &&
 		(await readFeature(fetch, "serverVoices")) === true;
 	let downloaded = false;
 	if (code === "en" && picked === KOKORO_VOICE.voiceURI) {

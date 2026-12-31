@@ -144,8 +144,17 @@ function cappedWorker(occupied: number) {
 	const statuses: number[] = [];
 	const finish: ((status: number) => void)[] = [];
 	let inFlight = occupied;
+	const answers: (() => Response)[] = [];
+	const bodies: unknown[] = [];
 	const fetcher: typeof fetch = async (_, init) => {
+		bodies.push(JSON.parse(String(init?.body)));
 		sent.push(JSON.parse(String(init?.body)).text);
+		const answer = answers.shift();
+		if (answer) {
+			const response = answer();
+			statuses.push(response.status);
+			return response;
+		}
 		if (inFlight >= 2) {
 			statuses.push(429);
 			return Response.json({ error: "too_many_in_flight" }, { status: 429 });
@@ -178,6 +187,9 @@ function cappedWorker(occupied: number) {
 		expire: () => finish.shift()?.(401),
 		/** Another tab's request ends. */
 		vacate: () => void inFlight--,
+		/** The next answers, in place of the usual ones. */
+		answers,
+		bodies,
 	};
 }
 
@@ -188,9 +200,11 @@ function cappedWorker(occupied: number) {
 async function cappedReader({
 	cache = memoryAudioCache(),
 	occupied = 0,
+	account,
 }: {
 	cache?: AudioCache;
 	occupied?: number;
+	account?: () => string | undefined;
 } = {}) {
 	const sound = fakeVoiceAudio();
 	await sound.audio.unlock();
@@ -201,6 +215,7 @@ async function cappedReader({
 		cache,
 		fetcher: worker.fetcher,
 		limiter: createLimiter(),
+		...(account ? { account } : {}),
 	});
 	return {
 		worker,
@@ -626,6 +641,109 @@ it("sends both halves of a long sentence before the sentence after it", async ()
 	expect((await heard).words).toHaveLength(2);
 	await vi.waitFor(() => expect(worker.sent.at(-1)).toBe("Next."));
 	worker.finish();
+});
+
+// Spec (c)1: the place a refusal frees goes back to the sentences asked first, not to the
+// sentence after them, nor to the second half of a long sentence's prefetched neighbour.
+it("keeps the sentences asked first ahead of a waiting one after a refusal", async () => {
+	const { worker, render } = await cappedReader({ occupied: 2 });
+	for (const text of ["One.", "Two.", "Three."])
+		render(text, 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.statuses).toEqual([429, 429]));
+	worker.vacate();
+	worker.vacate();
+	await vi.advanceTimersByTimeAsync(1000);
+	await vi.waitFor(() => expect(worker.sent).toHaveLength(4));
+	expect(worker.sent).toEqual(["One.", "Two.", "One.", "Two."]);
+	worker.finish();
+	await vi.waitFor(() => expect(worker.sent.at(-1)).toBe("Three."));
+	worker.finish();
+	worker.finish();
+});
+
+it("keeps both halves of a long sentence ahead of the next one after a refusal", async () => {
+	const { worker, queue } = await cappedReader({ occupied: 2 });
+	const head = `${"a".repeat(195)},`;
+	const tail = `${"b".repeat(220)}.`;
+	queue.prepare(`${head} ${tail}`, ["Next."], 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.statuses).toEqual([429, 429]));
+	worker.vacate();
+	worker.vacate();
+	await vi.advanceTimersByTimeAsync(1000);
+	await vi.waitFor(() => expect(worker.sent).toHaveLength(4));
+	expect(worker.sent.slice(2).sort()).toEqual([head, tail].sort());
+	worker.finish();
+	worker.finish();
+	await vi.waitFor(() => expect(worker.sent.at(-1)).toBe("Next."));
+	worker.finish();
+});
+
+// Security M1 and spec (c)2: a Worker that asks for a rest gets one, and the reader a Device
+// Voice meanwhile, with no request for each sentence.
+it("asks for nothing until the time the Worker gives, once it refuses for too many timeouts", async () => {
+	const { worker, render } = await cappedReader();
+	worker.answers.push(() =>
+		Response.json(
+			{ error: "too_many_timeouts" },
+			{ status: 429, headers: { "retry-after": "600" } },
+		),
+	);
+	await expect(render("One.", 1)).rejects.toThrow("busy");
+	await expect(render("Two.", 1)).rejects.toThrow("busy");
+	await vi.advanceTimersByTimeAsync(599_000);
+	await expect(render("Three.", 1)).rejects.toThrow("busy");
+	expect(worker.sent).toEqual(["One."]);
+	await vi.advanceTimersByTimeAsync(1000);
+	const four = render("Four.", 1);
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One.", "Four."]));
+	worker.finish();
+	expect((await four).words).toHaveLength(1);
+});
+
+it("rests a minute after the rate limiter refuses", async () => {
+	const { worker, render } = await cappedReader();
+	worker.answers.push(() =>
+		Response.json(
+			{ error: "too_many_requests" },
+			{ status: 429, headers: { "retry-after": "60" } },
+		),
+	);
+	await expect(render("One.", 1)).rejects.toThrow("busy");
+	await vi.advanceTimersByTimeAsync(59_000);
+	await expect(render("Two.", 1)).rejects.toThrow("busy");
+	expect(worker.sent).toEqual(["One."]);
+});
+
+// Security L3: the Worker can refuse a sentence asked under another Account.
+it("names the Account each sentence was asked under", async () => {
+	let signedIn: string | undefined = "acc_a";
+	const { worker, render } = await cappedReader({ account: () => signedIn });
+	const first = render("One.", 1);
+	signedIn = "acc_b";
+	const second = render("Two.", 1);
+	await vi.waitFor(() => expect(worker.sent).toHaveLength(2));
+	expect(worker.bodies).toEqual([
+		{ text: "One.", voice: "af_heart", speed: 1, account: "acc_a" },
+		{ text: "Two.", voice: "af_heart", speed: 1, account: "acc_b" },
+	]);
+	worker.finish();
+	worker.finish();
+	await Promise.all([first, second]);
+});
+
+it("never sends the sentences waiting behind one the Worker says another Account's cookie carried", async () => {
+	const { worker, render } = await cappedReader({ account: () => "acc_a" });
+	worker.answers.push(() =>
+		Response.json({ error: "account_changed" }, { status: 409 }),
+	);
+	const first = render("One.", 1);
+	first.catch(() => {});
+	const waiting = render("Two.", 1);
+	waiting.catch(() => {});
+	await expect(first).rejects.toMatchObject({ message: "ended" });
+	await expect(waiting).rejects.toMatchObject({ message: "ended" });
+	await vi.advanceTimersByTimeAsync(20);
+	expect(worker.sent).toEqual(["One."]);
 });
 
 it("waits out the pause after a refusal before the waiting sentences try", async () => {

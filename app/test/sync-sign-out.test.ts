@@ -430,7 +430,8 @@ describe("removing the saved voice audio on sign-out", () => {
 		expect(await audio.size()).toBe(0);
 	});
 
-	it("leaves the Library in place and says it could not remove it, when the audio will not clear", async () => {
+	// Standards 5: a stuck audio database is not "couldn't reach Speeedy".
+	it("leaves the Library in place and says the saved audio would not clear, when it will not", async () => {
 		const synced = (
 			await store.addDocument({
 				document: doc("synced"),
@@ -445,7 +446,7 @@ describe("removing the saved voice audio on sign-out", () => {
 			fetcher: pulling(server),
 			account: ME,
 		});
-		expect(result).toBe("unreachable");
+		expect(result).toBe("audio_stuck");
 		expect(await store.get(synced.id)).not.toBeNull();
 		// Not signing out: Sync may still write, as after any other failed removal.
 		await expect(store.applySync([], 0)).resolves.toBeUndefined();

@@ -1,78 +1,91 @@
 import { MAX_VOICE_IN_FLIGHT } from "@speeedy/contracts";
-import { expect, it, vi } from "vitest";
-import { createLimiter, sleep } from "../src/lib/voice/request-limiter.ts";
+import { afterEach, expect, it, vi } from "vitest";
+import { createInOrder } from "../src/lib/voice/in-order.ts";
+import { createLimiter } from "../src/lib/voice/request-limiter.ts";
 
-function fullSession() {
-	const { session } = createLimiter();
-	for (let i = 0; i < MAX_VOICE_IN_FLIGHT; i++) session.take();
-	return session;
+afterEach(() => vi.unstubAllGlobals());
+
+const open = () => new AbortController().signal;
+
+async function fullSignIn() {
+	const { current } = createLimiter();
+	for (let i = 0; i < MAX_VOICE_IN_FLIGHT; i++) await current.take(0, open());
+	return current;
 }
 
-it("forgets a sentence that stops waiting for a place", async () => {
-	const session = fullSession();
+it("forgets a sentence that stops waiting for a place, and gives the place to the next", async () => {
+	const requests = await fullSignIn();
 	const left = new AbortController();
-	const waiting = session.untilFreed(left.signal);
-	session.untilFreed(new AbortController().signal);
-	expect(session.waiting).toBe(2);
+	const leaving = requests.take(1, left.signal);
+	let next = false;
+	void requests.take(2, open()).then(() => {
+		next = true;
+	});
 	left.abort();
-	await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
-	expect(session.waiting).toBe(1);
+	await expect(leaving).rejects.toMatchObject({ name: "AbortError" });
+	requests.release();
+	await vi.waitFor(() => expect(next).toBe(true));
 });
 
-it("stops listening for an abort once a place frees", async () => {
-	const session = fullSession();
-	const signal = new AbortController().signal;
+it("stops listening for an abort once it holds a place", async () => {
+	const requests = await fullSignIn();
+	const signal = open();
 	const added = vi.spyOn(signal, "addEventListener");
 	const removed = vi.spyOn(signal, "removeEventListener");
-	const waiting = session.untilFreed(signal);
-	session.release();
+	const waiting = requests.take(1, signal);
+	requests.release();
 	await waiting;
 	expect(removed).toHaveBeenCalledWith("abort", added.mock.calls[0]?.[1]);
-	expect(session.waiting).toBe(0);
 });
 
-it("stops listening for an abort once a sleep ends", async () => {
-	vi.useFakeTimers();
-	try {
-		const signal = new AbortController().signal;
-		const added = vi.spyOn(signal, "addEventListener");
-		const removed = vi.spyOn(signal, "removeEventListener");
-		const slept = sleep(1000, signal);
-		await vi.advanceTimersByTimeAsync(1000);
-		await slept;
-		expect(removed).toHaveBeenCalledWith("abort", added.mock.calls[0]?.[1]);
-	} finally {
-		vi.useRealTimers();
-	}
+// Spec (c)1: a place freed after a refusal goes to the sentence asked first, not to whichever
+// sentence happened to be waiting when it freed.
+it("gives a freed place to the sentence asked first, whenever it got in line", async () => {
+	const requests = await fullSignIn();
+	const order: string[] = [];
+	const wait = (name: string, turn: number) =>
+		requests.take(turn, open()).then(() => order.push(name));
+	const next = wait("next", 3);
+	const later = wait("later", 3);
+	const heard = wait("heard", 1);
+	requests.release();
+	requests.release();
+	await Promise.all([heard, next]);
+	expect(order).toEqual(["heard", "next"]);
+	requests.release();
+	await later;
+	expect(order).toEqual(["heard", "next", "later"]);
 });
 
-it("clears a sleep's timer when it is cut short", async () => {
-	vi.useFakeTimers();
-	try {
-		const cut = new AbortController();
-		const slept = sleep(1000, cut.signal);
-		cut.abort();
-		await expect(slept).rejects.toMatchObject({ name: "AbortError" });
-		expect(vi.getTimerCount()).toBe(0);
-	} finally {
-		vi.useRealTimers();
-	}
-});
-
-it("ends the waiting sentences of a session once, and only while it is current", async () => {
+it("ends a Sign-in's requests once, and only while it is current", async () => {
 	const limiter = createLimiter();
-	const old = limiter.session;
+	const old = limiter.current;
 	limiter.end(old);
 	expect(old.ended.aborted).toBe(true);
-	const current = limiter.session;
+	const current = limiter.current;
 	expect(current).not.toBe(old);
 	limiter.end(old);
-	expect(limiter.session).toBe(current);
+	expect(limiter.current).toBe(current);
 	expect(current.ended.aborted).toBe(false);
 });
 
+// Security L3: a page in the back/forward cache cannot hear a sign-in change.
+it("ends the current Sign-in's requests when the page comes back from the back/forward cache", () => {
+	const page = new EventTarget();
+	vi.stubGlobal("addEventListener", page.addEventListener.bind(page));
+	const limiter = createLimiter();
+	const before = limiter.current;
+	page.dispatchEvent(
+		Object.assign(new Event("pageshow"), { persisted: false }),
+	);
+	expect(limiter.current).toBe(before);
+	page.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+	expect(before.ended.aborted).toBe(true);
+	expect(limiter.current).not.toBe(before);
+});
+
 it("settles work in the order it was asked, whatever order it finishes in", async () => {
-	const { inOrder } = createLimiter();
+	const inOrder = createInOrder();
 	let finishFirst = (_: string) => {};
 	const order: string[] = [];
 	const first = inOrder(

@@ -219,12 +219,12 @@ export function restartSync(): Promise<SyncGate> {
 /**
  * Sign-out's "Also remove my synced Library from this device": a last pass, then this page's
  * Sync and its downloads stop, and only once both are still does the Library go. Follow it
- * with the sign-out, or with `resumeSync` when that does not happen. `unreachable`: nothing
- * was removed, and Sync runs on.
+ * with the sign-out, or with `resumeSync` when that does not happen. `unreachable` or
+ * `audio_stuck`: nothing was removed, and Sync runs on.
  */
 export async function removeLibraryHere(
 	account: string,
-): Promise<RemovedLibrary | "unreachable"> {
+): Promise<RemovedLibrary | "unreachable" | "audio_stuck"> {
 	const last = await controller?.finish();
 	downloading?.cancel.abort();
 	await downloading?.run;
@@ -237,7 +237,7 @@ export async function removeLibraryHere(
 					clearVoiceAudio: () => voiceCache.clear(),
 					...(last?.status === "synced" ? { server: last.server } : {}),
 				}).catch(() => "unreachable" as const);
-	if (removed === "unreachable") void startOver();
+	if (removed === "unreachable" || removed === "audio_stuck") void startOver();
 	return removed;
 }
 

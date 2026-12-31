@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	AUDIO_CACHE_BYTES,
 	type AudioCache,
-	CLEARED_QUIET_MS,
 	createAudioCache,
 	memoryAudioCache,
 } from "../src/lib/voice/audio-cache.ts";
@@ -122,34 +121,36 @@ describe.each(handKinds)("Clearing the voice's audio (%s)", (_, make) => {
 		expect(await cache.size()).toBe(0);
 	});
 
-	it("drops a sentence whose save lands just after the clear", async () => {
+	// Security L1: no clock decides it, so a slow sign-out or a clock change cannot let one in.
+	it("drops a sentence asked before the clear, however late its save lands", async () => {
 		const time = handClock();
 		const cache = make(time);
+		await cache.startSaving();
 		await cache.clear();
-		time.advance(CLEARED_QUIET_MS - 1);
+		time.advance(24 * 60 * 60 * 1000);
 		await cache.put("late", clip(400));
 		expect(await cache.get("late")).toBeUndefined();
 		expect(await cache.size()).toBe(0);
 	});
 
-	it("saves again once the quiet time after the clear has passed", async () => {
-		const time = handClock();
-		const cache = make(time);
+	it("saves again once Listen opens a text after the clear", async () => {
+		const cache = make(handClock());
 		await cache.clear();
-		time.advance(CLEARED_QUIET_MS);
+		await cache.startSaving();
 		await cache.put("next", clip(400));
 		expect(await cache.get("next")).toBeDefined();
 		expect(await cache.size()).toBe(400);
 	});
 
 	it("can be cleared again and again", async () => {
-		const time = handClock();
-		const cache = make(time);
+		const cache = make(handClock());
 		await cache.clear();
 		await cache.clear();
-		time.advance(CLEARED_QUIET_MS);
+		await cache.startSaving();
 		await cache.put("a", clip(400));
 		await cache.clear();
+		expect(await cache.size()).toBe(0);
+		await cache.put("b", clip(400));
 		expect(await cache.size()).toBe(0);
 	});
 });
@@ -180,6 +181,29 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		expect(await here.get("late")).toBeUndefined();
 	});
 
+	it("keeps another tab's Listen from saving after the clear, until it opens a text again", async () => {
+		const name = fresh();
+		const here = createAudioCache({ name });
+		const other = createAudioCache({ name });
+		await other.startSaving();
+		await here.clear();
+		// Still on the text the clear was for, read by a Device Voice now.
+		await other.put("one", clip(400));
+		await other.put("two", clip(400));
+		expect(await here.size()).toBe(0);
+		await other.startSaving();
+		await other.put("three", clip(400));
+		expect(await here.get("three")).toBeDefined();
+	});
+
+	it("lets a tab that opened after the clear save", async () => {
+		const name = fresh();
+		await createAudioCache({ name }).clear();
+		const later = createAudioCache({ name });
+		await later.put("a", clip(400));
+		expect(await later.size()).toBe(400);
+	});
+
 	it("does not count its own bookkeeping as audio, or drop it to make room", async () => {
 		const time = handClock();
 		const cache = createAudioCache({
@@ -188,7 +212,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 			now: time.now,
 		});
 		await cache.clear();
-		time.advance(CLEARED_QUIET_MS);
+		await cache.startSaving();
 		await cache.put("a", clip(600));
 		await cache.put("b", clip(600));
 		expect(await cache.size()).toBe(600);

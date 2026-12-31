@@ -82,7 +82,7 @@ describe("Worker voice module: /api/voice/* (ticket 58)", () => {
 		expect(await exhausted.json()).toEqual({ error: "voice_hours_exhausted" });
 		vi.mocked(clock.now).mockReturnValue(reset);
 		expect((await speak()).status).toBe(200);
-		expect(await voiceUsage(cookie)).toEqual({
+		expect(await voiceUsage(cookie)).toMatchObject({
 			periodKey: `sub:${Date.UTC(2027, 0, 10, 12)}`,
 			usedSeconds: 3,
 			limitSeconds: 20 * 3600,
@@ -98,7 +98,7 @@ describe("Worker voice module: /api/voice/* (ticket 58)", () => {
 			.run();
 		for (const now of [NOW, PERIOD_END, PERIOD_END + 3 * 86_400_000 - 1]) {
 			vi.mocked(clock.now).mockReturnValue(now);
-			expect(await voiceUsage(cookie)).toEqual({
+			expect(await voiceUsage(cookie)).toMatchObject({
 				periodKey: `sub:${PERIOD_END}`,
 				usedSeconds: 72000,
 				limitSeconds: 72000,
@@ -107,7 +107,7 @@ describe("Worker voice module: /api/voice/* (ticket 58)", () => {
 
 		const renewedEnd = Date.UTC(2027, 1, 9, 12);
 		await setPeriodEnd(accountId, renewedEnd);
-		expect(await voiceUsage(cookie)).toEqual({
+		expect(await voiceUsage(cookie)).toMatchObject({
 			periodKey: `sub:${renewedEnd}`,
 			usedSeconds: 0,
 			limitSeconds: 72000,
@@ -169,7 +169,7 @@ describe("Worker voice module: /api/voice/* (ticket 58)", () => {
 	});
 
 	it("reserves, calls Modal with proxy-auth, streams audio, settles to X-Audio-Seconds, and exposes /api/voice/usage", async () => {
-		const { cookie } = await signIn("reader@example.com");
+		const { cookie, accountId } = await signIn("reader@example.com");
 		const modalCalls: {
 			key: string | null;
 			secret: string | null;
@@ -222,6 +222,8 @@ describe("Worker voice module: /api/voice/* (ticket 58)", () => {
 			usedSeconds: 3.5,
 			limitSeconds: 20 * 3600,
 			periodKey: `sub:${PERIOD_END}`,
+			// Listen asks under it, and keeps the reader's Server Voice consent with it.
+			account: accountId,
 		});
 		expect(
 			events.some(

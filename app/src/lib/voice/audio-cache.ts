@@ -1,5 +1,6 @@
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 import type { Clip, ClipWord } from "./clip.ts";
+import { TIMED_OUT, within } from "./within.ts";
 
 /** Shared across Device and Server Voices, every document and speed. */
 export const AUDIO_CACHE_BYTES = 500_000_000;
@@ -7,18 +8,16 @@ export const AUDIO_CACHE_BYTES = 500_000_000;
 /** The database the voice's audio is kept in. */
 export const AUDIO_CACHE_NAME = "speeedy-voice-audio";
 
-/**
- * After the audio is cleared, no clip is saved for this long, in any tab. A sentence whose
- * audio was still being made when the reader signed out would otherwise land in the emptied
- * cache, for the next person to find. Long enough for a sentence's request; the cost is that
- * nothing is kept for a few seconds after a sign-out.
- */
-export const CLEARED_QUIET_MS = 30_000;
-
 /** How long clearing waits on a database that does not answer before it gives up. */
 export const CLEAR_TIMEOUT_MS = 5_000;
 
-/** The `meta` record that says when the audio was last cleared, so every tab sees it. */
+/**
+ * The `meta` record that names the last clear, so every tab sees it. Each clear gives it a new
+ * generation. A page saves only while the generation is the one it last started saving under.
+ * Otherwise a sentence still being made at the sign-out, or one read by a Listen left open in
+ * another tab, would land in the emptied cache for the next person to find. No clock decides
+ * it, so a slow sign-out or a clock change cannot let one in (security L1).
+ */
 const CLEARED_KEY = "\u0000cleared";
 
 /**
@@ -34,9 +33,15 @@ type Store = {
 	/** Bytes of audio kept. */
 	size(): Promise<number>;
 	/**
-	 * Removes every clip, and keeps new ones out for `CLEARED_QUIET_MS`. Unlike the rest it
-	 * rejects when it cannot be sure the audio is gone (the database does not open or answer
-	 * within `CLEAR_TIMEOUT_MS`), because its caller must tell the reader.
+	 * Saves from here on follow the last clear. Listen calls it when it opens a text. Until the
+	 * first call a page follows the clear it found when it first opened the cache.
+	 */
+	startSaving(): Promise<void>;
+	/**
+	 * Removes every clip, and keeps this page and every other one from saving until it next
+	 * starts saving. Unlike the rest it rejects when it cannot be sure the audio is gone (the
+	 * database does not open or answer within `CLEAR_TIMEOUT_MS`), because its caller must tell
+	 * the reader.
 	 */
 	clear(): Promise<void>;
 };
@@ -77,7 +82,8 @@ export function memoryAudioCache(options: CacheOptions = {}): AudioCache {
 	const now = options.now ?? Date.now;
 	const kept = new Map<string, { clip: Stored; used: number }>();
 	let total = 0;
-	let clearedAt: number | undefined;
+	let generation = 0;
+	let saving = 0;
 	return audioCache({
 		async get(key) {
 			const found = kept.get(key);
@@ -87,9 +93,7 @@ export function memoryAudioCache(options: CacheOptions = {}): AudioCache {
 		},
 		async put(key, clip) {
 			const bytes = bytesOf(clip);
-			if (bytes > cap) return;
-			if (clearedAt !== undefined && now() - clearedAt < CLEARED_QUIET_MS)
-				return;
+			if (bytes > cap || saving !== generation) return;
 			const old = kept.get(key);
 			if (old) {
 				total -= bytesOf(old.clip);
@@ -107,10 +111,13 @@ export function memoryAudioCache(options: CacheOptions = {}): AudioCache {
 		async size() {
 			return total;
 		},
+		async startSaving() {
+			saving = generation;
+		},
 		async clear() {
 			kept.clear();
 			total = 0;
-			clearedAt = now();
+			generation++;
 		},
 	});
 }
@@ -124,7 +131,8 @@ interface AudioSchema extends DBSchema {
 	/** Each clip's size and when it was last played, small enough to scan on every put. */
 	meta: {
 		key: string;
-		value: { key: string; bytes: number; used: number };
+		/** `generation` only on the clear's own record. */
+		value: { key: string; bytes: number; used: number; generation?: string };
 		indexes: { byUsed: number };
 	};
 }
@@ -150,6 +158,16 @@ export function createAudioCache(
 			return undefined;
 		});
 		return opened;
+	};
+	/** The generation of the clear this page saves under, read when it first opens the cache. */
+	let saving: Promise<string | undefined> | undefined;
+	const generationNow = async (database: IDBPDatabase<AudioSchema>) =>
+		(await database.get("meta", CLEARED_KEY))?.generation;
+	const savingUnder = () => {
+		saving ??= db().then((database) =>
+			database ? generationNow(database) : undefined,
+		);
+		return saving;
 	};
 
 	return audioCache({
@@ -178,6 +196,7 @@ export function createAudioCache(
 			const bytes = bytesOf(clip);
 			if (bytes > cap) return;
 			try {
+				const under = await savingUnder();
 				const database = await db();
 				if (!database) return;
 				const tx = database.transaction(["clips", "meta"], "readwrite");
@@ -185,7 +204,7 @@ export function createAudioCache(
 				const clips = tx.objectStore("clips");
 				// Read inside this transaction, so a clear is either before it or after it.
 				const cleared = await meta.get(CLEARED_KEY);
-				if (cleared && now() - cleared.used < CLEARED_QUIET_MS) {
+				if (cleared?.generation !== under) {
 					await tx.done;
 					return;
 				}
@@ -219,9 +238,17 @@ export function createAudioCache(
 				return 0;
 			}
 		},
+		async startSaving() {
+			saving = db().then((database) =>
+				database ? generationNow(database) : undefined,
+			);
+			await saving.catch(() => undefined);
+		},
 		async clear() {
 			// Emptied, not deleted: a connection another tab holds open cannot block that.
 			if (typeof indexedDB === "undefined") return;
+			// Whatever is still being saved here waits for the next text Listen opens.
+			saving = Promise.resolve(undefined);
 			const emptied = (async () => {
 				const database = await db();
 				if (!database) throw new Error("The saved audio could not be opened.");
@@ -229,25 +256,22 @@ export function createAudioCache(
 				await Promise.all([
 					tx.objectStore("clips").clear(),
 					tx.objectStore("meta").clear(),
-					tx
-						.objectStore("meta")
-						.put({ key: CLEARED_KEY, bytes: 0, used: now() }),
+					tx.objectStore("meta").put({
+						key: CLEARED_KEY,
+						bytes: 0,
+						used: now(),
+						generation: crypto.randomUUID(),
+					}),
 					tx.done,
 				]);
 			})();
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			const stuck = new Promise<never>((_, reject) => {
-				timer = setTimeout(
-					() => reject(new Error("The saved audio did not answer in time.")),
-					options.clearTimeoutMs ?? CLEAR_TIMEOUT_MS,
-				);
-			});
-			try {
-				await Promise.race([emptied, stuck]);
-			} finally {
-				clearTimeout(timer);
-				emptied.catch(() => undefined);
-			}
+			emptied.catch(() => undefined);
+			const done = await within(
+				emptied,
+				options.clearTimeoutMs ?? CLEAR_TIMEOUT_MS,
+			);
+			if (done === TIMED_OUT)
+				throw new Error("The saved audio did not answer in time.");
 		},
 	});
 }

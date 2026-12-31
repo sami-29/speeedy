@@ -660,6 +660,8 @@ async function usage(request: Request, env: VoiceEnv): Promise<Response> {
 			usedSeconds: row?.used_seconds ?? 0,
 			limitSeconds,
 			periodKey,
+			// Listen sends it with each sentence, and keeps the Server Voice consent with it.
+			account: signedIn.account.id,
 		},
 		{ "set-cookie": signedIn.cookie },
 	);

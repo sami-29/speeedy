@@ -35,8 +35,9 @@ type Store = Pick<
  * Removes the signed-in Account's synced Library from this device. Call it while still signed
  * in, after a last pass, with the `server` state that pass ended on: what is safe to take. With
  * none (First sync still asks, say) it reads the account. `unreachable`: the account could not
- * be read (offline, or the session is another Account's), or the saved voice audio could not
- * be cleared (`clearVoiceAudio` rejected), and nothing was removed.
+ * be read (offline, or the session is another Account's), and nothing was removed.
+ * `audio_stuck`: this device's saved voice audio could not be cleared (`clearVoiceAudio`
+ * rejected), and nothing was removed.
  */
 export async function removeSyncedLibrary({
 	store,
@@ -51,7 +52,7 @@ export async function removeSyncedLibrary({
 	server?: ServerState;
 	/** Empties the voice's saved audio. Rejects when it cannot be sure it is gone. */
 	clearVoiceAudio: () => Promise<void>;
-}): Promise<RemovedLibrary | "unreachable"> {
+}): Promise<RemovedLibrary | "unreachable" | "audio_stuck"> {
 	let held = server;
 	if (held === undefined) {
 		const pulled = await pullAll(fetcher, null);
@@ -63,7 +64,7 @@ export async function removeSyncedLibrary({
 	try {
 		await clearVoiceAudio();
 	} catch {
-		return "unreachable";
+		return "audio_stuck";
 	}
 	// From here until the session ends, no tab's Sync lists any of it again.
 	await store.beginSignOut();

@@ -42,6 +42,11 @@ import {
 	createServerSpeaker,
 	type VoiceStatus,
 } from "#lib/voice/server-speaker.ts";
+import {
+	answered,
+	consentFor,
+	noticeHidden,
+} from "#lib/voice/server-voice-consent.ts";
 import { serverVoice, serverVoices } from "#lib/voice/server-voices.ts";
 import { readVoiceHours, type VoiceHours } from "#lib/voice/voice-hours.ts";
 import { deviceStorage, readJson, writeJson } from "../device-storage.ts";
@@ -198,9 +203,11 @@ const sampleVoices = sample
 let sampleChoice = $state<string | null>(sampleVoices[0]?.voiceURI ?? null);
 const consentKey = "speeedy.server-voices";
 const code = $derived(baseLanguage(language));
-let consent = $state(readJson(storage, consentKey));
+let consent = $state<unknown>(readJson(storage, consentKey));
 let pending = $state<string>();
 let plus = $state(false);
+/** Who is signed in, once the Voice Hours read says. Sentences and consent go with it. */
+let account = $state<string>();
 /** The plan's Voice Hours limit, extra hours included: the "used up" note names it. */
 let planHours = $state(0);
 let hours = $state.raw<VoiceHours>();
@@ -209,7 +216,15 @@ let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
 async function refreshHours() {
 	const current = await readVoiceHours();
-	if (current) hours = current;
+	if (!current) return;
+	hours = current;
+	account = current.account;
+	// An answer given before consent was tied to an Account is tied to this one.
+	const read = consentFor(consent, account);
+	if (read.stored !== consent) {
+		consent = read.stored;
+		writeJson(storage, consentKey, consent);
+	}
 }
 
 // A burst of short sentences needs one meter update, after outstanding reservations settle.
@@ -222,6 +237,9 @@ function scheduleRefresh() {
 }
 
 onMount(() => {
+	// Saved audio follows the last clear from this text on. A Listen open when the synced
+	// Library was removed saves nothing more of it (security L1).
+	void voiceCache.startSaving();
 	if (sample || code !== "en") return;
 	let asked = 0;
 	const readServerPlan = () => {
@@ -235,9 +253,14 @@ onMount(() => {
 	};
 	readServerPlan();
 	// Signed in or out here or in another tab: Server Voices follow the Account signed in now.
+	// Listen stops, so the next Account's Voice Hours pay only for what its reader plays, and
+	// its own consent is read before its text goes anywhere (security L2).
 	const stopListening = onSignedInChange(() => {
+		engine.pause();
 		plus = false;
 		hours = undefined;
+		account = undefined;
+		pending = undefined;
 		readServerPlan();
 	});
 	return () => {
@@ -247,10 +270,9 @@ onMount(() => {
 	};
 });
 
+const agreed = $derived(consentFor(consent, account).agreed);
 const selectedServer = $derived(
-	plus && consent === true && code === "en"
-		? serverVoice(prefs.voices.en)
-		: undefined,
+	plus && agreed && code === "en" ? serverVoice(prefs.voices.en) : undefined,
 );
 const canSpeak = $derived(
 	Boolean(speech || sampleVoices.length || selectedServer),
@@ -480,6 +502,7 @@ function speakerFor(
 							cache: voiceCache,
 							voice: remote.id,
 							onUsageChange: scheduleRefresh,
+							account: () => untrack(() => account),
 						}),
 					}),
 				};
@@ -694,7 +717,7 @@ function chooseVoice(uri: string | undefined) {
 	pending = undefined;
 	if (serverVoice(uri)) {
 		if (!plus || code !== "en") return;
-		if (consent !== true) {
+		if (!agreed) {
 			pending = uri;
 			return;
 		}
@@ -723,8 +746,8 @@ function keepPrefs(next: ListenPrefs) {
 function answerConsent(allow: boolean) {
 	const uri = pending;
 	pending = undefined;
-	consent = allow;
-	writeJson(storage, consentKey, allow);
+	consent = answered(consent, account, allow);
+	writeJson(storage, consentKey, consent);
 	if (allow) chooseVoice(uri);
 }
 
@@ -780,7 +803,7 @@ function changeRate(direction: 1 | -1) {
 			{hours}
 			{serverNote}
 			{pending}
-			showNotice={consent !== false}
+			showNotice={!noticeHidden(consent)}
 			onconsent={answerConsent}
 			selected={choice.voice}
 			rate={prefs.rate}

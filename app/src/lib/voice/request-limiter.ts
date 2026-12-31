@@ -2,115 +2,117 @@ import { MAX_VOICE_IN_FLIGHT } from "@speeedy/contracts";
 import { onSignedInChange } from "../account/signed-in.ts";
 
 /**
- * The signed-in Account's Server Voice requests in one session. A sentence belongs to the
- * session it was asked for in, and is sent on that session's cookie only: a sign-in, a sign-out
- * or a refused session ends it, and with it every sentence still waiting for a place.
+ * The Server Voice requests of one Sign-in on this device. A sentence belongs to the Sign-in it
+ * was asked under, and is sent on that Sign-in's cookie only: a sign-in, a sign-out or a refused
+ * Sign-in ends it, and with it every sentence still waiting for a place.
  */
-export type Session<T> = {
+export type SignInRequests<T> = {
 	ended: AbortSignal;
 	/** Sentences being made or saved, by key, so a second reader of one shares its request. */
 	making: Map<string, Promise<T>>;
-	/** Every place is taken: the Worker would refuse another request. */
-	readonly full: boolean;
-	/** How many sentences are waiting for a place. */
-	readonly waiting: number;
-	take(): void;
+	/**
+	 * Until this time (`Date.now`) the Worker has asked not to be asked: sentences go to a
+	 * Device Voice without a request.
+	 */
+	restingUntil: number;
+	/**
+	 * Resolves once this caller holds a place. Places go out by `turn`, lowest first, and in the
+	 * order asked within a turn. Rejects when `signal` aborts, and then holds no place.
+	 */
+	take(turn: number, signal: AbortSignal): Promise<void>;
+	/** Gives up a place: to the first sentence in line, if one is waiting. */
 	release(): void;
-	/** Resolves when a request ends, so a place may be free. Rejects when `signal` aborts. */
-	untilFreed(signal: AbortSignal): Promise<void>;
+	/**
+	 * No place goes out for `ms`: the Worker refused a request because another tab or device
+	 * holds the Account's places, and would refuse the next one too. Then the line is served
+	 * in its order, so the refused sentence, back in line at once, keeps its turn.
+	 */
+	pause(ms: number): void;
 };
 
 export type Limiter<T> = {
-	readonly session: Session<T>;
-	/** Ends `ended`, if it is still the current session. */
-	end(ended: Session<T>): void;
-	/** Settles with `work`, but never before the work passed in ahead of it. */
-	inOrder<W>(work: Promise<W>): Promise<W>;
+	readonly current: SignInRequests<T>;
+	/** Ends `ended`, if it is still the current Sign-in's. */
+	end(ended: SignInRequests<T>): void;
 };
 
-/** A new session, and the way to end it. */
-function newSession<T>(): [Session<T>, () => void] {
+/** A new Sign-in's requests, and the way to end them. */
+function newSignIn<T>(): [SignInRequests<T>, () => void] {
 	const controller = new AbortController();
-	const waiting = new Set<() => void>();
-	let inFlight = 0;
-	const session: Session<T> = {
+	const line: { turn: number; grant: () => void }[] = [];
+	let held = 0;
+	let pause: ReturnType<typeof setTimeout> | undefined;
+	const serve = () => {
+		while (pause === undefined && held < MAX_VOICE_IN_FLIGHT) {
+			const next = line.shift();
+			if (!next) return;
+			held++;
+			next.grant();
+		}
+	};
+	const requests: SignInRequests<T> = {
 		ended: controller.signal,
 		making: new Map(),
-		get full() {
-			return inFlight >= MAX_VOICE_IN_FLIGHT;
-		},
-		get waiting() {
-			return waiting.size;
-		},
-		take() {
-			inFlight++;
-		},
-		release() {
-			inFlight--;
-			const woken = [...waiting];
-			waiting.clear();
-			for (const wake of woken) wake();
-		},
-		untilFreed(signal) {
+		restingUntil: 0,
+		take(turn, signal) {
+			signal.throwIfAborted();
+			if (pause === undefined && held < MAX_VOICE_IN_FLIGHT) {
+				held++;
+				return Promise.resolve();
+			}
 			return new Promise((resolve, reject) => {
-				signal.throwIfAborted();
-				const wake = () => {
-					signal.removeEventListener("abort", stop);
-					resolve();
+				const waiting = {
+					turn,
+					grant: () => {
+						signal.removeEventListener("abort", stop);
+						resolve();
+					},
 				};
 				const stop = () => {
-					waiting.delete(wake);
+					line.splice(line.indexOf(waiting), 1);
 					reject(signal.reason);
 				};
-				waiting.add(wake);
+				const after = line.findIndex((each) => each.turn > turn);
+				line.splice(after === -1 ? line.length : after, 0, waiting);
 				signal.addEventListener("abort", stop, { once: true });
 			});
 		},
+		release() {
+			held--;
+			serve();
+		},
+		pause(ms) {
+			clearTimeout(pause);
+			pause = setTimeout(() => {
+				pause = undefined;
+				serve();
+			}, ms);
+		},
 	};
-	return [session, () => controller.abort(new Error("ended"))];
+	return [requests, () => controller.abort(new Error("ended"))];
 }
 
-/** One per Account on this device: the voice renderers share it. Ends its session on every sign-in change. */
+/**
+ * One per Account on this device: the voice renderers share it. Ends the current Sign-in's
+ * requests on every sign-in change, and when the page comes back from the back/forward cache,
+ * where it could not hear one.
+ */
 export function createLimiter<T>(): Limiter<T> {
-	let [session, endSession] = newSession<T>();
-	let last: Promise<unknown> = Promise.resolve();
+	let [current, endCurrent] = newSignIn<T>();
 	const limiter: Limiter<T> = {
-		get session() {
-			return session;
+		get current() {
+			return current;
 		},
 		end(ended) {
-			if (ended !== session) return;
-			const endIt = endSession;
-			[session, endSession] = newSession();
+			if (ended !== current) return;
+			const endIt = endCurrent;
+			[current, endCurrent] = newSignIn();
 			endIt();
 		},
-		inOrder(work) {
-			const before = last;
-			// Never rejects: one failed step would otherwise fail every step asked after it,
-			// and Server Voice would stop for the rest of the page's life.
-			last = work.then(
-				() => before,
-				() => before,
-			);
-			return last.then(() => work);
-		},
 	};
-	onSignedInChange(() => limiter.end(session));
-	return limiter;
-}
-
-/** Resolves after `ms`. Rejects when `signal` aborts. */
-export function sleep(ms: number, signal: AbortSignal): Promise<void> {
-	return new Promise((resolve, reject) => {
-		signal.throwIfAborted();
-		const stop = () => {
-			clearTimeout(timer);
-			reject(signal.reason);
-		};
-		const timer = setTimeout(() => {
-			signal.removeEventListener("abort", stop);
-			resolve();
-		}, ms);
-		signal.addEventListener("abort", stop, { once: true });
+	onSignedInChange(() => limiter.end(current));
+	globalThis.addEventListener?.("pageshow", (event) => {
+		if ((event as PageTransitionEvent).persisted) limiter.end(current);
 	});
+	return limiter;
 }

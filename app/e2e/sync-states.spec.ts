@@ -188,11 +188,15 @@ test("a device signed out from elsewhere says so, with a way back in", async ({
 	await expect(line.getByRole("link", { name: "Sign in" })).toBeVisible();
 });
 
-/** Once the session ends, the account no longer answers this browser. */
-async function signOutEnds(page: Page) {
+/**
+ * Once the session ends, the account no longer answers this browser. `meanwhile` runs while
+ * the sign-out request is on its way.
+ */
+async function signOutEnds(page: Page, meanwhile?: () => Promise<void>) {
 	const signOuts: unknown[] = [];
 	await page.route("**/api/auth/sign-out", async (route) => {
 		signOuts.push(route.request().postDataJSON());
+		await meanwhile?.();
 		await page.unroute("**/api/auth/sign-ins");
 		await page.unroute("**/api/sync/consent");
 		await page.unroute("**/api/sync/pull");
@@ -302,7 +306,8 @@ test("signing out can remove the synced Library from this device", async ({
 	page,
 }) => {
 	await syncing(page, { pulls: [[200, await pullAnswer([await record()])]] });
-	const signOuts = await signOutEnds(page);
+	// Security L1: a Listen in another tab saves a sentence while the sign-out is on its way.
+	const signOuts = await signOutEnds(page, () => saveVoiceAudio(page));
 	await openHydrated(page, "/library");
 	await expect(
 		page.getByTestId("recent-card").filter({ hasText: TITLE }),
@@ -322,7 +327,8 @@ test("signing out can remove the synced Library from this device", async ({
 		"Signed out. Your synced Library is removed from this device and stays in your account.",
 	);
 	expect(signOuts).toHaveLength(1);
-	expect(await savedClips(page)).toBe(0);
+	// Cleared again once the session has ended.
+	await expect.poll(() => savedClips(page)).toBe(0);
 
 	await openHydrated(page, "/library");
 	await expect(

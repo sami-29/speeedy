@@ -6,13 +6,14 @@ import {
 	type Render,
 	splitSentence,
 } from "./clip.ts";
+import { createInOrder } from "./in-order.ts";
 import type { VoiceAudio } from "./kokoro-speaker.ts";
 import {
 	createLimiter,
 	type Limiter,
-	type Session,
-	sleep,
+	type SignInRequests,
 } from "./request-limiter.ts";
+import { TIMED_OUT, within } from "./within.ts";
 
 type Options = {
 	audio: VoiceAudio;
@@ -20,7 +21,12 @@ type Options = {
 	voice: string;
 	fetcher?: typeof fetch;
 	onUsageChange?: () => void;
-	/** The Account's places and sessions. Renderers share one unless a test brings its own. */
+	/**
+	 * The Account signed in, as far as this page knows, read when each sentence is asked for.
+	 * The Worker refuses the sentence if its cookie is another Account's. Undefined: not known.
+	 */
+	account?: () => string | undefined;
+	/** The Account's places and Sign-ins. Renderers share one unless a test brings its own. */
 	limiter?: Limiter<Made | undefined>;
 };
 
@@ -56,6 +62,8 @@ const REQUEST_MS = 25_000;
 const READ_MS = 2000;
 /** A save still going after this is stuck: its sentence, decoded audio and all, is let go. */
 const SAVE_MS = 10_000;
+/** Without a retry-after of its own, how long a Worker that asked for a rest gets one. */
+const REST_MS = 60_000;
 
 /** A sentence made or read back. Undefined in `making` if the Worker refused it. */
 type Made = {
@@ -64,27 +72,19 @@ type Made = {
 	cached: boolean;
 };
 
-type From = Session<Made | undefined>;
+type Requests = SignInRequests<Made | undefined>;
 
-const TIMED_OUT = Symbol("timed out");
+/** How a sentence was asked for. Both halves of a long one share it. */
+type Asked = {
+	/** Lower goes first for a place: the order sentences were asked in. */
+	turn: number;
+	/** The Account it was asked under, if the page knew. */
+	account: string | undefined;
+	speed: number;
+};
 
-/** `work`, or `TIMED_OUT` if it takes longer than `ms`. The timer does not outlive the race. */
-async function within<T>(
-	work: Promise<T>,
-	ms: number,
-): Promise<T | typeof TIMED_OUT> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	try {
-		return await Promise.race([
-			work,
-			new Promise<typeof TIMED_OUT>((resolve) => {
-				timer = setTimeout(() => resolve(TIMED_OUT), ms);
-			}),
-		]);
-	} finally {
-		clearTimeout(timer);
-	}
-}
+/** One sentence, or one half of a long one, as it is sent. */
+type Sentence = Asked & { key: string; text: string };
 
 let shared: Limiter<Made | undefined> | undefined;
 
@@ -92,6 +92,15 @@ let shared: Limiter<Made | undefined> | undefined;
 function sharedLimiter() {
 	shared ??= createLimiter();
 	return shared;
+}
+
+/** Hashes can finish out of order: keys come in the order asked, across every renderer. */
+const hashedInOrder = createInOrder();
+let turns = 0;
+
+/** A Worker that said to wait sees no request until then. */
+function rested(requests: Requests) {
+	if (Date.now() < requests.restingUntil) throw new Error("busy");
 }
 
 /**
@@ -108,11 +117,12 @@ export function createServerRenderer({
 	voice,
 	fetcher = fetch,
 	onUsageChange,
+	account,
 	limiter = sharedLimiter(),
 }: Options): Render {
-	/** Hashes can finish out of order. Keys come in the order asked, so the sentence being heard is first in line. */
+	/** The sentence being heard is asked for first, so it is first in line for a place. */
 	async function keyFor(text: string, speed: number) {
-		const hash = await limiter.inOrder(
+		const hash = await hashedInOrder(
 			crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
 		);
 		return `server|${voice}|${speed}|${btoa(String.fromCharCode(...new Uint8Array(hash)))}`;
@@ -153,21 +163,27 @@ export function createServerRenderer({
 
 	/** Undefined if another tab or device, or this one before a reload, holds both places. */
 	async function send(
-		from: From,
-		text: string,
-		speed: number,
+		requests: Requests,
+		{ text, speed, account }: Sentence,
 	): Promise<Encoded | undefined> {
-		// The saved audio was read since the sentence was asked for: the session may be over.
-		from.ended.throwIfAborted();
+		// The saved audio was read since the sentence was asked for: the Sign-in may be over, or
+		// the Worker may have asked for a rest meanwhile.
+		requests.ended.throwIfAborted();
+		rested(requests);
 		const response = await fetcher("/api/voice/speak", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ text, voice, speed }),
+			body: JSON.stringify({ text, voice, speed, account }),
 			signal: AbortSignal.timeout(REQUEST_MS),
 		});
-		if (response.status === 401 || response.status === 403) {
-			// The next session's cookie must not carry what is waiting.
-			limiter.end(from);
+		if (
+			response.status === 401 ||
+			response.status === 403 ||
+			response.status === 409
+		) {
+			// Signed out, or the cookie is another Account's: the next Sign-in's cookie must not
+			// carry what is waiting.
+			limiter.end(requests);
 			throw new Error("ended");
 		}
 		if (response.status === 429) {
@@ -177,6 +193,15 @@ export function createServerRenderer({
 				throw new Error("cap");
 			}
 			if (error === "too_many_in_flight") return undefined;
+			const wait = response.headers.get("retry-after");
+			if (wait !== null) {
+				// Too many timeouts or calls: no request until the Worker's time is up, so a
+				// Device Voice reads on without one for each sentence.
+				const seconds = Number(wait);
+				requests.restingUntil =
+					Date.now() +
+					(Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : REST_MS);
+			}
 		}
 		if (!response.ok) throw new Error("busy");
 		onUsageChange?.();
@@ -186,36 +211,35 @@ export function createServerRenderer({
 		};
 	}
 
+	/** Makes `sentence` in the place its caller holds, and gives the place up. */
 	async function make(
-		from: From,
-		key: string,
-		text: string,
-		speed: number,
+		requests: Requests,
+		sentence: Sentence,
 	): Promise<Made | undefined> {
 		let saving: Promise<void> | undefined;
 		let refused = false;
-		from.take();
 		try {
 			let clip: Encoded | undefined;
 			try {
 				// The request it waited for may have been for this sentence.
-				const landed = await kept(key);
+				const landed = await kept(sentence.key);
 				if (landed) return landed;
-				clip = await send(from, text, speed);
+				clip = await send(requests, sentence);
 				refused = !clip;
 			} finally {
-				// Refused: the place is another tab's for now, and a sentence woken at once would be
-				// refused too. It is given back when this one tries again.
-				if (refused) setTimeout(() => from.release(), RETRY_AFTER_MS);
-				else from.release();
+				// Refused: the places are another tab's for now, and a sentence sent at once would
+				// be refused too. After a second they go out in the order sentences were asked:
+				// this one, back in line at once, before any asked after it (spec c1).
+				if (refused) requests.pause(RETRY_AFTER_MS);
+				requests.release();
 			}
 			if (!clip) return undefined;
 			const sound = await decode(clip);
 			// The reader does not wait for the save, and a failed one costs only a later replay.
-			saving = cache.put(key, clip).catch(() => {});
+			saving = cache.put(sentence.key, clip).catch(() => {});
 			return { clip, sound, cached: false };
 		} finally {
-			const forget = () => from.making.delete(key);
+			const forget = () => requests.making.delete(sentence.key);
 			// Once only: a sentence asked again after a stuck save is a new entry under the same key.
 			if (saving) void within(saving, SAVE_MS).then(forget);
 			else forget();
@@ -223,44 +247,50 @@ export function createServerRenderer({
 	}
 
 	async function request(
-		from: From,
-		key: string,
-		text: string,
-		speed: number,
+		requests: Requests,
+		sentence: Sentence,
 		signal?: AbortSignal,
 	): Promise<Made> {
 		signal?.throwIfAborted();
 		if (globalThis.navigator?.onLine === false) throw new Error("offline");
+		rested(requests);
 		const timeout = AbortSignal.timeout(WAIT_MS);
 		const unsent = AbortSignal.any(
-			signal ? [from.ended, signal, timeout] : [from.ended, timeout],
+			signal ? [requests.ended, signal, timeout] : [requests.ended, timeout],
 		);
 		for (;;) {
 			unsent.throwIfAborted();
-			let made = from.making.get(key);
+			let made = requests.making.get(sentence.key);
 			if (!made) {
-				if (from.full) {
-					await from.untilFreed(unsent);
-					continue;
+				await requests.take(sentence.turn, unsent);
+				// Given a place just as it stopped waiting, or another reader of this sentence
+				// started it meanwhile: the place goes on to the next in line.
+				made = unsent.aborted ? undefined : requests.making.get(sentence.key);
+				if (unsent.aborted || made) requests.release();
+				unsent.throwIfAborted();
+				if (!made) {
+					made = make(requests, sentence);
+					requests.making.set(sentence.key, made);
 				}
-				made = make(from, key, text, speed);
-				from.making.set(key, made);
 			}
+			// Declined on purpose (review of tickets 120-123, spec a1 and a2): a sentence that
+			// joins another reader's request keeps its own 20 s wait running and shares that
+			// request's outcome, even when it joined late. A request of its own would charge
+			// the Account twice for one sentence.
 			const result = await made;
 			if (result) return result;
-			await sleep(RETRY_AFTER_MS, unsent);
 		}
 	}
 
-	/** All of a sentence, both halves of a long one too, goes out in the session it was asked in. */
+	/** All of a sentence, both halves of a long one too, goes out under the Sign-in it was asked under. */
 	async function speak(
-		from: From,
+		requests: Requests,
+		asked: Asked,
 		text: string,
-		speed: number,
 		signal?: AbortSignal,
 	): ReturnType<Render> {
 		signal?.throwIfAborted();
-		from.ended.throwIfAborted();
+		requests.ended.throwIfAborted();
 		if (text.length > 400) {
 			const halves = splitSentence(text);
 			if (halves) {
@@ -273,8 +303,8 @@ export function createServerRenderer({
 					: failed.signal;
 				try {
 					const [first, second] = await Promise.all([
-						speak(from, head.trimEnd(), speed, halfSignal),
-						speak(from, tail, speed, halfSignal),
+						speak(requests, asked, head.trimEnd(), halfSignal),
+						speak(requests, asked, tail, halfSignal),
 					]);
 					return {
 						...joinClips(first, second, head.length),
@@ -287,10 +317,10 @@ export function createServerRenderer({
 			}
 			if (text.length > 500) throw new Error("Word too long");
 		}
-		const key = await keyFor(text, speed);
+		const key = await keyFor(text, asked.speed);
 		const { clip, sound, cached } =
-			(from.making.has(key) ? undefined : await kept(key)) ??
-			(await request(from, key, text, speed, signal));
+			(requests.making.has(key) ? undefined : await kept(key)) ??
+			(await request(requests, { ...asked, key, text }, signal));
 		return {
 			...sound,
 			words: clip.words,
@@ -300,6 +330,11 @@ export function createServerRenderer({
 	}
 
 	const render: Render = (text, speed, signal) =>
-		speak(limiter.session, text, speed, signal);
+		speak(
+			limiter.current,
+			{ turn: ++turns, account: account?.(), speed },
+			text,
+			signal,
+		);
 	return render;
 }
