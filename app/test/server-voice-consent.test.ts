@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 import {
 	answered,
-	anyoneAgreed,
 	consentFor,
 	noticeHidden,
 } from "../src/lib/voice/server-voice-consent.ts";
@@ -42,11 +41,4 @@ it("keeps every Account that agreed, and drops only the one that declines", () =
 it("reads anything else as not asked yet", () => {
 	for (const stored of [undefined, null, "yes", 1, { accounts: "acc_a" }])
 		expect(consentFor(stored, "acc_a").agreed).toBe(false);
-});
-
-it("tells Training whether anyone here agreed, without knowing who is signed in", () => {
-	expect(anyoneAgreed(true)).toBe(true);
-	expect(anyoneAgreed({ accounts: ["acc_a"] })).toBe(true);
-	expect(anyoneAgreed({ accounts: [], declined: true })).toBe(false);
-	expect(anyoneAgreed(false)).toBe(false);
 });

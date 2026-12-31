@@ -409,7 +409,7 @@ it("removes what the last pass found synced, without reading the account again",
 describe("removing the saved voice audio on sign-out", () => {
 	const savedAudio = async () => {
 		const audio = memoryAudioCache();
-		await audio.put("sentence", {
+		await audio.saver()("sentence", {
 			samples: new Float32Array(10),
 			sampleRate: 24_000,
 			words: [],

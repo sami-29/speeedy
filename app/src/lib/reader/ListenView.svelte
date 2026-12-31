@@ -217,18 +217,20 @@ let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 /** Counts sign-in changes, so a read that began before one is dropped. */
 let signIns = 0;
 
+/** What this device keeps now, or this page's own copy where storage is blocked. */
+const keptConsent = () => readJson(storage, consentKey) ?? consent;
+
 async function refreshHours() {
 	const before = signIns;
 	const current = await readVoiceHours();
 	if (!current || before !== signIns) return;
 	hours = current;
 	account = current.account;
-	// An answer given before consent was tied to an Account is tied to this one.
-	const read = consentFor(consent, account);
-	if (read.stored !== consent) {
-		consent = read.stored;
-		writeJson(storage, consentKey, consent);
-	}
+	// An answer given before consent was tied to an Account is tied to this one. Read again:
+	// another tab may have tied it to the Account signed in before.
+	const kept = keptConsent();
+	consent = consentFor(kept, account).stored;
+	if (consent !== kept) writeJson(storage, consentKey, consent);
 }
 
 // A burst of short sentences needs one meter update, after outstanding reservations settle.
@@ -748,12 +750,26 @@ function keepPrefs(next: ListenPrefs) {
 		.catch(() => undefined);
 }
 
-function answerConsent(allow: boolean) {
+/**
+ * The answer is the Account's, so it is kept only once this page knows whose it is. Until then
+ * a Device Voice reads.
+ */
+async function answerConsent(allow: boolean) {
 	const uri = pending;
 	pending = undefined;
-	consent = answered(consent, account, allow);
+	const before = signIns;
+	const asked = voiceChoices;
+	if (account === undefined) await refreshHours();
+	// Signed in or out meanwhile: the next Account is asked for itself.
+	if (gone || before !== signIns) return;
+	if (account === undefined) {
+		// Voice Hours could not be read. The question stays for another try.
+		if (allow && asked === voiceChoices) pending = uri;
+		return;
+	}
+	consent = answered(keptConsent(), account, allow);
 	writeJson(storage, consentKey, consent);
-	if (allow) chooseVoice(uri);
+	if (allow && asked === voiceChoices) chooseVoice(uri);
 }
 
 /** The reader agreed to the download: fetch the voice, then read with it. */

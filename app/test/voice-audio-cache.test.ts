@@ -32,7 +32,7 @@ const kinds: [string, (cap: number) => AudioCache][] = [
 describe.each(kinds)("The voice's audio cache (%s)", (_, make) => {
 	it("gives back the audio and word times it was given", async () => {
 		const cache = make(10_000);
-		await cache.put("a", clip(400, 7));
+		await cache.saver()("a", clip(400, 7));
 		const back = await cache.get("a");
 		expect(back?.samples.length).toBe(100);
 		expect(back?.samples[99]).toBe(7);
@@ -43,9 +43,9 @@ describe.each(kinds)("The voice's audio cache (%s)", (_, make) => {
 
 	it("drops the oldest clips first to stay under its cap", async () => {
 		const cache = make(2_500);
-		await cache.put("a", clip(1_000));
-		await cache.put("b", clip(1_000));
-		await cache.put("c", clip(1_000));
+		await cache.saver()("a", clip(1_000));
+		await cache.saver()("b", clip(1_000));
+		await cache.saver()("c", clip(1_000));
 		expect(await cache.get("a")).toBeUndefined();
 		expect(await cache.get("b")).toBeDefined();
 		expect(await cache.get("c")).toBeDefined();
@@ -54,26 +54,26 @@ describe.each(kinds)("The voice's audio cache (%s)", (_, make) => {
 
 	it("counts a clip played again as new, so the one left unplayed goes first", async () => {
 		const cache = make(2_500);
-		await cache.put("a", clip(1_000));
-		await cache.put("b", clip(1_000));
+		await cache.saver()("a", clip(1_000));
+		await cache.saver()("b", clip(1_000));
 		await cache.get("a");
-		await cache.put("c", clip(1_000));
+		await cache.saver()("c", clip(1_000));
 		expect(await cache.get("a")).toBeDefined();
 		expect(await cache.get("b")).toBeUndefined();
 	});
 
 	it("keeps nothing bigger than the whole cap", async () => {
 		const cache = make(1_000);
-		await cache.put("a", clip(400));
-		await cache.put("huge", clip(4_000));
+		await cache.saver()("a", clip(400));
+		await cache.saver()("huge", clip(4_000));
 		expect(await cache.get("huge")).toBeUndefined();
 		expect(await cache.get("a")).toBeDefined();
 	});
 
 	it("replaces a clip kept under the same name without counting it twice", async () => {
 		const cache = make(2_500);
-		await cache.put("a", clip(1_000));
-		await cache.put("a", clip(1_000, 2));
+		await cache.saver()("a", clip(1_000));
+		await cache.saver()("a", clip(1_000, 2));
 		expect(await cache.size()).toBe(1_000);
 		expect((await cache.get("a"))?.samples[0]).toBe(2);
 	});
@@ -86,7 +86,7 @@ describe("The voice's audio cache", () => {
 
 	it("is shared by every cache opened under the same name", async () => {
 		const name = fresh();
-		await createAudioCache({ name, cap: 10_000 }).put("a", clip(400));
+		await createAudioCache({ name, cap: 10_000 }).saver()("a", clip(400));
 		expect(
 			await createAudioCache({ name, cap: 10_000 }).get("a"),
 		).toBeDefined();
@@ -113,8 +113,8 @@ const handKinds: [string, (clock: { now: () => number }) => AudioCache][] = [
 describe.each(handKinds)("Clearing the voice's audio (%s)", (_, make) => {
 	it("leaves no clip and no size behind", async () => {
 		const cache = make(handClock());
-		await cache.put("a", clip(400));
-		await cache.put("b", clip(400));
+		await cache.saver()("a", clip(400));
+		await cache.saver()("b", clip(400));
 		await cache.clear();
 		expect(await cache.get("a")).toBeUndefined();
 		expect(await cache.getEncoded("b")).toBeUndefined();
@@ -128,7 +128,7 @@ describe.each(handKinds)("Clearing the voice's audio (%s)", (_, make) => {
 		await cache.startSaving();
 		await cache.clear();
 		time.advance(24 * 60 * 60 * 1000);
-		await cache.put("late", clip(400));
+		await cache.saver()("late", clip(400));
 		expect(await cache.get("late")).toBeUndefined();
 		expect(await cache.size()).toBe(0);
 	});
@@ -137,7 +137,7 @@ describe.each(handKinds)("Clearing the voice's audio (%s)", (_, make) => {
 		const cache = make(handClock());
 		await cache.clear();
 		await cache.startSaving();
-		await cache.put("next", clip(400));
+		await cache.saver()("next", clip(400));
 		expect(await cache.get("next")).toBeDefined();
 		expect(await cache.size()).toBe(400);
 	});
@@ -147,10 +147,10 @@ describe.each(handKinds)("Clearing the voice's audio (%s)", (_, make) => {
 		await cache.clear();
 		await cache.clear();
 		await cache.startSaving();
-		await cache.put("a", clip(400));
+		await cache.saver()("a", clip(400));
 		await cache.clear();
 		expect(await cache.size()).toBe(0);
-		await cache.put("b", clip(400));
+		await cache.saver()("b", clip(400));
 		expect(await cache.size()).toBe(0);
 	});
 });
@@ -163,7 +163,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const time = handClock();
 		const here = createAudioCache({ name, now: time.now });
 		const other = createAudioCache({ name, now: time.now });
-		await other.put("a", clip(400));
+		await other.saver()("a", clip(400));
 		expect(await here.get("a")).toBeDefined();
 		await here.clear();
 		expect(await other.get("a")).toBeUndefined();
@@ -175,9 +175,9 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const time = handClock();
 		const here = createAudioCache({ name, now: time.now });
 		const other = createAudioCache({ name, now: time.now });
-		await other.put("a", clip(400));
+		await other.saver()("a", clip(400));
 		await here.clear();
-		await other.put("late", clip(400));
+		await other.saver()("late", clip(400));
 		expect(await here.get("late")).toBeUndefined();
 	});
 
@@ -188,11 +188,11 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		await other.startSaving();
 		await here.clear();
 		// Still on the text the clear was for, read by a Device Voice now.
-		await other.put("one", clip(400));
-		await other.put("two", clip(400));
+		await other.saver()("one", clip(400));
+		await other.saver()("two", clip(400));
 		expect(await here.size()).toBe(0);
 		await other.startSaving();
-		await other.put("three", clip(400));
+		await other.saver()("three", clip(400));
 		expect(await here.get("three")).toBeDefined();
 	});
 
@@ -200,7 +200,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const name = fresh();
 		await createAudioCache({ name }).clear();
 		const later = createAudioCache({ name });
-		await later.put("a", clip(400));
+		await later.saver()("a", clip(400));
 		expect(await later.size()).toBe(400);
 	});
 
@@ -213,8 +213,8 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		});
 		await cache.clear();
 		await cache.startSaving();
-		await cache.put("a", clip(600));
-		await cache.put("b", clip(600));
+		await cache.saver()("a", clip(600));
+		await cache.saver()("b", clip(600));
 		expect(await cache.size()).toBe(600);
 		expect(await cache.get("b")).toBeDefined();
 	});
@@ -226,7 +226,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const cache = createAudioCache({ name, clearTimeoutMs: 1_000 });
 		await expect(cache.clear()).rejects.toBeDefined();
 		await deleteDB(name);
-		await cache.put("a", clip(400));
+		await cache.saver()("a", clip(400));
 		expect(await cache.size()).toBe(400);
 		await expect(cache.clear()).resolves.toBeUndefined();
 		expect(await cache.size()).toBe(0);
@@ -238,5 +238,34 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 			() => new IDBOpenDBRequest(),
 		);
 		await expect(cache.clear()).rejects.toThrow(/stuck|time/i);
+	});
+
+	it("does not clear later, once it has said it could not", async () => {
+		const name = fresh();
+		// Another tab is still setting the database up, so every open waits behind it.
+		let ready = false;
+		const setUp = openDB(name, 1, {
+			upgrade(db, _old, _new, tx) {
+				db.createObjectStore("clips", { keyPath: "key" }).put({
+					key: "a",
+					...clip(400),
+				});
+				const meta = db.createObjectStore("meta", { keyPath: "key" });
+				meta.createIndex("byUsed", "used");
+				meta.put({ key: "a", bytes: 400, used: 1 });
+				const hold = async () => {
+					while (!ready) await tx.objectStore("meta").get("a");
+				};
+				void hold();
+			},
+		});
+		const cache = createAudioCache({ name, clearTimeoutMs: 20 });
+		await expect(cache.clear()).rejects.toThrow(/time/i);
+		ready = true;
+		(await setUp).close();
+		// The next call waits for the same open, so by then a late clear would have run too.
+		await cache.get("a");
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(await createAudioCache({ name }).get("a")).toBeDefined();
 	});
 });

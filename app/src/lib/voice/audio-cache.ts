@@ -13,7 +13,8 @@ export const CLEAR_TIMEOUT_MS = 5_000;
 
 /**
  * The `meta` record that names the last clear, so every tab sees it. Each clear gives it a new
- * generation. A page saves only while the generation is the one it last started saving under.
+ * generation. A page saves only while the generation is the one it last started saving under
+ * when the sentence was asked for.
  * Otherwise a sentence still being made at the sign-out, or one read by a Listen left open in
  * another tab, would land in the emptied cache for the next person to find. No clock decides
  * it, so a slow sign-out or a clock change cannot let one in (security L1).
@@ -27,9 +28,14 @@ const CLEARED_KEY = "\u0000cleared";
  */
 export type Encoded = { audio: ArrayBuffer; words: ClipWord[] };
 type Stored = Clip | Encoded;
+type Save = (key: string, clip: Stored) => Promise<void>;
 type Store = {
 	get(key: string): Promise<Stored | undefined>;
-	put(key: string, clip: Stored): Promise<void>;
+	/**
+	 * How to save a sentence asked for now. Take it before the audio is made: a clear since then
+	 * drops the save, even if Listen has opened another text and started saving again.
+	 */
+	saver(): Save;
 	/** Bytes of audio kept. */
 	size(): Promise<number>;
 	/**
@@ -91,22 +97,27 @@ export function memoryAudioCache(options: CacheOptions = {}): AudioCache {
 			found.used = now();
 			return found.clip;
 		},
-		async put(key, clip) {
-			const bytes = bytesOf(clip);
-			if (bytes > cap || saving !== generation) return;
-			const old = kept.get(key);
-			if (old) {
-				total -= bytesOf(old.clip);
-				kept.delete(key);
-			}
-			const oldest = [...kept.entries()].sort((a, b) => a[1].used - b[1].used);
-			for (const [name, entry] of oldest) {
-				if (total + bytes <= cap) break;
-				total -= bytesOf(entry.clip);
-				kept.delete(name);
-			}
-			kept.set(key, { clip, used: now() });
-			total += bytes;
+		saver() {
+			const under = saving;
+			return async (key, clip) => {
+				const bytes = bytesOf(clip);
+				if (bytes > cap || under !== generation) return;
+				const old = kept.get(key);
+				if (old) {
+					total -= bytesOf(old.clip);
+					kept.delete(key);
+				}
+				const oldest = [...kept.entries()].sort(
+					(a, b) => a[1].used - b[1].used,
+				);
+				for (const [name, entry] of oldest) {
+					if (total + bytes <= cap) break;
+					total -= bytesOf(entry.clip);
+					kept.delete(name);
+				}
+				kept.set(key, { clip, used: now() });
+				total += bytes;
+			};
 		},
 		async size() {
 			return total;
@@ -159,16 +170,18 @@ export function createAudioCache(
 		});
 		return opened;
 	};
-	/** The generation of the clear this page saves under, read when it first opens the cache. */
-	let saving: Promise<string | undefined> | undefined;
-	const generationNow = async (database: IDBPDatabase<AudioSchema>) =>
-		(await database.get("meta", CLEARED_KEY))?.generation;
-	const savingUnder = () => {
-		saving ??= db().then((database) =>
-			database ? generationNow(database) : undefined,
-		);
-		return saving;
-	};
+	/**
+	 * The generation of the clear this page saves under, read when it first opens the cache.
+	 * `null`: it could not be read, so nothing is saved under it.
+	 */
+	let saving: Promise<string | undefined | null> | undefined;
+	const generationNow = () =>
+		db()
+			.then((database) => database?.get("meta", CLEARED_KEY))
+			.then(
+				(cleared) => cleared?.generation,
+				() => null,
+			);
 
 	return audioCache({
 		async get(key) {
@@ -192,41 +205,45 @@ export function createAudioCache(
 				return undefined;
 			}
 		},
-		async put(key, clip) {
-			const bytes = bytesOf(clip);
-			if (bytes > cap) return;
-			try {
-				const under = await savingUnder();
-				const database = await db();
-				if (!database) return;
-				const tx = database.transaction(["clips", "meta"], "readwrite");
-				const meta = tx.objectStore("meta");
-				const clips = tx.objectStore("clips");
-				// Read inside this transaction, so a clear is either before it or after it.
-				const cleared = await meta.get(CLEARED_KEY);
-				if (cleared?.generation !== under) {
-					await tx.done;
-					return;
-				}
-				let total = 0;
-				for (const entry of await meta.getAll()) {
-					if (entry.key !== key) total += entry.bytes;
-				}
-				let cursor = await meta.index("byUsed").openCursor();
-				while (cursor && total + bytes > cap) {
-					if (cursor.value.key !== key && cursor.value.key !== CLEARED_KEY) {
-						total -= cursor.value.bytes;
-						await clips.delete(cursor.value.key);
-						await cursor.delete();
+		saver() {
+			saving ??= generationNow();
+			const asked = saving;
+			return async (key, clip) => {
+				const bytes = bytesOf(clip);
+				if (bytes > cap) return;
+				try {
+					const under = await asked;
+					const database = await db();
+					if (!database) return;
+					const tx = database.transaction(["clips", "meta"], "readwrite");
+					const meta = tx.objectStore("meta");
+					const clips = tx.objectStore("clips");
+					// Read inside this transaction, so a clear is either before it or after it.
+					const cleared = await meta.get(CLEARED_KEY);
+					if (cleared?.generation !== under) {
+						await tx.done;
+						return;
 					}
-					cursor = await cursor.continue();
+					let total = 0;
+					for (const entry of await meta.getAll()) {
+						if (entry.key !== key) total += entry.bytes;
+					}
+					let cursor = await meta.index("byUsed").openCursor();
+					while (cursor && total + bytes > cap) {
+						if (cursor.value.key !== key && cursor.value.key !== CLEARED_KEY) {
+							total -= cursor.value.bytes;
+							await clips.delete(cursor.value.key);
+							await cursor.delete();
+						}
+						cursor = await cursor.continue();
+					}
+					await clips.put({ ...clip, key });
+					await meta.put({ key, bytes, used: now() });
+					await tx.done;
+				} catch {
+					// Out of quota or private browsing: the sentence is made again next time.
 				}
-				await clips.put({ ...clip, key });
-				await meta.put({ key, bytes, used: now() });
-				await tx.done;
-			} catch {
-				// Out of quota or private browsing: the sentence is made again next time.
-			}
+			};
 		},
 		async size() {
 			try {
@@ -239,20 +256,23 @@ export function createAudioCache(
 			}
 		},
 		async startSaving() {
-			saving = db().then((database) =>
-				database ? generationNow(database) : undefined,
-			);
-			await saving.catch(() => undefined);
+			saving = generationNow();
+			await saving;
 		},
 		async clear() {
 			// Emptied, not deleted: a connection another tab holds open cannot block that.
 			if (typeof indexedDB === "undefined") return;
 			// Whatever is still being saved here waits for the next text Listen opens.
 			saving = Promise.resolve(undefined);
+			const late = new Error("The saved audio did not answer in time.");
+			let gaveUp = false;
+			let stop = () => {};
 			const emptied = (async () => {
 				const database = await db();
+				if (gaveUp) throw late;
 				if (!database) throw new Error("The saved audio could not be opened.");
 				const tx = database.transaction(["clips", "meta"], "readwrite");
+				stop = () => tx.abort();
 				await Promise.all([
 					tx.objectStore("clips").clear(),
 					tx.objectStore("meta").clear(),
@@ -266,12 +286,17 @@ export function createAudioCache(
 				]);
 			})();
 			emptied.catch(() => undefined);
-			const done = await within(
-				emptied,
-				options.clearTimeoutMs ?? CLEAR_TIMEOUT_MS,
-			);
-			if (done === TIMED_OUT)
-				throw new Error("The saved audio did not answer in time.");
+			const wait = options.clearTimeoutMs ?? CLEAR_TIMEOUT_MS;
+			if ((await within(emptied, wait)) !== TIMED_OUT) return;
+			// The caller keeps the Library now, so its audio must not go later either.
+			gaveUp = true;
+			try {
+				stop();
+			} catch {
+				// Too late to stop: it is being committed, and this says whether it was.
+				if ((await within(emptied, wait)) !== TIMED_OUT) return;
+			}
+			throw late;
 		},
 	});
 }

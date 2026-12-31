@@ -35,13 +35,12 @@ export function consentFor(
 	};
 }
 
-/** What to keep once `account` answers. Without a known Account a yes is kept as before. */
+/** What to keep once `account` answers. The other Accounts' answers stay. */
 export function answered(
 	stored: unknown,
-	account: string | undefined,
+	account: string,
 	allow: boolean,
-): unknown {
-	if (account === undefined) return allow;
+): StoredConsent {
 	const others = (accountsOf(stored) ?? []).filter((each) => each !== account);
 	const declined = allow
 		? (stored as { declined?: true } | undefined)?.declined
@@ -60,12 +59,4 @@ export function noticeHidden(stored: unknown): boolean {
 		(accountsOf(stored) !== undefined &&
 			(stored as { declined?: true }).declined === true)
 	);
-}
-
-/**
- * Someone on this device agreed. For a guess made without asking who is signed in (Training's
- * "can Listen speak here"); Listen itself asks `consentFor`.
- */
-export function anyoneAgreed(stored: unknown): boolean {
-	return stored === true || (accountsOf(stored)?.length ?? 0) > 0;
 }

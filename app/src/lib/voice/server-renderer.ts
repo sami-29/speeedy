@@ -74,10 +74,14 @@ type Made = {
 
 type Requests = SignInRequests<Made | undefined>;
 
-/** How a sentence was asked for. Both halves of a long one share it. */
+/** How a sentence was asked for. Both halves of a long one share it, but for their turns. */
 type Asked = {
 	/** Lower goes first for a place: the order sentences were asked in. */
 	turn: number;
+	/** How far the turn after this one is: a long sentence's second half goes halfway there. */
+	room: number;
+	/** Keeps the audio, unless the saved audio was cleared since it was asked for. */
+	save: ReturnType<AudioCache["saver"]>;
 	/** The Account it was asked under, if the page knew. */
 	account: string | undefined;
 	speed: number;
@@ -211,10 +215,14 @@ export function createServerRenderer({
 		};
 	}
 
-	/** Makes `sentence` in the place its caller holds, and gives the place up. */
+	/**
+	 * Makes `sentence` in the place its caller holds, and gives the place up. Once every one of
+	 * `readers` has left, it is not sent.
+	 */
 	async function make(
 		requests: Requests,
 		sentence: Sentence,
+		readers: readonly AbortSignal[],
 	): Promise<Made | undefined> {
 		let saving: Promise<void> | undefined;
 		let refused = false;
@@ -224,6 +232,8 @@ export function createServerRenderer({
 				// The request it waited for may have been for this sentence.
 				const landed = await kept(sentence.key);
 				if (landed) return landed;
+				if (readers.every((reader) => reader.aborted))
+					readers[0]?.throwIfAborted();
 				clip = await send(requests, sentence);
 				refused = !clip;
 			} finally {
@@ -236,7 +246,7 @@ export function createServerRenderer({
 			if (!clip) return undefined;
 			const sound = await decode(clip);
 			// The reader does not wait for the save, and a failed one costs only a later replay.
-			saving = cache.put(sentence.key, clip).catch(() => {});
+			saving = sentence.save(sentence.key, clip).catch(() => {});
 			return { clip, sound, cached: false };
 		} finally {
 			const forget = () => requests.making.delete(sentence.key);
@@ -260,24 +270,26 @@ export function createServerRenderer({
 		);
 		for (;;) {
 			unsent.throwIfAborted();
-			let made = requests.making.get(sentence.key);
-			if (!made) {
+			let making = requests.making.get(sentence.key);
+			if (!making) {
 				await requests.take(sentence.turn, unsent);
 				// Given a place just as it stopped waiting, or another reader of this sentence
 				// started it meanwhile: the place goes on to the next in line.
-				made = unsent.aborted ? undefined : requests.making.get(sentence.key);
-				if (unsent.aborted || made) requests.release();
+				making = unsent.aborted ? undefined : requests.making.get(sentence.key);
+				if (unsent.aborted || making) requests.release();
 				unsent.throwIfAborted();
-				if (!made) {
-					made = make(requests, sentence);
-					requests.making.set(sentence.key, made);
+				if (!making) {
+					const readers: AbortSignal[] = [];
+					making = { readers, made: make(requests, sentence, readers) };
+					requests.making.set(sentence.key, making);
 				}
 			}
+			making.readers.push(unsent);
 			// Declined on purpose (review of tickets 120-123, spec a1 and a2): a sentence that
 			// joins another reader's request keeps its own 20 s wait running and shares that
 			// request's outcome, even when it joined late. A request of its own would charge
 			// the Account twice for one sentence.
-			const result = await made;
+			const result = await making.made;
 			if (result) return result;
 		}
 	}
@@ -298,17 +310,20 @@ export function createServerRenderer({
 				// Both halves get in line together, ahead of the sentences after this one, and wait
 				// for their places at the same time. One failing stops the other, if it is not sent.
 				const failed = new AbortController();
+				const room = asked.room / 2;
+				const first = { ...asked, room };
+				const second = { ...first, turn: asked.turn + room };
 				const halfSignal = signal
 					? AbortSignal.any([signal, failed.signal])
 					: failed.signal;
 				try {
-					const [first, second] = await Promise.all([
-						speak(requests, asked, head.trimEnd(), halfSignal),
-						speak(requests, asked, tail, halfSignal),
+					const [start, end] = await Promise.all([
+						speak(requests, first, head.trimEnd(), halfSignal),
+						speak(requests, second, tail, halfSignal),
 					]);
 					return {
-						...joinClips(first, second, head.length),
-						cached: first.cached && second.cached,
+						...joinClips(start, end, head.length),
+						cached: start.cached && end.cached,
 					};
 				} catch (error) {
 					failed.abort();
@@ -332,7 +347,13 @@ export function createServerRenderer({
 	const render: Render = (text, speed, signal) =>
 		speak(
 			limiter.current,
-			{ turn: ++turns, account: account?.(), speed },
+			{
+				turn: ++turns,
+				room: 1,
+				save: cache.saver(),
+				account: account?.(),
+				speed,
+			},
 			text,
 			signal,
 		);

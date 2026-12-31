@@ -370,6 +370,8 @@
 	"account_sign_out_anyway": "Sign out anyway",
 	"account_sign_out_remove_unreachable": "Couldn't reach Speeedy, so your synced Library stays on this device.",
 	"account_sign_out_remove_audio_stuck": "The voice audio saved on this device couldn't be removed, so your synced Library stays here too.",
+	"account_audio_left": "Some voice audio may still be saved on this device. It couldn't be removed.",
+	"account_audio_removed": "The voice audio saved on this device is removed.",
 	"account_delete_link": "Delete Account",
 	"account_delete_name": "Delete Account",
 	"account_delete_title": "Delete your Account.",

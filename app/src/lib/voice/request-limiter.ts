@@ -1,6 +1,9 @@
 import { MAX_VOICE_IN_FLIGHT } from "@speeedy/contracts";
 import { onSignedInChange } from "../account/signed-in.ts";
 
+/** A sentence being made, and a signal for each reader of it, aborted once that one has left. */
+export type Making<T> = { made: Promise<T>; readers: AbortSignal[] };
+
 /**
  * The Server Voice requests of one Sign-in on this device. A sentence belongs to the Sign-in it
  * was asked under, and is sent on that Sign-in's cookie only: a sign-in, a sign-out or a refused
@@ -9,7 +12,7 @@ import { onSignedInChange } from "../account/signed-in.ts";
 export type SignInRequests<T> = {
 	ended: AbortSignal;
 	/** Sentences being made or saved, by key, so a second reader of one shares its request. */
-	making: Map<string, Promise<T>>;
+	making: Map<string, Making<T>>;
 	/**
 	 * Until this time (`Date.now`) the Worker has asked not to be asked: sentences go to a
 	 * Device Voice without a request.

@@ -336,6 +336,56 @@ test("signing out can remove the synced Library from this device", async ({
 	).toHaveCount(0);
 });
 
+test("says so when voice audio saved during the sign-out cannot be cleared, and clears it on another try", async ({
+	page,
+}) => {
+	await syncing(page, { pulls: [[200, await pullAnswer([await record()])]] });
+	await signOutEnds(page, async () => {
+		await saveVoiceAudio(page);
+		// From here the page cannot write to the saved audio.
+		await page.evaluate(() => {
+			const real = IDBDatabase.prototype.transaction;
+			IDBDatabase.prototype.transaction = function (...asked) {
+				if (this.name === "speeedy-voice-audio" && asked[1] === "readwrite")
+					throw new DOMException("stuck", "UnknownError");
+				return real.apply(this, asked);
+			};
+			Object.assign(window, {
+				freeAudio: () => {
+					IDBDatabase.prototype.transaction = real;
+				},
+			});
+		});
+	});
+	await openHydrated(page, "/account");
+	await expect(status(page)).toContainText("Last synced");
+	await page
+		.getByRole("checkbox", {
+			name: "Also remove my synced Library from this device",
+		})
+		.check();
+	await page.getByRole("button", { name: "Sign out", exact: true }).click();
+	const left = page.getByTestId("account-audio-left");
+	await expect(left.getByRole("alert")).toHaveText(
+		"Some voice audio may still be saved on this device. It couldn't be removed.",
+	);
+	const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+	expect(results.violations).toEqual([]);
+	await left.getByRole("button", { name: "Try again" }).click();
+	await expect(left).toBeVisible();
+	expect(await savedClips(page)).toBe(1);
+
+	await page.evaluate(() =>
+		(window as unknown as { freeAudio: () => void }).freeAudio(),
+	);
+	await left.getByRole("button", { name: "Try again" }).click();
+	await expect(left).toHaveCount(0);
+	await expect(
+		page.getByText("The voice audio saved on this device is removed."),
+	).toBeFocused();
+	expect(await savedClips(page)).toBe(0);
+});
+
 test("a plain sign-out keeps the Library and the saved voice audio", async ({
 	page,
 }) => {

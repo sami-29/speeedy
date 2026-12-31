@@ -285,16 +285,38 @@ const SURFACE_NAMES: Record<Surface, () => string> = {
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
+/** The last clear after a sign-out failed, so voice audio may still be saved on this device. */
+let audioLeft = $state(false);
+let noteLine = $state<HTMLParagraphElement>();
+
+/** Clears the saved voice audio. True once it is gone; until then the reader can try again. */
+async function clearAudio(): Promise<boolean> {
+	audioLeft = !(await import("#lib/voice/audio-cache.ts")
+		.then(({ voiceCache }) => voiceCache.clear())
+		.then(
+			() => true,
+			() => false,
+		));
+	return !audioLeft;
+}
+
+async function clearAudioAgain() {
+	busy = true;
+	const cleared = await clearAudio();
+	busy = false;
+	if (!cleared) return;
+	note = m.account_audio_removed();
+	await tick();
+	noteLine?.focus();
+}
+
 function signedOut(
 	removal: Removal = { removed: false, extra: "", audio: false },
 ) {
 	account = { kind: "signed_out" };
 	// The audio was cleared before the session ended. Clear it again now it has: a Listen in
 	// another tab could have saved a sentence while the sign-out was on its way (security L1).
-	if (removal.audio)
-		void import("#lib/voice/audio-cache.ts")
-			.then(({ voiceCache }) => voiceCache.clear())
-			.catch(() => undefined);
+	if (removal.audio) void clearAudio();
 	const lead = removal.removed
 		? m.account_signed_out_removed()
 		: m.account_signed_out();
@@ -462,9 +484,18 @@ async function manageBilling() {
 
 <div aria-live="polite">
 	{#if note}
-		<p class="note" role="status">{note}</p>
+		<p class="note" role="status" tabindex="-1" bind:this={noteLine}>{note}</p>
 	{/if}
 </div>
+
+{#if audioLeft}
+	<div class="choice" data-testid="account-audio-left">
+		<p class="problem" role="alert">{m.account_audio_left()}</p>
+		<button type="button" class="button-primary" aria-disabled={busy} onclick={() => { if (!busy) void clearAudioAgain(); }}
+			>{m.account_try_again()}</button
+		>
+	</div>
+{/if}
 
 {#if account?.kind === "signed_in"}
 	<section class="account" aria-labelledby="account-heading">

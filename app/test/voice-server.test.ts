@@ -54,7 +54,7 @@ it("posts the chosen voice and speed, then replays under the same byte cap as De
 	await sound.audio.unlock();
 	sound.context.decodeAudio = () => sound.context.createBuffer(1, 10, 10);
 	const cache = memoryAudioCache({ cap: 40 });
-	await cache.put("device", {
+	await cache.saver()("device", {
 		samples: new Float32Array(10),
 		sampleRate: 10,
 		words: [],
@@ -370,7 +370,7 @@ it("plays a sentence whose save never finishes, and frees its place for the next
 	const { worker, render } = await cappedReader({
 		cache: {
 			...memoryAudioCache(),
-			put: never,
+			saver: () => never,
 		},
 	});
 	for (const text of ["Stuck.", "Jammed.", "Next."]) {
@@ -388,7 +388,7 @@ it("plays a sentence whose save fails", async () => {
 	const { worker, render } = await cappedReader({
 		cache: {
 			...memoryAudioCache(),
-			put: async () => {
+			saver: () => async () => {
 				throw new Error("quota");
 			},
 		},
@@ -526,7 +526,7 @@ it("lets go of a sentence whose save never finishes after a fixed time", async (
 	const { worker, render } = await cappedReader({
 		cache: {
 			...memoryAudioCache(),
-			put: never,
+			saver: () => never,
 		},
 	});
 	const heard = render("Stuck.", 1);
@@ -567,7 +567,7 @@ it("keeps sharing a sentence asked again after its first save got stuck, when th
 	const { worker, render } = await cappedReader({
 		cache: {
 			...memoryAudioCache(),
-			put: () => new Promise<void>((resolve) => saves.push(resolve)),
+			saver: () => () => new Promise<void>((resolve) => saves.push(resolve)),
 		},
 	});
 	const first = render("Slow.", 1);
@@ -671,7 +671,7 @@ it("keeps both halves of a long sentence ahead of the next one after a refusal",
 	worker.vacate();
 	await vi.advanceTimersByTimeAsync(1000);
 	await vi.waitFor(() => expect(worker.sent).toHaveLength(4));
-	expect(worker.sent.slice(2).sort()).toEqual([head, tail].sort());
+	expect(worker.sent.slice(2)).toEqual([head, tail]);
 	worker.finish();
 	worker.finish();
 	await vi.waitFor(() => expect(worker.sent.at(-1)).toBe("Next."));
@@ -775,4 +775,113 @@ it("keeps making sentences after one fails to hash", async () => {
 	await vi.waitFor(() => expect(worker.sent).toEqual(["Fine."]));
 	worker.finish();
 	expect((await heard).words).toHaveLength(1);
+});
+
+/** A long sentence in two halves, whose requests the test answers one at a time. */
+async function halvesReader(cache: AudioCache = memoryAudioCache()) {
+	const sound = fakeVoiceAudio();
+	await sound.audio.unlock();
+	const head = `${"a".repeat(195)},`;
+	const tail = `${"b".repeat(220)}.`;
+	const sent: string[] = [];
+	const answers: ((response: Response) => void)[] = [];
+	const render = createServerRenderer({
+		audio: sound.audio,
+		voice: "af_heart",
+		cache,
+		limiter: createLimiter(),
+		fetcher: (_, init) => {
+			sent.push(JSON.parse(String(init?.body)).text);
+			return new Promise((resolve) => answers.push(resolve));
+		},
+	});
+	return { head, tail, sent, answers, render };
+}
+
+it("asks for the first half first again, whichever half was refused first", async () => {
+	const { head, tail, sent, answers, render } = await halvesReader();
+	const heard = render(`${head} ${tail}`, 1);
+	await vi.waitFor(() => expect(sent).toEqual([head, tail]));
+	const refused = () =>
+		Response.json({ error: "too_many_in_flight" }, { status: 429 });
+	answers[1]?.(refused());
+	await vi.advanceTimersByTimeAsync(10);
+	answers[0]?.(refused());
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(sent).toEqual([head, tail, head, tail]);
+	answers[2]?.(reply([[0, 0, 1]]));
+	answers[3]?.(reply([[0, 0, 1]]));
+	expect((await heard).words).toHaveLength(2);
+});
+
+/** A cache whose second read of the half `slow` waits for `land`: the read made in its place. */
+function slowSecondRead(slow: string) {
+	const cache = memoryAudioCache();
+	let reads = 0;
+	let land = () => {};
+	const key = btoa(slow);
+	return {
+		land: () => land(),
+		reads: () => reads,
+		cache: {
+			...cache,
+			getEncoded: async (asked: string) => {
+				if (!asked.endsWith(key) || ++reads !== 2)
+					return cache.getEncoded(asked);
+				await new Promise<void>((resolve) => {
+					land = resolve;
+				});
+				return undefined;
+			},
+		} satisfies AudioCache,
+	};
+}
+
+it("does not send a half still reading the saved audio when the other half fails", async () => {
+	const slow = slowSecondRead(`${"b".repeat(220)}.`);
+	const { head, tail, sent, answers, render } = await halvesReader(slow.cache);
+	const heard = render(`${head} ${tail}`, 1);
+	heard.catch(() => {});
+	await vi.waitFor(() => expect(slow.reads()).toBe(2));
+	expect(sent).toEqual([head]);
+	answers[0]?.(new Response(null, { status: 503 }));
+	await expect(heard).rejects.toThrow("busy");
+	slow.land();
+	await vi.advanceTimersByTimeAsync(20);
+	expect(sent).toEqual([head]);
+});
+
+it("still sends that half for another reader who waits for it", async () => {
+	const slow = slowSecondRead(`${"b".repeat(220)}.`);
+	const { head, tail, sent, answers, render } = await halvesReader(slow.cache);
+	const heard = render(`${head} ${tail}`, 1);
+	heard.catch(() => {});
+	await vi.waitFor(() => expect(slow.reads()).toBe(2));
+	const other = render(tail, 1);
+	await vi.advanceTimersByTimeAsync(0);
+	answers[0]?.(new Response(null, { status: 503 }));
+	await expect(heard).rejects.toThrow("busy");
+	slow.land();
+	await vi.waitFor(() => expect(sent).toEqual([head, tail]));
+	answers[1]?.(reply([[0, 0, 1]]));
+	expect((await other).words).toHaveLength(1);
+});
+
+it("does not keep a sentence asked before the saved audio was cleared, even once Listen opens again", async () => {
+	const cache = memoryAudioCache();
+	const { worker, render } = await cappedReader({ cache });
+	const one = render("One.", 1);
+	const two = render("Two.", 1);
+	const waiting = render("Three.", 1);
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One.", "Two."]));
+	await cache.clear();
+	await cache.startSaving();
+	worker.finish();
+	worker.finish();
+	await Promise.all([one, two]);
+	await vi.waitFor(() => expect(worker.sent.at(-1)).toBe("Three."));
+	worker.finish();
+	await waiting;
+	await vi.advanceTimersByTimeAsync(20);
+	expect(await cache.size()).toBe(0);
 });
