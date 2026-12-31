@@ -80,6 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - When you sign out or sign in as someone else, even in another tab, Listen no longer sends Server Voice sentences that were still waiting, so they never count against the next Account's Voice Hours. Listen then checks which voices the Account signed in now can use.
+- Signing out with "Also remove my synced Library from this device" now also removes the audio Listen saved on this device, so the next person using it can't play back what you listened to. If the saved audio can't be cleared, you are told, as when the Library can't be removed, and nothing is removed. A plain sign-out keeps both. Sentences you play again after a sign-out are made again.
 - The screen no longer dims or locks while a text plays in RSVP, Pacer, Ticker or Listen, or while a paced Drill plays. It goes back to your device's own timer when you pause, reach the end, take a Pomodoro break or leave the page. If your browser doesn't support this, or refuses, reading carries on as before.
 - On a phone with text at 200%, Play no longer covers the word count and Sentence in the reader's controls, in RSVP or Listen. Scroll to reach every control. The first-time RSVP hint is hidden there to save room.
 - On a computer, the Play button no longer sits against the button to its right. It has the same room on both sides at every width.

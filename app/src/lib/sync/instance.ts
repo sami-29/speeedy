@@ -5,6 +5,7 @@ import { createLibraryPort } from "../library/port.ts";
 import { takeSyncedListen } from "../reader/listen/synced-listen.ts";
 import { takeSyncedSettings } from "../reader/synced-settings.ts";
 import { takeSyncedThemes } from "../synced-themes.ts";
+import { voiceCache } from "../voice/audio-cache.ts";
 import { connectLibrary } from "./changes.ts";
 import {
 	createSyncController,
@@ -233,6 +234,7 @@ export async function removeLibraryHere(
 			: await removeSyncedLibrary({
 					store: library(),
 					account,
+					clearVoiceAudio: () => voiceCache.clear(),
 					...(last?.status === "synced" ? { server: last.server } : {}),
 				}).catch(() => "unreachable" as const);
 	if (removed === "unreachable") void startOver();

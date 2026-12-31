@@ -1,8 +1,10 @@
 import "fake-indexeddb/auto";
-import { describe, expect, it } from "vitest";
+import { deleteDB, openDB } from "idb";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	AUDIO_CACHE_BYTES,
 	type AudioCache,
+	CLEARED_QUIET_MS,
 	createAudioCache,
 	memoryAudioCache,
 } from "../src/lib/voice/audio-cache.ts";
@@ -89,5 +91,128 @@ describe("The voice's audio cache", () => {
 		expect(
 			await createAudioCache({ name, cap: 10_000 }).get("a"),
 		).toBeDefined();
+	});
+});
+
+/** A clock the test moves by hand. */
+function handClock(start = 1_000) {
+	let time = start;
+	return {
+		now: () => time,
+		advance: (ms: number) => {
+			time += ms;
+		},
+	};
+}
+
+const handKinds: [string, (clock: { now: () => number }) => AudioCache][] = [
+	["IndexedDB", ({ now }) => createAudioCache({ name: fresh(), now })],
+	["memory", ({ now }) => memoryAudioCache({ now })],
+];
+
+// Ticket 122: signing out and removing the synced Library clears the saved audio.
+describe.each(handKinds)("Clearing the voice's audio (%s)", (_, make) => {
+	it("leaves no clip and no size behind", async () => {
+		const cache = make(handClock());
+		await cache.put("a", clip(400));
+		await cache.put("b", clip(400));
+		await cache.clear();
+		expect(await cache.get("a")).toBeUndefined();
+		expect(await cache.getEncoded("b")).toBeUndefined();
+		expect(await cache.size()).toBe(0);
+	});
+
+	it("drops a sentence whose save lands just after the clear", async () => {
+		const time = handClock();
+		const cache = make(time);
+		await cache.clear();
+		time.advance(CLEARED_QUIET_MS - 1);
+		await cache.put("late", clip(400));
+		expect(await cache.get("late")).toBeUndefined();
+		expect(await cache.size()).toBe(0);
+	});
+
+	it("saves again once the quiet time after the clear has passed", async () => {
+		const time = handClock();
+		const cache = make(time);
+		await cache.clear();
+		time.advance(CLEARED_QUIET_MS);
+		await cache.put("next", clip(400));
+		expect(await cache.get("next")).toBeDefined();
+		expect(await cache.size()).toBe(400);
+	});
+
+	it("can be cleared again and again", async () => {
+		const time = handClock();
+		const cache = make(time);
+		await cache.clear();
+		await cache.clear();
+		time.advance(CLEARED_QUIET_MS);
+		await cache.put("a", clip(400));
+		await cache.clear();
+		expect(await cache.size()).toBe(0);
+	});
+});
+
+describe("Clearing the voice's audio in IndexedDB", () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	it("clears what another tab's open connection also holds, without waiting for it to close", async () => {
+		const name = fresh();
+		const time = handClock();
+		const here = createAudioCache({ name, now: time.now });
+		const other = createAudioCache({ name, now: time.now });
+		await other.put("a", clip(400));
+		expect(await here.get("a")).toBeDefined();
+		await here.clear();
+		expect(await other.get("a")).toBeUndefined();
+		expect(await other.size()).toBe(0);
+	});
+
+	it("drops a late save from another tab, which cleared nothing itself", async () => {
+		const name = fresh();
+		const time = handClock();
+		const here = createAudioCache({ name, now: time.now });
+		const other = createAudioCache({ name, now: time.now });
+		await other.put("a", clip(400));
+		await here.clear();
+		await other.put("late", clip(400));
+		expect(await here.get("late")).toBeUndefined();
+	});
+
+	it("does not count its own bookkeeping as audio, or drop it to make room", async () => {
+		const time = handClock();
+		const cache = createAudioCache({
+			name: fresh(),
+			cap: 1_000,
+			now: time.now,
+		});
+		await cache.clear();
+		time.advance(CLEARED_QUIET_MS);
+		await cache.put("a", clip(600));
+		await cache.put("b", clip(600));
+		expect(await cache.size()).toBe(600);
+		expect(await cache.get("b")).toBeDefined();
+	});
+
+	it("says so when the database cannot be opened, and works once it can", async () => {
+		const name = fresh();
+		// A newer version is already there, so opening the one this app knows fails.
+		(await openDB(name, 2)).close();
+		const cache = createAudioCache({ name, clearTimeoutMs: 1_000 });
+		await expect(cache.clear()).rejects.toBeDefined();
+		await deleteDB(name);
+		await cache.put("a", clip(400));
+		expect(await cache.size()).toBe(400);
+		await expect(cache.clear()).resolves.toBeUndefined();
+		expect(await cache.size()).toBe(0);
+	});
+
+	it("gives up on a stuck database instead of hanging the sign-out", async () => {
+		const cache = createAudioCache({ name: fresh(), clearTimeoutMs: 50 });
+		vi.spyOn(indexedDB, "open").mockImplementation(
+			() => new IDBOpenDBRequest(),
+		);
+		await expect(cache.clear()).rejects.toThrow(/stuck|time/i);
 	});
 });
