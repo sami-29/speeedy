@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 export type Family = "speeedy" | "editorial" | "cozy";
 export type Saved = "system" | "light" | "dark";
@@ -32,12 +32,13 @@ export async function chooseTheme(
 	const toggle = page.getByRole("button", { name: "Theme", exact: true });
 	// A phone's reader has no header: its settings open the same menu.
 	const panel = page.getByTestId("settings-panel");
+	const settings = page.getByRole("button", { name: "Settings", exact: true });
+	await expect(toggle.or(settings).first()).toBeVisible();
 	const inHeader = await toggle.isVisible();
 	const panelWasOpen = await panel.isVisible();
 	if (inHeader) await toggle.click();
 	else {
-		if (!panelWasOpen)
-			await page.getByRole("button", { name: "Settings", exact: true }).click();
+		if (!panelWasOpen) await settings.click();
 		await panel.getByRole("button", { name: "Change Theme" }).click();
 	}
 	if (choice.theme) {

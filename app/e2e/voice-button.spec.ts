@@ -311,6 +311,12 @@ const SIZES = [
 
 /** Where the Voice button sits, and whether any control under the word covers another. */
 async function measure(page: Page) {
+	// The page slides up a little as it comes in.
+	await page
+		.locator("main")
+		.evaluate((main) =>
+			Promise.all(main.getAnimations().map((each) => each.finished)),
+		);
 	return page.evaluate(() => {
 		const button = [
 			...document.querySelectorAll<HTMLElement>('[data-testid="voice-switch"]'),

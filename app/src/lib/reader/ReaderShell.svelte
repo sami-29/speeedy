@@ -1278,7 +1278,7 @@ const pauseView = $derived(
 	{/if}
 </div>
 
-<section class="controls px-gutter" data-testid="controls" data-chrome inert={checking !== undefined}>
+<section class="controls px-gutter" class:lesson={practice !== undefined} data-testid="controls" data-chrome inert={checking !== undefined}>
 	<div class="speed">
 		{#if usesWpm}
 			<WpmSlider wpm={settings.wpm} onchange={setWpm} />
@@ -2159,7 +2159,7 @@ const pauseView = $derived(
 	@media (max-width: 860px), (max-width: 999px) and (max-height: 480px) {
 		.tools > .mute,
 		/* The list itself stays: a small window with a keyboard opens it with "?". */
-		.keys > :global(button),
+		.tools > .keys > :global(button),
 		.feedback,
 		.place > .second {
 			display: none;
@@ -2248,9 +2248,18 @@ const pauseView = $derived(
 		}
 
 		/* Listen marks the place in its text, and has no speed to share a row with. */
-		.zones,
+		.controls:not(.lesson) > .zones,
 		.controls:has(> .zones:empty) > .place {
 			display: none;
+		}
+
+		/* A Lesson can ask for a Speed Zone by name, so there they stay. */
+		.controls.lesson:not(:has(> .zones:empty)) {
+			grid-template-areas:
+				"transport transport"
+				"speed place"
+				"zones zones"
+				"more more";
 		}
 
 		.usual-speed.at-speed {
