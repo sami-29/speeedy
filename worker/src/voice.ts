@@ -36,6 +36,16 @@ const MIN_SPEED = 0.5;
 const MAX_SPEED = 1.5;
 const MAX_AUDIO_SECONDS = 300;
 const SAFE_VOICE = /^[a-z0-9_]{1,40}$/;
+/**
+ * Timed-out requests keep their global charge but cost the Account nothing (ticket 121), so
+ * they are limited on their own (security M1): once an Account's timeouts have kept this many
+ * seconds in a day, counted from its first timeout, its requests are refused until the day is
+ * over. 1,800 s is about 30 minutes of a voice server that answers nothing, two sentences of
+ * about 10 s every 20 s; one Account can keep at most 31 days x (1,800 + 2 x 84) s, about 17 h,
+ * of the global budget a month this way.
+ */
+const TIMEOUT_ALLOWANCE_SECONDS = 1800;
+const TIMEOUT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 function calendarMonth(now: number): string {
 	return new Date(now).toISOString().slice(0, 7);
@@ -185,12 +195,12 @@ interface Reservation {
  * Frees the request's own place and moves the Account's charge by `delta`. Deleting by the
  * place's id means a settle that lands after the lease expired touches no other request's place.
  */
-async function endReservation(
+function endReservation(
 	env: Env,
 	reservation: Reservation,
 	delta: number,
-): Promise<void> {
-	await env.DB.batch([
+): D1PreparedStatement[] {
+	return [
 		env.DB.prepare("DELETE FROM voice_places WHERE id = ?1").bind(
 			reservation.placeId,
 		),
@@ -200,22 +210,48 @@ async function endReservation(
 			     window_seconds = MAX(0, window_seconds + ?3)
 			 WHERE account_id = ?1 AND period_key = ?2`,
 		).bind(reservation.accountId, reservation.periodKey, delta),
-	]);
+	];
 }
 
 /** Gives the Account back its estimate. */
-function releaseReservation(env: Env, reservation: Reservation) {
-	return endReservation(env, reservation, -reservation.estimate);
+async function releaseReservation(env: Env, reservation: Reservation) {
+	await env.DB.batch(endReservation(env, reservation, -reservation.estimate));
+}
+
+/**
+ * Gives the Account back its estimate, and counts it against the Account's timeouts: the
+ * global budget keeps it. A day after the first, the count starts again.
+ */
+async function releaseTimedOut(
+	env: Env,
+	reservation: Reservation,
+	now: number,
+) {
+	await env.DB.batch([
+		...endReservation(env, reservation, -reservation.estimate),
+		env.DB.prepare(
+			`INSERT INTO voice_timeouts (account_id, window_start, seconds) VALUES (?1, ?2, ?3)
+			 ON CONFLICT (account_id) DO UPDATE SET
+			   window_start = CASE WHEN window_start + ?4 <= ?2 THEN ?2 ELSE window_start END,
+			   seconds = CASE WHEN window_start + ?4 <= ?2 THEN ?3 ELSE seconds + ?3 END`,
+		).bind(reservation.accountId, now, reservation.estimate, TIMEOUT_WINDOW_MS),
+	]);
 }
 
 /** Charges the Account the real length instead of the estimate. */
-function settleReservation(env: Env, reservation: Reservation, actual: number) {
-	return endReservation(env, reservation, actual - reservation.estimate);
+async function settleReservation(
+	env: Env,
+	reservation: Reservation,
+	actual: number,
+) {
+	await env.DB.batch(
+		endReservation(env, reservation, actual - reservation.estimate),
+	);
 }
 
 /**
  * Takes one of the Account's places and reserves `estimate` against its quota and its 5-minute
- * window, all in one D1 transaction. Undefined if any limit says no.
+ * window, all in one D1 transaction. Undefined if any limit says no, its timeouts' too.
  */
 async function reserve(
 	env: Env,
@@ -243,6 +279,10 @@ async function reserve(
 			     WHERE account_id = ?1 AND period_key = ?2
 			       AND used_seconds + ?7 <= ?8
 			       AND (CASE WHEN window_start + ?9 <= ?5 THEN 0 ELSE window_seconds END) + ?7 <= ?10
+			   )
+			   AND NOT EXISTS (
+			     SELECT 1 FROM voice_timeouts
+			     WHERE account_id = ?1 AND window_start + ?11 > ?5 AND seconds >= ?12
 			   )`,
 		).bind(
 			accountId,
@@ -255,6 +295,8 @@ async function reserve(
 			capSeconds,
 			RATE_WINDOW_MS,
 			RATE_WINDOW_MAX_SECONDS,
+			TIMEOUT_WINDOW_MS,
+			TIMEOUT_ALLOWANCE_SECONDS,
 		),
 		env.DB.prepare(
 			`UPDATE voice_usage
@@ -269,14 +311,31 @@ async function reserve(
 	return { placeId, accountId, periodKey, estimate };
 }
 
-/** Daily cron: places whose request never settled (an evicted isolate). */
+/** Daily cron: places whose request never settled (an evicted isolate), and timeouts' days that are over. */
 export async function clearExpiredVoicePlaces(
 	env: Env,
 	now: number,
 ): Promise<void> {
-	await env.DB.prepare("DELETE FROM voice_places WHERE expires_at <= ?1")
-		.bind(now)
-		.run();
+	await env.DB.batch([
+		env.DB.prepare("DELETE FROM voice_places WHERE expires_at <= ?1").bind(now),
+		env.DB.prepare(
+			"DELETE FROM voice_timeouts WHERE window_start + ?2 <= ?1",
+		).bind(now, TIMEOUT_WINDOW_MS),
+	]);
+}
+
+/** A Modal call that threw: a timeout, after which Modal may still be working on it, or a failure. */
+function failedCall(error: unknown) {
+	const timedOut =
+		error instanceof DOMException && error.name === "TimeoutError";
+	return {
+		timedOut,
+		outcome: timedOut ? "timeout" : "upstream_error",
+		response: () =>
+			json(timedOut ? 504 : 502, {
+				error: timedOut ? "voice_timeout" : "voice_failed",
+			}),
+	} as const;
 }
 
 async function speak(
@@ -288,15 +347,20 @@ async function speak(
 	if (refused) return refused;
 	const signedIn = await requireSession(request);
 	if (!signedIn) return json(401, { error: "signed_out" });
-	// Before any more D1 work: a refused call would otherwise cost about six queries.
+	// Before any more D1 work: a refused call would otherwise cost about six queries. Not
+	// recorded: a script past the limit would send as many events as it sends calls.
 	const limited = await env.VOICE_LIMITER.limit({
 		key: `voice-speak:${signedIn.account.id}`,
 	});
-	if (!limited.success) return json(429, { error: "rate_limited" });
+	if (!limited.success)
+		return json(429, { error: "too_many_requests" }, { "retry-after": "60" });
 
 	const events = createServerEvents(env, ctx);
-	const now = clock.now();
-	const entitlement = await entitlementOf(env, signedIn.account.id, now);
+	const entitlement = await entitlementOf(
+		env,
+		signedIn.account.id,
+		clock.now(),
+	);
 	const account = entitlement ? { entitlement } : null;
 	if (!hasFeature(account, "serverVoices")) {
 		return json(403, { error: "plus_required" });
@@ -306,8 +370,15 @@ async function speak(
 	}
 
 	const body = (await readJson(request, MAX_BODY_BYTES)) as
-		| { text?: unknown; voice?: unknown; speed?: unknown }
+		| { text?: unknown; voice?: unknown; speed?: unknown; account?: unknown }
 		| undefined;
+	// Read once the body is in: a body held open must not date the lease back.
+	const now = clock.now();
+	// The Account the app asked under (security L3). Left out by an app opened before it was sent.
+	if (body?.account !== undefined && body.account !== signedIn.account.id) {
+		events.capture("voice_request", { outcome: "account_changed" });
+		return json(409, { error: "account_changed" });
+	}
 	const text = typeof body?.text === "string" ? body.text.trim() : "";
 	const voice = typeof body?.voice === "string" ? body.voice : "";
 	const speed = body?.speed === undefined ? 1 : body.speed;
@@ -342,14 +413,35 @@ async function speak(
 	if (!reservation) {
 		const cur = await env.DB.prepare(
 			`SELECT used_seconds,
-			   (SELECT COUNT(*) FROM voice_places WHERE account_id = ?1 AND expires_at > ?3) AS places
+			   (SELECT COUNT(*) FROM voice_places WHERE account_id = ?1 AND expires_at > ?3) AS places,
+			   (SELECT window_start FROM voice_timeouts
+			    WHERE account_id = ?1 AND window_start + ?4 > ?3 AND seconds >= ?5) AS timeouts_since
 			 FROM voice_usage WHERE account_id = ?1 AND period_key = ?2`,
 		)
-			.bind(signedIn.account.id, periodKey, now)
-			.first<{ used_seconds: number; places: number }>();
+			.bind(
+				signedIn.account.id,
+				periodKey,
+				now,
+				TIMEOUT_WINDOW_MS,
+				TIMEOUT_ALLOWANCE_SECONDS,
+			)
+			.first<{
+				used_seconds: number;
+				places: number;
+				timeouts_since: number | null;
+			}>();
 		if (cur && cur.used_seconds + estimate > capSeconds) {
 			events.capture("voice_request", { outcome: "quota_exceeded" });
 			return json(429, { error: "voice_hours_exhausted" });
+		}
+		if (cur?.timeouts_since != null) {
+			events.capture("voice_request", { outcome: "too_many_timeouts" });
+			const wait = cur.timeouts_since + TIMEOUT_WINDOW_MS - now;
+			return json(
+				429,
+				{ error: "too_many_timeouts" },
+				{ "retry-after": String(Math.ceil(wait / 1000)) },
+			);
 		}
 		const reason =
 			(cur?.places ?? 0) >= MAX_VOICE_IN_FLIGHT
@@ -380,24 +472,21 @@ async function speak(
 			signal: AbortSignal.timeout(MODAL_TIMEOUT_MS),
 		});
 	} catch (error) {
-		const isTimeout =
-			error instanceof DOMException && error.name === "TimeoutError";
-		await releaseReservation(env, reservation);
+		const failed = failedCall(error);
 		// After a timeout Modal may still be working on it, so the global budget keeps the
-		// estimate. The reader got nothing, so the Account is not charged.
+		// estimate. The reader got nothing, so the Account is not charged, but its timeouts
+		// count it.
+		if (failed.timedOut) await releaseTimedOut(env, reservation, clock.now());
+		else await releaseReservation(env, reservation);
 		await adjustGlobalBudget(
 			env,
 			month,
-			isTimeout ? 0 : -estimate,
+			failed.timedOut ? 0 : -estimate,
 			globalCap,
 			now,
 		);
-		events.capture("voice_request", {
-			outcome: isTimeout ? "timeout" : "upstream_error",
-		});
-		return json(isTimeout ? 504 : 502, {
-			error: isTimeout ? "voice_timeout" : "voice_failed",
-		});
+		events.capture("voice_request", { outcome: failed.outcome });
+		return failed.response();
 	}
 
 	if (!upstream.ok) {
@@ -432,7 +521,8 @@ async function speak(
 		"cache-control": "no-store",
 		"x-content-type-options": "nosniff",
 		"x-audio-seconds": String(actual),
-		"set-cookie": signedIn.cookie,
+		// No cookie: an answer that lands after a sign-out would put the old Account's back
+		// over the next one's (security L4). The plan and usage routes renew it.
 	});
 	const timings = upstream.headers.get("x-word-timings");
 	if (timings) headers.set("x-word-timings", timings);
@@ -529,22 +619,17 @@ async function warm(
 			return json(502, { error: "voice_failed" });
 		}
 	} catch (error) {
-		const isTimeout =
-			error instanceof DOMException && error.name === "TimeoutError";
+		const failed = failedCall(error);
 		// As in `speak`: a warm-up that timed out may still be starting a container.
 		await adjustGlobalBudget(
 			env,
 			month,
-			isTimeout ? 0 : -WARM_UP_SECONDS,
+			failed.timedOut ? 0 : -WARM_UP_SECONDS,
 			globalCap,
 			now,
 		);
-		events.capture("voice_request", {
-			outcome: isTimeout ? "timeout" : "upstream_error",
-		});
-		return json(isTimeout ? 504 : 502, {
-			error: isTimeout ? "voice_timeout" : "voice_failed",
-		});
+		events.capture("voice_request", { outcome: failed.outcome });
+		return failed.response();
 	}
 
 	await notifyGlobalBudgetThresholds(env, month, globalCap, now);

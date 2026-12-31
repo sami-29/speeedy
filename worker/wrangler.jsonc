@@ -125,13 +125,14 @@
 			"simple": { "limit": 60, "period": 60 }
 		},
 		// Server Voice sentences (/api/voice/speak), per Account, checked before the D1 work so a
-		// refused call is cheap (ticket 121). A tab sends at most 2 at once and keeps about 15 s
-		// ahead, plus one retry a second while both places are taken: about 1 a second at
-		// most when listening to short sentences at 1.5x. 120 is twice that.
+		// refused call is cheap (ticket 121). While another tab or device holds both of the
+		// Account's places, a tab tries each of its own two places again once a second: 120 a
+		// minute. 360 lets three tabs listen at once. Past it the app rests for the minute the
+		// answer's retry-after gives.
 		{
 			"name": "VOICE_LIMITER",
 			"namespace_id": "1010",
-			"simple": { "limit": 120, "period": 60 }
+			"simple": { "limit": 360, "period": 60 }
 		}
 	],
 	// One EU D1 for every module; each owns its prefixed tables.

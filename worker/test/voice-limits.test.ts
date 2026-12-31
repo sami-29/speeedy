@@ -26,6 +26,8 @@ interface Held {
 
 /** Sentences Modal holds until the test answers; every other sentence is answered at once. */
 let held: Map<string, Held>;
+/** How many sentences reached Modal in this test. */
+let modalCalls = 0;
 
 function hold(text: string): Held {
 	const entry = {} as Held;
@@ -46,7 +48,12 @@ function audio(headers: Record<string, string> = { "x-audio-seconds": "1" }) {
 	});
 }
 
-function speakRequest(cookie: string, text: string, signal?: AbortSignal) {
+function speakRequest(
+	cookie: string,
+	text: string,
+	signal?: AbortSignal,
+	body: BodyInit = JSON.stringify({ text, voice: "af_heart" }),
+) {
 	return new Request(`${SITE}/api/voice/speak`, {
 		method: "POST",
 		headers: {
@@ -55,7 +62,7 @@ function speakRequest(cookie: string, text: string, signal?: AbortSignal) {
 			"sec-fetch-site": "same-origin",
 			cookie,
 		},
-		body: JSON.stringify({ text, voice: "af_heart" }),
+		body,
 		signal,
 	});
 }
@@ -82,14 +89,32 @@ function speak(
 	cookie: string,
 	text: string,
 	bindings?: Record<string, unknown>,
+	extra: Record<string, unknown> = {},
 ) {
 	return call("/api/voice/speak", {
 		method: "POST",
 		cookie,
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ text, voice: "af_heart" }),
+		body: JSON.stringify({ text, voice: "af_heart", ...extra }),
 		bindings,
 	});
+}
+
+/** Makes Modal take longer than the Worker waits, for every sentence from here on. */
+function timeOutEverySentence() {
+	vi.spyOn(AbortSignal, "timeout").mockImplementation(() =>
+		AbortSignal.abort(
+			new DOMException("The operation timed out.", "TimeoutError"),
+		),
+	);
+}
+
+async function timedOut(accountId: string) {
+	return env.DB.prepare(
+		"SELECT window_start, seconds FROM voice_timeouts WHERE account_id = ?1",
+	)
+		.bind(accountId)
+		.first<{ window_start: number; seconds: number }>();
 }
 
 async function usedSeconds(accountId: string) {
@@ -144,6 +169,7 @@ beforeEach(async () => {
 		env.DB.prepare("DELETE FROM auth_accounts"),
 		env.DB.prepare("DELETE FROM voice_global_budget"),
 	]);
+	modalCalls = 0;
 	network.use(
 		http.post(POSTHOG_CAPTURE_URL, () => acceptAll()),
 		http.post("https://challenges.cloudflare.com/turnstile/v0/siteverify", () =>
@@ -154,6 +180,7 @@ beforeEach(async () => {
 			}),
 		),
 		http.post(MODAL, async ({ request }) => {
+			modalCalls++;
 			const { text } = (await request.json()) as { text: string };
 			const entry = held.get(text);
 			if (!entry) return audio();
@@ -211,7 +238,10 @@ describe("Voice Worker limits (ticket 121)", () => {
 		expect(await globalUsedSeconds()).toBe(302);
 	});
 
-	it("answers a burst of refused calls from the rate limiter without reaching D1", async () => {
+	// The limiter is keyed by Account, so the session is looked up first: that one read goes
+	// through auth's own D1 binding, which `recordingDb` does not see. What this proves is that
+	// a refused call does none of the voice module's D1 work.
+	it("answers a burst of refused calls from the rate limiter without any of the voice module's D1 work", async () => {
 		const { cookie, accountId } = await signIn("burst@example.com");
 		const keys: string[] = [];
 		const VOICE_LIMITER = {
@@ -242,8 +272,9 @@ describe("Voice Worker limits (ticket 121)", () => {
 		expect(outcomes.slice(0, 3).map((o) => o.error)).toEqual(
 			Array(3).fill("too_many_in_flight"),
 		);
+		// Not the 5-minute window's `rate_limited`: the two are counted apart.
 		expect(outcomes.slice(3)).toEqual(
-			Array(7).fill({ error: "rate_limited", queries: 0 }),
+			Array(7).fill({ error: "too_many_requests", queries: 0 }),
 		);
 		expect(new Set(keys)).toEqual(new Set([`voice-speak:${accountId}`]));
 
@@ -339,6 +370,176 @@ describe("Voice Worker limits (ticket 121)", () => {
 			{ timeout: 5000, interval: 50 },
 		);
 		expect(await globalUsedSeconds()).toBe(4);
+	});
+
+	// Security M1: a timeout gives the Account back its reservation but keeps the global charge,
+	// so timed-out requests are limited on their own.
+	describe("timed-out requests", () => {
+		it("counts the global charge of each timed-out request against the Account", async () => {
+			const { cookie, accountId } = await signIn("counted@example.com");
+			timeOutEverySentence();
+			vi.mocked(clock.now).mockReturnValue(NOW + 5_000);
+			// 120 characters at 1x: 10 s.
+			const res = await speak(cookie, "a".repeat(120));
+			expect(res.status).toBe(504);
+			expect(await timedOut(accountId)).toEqual({
+				window_start: NOW + 5_000,
+				seconds: 10,
+			});
+			await speak(cookie, "b".repeat(240));
+			expect(await timedOut(accountId)).toEqual({
+				window_start: NOW + 5_000,
+				seconds: 30,
+			});
+		});
+
+		it("refuses the Account's requests for the rest of the day once they reach 1,800 s", async () => {
+			const { cookie, accountId } = await signIn("too-slow@example.com");
+			await env.DB.prepare(
+				"INSERT INTO voice_timeouts (account_id, window_start, seconds) VALUES (?1, ?2, 1790)",
+			)
+				.bind(accountId, NOW - 3_600_000)
+				.run();
+			timeOutEverySentence();
+			// Still under: this one is let through, and takes the count over.
+			expect((await speak(cookie, "a".repeat(120))).status).toBe(504);
+			vi.mocked(AbortSignal.timeout).mockRestore();
+			const calls = modalCalls;
+
+			const refused = await speak(cookie, "Hello there, reader.");
+			expect(refused.status).toBe(429);
+			expect(await errorOf(refused)).toBe("too_many_timeouts");
+			// The window began an hour ago and lasts a day.
+			expect(refused.headers.get("retry-after")).toBe(String(23 * 3600));
+			expect(modalCalls).toBe(calls);
+			expect(await placesHeld(accountId)).toBe(0);
+			expect(await usedSeconds(accountId)).toBe(0);
+
+			vi.mocked(clock.now).mockReturnValue(NOW + 23 * 3_600_000);
+			expect((await speak(cookie, "Hello there, reader.")).status).toBe(200);
+		});
+
+		it("leaves another Account's requests alone", async () => {
+			const slow = await signIn("slow-one@example.com");
+			const other = await signIn("other-one@example.com");
+			await env.DB.prepare(
+				"INSERT INTO voice_timeouts (account_id, window_start, seconds) VALUES (?1, ?2, 1800)",
+			)
+				.bind(slow.accountId, NOW)
+				.run();
+			expect((await speak(slow.cookie, "Hello.")).status).toBe(429);
+			expect((await speak(other.cookie, "Hello.")).status).toBe(200);
+		});
+
+		it("starts a new count once a day has passed since the first timeout", async () => {
+			const { cookie, accountId } = await signIn("next-day@example.com");
+			await env.DB.prepare(
+				"INSERT INTO voice_timeouts (account_id, window_start, seconds) VALUES (?1, ?2, 1800)",
+			)
+				.bind(accountId, NOW - 86_400_000)
+				.run();
+			timeOutEverySentence();
+			expect((await speak(cookie, "a".repeat(120))).status).toBe(504);
+			expect(await timedOut(accountId)).toEqual({
+				window_start: NOW,
+				seconds: 10,
+			});
+		});
+
+		it("goes with the Account", async () => {
+			const { accountId } = await signIn("erased-timeouts@example.com");
+			await env.DB.prepare(
+				"INSERT INTO voice_timeouts (account_id, window_start, seconds) VALUES (?1, ?2, 10)",
+			)
+				.bind(accountId, NOW)
+				.run();
+			await env.DB.prepare("DELETE FROM auth_accounts WHERE id = ?1")
+				.bind(accountId)
+				.run();
+			expect(await timedOut(accountId)).toBeNull();
+		});
+	});
+
+	// Security L3: the app says which Account it asked under.
+	it("refuses a sentence asked under another Account before reserving anything", async () => {
+		const { cookie, accountId } = await signIn("asked-as@example.com");
+		const refused = await speak(cookie, "Hello.", undefined, {
+			account: "someone-else",
+		});
+		expect(refused.status).toBe(409);
+		expect(await errorOf(refused)).toBe("account_changed");
+		expect(modalCalls).toBe(0);
+		expect(await usedSeconds(accountId)).toBeUndefined();
+		expect(await globalUsedSeconds()).toBeUndefined();
+
+		const same = await speak(cookie, "Hello.", undefined, {
+			account: accountId,
+		});
+		expect(same.status).toBe(200);
+		// An app open since before the field existed sends none.
+		expect((await speak(cookie, "Hello.")).status).toBe(200);
+	});
+
+	// Security L4: a late answer must not put an old Account's cookie back.
+	it("sets no cookie on a sentence's audio", async () => {
+		const { cookie } = await signIn("no-cookie@example.com");
+		const res = await speak(cookie, "Hello.");
+		expect(res.status).toBe(200);
+		expect(res.headers.get("set-cookie")).toBeNull();
+	});
+
+	// Security L5: a body held open must not move the lease back in time.
+	it("takes the lease from when the body has arrived, not from when the request began", async () => {
+		const { cookie, accountId } = await signIn("held-body@example.com");
+		const text = "Held open.";
+		const parts = new TextEncoder().encode(
+			JSON.stringify({ text, voice: "af_heart" }),
+		);
+		// Pulled only when the Worker reads, so the second pull means it is waiting on the body.
+		let reading = () => {};
+		const waiting = new Promise<void>((resolve) => {
+			reading = resolve;
+		});
+		let finish = () => {};
+		const finished = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		let pulls = 0;
+		const body = new ReadableStream<Uint8Array>(
+			{
+				async pull(controller) {
+					pulls++;
+					if (pulls === 1) return controller.enqueue(parts.slice(0, 5));
+					reading();
+					await finished;
+					controller.enqueue(parts.slice(5));
+					controller.close();
+				},
+			},
+			{ highWaterMark: 0 },
+		);
+		const slow = hold(text);
+		const ctx = createExecutionContext();
+		const response = worker.fetch(
+			speakRequest(cookie, text, undefined, body) as Parameters<
+				typeof worker.fetch
+			>[0],
+			{ ...env, EMAIL: fakeEmail } as unknown as Env,
+			ctx,
+		);
+		await waiting;
+		vi.mocked(clock.now).mockReturnValue(NOW + 31_000);
+		finish();
+		await slow.asked;
+		const lease = await env.DB.prepare(
+			"SELECT expires_at FROM voice_places WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.first<{ expires_at: number }>();
+		expect(lease?.expires_at).toBe(NOW + 31_000 + 30_000);
+		slow.answer();
+		await response;
+		await waitOnExecutionContext(ctx);
 	});
 
 	it("removes the Account's places with the Account", async () => {

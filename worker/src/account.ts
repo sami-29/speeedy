@@ -167,6 +167,12 @@ async function readAccountSection(
 	)
 		.bind(accountId)
 		.all<{ expires_at: number }>();
+	// Seconds its timed-out requests kept of the global budget, counted from `since` (security M1).
+	const voiceTimeouts = await env.DB.prepare(
+		"SELECT window_start, seconds FROM voice_timeouts WHERE account_id = ?1",
+	)
+		.bind(accountId)
+		.first<{ window_start: number; seconds: number }>();
 	return {
 		id: account.id,
 		email: account.email,
@@ -191,6 +197,9 @@ async function readAccountSection(
 			? { consent: syncConsent.consent, changedAt: syncConsent.changed_at }
 			: null,
 		voicePlaces: voicePlaces.map((p) => ({ expiresAt: p.expires_at })),
+		voiceTimeouts: voiceTimeouts
+			? { since: voiceTimeouts.window_start, seconds: voiceTimeouts.seconds }
+			: null,
 	};
 }
 

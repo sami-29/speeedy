@@ -12,3 +12,15 @@ CREATE TABLE voice_places (
 );
 CREATE INDEX voice_places_account ON voice_places (account_id, expires_at);
 CREATE INDEX voice_places_expiry ON voice_places (expires_at);
+
+-- Seconds of the global budget an Account's timed-out requests kept (security M1), counted
+-- from its first timeout for a day. A timeout gives the Account its reservation back, so
+-- without this one Account could spend everyone's budget for free. Past the allowance in
+-- voice.ts, its requests are refused until the day is over. Goes with the Account; the daily
+-- cron clears rows whose day is over.
+CREATE TABLE voice_timeouts (
+	account_id TEXT PRIMARY KEY REFERENCES auth_accounts (id) ON DELETE CASCADE,
+	window_start INTEGER NOT NULL,
+	seconds REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX voice_timeouts_window ON voice_timeouts (window_start);

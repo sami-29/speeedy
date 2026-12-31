@@ -269,6 +269,27 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 		expect(results).toEqual([{ id: "running" }]);
 	});
 
+	it("clears an Account's timeouts once their day is over (security M1)", async () => {
+		await seedAccount("acc_slow", "slow@example.com", BASE_NOW - DAY_MS);
+		await seedAccount("acc_slower", "slower@example.com", BASE_NOW - DAY_MS);
+		await env.DB.batch([
+			env.DB.prepare(
+				"INSERT INTO voice_timeouts (account_id, window_start, seconds) VALUES ('acc_slow', ?1, 1800)",
+			).bind(BASE_NOW - DAY_MS),
+			env.DB.prepare(
+				"INSERT INTO voice_timeouts (account_id, window_start, seconds) VALUES ('acc_slower', ?1, 1800)",
+			).bind(BASE_NOW - DAY_MS + 1),
+		]);
+		await runDailyLifecycle(
+			{ ...env, EMAIL: fakeEmail } as unknown as AccountEnv,
+			BASE_NOW,
+		);
+		const { results } = await env.DB.prepare(
+			"SELECT account_id FROM voice_timeouts",
+		).all<{ account_id: string }>();
+		expect(results).toEqual([{ account_id: "acc_slower" }]);
+	});
+
 	it("sends forced-switch emails at the switch and 7 days before paid time ends", async () => {
 		const id = "acc_switch";
 		const periodEnd = BASE_NOW + 20 * DAY_MS;

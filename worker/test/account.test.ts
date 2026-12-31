@@ -218,6 +218,23 @@ describe("Download my data: GET /api/account/export (ticket 50)", () => {
 		expect(raw.account.voicePlaces).toEqual([{ expiresAt: 1_765_000_030_000 }]);
 	});
 
+	it("includes the Account's timed-out Server Voice requests (security M1)", async () => {
+		const { cookie, accountId } = await signIn("timeouts-export@example.com");
+		await env.DB.prepare(
+			"INSERT INTO voice_timeouts (account_id, window_start, seconds) VALUES (?1, 1765000000000, 42)",
+		)
+			.bind(accountId)
+			.run();
+		const res = await call("/api/account/export", { cookie });
+		const raw = JSON.parse(await res.text()) as {
+			account: { voiceTimeouts: unknown };
+		};
+		expect(raw.account.voiceTimeouts).toEqual({
+			since: 1_765_000_000_000,
+			seconds: 42,
+		});
+	});
+
 	it("streams D1 rows page by page and pipes raw R2 document bytes directly", async () => {
 		const docJson = JSON.stringify({
 			version: 1,
