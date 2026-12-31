@@ -60,6 +60,22 @@ def test_the_first_deploy_is_in_the_eu(recorded):
     assert "min_containers" not in options
 
 
+def test_modal_stops_when_the_worker_stops_waiting(recorded):
+    # worker/src/voice.ts gives up on a sentence after 20 s (MODAL_TIMEOUT_MS); work past that
+    # is paid for and thrown away. Startup has its own limit, so a cold start is never cut off
+    # by the sentence's (without it the SDK uses `timeout` for startup too).
+    ((options),) = recorded["cls"]
+    assert options["timeout"] == 20
+    assert options["startup_timeout"] == 120
+    worker = (ROOT.parent / "worker" / "src" / "voice.ts").read_text(encoding="utf-8")
+    assert "const MODAL_TIMEOUT_MS = 20_000;" in worker
+
+
+def test_containers_are_capped(recorded):
+    ((options),) = recorded["cls"]
+    assert options["max_containers"] == 10
+
+
 def test_one_post_endpoint_behind_proxy_auth(recorded):
     assert recorded["fastapi_endpoint"] == [{"method": "POST", "requires_proxy_auth": True}]
 
