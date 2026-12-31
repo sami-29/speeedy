@@ -1,4 +1,4 @@
-import { hasFeature, limit } from "@speeedy/contracts";
+import { hasFeature, limit, MAX_VOICE_IN_FLIGHT } from "@speeedy/contracts";
 import { clock, requireSession } from "./auth";
 import { entitlementOf } from "./billing/entitlement";
 import { monthlyPeriodKey } from "./billing/monthly-period";
@@ -20,7 +20,6 @@ export type VoiceEnv = Env & {
 
 const MAX_BODY_BYTES = 4096;
 const MAX_TEXT_CHARS = 500;
-const MAX_IN_FLIGHT = 2;
 const RATE_WINDOW_MS = 5 * 60 * 1000;
 /** ~4x real time over a 5-minute window (4 * 300 s = 1200 s). */
 const RATE_WINDOW_MAX_SECONDS = 1200;
@@ -251,7 +250,7 @@ async function reserve(
 			placeId,
 			now + PLACE_LEASE_MS,
 			now,
-			MAX_IN_FLIGHT,
+			MAX_VOICE_IN_FLIGHT,
 			estimate,
 			capSeconds,
 			RATE_WINDOW_MS,
@@ -353,7 +352,7 @@ async function speak(
 			return json(429, { error: "voice_hours_exhausted" });
 		}
 		const reason =
-			(cur?.places ?? 0) >= MAX_IN_FLIGHT
+			(cur?.places ?? 0) >= MAX_VOICE_IN_FLIGHT
 				? "too_many_in_flight"
 				: "rate_limited";
 		events.capture("voice_request", { outcome: reason });

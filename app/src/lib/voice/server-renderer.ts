@@ -1,5 +1,4 @@
 import { tokenize } from "@speeedy/engine";
-import { onSignedInChange } from "../account/signed-in.ts";
 import type { AudioCache, Encoded } from "./audio-cache.ts";
 import {
 	type ClipWord,
@@ -8,6 +7,12 @@ import {
 	splitSentence,
 } from "./clip.ts";
 import type { VoiceAudio } from "./kokoro-speaker.ts";
+import {
+	createLimiter,
+	type Limiter,
+	type Session,
+	sleep,
+} from "./request-limiter.ts";
 
 type Options = {
 	audio: VoiceAudio;
@@ -15,25 +20,9 @@ type Options = {
 	voice: string;
 	fetcher?: typeof fetch;
 	onUsageChange?: () => void;
+	/** The Account's places and sessions. Renderers share one unless a test brings its own. */
+	limiter?: Limiter<Made | undefined>;
 };
-
-let lastKey: Promise<void> = Promise.resolve();
-
-/** Hashes can finish out of order. Keys come in the order asked, so the sentence being heard is first in line. */
-async function keyFor(text: string, voice: string, speed: number) {
-	const digest = crypto.subtle.digest(
-		"SHA-256",
-		new TextEncoder().encode(text),
-	);
-	const before = lastKey;
-	lastKey = digest.then(
-		() => before,
-		() => before,
-	);
-	await lastKey;
-	const hash = await digest;
-	return `server|${voice}|${speed}|${btoa(String.fromCharCode(...new Uint8Array(hash)))}`;
-}
 
 function wordTimings(header: string | null, text: string): ClipWord[] {
 	const times: unknown = JSON.parse(header ?? "null");
@@ -55,8 +44,6 @@ function wordTimings(header: string | null, text: string): ClipWord[] {
 	});
 }
 
-/** The Worker's limit per Account (`MAX_IN_FLIGHT` in worker/src/voice.ts). */
-const MAX_SENT = 2;
 const RETRY_AFTER_MS = 1000;
 /** Each covers one thing: how long a sentence waits to be sent, then how long its request takes. */
 const WAIT_MS = 20_000;
@@ -67,63 +54,21 @@ const READ_MS = 2000;
 /** A save still going after this is stuck: its sentence, decoded audio and all, is let go. */
 const SAVE_MS = 10_000;
 
+/** A sentence made or read back. Undefined in `making` if the Worker refused it. */
 type Made = {
 	clip: Encoded;
 	sound: { samples: Float32Array; sampleRate: number };
 	cached: boolean;
 };
 
-/**
- * The signed-in Account's sentences. A sentence belongs to the session it was asked for in, and
- * is sent on that session's cookie only: a sign-in, a sign-out or a refused session ends it.
- */
-type Session = {
-	ended: AbortSignal;
-	end: () => void;
-	sent: number;
-	waiting: (() => void)[];
-	/** Sentences being made or saved, so a second reader of one shares its request. Undefined if refused. */
-	making: Map<string, Promise<Made | undefined>>;
-};
+type From = Session<Made | undefined>;
 
-function newSession(): Session {
-	const controller = new AbortController();
-	return {
-		ended: controller.signal,
-		end: () => controller.abort(new Error("ended")),
-		sent: 0,
-		waiting: [],
-		making: new Map(),
-	};
-}
+let shared: Limiter<Made | undefined> | undefined;
 
-let session = newSession();
-let listening = false;
-
-/** Ends `ended`'s session, if it is still the current one. What it was making is let go. */
-function endSession(ended: Session) {
-	if (ended !== session) return;
-	session = newSession();
-	ended.end();
-}
-
-/** Resolves after `ms`, or when a request ends if `ms` is left out. Rejects if `signal` aborts. */
-function pause(from: Session, signal: AbortSignal, ms?: number): Promise<void> {
-	return new Promise((resolve, reject) => {
-		signal.throwIfAborted();
-		signal.addEventListener("abort", () => reject(signal.reason), {
-			once: true,
-		});
-		if (ms === undefined) from.waiting.push(resolve);
-		else setTimeout(resolve, ms);
-	});
-}
-
-function requestEnded(from: Session) {
-	from.sent--;
-	const woken = from.waiting;
-	from.waiting = [];
-	for (const wake of woken) wake();
+/** Made on first use: it listens for sign-in changes. */
+function sharedLimiter() {
+	shared ??= createLimiter();
+	return shared;
 }
 
 /**
@@ -140,10 +85,14 @@ export function createServerRenderer({
 	voice,
 	fetcher = fetch,
 	onUsageChange,
+	limiter = sharedLimiter(),
 }: Options): Render {
-	if (!listening) {
-		listening = true;
-		onSignedInChange(() => endSession(session));
+	/** Hashes can finish out of order. Keys come in the order asked, so the sentence being heard is first in line. */
+	async function keyFor(text: string, speed: number) {
+		const hash = await limiter.inOrder(
+			crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+		);
+		return `server|${voice}|${speed}|${btoa(String.fromCharCode(...new Uint8Array(hash)))}`;
 	}
 
 	async function decode(clip: Encoded) {
@@ -165,7 +114,7 @@ export function createServerRenderer({
 
 	/** Undefined if another tab or device, or this one before a reload, holds both places. */
 	async function send(
-		from: Session,
+		from: From,
 		text: string,
 		speed: number,
 	): Promise<Encoded | undefined> {
@@ -179,7 +128,7 @@ export function createServerRenderer({
 		});
 		if (response.status === 401 || response.status === 403) {
 			// The next session's cookie must not carry what is waiting.
-			endSession(from);
+			limiter.end(from);
 			throw new Error("ended");
 		}
 		if (response.status === 429) {
@@ -199,13 +148,13 @@ export function createServerRenderer({
 	}
 
 	async function make(
-		from: Session,
+		from: From,
 		key: string,
 		text: string,
 		speed: number,
 	): Promise<Made | undefined> {
 		let saving: Promise<void> | undefined;
-		from.sent++;
+		from.take();
 		try {
 			let clip: Encoded | undefined;
 			try {
@@ -214,7 +163,7 @@ export function createServerRenderer({
 				if (landed) return landed;
 				clip = await send(from, text, speed);
 			} finally {
-				requestEnded(from);
+				from.release();
 			}
 			if (!clip) return undefined;
 			const sound = await decode(clip);
@@ -234,7 +183,7 @@ export function createServerRenderer({
 	}
 
 	async function request(
-		from: Session,
+		from: From,
 		key: string,
 		text: string,
 		speed: number,
@@ -250,8 +199,8 @@ export function createServerRenderer({
 			unsent.throwIfAborted();
 			let made = from.making.get(key);
 			if (!made) {
-				if (from.sent >= MAX_SENT) {
-					await pause(from, unsent);
+				if (from.full) {
+					await from.untilFreed(unsent);
 					continue;
 				}
 				made = make(from, key, text, speed);
@@ -259,13 +208,13 @@ export function createServerRenderer({
 			}
 			const result = await made;
 			if (result) return result;
-			await pause(from, unsent, RETRY_AFTER_MS);
+			await sleep(RETRY_AFTER_MS, unsent);
 		}
 	}
 
 	/** All of a sentence, both halves of a long one too, goes out in the session it was asked in. */
 	async function speak(
-		from: Session,
+		from: From,
 		text: string,
 		speed: number,
 		signal?: AbortSignal,
@@ -285,7 +234,7 @@ export function createServerRenderer({
 			}
 			if (text.length > 500) throw new Error("Word too long");
 		}
-		const key = await keyFor(text, voice, speed);
+		const key = await keyFor(text, speed);
 		const { clip, sound, cached } =
 			(from.making.has(key) ? undefined : await kept(key)) ??
 			(await request(from, key, text, speed, signal));
@@ -298,6 +247,6 @@ export function createServerRenderer({
 	}
 
 	const render: Render = (text, speed, signal) =>
-		speak(session, text, speed, signal);
+		speak(limiter.session, text, speed, signal);
 	return render;
 }

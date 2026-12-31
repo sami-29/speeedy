@@ -1,5 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { memoryAudioCache } from "../src/lib/voice/audio-cache.ts";
+import { signedInChanged } from "../src/lib/account/signed-in.ts";
+import {
+	type AudioCache,
+	memoryAudioCache,
+} from "../src/lib/voice/audio-cache.ts";
+import { createLimiter } from "../src/lib/voice/request-limiter.ts";
 import { createSentenceQueue } from "../src/lib/voice/sentence-queue.ts";
 import { createServerRenderer } from "../src/lib/voice/server-renderer.ts";
 import { fakeVoiceAudio } from "./fake-kokoro.ts";
@@ -108,11 +113,11 @@ it("refuses invalid Word Timings without caching the bad response", async () => 
 });
 
 /** A Worker that refuses a third request while two are being made, whoever stopped waiting. */
-function cappedWorker() {
+function cappedWorker(occupied: number) {
 	const sent: string[] = [];
 	const statuses: number[] = [];
 	const finish: ((status: number) => void)[] = [];
-	let inFlight = 0;
+	let inFlight = occupied;
 	const fetcher: typeof fetch = async (_, init) => {
 		sent.push(JSON.parse(String(init?.body)).text);
 		if (inFlight >= 2) {
@@ -145,26 +150,31 @@ function cappedWorker() {
 		finish: (at = 0) => finish.splice(at, 1)[0]?.(200),
 		/** Ends the oldest request as the Worker answers a session that has run out. */
 		expire: () => finish.shift()?.(401),
-		occupy: () => void inFlight++,
+		/** Another tab's request ends. */
 		vacate: () => void inFlight--,
 	};
 }
 
-/** Each reader gets its own copy of the module, so a failed test cannot keep the next one's places. */
-async function cappedReader(cache = memoryAudioCache()) {
-	vi.resetModules();
-	const { createServerRenderer } = await import(
-		"../src/lib/voice/server-renderer.ts"
-	);
-	const { signedInChanged } = await import("../src/lib/account/signed-in.ts");
+/**
+ * Each reader has its own places, so a failed test cannot keep the next one's. `occupied` places
+ * are held by another tab.
+ */
+async function cappedReader({
+	cache = memoryAudioCache(),
+	occupied = 0,
+}: {
+	cache?: AudioCache;
+	occupied?: number;
+} = {}) {
 	const sound = fakeVoiceAudio();
 	await sound.audio.unlock();
-	const worker = cappedWorker();
+	const worker = cappedWorker(occupied);
 	const render = createServerRenderer({
 		audio: sound.audio,
 		voice: "af_heart",
 		cache,
 		fetcher: worker.fetcher,
+		limiter: createLimiter(),
 	});
 	return {
 		worker,
@@ -245,9 +255,7 @@ it("does not ask twice for a sentence the reader leaves and comes straight back 
 it("tries again while another tab holds the Account's two requests", async () => {
 	vi.useFakeTimers();
 	try {
-		const { worker, render } = await cappedReader();
-		worker.occupy();
-		worker.occupy();
+		const { worker, render } = await cappedReader({ occupied: 2 });
 		const clip = render("One.", 1);
 		await vi.waitFor(() => expect(worker.statuses).toEqual([429]));
 		worker.vacate();
@@ -301,9 +309,7 @@ it("gives a sentence its full time once sent, however long it waited to be sent"
 it("gives up on a sentence that could not be sent for 20 seconds", async () => {
 	fakeClock();
 	try {
-		const { worker, render } = await cappedReader();
-		worker.occupy();
-		worker.occupy();
+		const { worker, render } = await cappedReader({ occupied: 2 });
 		let failed: unknown;
 		render("One.", 1).catch((error) => {
 			failed = error;
@@ -340,9 +346,7 @@ it("shares a sentence still being made with a reader who comes back to it", asyn
 it("keeps trying for a reader who came back after the first one left a refused sentence", async () => {
 	fakeClock();
 	try {
-		const { worker, render } = await cappedReader();
-		worker.occupy();
-		worker.occupy();
+		const { worker, render } = await cappedReader({ occupied: 2 });
 		const left = new AbortController();
 		const first = render("One.", 1, left.signal);
 		first.catch(() => {});
@@ -370,8 +374,10 @@ const never = () => new Promise<never>(() => {});
 
 it("plays a sentence whose save never finishes, and frees its place for the next", async () => {
 	const { worker, render } = await cappedReader({
-		...memoryAudioCache(),
-		put: never,
+		cache: {
+			...memoryAudioCache(),
+			put: never,
+		},
 	});
 	for (const text of ["Stuck.", "Jammed.", "Next."]) {
 		const heard = render(text, 1);
@@ -386,9 +392,11 @@ it("plays a sentence whose save never finishes, and frees its place for the next
 
 it("plays a sentence whose save fails", async () => {
 	const { worker, render } = await cappedReader({
-		...memoryAudioCache(),
-		put: async () => {
-			throw new Error("quota");
+		cache: {
+			...memoryAudioCache(),
+			put: async () => {
+				throw new Error("quota");
+			},
 		},
 	});
 	const heard = render("Unsaved.", 1);
@@ -402,8 +410,10 @@ it("asks for a sentence when the saved audio cannot be read", async () => {
 	try {
 		const getEncoded = vi.fn(never);
 		const { worker, render } = await cappedReader({
-			...memoryAudioCache(),
-			getEncoded,
+			cache: {
+				...memoryAudioCache(),
+				getEncoded,
+			},
 		});
 		const heard = render("Unread.", 1);
 		for (const reads of [1, 2]) {
@@ -452,9 +462,9 @@ it("never sends a sentence still waiting for a place when the reader signs out",
 it("never sends a sentence again between retries once the reader signs out", async () => {
 	fakeClock();
 	try {
-		const { worker, render, signedInChanged } = await cappedReader();
-		worker.occupy();
-		worker.occupy();
+		const { worker, render, signedInChanged } = await cappedReader({
+			occupied: 2,
+		});
 		const retrying = render("One.", 1);
 		retrying.catch(() => {});
 		await vi.waitFor(() => expect(worker.statuses).toEqual([429]));
@@ -472,8 +482,10 @@ it("never sends a sentence that signing out caught while it read the saved audio
 	fakeClock();
 	try {
 		const { worker, render, signedInChanged } = await cappedReader({
-			...memoryAudioCache(),
-			getEncoded: never,
+			cache: {
+				...memoryAudioCache(),
+				getEncoded: never,
+			},
 		});
 		const reading = render("One.", 1);
 		reading.catch(() => {});
@@ -541,8 +553,10 @@ it("lets go of a sentence whose save never finishes after a fixed time", async (
 	fakeClock();
 	try {
 		const { worker, render } = await cappedReader({
-			...memoryAudioCache(),
-			put: never,
+			cache: {
+				...memoryAudioCache(),
+				put: never,
+			},
 		});
 		const heard = render("Stuck.", 1);
 		await vi.waitFor(() => expect(worker.sent).toEqual(["Stuck."]));
@@ -580,8 +594,10 @@ it("keeps sharing a sentence asked again after its first save got stuck, when th
 	try {
 		const saves: (() => void)[] = [];
 		const { worker, render } = await cappedReader({
-			...memoryAudioCache(),
-			put: () => new Promise<void>((resolve) => saves.push(resolve)),
+			cache: {
+				...memoryAudioCache(),
+				put: () => new Promise<void>((resolve) => saves.push(resolve)),
+			},
 		});
 		const first = render("Slow.", 1);
 		await vi.waitFor(() => expect(worker.sent).toEqual(["Slow."]));
