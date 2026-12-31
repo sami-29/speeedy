@@ -94,7 +94,7 @@ function sharedLimiter() {
 	return shared;
 }
 
-/** Hashes can finish out of order: keys come in the order asked, across every renderer. */
+/** Shared by every renderer, as their places are. */
 const hashedInOrder = createInOrder();
 let turns = 0;
 
@@ -120,7 +120,7 @@ export function createServerRenderer({
 	account,
 	limiter = sharedLimiter(),
 }: Options): Render {
-	/** The sentence being heard is asked for first, so it is first in line for a place. */
+	/** Hashes can finish out of order. Keys come in the order asked, so the sentence being heard is first in line. */
 	async function keyFor(text: string, speed: number) {
 		const hash = await hashedInOrder(
 			crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),

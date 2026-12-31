@@ -214,9 +214,13 @@ let hours = $state.raw<VoiceHours>();
 let voiceStatus = $state<VoiceStatus>(null);
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
+/** Counts sign-in changes, so a read that began before one is dropped. */
+let signIns = 0;
+
 async function refreshHours() {
+	const before = signIns;
 	const current = await readVoiceHours();
-	if (!current) return;
+	if (!current || before !== signIns) return;
 	hours = current;
 	account = current.account;
 	// An answer given before consent was tied to an Account is tied to this one.
@@ -256,6 +260,7 @@ onMount(() => {
 	// Listen stops, so the next Account's Voice Hours pay only for what its reader plays, and
 	// its own consent is read before its text goes anywhere (security L2).
 	const stopListening = onSignedInChange(() => {
+		signIns++;
 		engine.pause();
 		plus = false;
 		hours = undefined;
