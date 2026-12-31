@@ -13,6 +13,7 @@ import {
 import { audio as audioSystem } from "#lib/audio/instance.ts";
 import { library } from "#lib/library/instance.ts";
 import type { DocumentSource } from "#lib/library/store.ts";
+import { keepScreenOn } from "#lib/screen-on.ts";
 import { type EndedSession, recordSessions } from "#lib/stats/record.ts";
 import { visitContext } from "#lib/visit.ts";
 import { createLiveTimeline, type LiveTimeline } from "./live-timeline.ts";
@@ -157,6 +158,7 @@ export function startReading({
 		},
 	});
 	const stops = [
+		keepScreenOn(engine),
 		engine.on("play", ({ position }) => live.anchor(position)),
 		engine.on("seek", ({ position }) => {
 			if (engine.playing) live.anchor(position);
