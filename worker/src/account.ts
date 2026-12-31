@@ -160,6 +160,13 @@ async function readAccountSection(
 	)
 		.bind(accountId)
 		.first<{ consent: string; changed_at: number }>();
+	// Places held by Server Voice requests still running (ticket 121): at most a few, each
+	// gone within 30 s.
+	const { results: voicePlaces } = await env.DB.prepare(
+		"SELECT expires_at FROM voice_places WHERE account_id = ?1 ORDER BY expires_at",
+	)
+		.bind(accountId)
+		.all<{ expires_at: number }>();
 	return {
 		id: account.id,
 		email: account.email,
@@ -183,6 +190,7 @@ async function readAccountSection(
 		syncConsent: syncConsent
 			? { consent: syncConsent.consent, changedAt: syncConsent.changed_at }
 			: null,
+		voicePlaces: voicePlaces.map((p) => ({ expiresAt: p.expires_at })),
 	};
 }
 

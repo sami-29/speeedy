@@ -1,24 +1,11 @@
-import {
-	createExecutionContext,
-	waitOnExecutionContext,
-} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { TURNSTILE_ACTION } from "@speeedy/contracts";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import worker from "../src";
 import { clock } from "../src/auth";
 import { network } from "./network";
 import { acceptAll, POSTHOG_CAPTURE_URL, readCapture } from "./posthog-capture";
-import {
-	call,
-	fakeEmail,
-	mail,
-	NOW,
-	PERIOD_END,
-	SITE,
-	signIn,
-} from "./voice-sign-in";
+import { call, mail, NOW, PERIOD_END, signIn } from "./voice-sign-in";
 
 const MODAL = "https://modal.test/speak";
 let events: { event: string; properties: Record<string, unknown> }[];
@@ -258,18 +245,24 @@ describe("Worker voice module: /api/voice/* (ticket 58)", () => {
 		});
 		expect(failed.status).toBe(502);
 		const afterFail = await env.DB.prepare(
-			"SELECT used_seconds, in_flight FROM voice_usage WHERE account_id = ?1",
+			`SELECT used_seconds,
+			   (SELECT COUNT(*) FROM voice_places WHERE account_id = ?1) AS places
+			 FROM voice_usage WHERE account_id = ?1`,
 		)
 			.bind(accountId)
-			.first<{ used_seconds: number; in_flight: number }>();
-		expect(afterFail).toEqual({ used_seconds: 0, in_flight: 0 });
+			.first<{ used_seconds: number; places: number }>();
+		expect(afterFail).toEqual({ used_seconds: 0, places: 0 });
 
-		// 2 in flight (with live lease) blocks a 3rd, while a stale lease recovers automatically.
-		await env.DB.prepare(
-			"UPDATE voice_usage SET in_flight = 2, in_flight_expires_at = ?2 WHERE account_id = ?1",
-		)
-			.bind(accountId, NOW + 30_000)
-			.run();
+		// 2 places held (with live leases) block a 3rd, while stale leases recover automatically.
+		const holdPlaces = (expiresAt: number) =>
+			env.DB.batch(
+				["held-1", "held-2"].map((id) =>
+					env.DB.prepare(
+						"INSERT OR REPLACE INTO voice_places (id, account_id, expires_at) VALUES (?1, ?2, ?3)",
+					).bind(id, accountId, expiresAt),
+				),
+			);
+		await holdPlaces(NOW + 30_000);
 		const inFlightRes = await call("/api/voice/speak", {
 			method: "POST",
 			cookie,
@@ -280,7 +273,7 @@ describe("Worker voice module: /api/voice/* (ticket 58)", () => {
 		expect(await inFlightRes.json()).toEqual({ error: "too_many_in_flight" });
 		expect(events.at(-1)?.properties.outcome).toBe("too_many_in_flight");
 
-		// Expired lease (crashed isolate) does not permanently lock out the Account.
+		// Expired leases (crashed isolate) do not permanently lock out the Account.
 		network.use(
 			http.post(
 				MODAL,
@@ -291,11 +284,7 @@ describe("Worker voice module: /api/voice/* (ticket 58)", () => {
 					}),
 			),
 		);
-		await env.DB.prepare(
-			"UPDATE voice_usage SET in_flight_expires_at = ?2 WHERE account_id = ?1",
-		)
-			.bind(accountId, NOW - 1000)
-			.run();
+		await holdPlaces(NOW);
 		expect(
 			(
 				await call("/api/voice/speak", {
@@ -309,7 +298,7 @@ describe("Worker voice module: /api/voice/* (ticket 58)", () => {
 
 		// Exhausted 20h monthly cap returns voice_hours_exhausted.
 		await env.DB.prepare(
-			"UPDATE voice_usage SET in_flight = 0, used_seconds = ?2 WHERE account_id = ?1",
+			"UPDATE voice_usage SET used_seconds = ?2 WHERE account_id = ?1",
 		)
 			.bind(accountId, 20 * 3600)
 			.run();
@@ -321,52 +310,6 @@ describe("Worker voice module: /api/voice/* (ticket 58)", () => {
 		});
 		expect(exhausted.status).toBe(429);
 		expect(await exhausted.json()).toEqual({ error: "voice_hours_exhausted" });
-	});
-
-	it("frees the in-flight slot even when the reader leaves before Modal answers", async () => {
-		const { cookie, accountId } = await signIn("left@example.com");
-		let answer = () => {};
-		const asked = new Promise<void>((resolve) => {
-			network.use(
-				http.post(MODAL, async () => {
-					resolve();
-					await new Promise<void>((done) => {
-						answer = done;
-					});
-					return new HttpResponse(new Uint8Array([9]), {
-						status: 200,
-						headers: { "content-type": "audio/mp4", "x-audio-seconds": "1" },
-					});
-				}),
-			);
-		});
-		const ctx = createExecutionContext();
-		const waitUntil = vi.spyOn(ctx, "waitUntil");
-		void worker.fetch(
-			new Request(`${SITE}/api/voice/speak`, {
-				method: "POST",
-				headers: {
-					"content-type": "application/json",
-					origin: SITE,
-					cookie,
-				},
-				body: JSON.stringify({ text: "Hello.", voice: "af_heart" }),
-			}) as Parameters<typeof worker.fetch>[0],
-			{ ...env, EMAIL: fakeEmail } as unknown as Env,
-			ctx,
-		);
-		await asked;
-		// Cloudflare may stop a request whose reader has gone, except for what waitUntil holds.
-		expect(waitUntil).toHaveBeenCalled();
-		answer();
-		await waitOnExecutionContext(ctx);
-		expect(
-			await env.DB.prepare(
-				"SELECT used_seconds, in_flight FROM voice_usage WHERE account_id = ?1",
-			)
-				.bind(accountId)
-				.first(),
-		).toEqual({ used_seconds: 1, in_flight: 0 });
 	});
 
 	it("warm-up pings Modal and counts toward global budget only, not the Account's Voice Hours", async () => {

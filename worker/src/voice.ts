@@ -24,9 +24,10 @@ const MAX_IN_FLIGHT = 2;
 const RATE_WINDOW_MS = 5 * 60 * 1000;
 /** ~4x real time over a 5-minute window (4 * 300 s = 1200 s). */
 const RATE_WINDOW_MAX_SECONDS = 1200;
+/** voice-server/app.py's `timeout` matches this, so Modal stops when the Worker stops waiting. */
 const MODAL_TIMEOUT_MS = 20_000;
-/** Lease duration for `in_flight` so an evicted isolate never locks an Account out permanently. */
-const IN_FLIGHT_LEASE_MS = MODAL_TIMEOUT_MS + 10_000;
+/** How long a place is held without a settle, so an evicted isolate never locks an Account out. */
+const PLACE_LEASE_MS = MODAL_TIMEOUT_MS + 10_000;
 /** Global cooldown on `/api/voice/warm` to prevent Modal DoW and global-budget drain. */
 const WARM_COOLDOWN_MS = 60_000;
 const DEFAULT_GLOBAL_BUDGET_HOURS = 600;
@@ -173,39 +174,109 @@ async function adjustGlobalBudget(
 	await notifyGlobalBudgetThresholds(env, month, capSeconds, now);
 }
 
-async function releaseReservation(
-	env: Env,
-	accountId: string,
-	periodKey: string,
-	estimate: number,
-): Promise<void> {
-	await env.DB.prepare(
-		`UPDATE voice_usage
-		 SET used_seconds = MAX(0, used_seconds - ?3),
-		     in_flight = MAX(0, in_flight - 1),
-		     window_seconds = MAX(0, window_seconds - ?3)
-		 WHERE account_id = ?1 AND period_key = ?2`,
-	)
-		.bind(accountId, periodKey, estimate)
-		.run();
+/** One request's hold on a place and on its Account's estimate. */
+interface Reservation {
+	placeId: string;
+	accountId: string;
+	periodKey: string;
+	estimate: number;
 }
 
-async function settleReservation(
+/**
+ * Frees the request's own place and moves the Account's charge by `delta`. Deleting by the
+ * place's id means a settle that lands after the lease expired touches no other request's place.
+ */
+async function endReservation(
+	env: Env,
+	reservation: Reservation,
+	delta: number,
+): Promise<void> {
+	await env.DB.batch([
+		env.DB.prepare("DELETE FROM voice_places WHERE id = ?1").bind(
+			reservation.placeId,
+		),
+		env.DB.prepare(
+			`UPDATE voice_usage
+			 SET used_seconds = MAX(0, used_seconds + ?3),
+			     window_seconds = MAX(0, window_seconds + ?3)
+			 WHERE account_id = ?1 AND period_key = ?2`,
+		).bind(reservation.accountId, reservation.periodKey, delta),
+	]);
+}
+
+/** Gives the Account back its estimate. */
+function releaseReservation(env: Env, reservation: Reservation) {
+	return endReservation(env, reservation, -reservation.estimate);
+}
+
+/** Charges the Account the real length instead of the estimate. */
+function settleReservation(env: Env, reservation: Reservation, actual: number) {
+	return endReservation(env, reservation, actual - reservation.estimate);
+}
+
+/**
+ * Takes one of the Account's places and reserves `estimate` against its quota and its 5-minute
+ * window, all in one D1 transaction. Undefined if any limit says no.
+ */
+async function reserve(
 	env: Env,
 	accountId: string,
 	periodKey: string,
 	estimate: number,
-	actual: number,
+	capSeconds: number,
+	now: number,
+): Promise<Reservation | undefined> {
+	const placeId = crypto.randomUUID();
+	const results = await env.DB.batch([
+		env.DB.prepare(
+			"DELETE FROM voice_places WHERE account_id = ?1 AND expires_at <= ?2",
+		).bind(accountId, now),
+		env.DB.prepare(
+			`INSERT OR IGNORE INTO voice_usage (account_id, period_key, window_start)
+			 VALUES (?1, ?2, ?3)`,
+		).bind(accountId, periodKey, now),
+		env.DB.prepare(
+			`INSERT INTO voice_places (id, account_id, expires_at)
+			 SELECT ?3, ?1, ?4
+			 WHERE (SELECT COUNT(*) FROM voice_places WHERE account_id = ?1 AND expires_at > ?5) < ?6
+			   AND EXISTS (
+			     SELECT 1 FROM voice_usage
+			     WHERE account_id = ?1 AND period_key = ?2
+			       AND used_seconds + ?7 <= ?8
+			       AND (CASE WHEN window_start + ?9 <= ?5 THEN 0 ELSE window_seconds END) + ?7 <= ?10
+			   )`,
+		).bind(
+			accountId,
+			periodKey,
+			placeId,
+			now + PLACE_LEASE_MS,
+			now,
+			MAX_IN_FLIGHT,
+			estimate,
+			capSeconds,
+			RATE_WINDOW_MS,
+			RATE_WINDOW_MAX_SECONDS,
+		),
+		env.DB.prepare(
+			`UPDATE voice_usage
+			 SET used_seconds = used_seconds + ?4,
+			     window_start = CASE WHEN window_start + ?5 <= ?6 THEN ?6 ELSE window_start END,
+			     window_seconds = (CASE WHEN window_start + ?5 <= ?6 THEN 0 ELSE window_seconds END) + ?4
+			 WHERE account_id = ?1 AND period_key = ?2
+			   AND EXISTS (SELECT 1 FROM voice_places WHERE id = ?3)`,
+		).bind(accountId, periodKey, placeId, estimate, RATE_WINDOW_MS, now),
+	]);
+	if ((results[2]?.meta.changes ?? 0) !== 1) return undefined;
+	return { placeId, accountId, periodKey, estimate };
+}
+
+/** Daily cron: places whose request never settled (an evicted isolate). */
+export async function clearExpiredVoicePlaces(
+	env: Env,
+	now: number,
 ): Promise<void> {
-	const delta = actual - estimate;
-	await env.DB.prepare(
-		`UPDATE voice_usage
-		 SET used_seconds = MAX(0, used_seconds + ?3),
-		     in_flight = MAX(0, in_flight - 1),
-		     window_seconds = MAX(0, window_seconds + ?3)
-		 WHERE account_id = ?1 AND period_key = ?2`,
-	)
-		.bind(accountId, periodKey, delta)
+	await env.DB.prepare("DELETE FROM voice_places WHERE expires_at <= ?1")
+		.bind(now)
 		.run();
 }
 
@@ -218,6 +289,11 @@ async function speak(
 	if (refused) return refused;
 	const signedIn = await requireSession(request);
 	if (!signedIn) return json(401, { error: "signed_out" });
+	// Before any more D1 work: a refused call would otherwise cost about six queries.
+	const limited = await env.VOICE_LIMITER.limit({
+		key: `voice-speak:${signedIn.account.id}`,
+	});
+	if (!limited.success) return json(429, { error: "rate_limited" });
 
 	const events = createServerEvents(env, ctx);
 	const now = clock.now();
@@ -255,64 +331,38 @@ async function speak(
 	const globalCap = globalCapSeconds(env);
 	const periodKey = await periodKeyFor(env, signedIn.account.id, now);
 
-	// 1. Reserve per-Account quota, in-flight slot (with lease expiry), and 5-minute rate window.
-	await env.DB.prepare(
-		`INSERT OR IGNORE INTO voice_usage (account_id, period_key, window_start)
-		 VALUES (?1, ?2, ?3)`,
-	)
-		.bind(signedIn.account.id, periodKey, now)
-		.run();
-
-	const reserved = await env.DB.prepare(
-		`UPDATE voice_usage
-		 SET used_seconds = used_seconds + ?3,
-		     in_flight = (CASE WHEN in_flight_expires_at <= ?7 THEN 0 ELSE in_flight END) + 1,
-		     in_flight_expires_at = ?9,
-		     window_start = CASE WHEN window_start + ?6 <= ?7 THEN ?7 ELSE window_start END,
-		     window_seconds = (CASE WHEN window_start + ?6 <= ?7 THEN 0 ELSE window_seconds END) + ?3
-		 WHERE account_id = ?1 AND period_key = ?2
-		   AND (CASE WHEN in_flight_expires_at <= ?7 THEN 0 ELSE in_flight END) < ?4
-		   AND used_seconds + ?3 <= ?5
-		   AND (CASE WHEN window_start + ?6 <= ?7 THEN 0 ELSE window_seconds END) + ?3 <= ?8`,
-	)
-		.bind(
-			signedIn.account.id,
-			periodKey,
-			estimate,
-			MAX_IN_FLIGHT,
-			capSeconds,
-			RATE_WINDOW_MS,
-			now,
-			RATE_WINDOW_MAX_SECONDS,
-			now + IN_FLIGHT_LEASE_MS,
-		)
-		.run();
-
-	if ((reserved.meta.changes ?? 0) === 0) {
+	// 1. Take a place and reserve against the Account's quota and its 5-minute window.
+	const reservation = await reserve(
+		env,
+		signedIn.account.id,
+		periodKey,
+		estimate,
+		capSeconds,
+		now,
+	);
+	if (!reservation) {
 		const cur = await env.DB.prepare(
-			"SELECT used_seconds, in_flight, in_flight_expires_at FROM voice_usage WHERE account_id = ?1 AND period_key = ?2",
+			`SELECT used_seconds,
+			   (SELECT COUNT(*) FROM voice_places WHERE account_id = ?1 AND expires_at > ?3) AS places
+			 FROM voice_usage WHERE account_id = ?1 AND period_key = ?2`,
 		)
-			.bind(signedIn.account.id, periodKey)
-			.first<{
-				used_seconds: number;
-				in_flight: number;
-				in_flight_expires_at: number;
-			}>();
+			.bind(signedIn.account.id, periodKey, now)
+			.first<{ used_seconds: number; places: number }>();
 		if (cur && cur.used_seconds + estimate > capSeconds) {
 			events.capture("voice_request", { outcome: "quota_exceeded" });
 			return json(429, { error: "voice_hours_exhausted" });
 		}
-		const liveInFlight =
-			cur && cur.in_flight_expires_at > now ? cur.in_flight : 0;
 		const reason =
-			liveInFlight >= MAX_IN_FLIGHT ? "too_many_in_flight" : "rate_limited";
+			(cur?.places ?? 0) >= MAX_IN_FLIGHT
+				? "too_many_in_flight"
+				: "rate_limited";
 		events.capture("voice_request", { outcome: reason });
 		return json(429, { error: reason });
 	}
 
 	// 2. Atomically reserve against the global monthly budget before calling Modal.
 	if (!(await reserveGlobalBudget(env, month, estimate, globalCap))) {
-		await releaseReservation(env, signedIn.account.id, periodKey, estimate);
+		await releaseReservation(env, reservation);
 		await notifyGlobalBudgetThresholds(env, month, globalCap, now, true);
 		events.capture("voice_request", { outcome: "budget_paused" });
 		return json(503, { error: "voice_budget_paused" });
@@ -331,10 +381,18 @@ async function speak(
 			signal: AbortSignal.timeout(MODAL_TIMEOUT_MS),
 		});
 	} catch (error) {
-		await releaseReservation(env, signedIn.account.id, periodKey, estimate);
-		await adjustGlobalBudget(env, month, -estimate, globalCap, now);
 		const isTimeout =
 			error instanceof DOMException && error.name === "TimeoutError";
+		await releaseReservation(env, reservation);
+		// After a timeout Modal may still be working on it, so the global budget keeps the
+		// estimate. The reader got nothing, so the Account is not charged.
+		await adjustGlobalBudget(
+			env,
+			month,
+			isTimeout ? 0 : -estimate,
+			globalCap,
+			now,
+		);
 		events.capture("voice_request", {
 			outcome: isTimeout ? "timeout" : "upstream_error",
 		});
@@ -344,7 +402,7 @@ async function speak(
 	}
 
 	if (!upstream.ok) {
-		await releaseReservation(env, signedIn.account.id, periodKey, estimate);
+		await releaseReservation(env, reservation);
 		await adjustGlobalBudget(env, month, -estimate, globalCap, now);
 		if (upstream.status === 400) {
 			events.capture("voice_request", { outcome: "bad_request" });
@@ -354,21 +412,15 @@ async function speak(
 		return json(502, { error: "voice_failed" });
 	}
 
+	// A missing or unreadable length is charged at the estimate; a length over the most a
+	// sentence can take is charged as that most.
 	const rawSeconds = Number(upstream.headers.get("x-audio-seconds"));
 	const actual =
-		Number.isFinite(rawSeconds) &&
-		rawSeconds > 0 &&
-		rawSeconds <= MAX_AUDIO_SECONDS
-			? rawSeconds
+		Number.isFinite(rawSeconds) && rawSeconds > 0
+			? Math.min(rawSeconds, MAX_AUDIO_SECONDS)
 			: estimate;
 
-	await settleReservation(
-		env,
-		signedIn.account.id,
-		periodKey,
-		estimate,
-		actual,
-	);
+	await settleReservation(env, reservation, actual);
 	await adjustGlobalBudget(env, month, actual - estimate, globalCap, now);
 	events.capture("voice_request", { outcome: "ok" });
 
@@ -478,9 +530,16 @@ async function warm(
 			return json(502, { error: "voice_failed" });
 		}
 	} catch (error) {
-		await adjustGlobalBudget(env, month, -WARM_UP_SECONDS, globalCap, now);
 		const isTimeout =
 			error instanceof DOMException && error.name === "TimeoutError";
+		// As in `speak`: a warm-up that timed out may still be starting a container.
+		await adjustGlobalBudget(
+			env,
+			month,
+			isTimeout ? 0 : -WARM_UP_SECONDS,
+			globalCap,
+			now,
+		);
 		events.capture("voice_request", {
 			outcome: isTimeout ? "timeout" : "upstream_error",
 		});
@@ -537,8 +596,8 @@ export async function handleVoice(
 	if (action === "speak") {
 		if (request.method !== "POST")
 			return json(405, { error: "method_not_allowed" }, { allow: "POST" });
-		// Cloudflare may stop a request whose reader has gone. Its in-flight slot and
-		// reservation must still be settled.
+		// Cloudflare may stop a request whose reader has gone. Its place and reservation
+		// must still be settled.
 		const answer = speak(request, env, ctx);
 		ctx.waitUntil(answer.catch(() => {}));
 		return answer;

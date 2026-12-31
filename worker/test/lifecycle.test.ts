@@ -247,6 +247,28 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 		expect(cutoffs).toEqual([BASE_NOW - STALE_ANNOUNCEMENT_MS]);
 	});
 
+	it("clears Server Voice places whose request never settled (ticket 121)", async () => {
+		await seedAccount("acc_voice", "voice@example.com", BASE_NOW - DAY_MS);
+		await env.DB.batch(
+			[
+				["leaked", BASE_NOW - 1],
+				["running", BASE_NOW + 20_000],
+			].map(([id, expiresAt]) =>
+				env.DB.prepare(
+					"INSERT INTO voice_places (id, account_id, expires_at) VALUES (?1, 'acc_voice', ?2)",
+				).bind(id, expiresAt),
+			),
+		);
+		await runDailyLifecycle(
+			{ ...env, EMAIL: fakeEmail } as unknown as AccountEnv,
+			BASE_NOW,
+		);
+		const { results } = await env.DB.prepare(
+			"SELECT id FROM voice_places WHERE account_id = 'acc_voice'",
+		).all<{ id: string }>();
+		expect(results).toEqual([{ id: "running" }]);
+	});
+
 	it("sends forced-switch emails at the switch and 7 days before paid time ends", async () => {
 		const id = "acc_switch";
 		const periodEnd = BASE_NOW + 20 * DAY_MS;
