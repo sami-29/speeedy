@@ -12,6 +12,7 @@ import {
 	type SpeechClock,
 } from "@speeedy/engine";
 import { onDestroy, onMount, untrack } from "svelte";
+import { onSignedInChange } from "#lib/account/signed-in.ts";
 import { audio } from "#lib/audio/instance.ts";
 import { gainFor } from "#lib/audio/system.ts";
 import { library } from "#lib/library/instance.ts";
@@ -225,15 +226,26 @@ function scheduleRefresh() {
 
 onMount(() => {
 	if (sample || code !== "en") return;
-	let live = true;
-	void readPlan((path) => fetch(path)).then((plan) => {
-		if (!live || !snapshotHasFeature(plan, "serverVoices")) return;
-		plus = true;
-		planHours = snapshotLimit(plan, "voiceHoursPerMonth");
-		void refreshHours();
+	let asked = 0;
+	const readServerPlan = () => {
+		const mine = ++asked;
+		void readPlan((path) => fetch(path)).then((plan) => {
+			if (mine !== asked || !snapshotHasFeature(plan, "serverVoices")) return;
+			plus = true;
+			planHours = snapshotLimit(plan, "voiceHoursPerMonth");
+			void refreshHours();
+		});
+	};
+	readServerPlan();
+	// Signed in or out here or in another tab: Server Voices follow the Account signed in now.
+	const stopListening = onSignedInChange(() => {
+		plus = false;
+		hours = undefined;
+		readServerPlan();
 	});
 	return () => {
-		live = false;
+		asked++;
+		stopListening();
 		clearTimeout(refreshTimer);
 	};
 });

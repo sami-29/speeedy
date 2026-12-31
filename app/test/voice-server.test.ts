@@ -111,7 +111,7 @@ it("refuses invalid Word Timings without caching the bad response", async () => 
 function cappedWorker() {
 	const sent: string[] = [];
 	const statuses: number[] = [];
-	const finish: (() => void)[] = [];
+	const finish: ((status: number) => void)[] = [];
 	let inFlight = 0;
 	const fetcher: typeof fetch = async (_, init) => {
 		sent.push(JSON.parse(String(init?.body)).text);
@@ -120,24 +120,31 @@ function cappedWorker() {
 			return Response.json({ error: "too_many_in_flight" }, { status: 429 });
 		}
 		inFlight++;
-		const made = new Promise<void>((resolve) => finish.push(resolve)).then(
-			() => void inFlight--,
+		const made = new Promise<number>((resolve) => finish.push(resolve)).then(
+			(status) => {
+				inFlight--;
+				return status;
+			},
 		);
-		await new Promise<void>((resolve, reject) => {
+		const status = await new Promise<number>((resolve, reject) => {
 			init?.signal?.addEventListener("abort", () =>
 				reject(init.signal?.reason),
 			);
 			void made.then(resolve);
 		});
-		statuses.push(200);
-		return reply([[0, 0, 1]]);
+		statuses.push(status);
+		return status === 200
+			? reply([[0, 0, 1]])
+			: Response.json({ error: "signed_out" }, { status });
 	};
 	return {
 		sent,
 		statuses,
 		fetcher,
 		/** Ends the oldest request, or the one `at` places after it. */
-		finish: (at = 0) => finish.splice(at, 1)[0]?.(),
+		finish: (at = 0) => finish.splice(at, 1)[0]?.(200),
+		/** Ends the oldest request as the Worker answers a session that has run out. */
+		expire: () => finish.shift()?.(401),
 		occupy: () => void inFlight++,
 		vacate: () => void inFlight--,
 	};
@@ -149,6 +156,7 @@ async function cappedReader(cache = memoryAudioCache()) {
 	const { createServerRenderer } = await import(
 		"../src/lib/voice/server-renderer.ts"
 	);
+	const { signedInChanged } = await import("../src/lib/account/signed-in.ts");
 	const sound = fakeVoiceAudio();
 	await sound.audio.unlock();
 	const worker = cappedWorker();
@@ -158,7 +166,12 @@ async function cappedReader(cache = memoryAudioCache()) {
 		cache,
 		fetcher: worker.fetcher,
 	});
-	return { worker, render, queue: createSentenceQueue(render) };
+	return {
+		worker,
+		render,
+		queue: createSentenceQueue(render),
+		signedInChanged,
+	};
 }
 
 it("waits for the sentences a seek left behind instead of being refused", async () => {
@@ -415,6 +428,181 @@ it("still takes audio the Worker finishes right at its own 20 second limit", asy
 		await vi.advanceTimersByTimeAsync(21_000);
 		worker.finish();
 		expect((await heard).words).toHaveLength(1);
+	} finally {
+		realClock();
+	}
+});
+
+it("never sends a sentence still waiting for a place when the reader signs out", async () => {
+	const { worker, render, signedInChanged } = await cappedReader();
+	render("One.", 1).catch(() => {});
+	render("Two.", 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One.", "Two."]));
+	const waiting = render("Three.", 1);
+	waiting.catch(() => {});
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	signedInChanged();
+	await expect(waiting).rejects.toMatchObject({ message: "ended" });
+	worker.finish();
+	worker.finish();
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(worker.sent).toEqual(["One.", "Two."]);
+});
+
+it("never sends a sentence again between retries once the reader signs out", async () => {
+	fakeClock();
+	try {
+		const { worker, render, signedInChanged } = await cappedReader();
+		worker.occupy();
+		worker.occupy();
+		const retrying = render("One.", 1);
+		retrying.catch(() => {});
+		await vi.waitFor(() => expect(worker.statuses).toEqual([429]));
+		signedInChanged();
+		worker.vacate();
+		await vi.advanceTimersByTimeAsync(5000);
+		await expect(retrying).rejects.toMatchObject({ message: "ended" });
+		expect(worker.sent).toEqual(["One."]);
+	} finally {
+		realClock();
+	}
+});
+
+it("never sends a sentence that signing out caught while it read the saved audio", async () => {
+	fakeClock();
+	try {
+		const { worker, render, signedInChanged } = await cappedReader({
+			...memoryAudioCache(),
+			getEncoded: never,
+		});
+		const reading = render("One.", 1);
+		reading.catch(() => {});
+		await vi.advanceTimersByTimeAsync(1000);
+		signedInChanged();
+		await vi.advanceTimersByTimeAsync(5000);
+		await expect(reading).rejects.toMatchObject({ message: "ended" });
+		expect(worker.sent).toEqual([]);
+	} finally {
+		realClock();
+	}
+});
+
+it("never sends the sentences waiting behind a request the Worker answers as signed out", async () => {
+	const { worker, render } = await cappedReader();
+	const first = render("One.", 1);
+	first.catch(() => {});
+	render("Two.", 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One.", "Two."]));
+	const waiting = render("Three.", 1);
+	waiting.catch(() => {});
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	// The session ran out; the reader signs in again before Three's wait is over.
+	worker.expire();
+	await expect(first).rejects.toMatchObject({ message: "ended" });
+	await expect(waiting).rejects.toMatchObject({ message: "ended" });
+	worker.finish();
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(worker.sent).toEqual(["One.", "Two."]);
+});
+
+it("makes the new Account its own request for a sentence the old one is still making", async () => {
+	const { worker, render, signedInChanged } = await cappedReader();
+	render("One.", 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One."]));
+	signedInChanged();
+	const theirs = render("One.", 1);
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One.", "One."]));
+	// The old request ending does not drop the new Account's.
+	worker.finish();
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	const again = render("One.", 1);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(worker.sent).toEqual(["One.", "One."]);
+	worker.finish();
+	expect((await theirs).words).toHaveLength(1);
+	expect((await again).words).toHaveLength(1);
+});
+
+it("still makes one request for a sentence it goes back to after an Account change", async () => {
+	const { worker, queue, signedInChanged } = await cappedReader();
+	signedInChanged();
+	queue.prepare("One.", [], 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One."]));
+	queue.prepare("Nine.", [], 1).catch(() => {});
+	await vi.waitFor(() => expect(worker.sent).toEqual(["One.", "Nine."]));
+	const heard = queue.prepare("One.", [], 1);
+	worker.finish();
+	expect((await heard).words).toHaveLength(1);
+	expect(worker.sent).toEqual(["One.", "Nine."]);
+	worker.finish();
+});
+
+it("lets go of a sentence whose save never finishes after a fixed time", async () => {
+	fakeClock();
+	try {
+		const { worker, render } = await cappedReader({
+			...memoryAudioCache(),
+			put: never,
+		});
+		const heard = render("Stuck.", 1);
+		await vi.waitFor(() => expect(worker.sent).toEqual(["Stuck."]));
+		worker.finish();
+		expect((await heard).words).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect((await render("Stuck.", 1)).words).toHaveLength(1);
+		expect(worker.sent).toEqual(["Stuck."]);
+
+		await vi.advanceTimersByTimeAsync(10_000);
+		const later = render("Stuck.", 1);
+		await vi.waitFor(() => expect(worker.sent).toEqual(["Stuck.", "Stuck."]));
+		worker.finish();
+		expect((await later).words).toHaveLength(1);
+	} finally {
+		realClock();
+	}
+});
+
+it("never sends the second half of a long sentence once the reader signs out", async () => {
+	const { worker, render, signedInChanged } = await cappedReader();
+	const head = "a".repeat(195) + ",";
+	const tail = "b".repeat(220) + ".";
+	const heard = render(head + " " + tail, 1);
+	heard.catch(() => {});
+	await vi.waitFor(() => expect(worker.sent).toEqual([head]));
+	signedInChanged();
+	worker.finish();
+	await expect(heard).rejects.toMatchObject({ message: "ended" });
+	expect(worker.sent).toEqual([head]);
+});
+
+it("keeps sharing a sentence asked again after its first save got stuck, when that save ends", async () => {
+	fakeClock();
+	try {
+		const saves: (() => void)[] = [];
+		const { worker, render } = await cappedReader({
+			...memoryAudioCache(),
+			put: () => new Promise<void>((resolve) => saves.push(resolve)),
+		});
+		const first = render("Slow.", 1);
+		await vi.waitFor(() => expect(worker.sent).toEqual(["Slow."]));
+		worker.finish();
+		await first;
+		await vi.advanceTimersByTimeAsync(10_000);
+		const second = render("Slow.", 1);
+		await vi.waitFor(() => expect(worker.sent).toEqual(["Slow.", "Slow."]));
+		// The first save ends late, while the second request is still being made.
+		saves[0]?.();
+		await vi.advanceTimersByTimeAsync(0);
+		let heard = false;
+		void render("Slow.", 1).then(() => {
+			heard = true;
+		});
+		await vi.waitFor(() => {
+			worker.finish();
+			expect(heard).toBe(true);
+		});
+		expect((await second).words).toHaveLength(1);
+		expect(worker.sent).toEqual(["Slow.", "Slow."]);
 	} finally {
 		realClock();
 	}
