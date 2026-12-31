@@ -12,6 +12,7 @@ import { loadReaderSettings } from "#lib/reader/prefs.ts";
 import RsvpView from "#lib/reader/RsvpView.svelte";
 import { DEFAULT_READER_SETTINGS } from "#lib/reader/settings.ts";
 import { applyTint } from "#lib/reader/tint/apply.ts";
+import { keepScreenOn } from "#lib/screen-on.ts";
 import "#lib/reader/tint/tint.css";
 import { WPM_MAX, WPM_MIN, WPM_STEP } from "#lib/reader/wpm.ts";
 import { createDrill, type DrillResult } from "./drills/controller.ts";
@@ -167,6 +168,8 @@ function start() {
 		engine.on("pause", () => {
 			playing = false;
 		}),
+		// The screen stays on while the passage plays.
+		keepScreenOn(engine),
 		// A hidden tab stops the count as well as the words.
 		pauseWhenHidden(
 			{
