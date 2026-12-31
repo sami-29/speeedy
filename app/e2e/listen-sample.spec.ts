@@ -82,7 +82,9 @@ test.describe("Listen on pre-generated sample audio", () => {
 			await openSample(page);
 			await page.evaluate(() => document.fonts.ready);
 			const height = () => pane(page).evaluate((el) => el.clientHeight);
-			expect(await height()).toBeGreaterThanOrEqual(viewport.height * 0.4);
+			// On a phone the row choosing Full text or One word takes a share of the height.
+			const least = viewport.height * (viewport.width < 600 ? 0.32 : 0.4);
+			expect(await height()).toBeGreaterThanOrEqual(least);
 
 			const voice = page.getByRole("button", { name: /^Voice / });
 			await expect(voice).toHaveAccessibleName(
@@ -98,13 +100,13 @@ test.describe("Listen on pre-generated sample audio", () => {
 			await page.keyboard.press("Space");
 			await expect(voice).toHaveAccessibleName("Voice Local English");
 			await expect(voiceSelect(page)).toBeHidden();
-			expect(await height()).toBeGreaterThanOrEqual(viewport.height * 0.4);
+			expect(await height()).toBeGreaterThanOrEqual(least);
 
 			await voice.press("Enter");
 			await page.getByLabel("Sleep timer", { exact: true }).selectOption("15");
 			await voice.press("Enter");
 			await expect(page.getByTestId("listen-sleep-note")).toBeVisible();
-			expect(await height()).toBeGreaterThanOrEqual(viewport.height * 0.4);
+			expect(await height()).toBeGreaterThanOrEqual(least);
 		});
 	}
 

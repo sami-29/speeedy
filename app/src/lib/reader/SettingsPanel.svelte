@@ -1,6 +1,7 @@
 <script lang="ts">
 import { type Snippet, tick } from "svelte";
 import SoundSettings from "#lib/audio/SoundSettings.svelte";
+import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import Icon from "#lib/Icon.svelte";
 import PromotionSetting from "#lib/PromotionSetting.svelte";
 import { m } from "#lib/paraglide/messages.js";
@@ -62,6 +63,7 @@ let {
 	onreset,
 	offersUsual = false,
 	onusual,
+	onfeedback,
 }: {
 	open: boolean;
 	settings: ReaderSettings;
@@ -90,6 +92,8 @@ let {
 	/** The open text's speed is not the Usual Speed: offer to make it so. */
 	offersUsual?: boolean;
 	onusual?: () => void;
+	/** Feedback is opening: the reader stops the words first. */
+	onfeedback?: () => void;
 } = $props();
 
 let close: HTMLButtonElement | undefined = $state();
@@ -659,6 +663,8 @@ function remove(preset: Preset) {
 		<a class="classic label underline" href="/classic/" data-sveltekit-reload>{m.reader_classic_link()}</a>
 	{/snippet}
 	{@render group("classic", m.reader_group_classic(), classicRows)}
+	<!-- On a phone this is the reader's way to feedback: the bottom bar keeps to reading. -->
+	<div class="feedback"><FeedbackButton onopen={onfeedback} /></div>
 	<p role="status" class="sr-only">{status}</p>
 </aside>
 
@@ -686,6 +692,17 @@ function remove(preset: Preset) {
 </dialog>
 
 <style>
+	.feedback {
+		display: none;
+	}
+
+	@media (max-width: 860px), (max-width: 999px) and (max-height: 480px) {
+		.feedback {
+			display: block;
+			margin-block-start: var(--spacing-s-2);
+		}
+	}
+
 	/* A sheet over the foot of the screen on a phone; a sidebar down the right from 861px,
 	   with the page moved over to make room. A phone on its side has no room to move over. Either way it is fixed, so opening it never
 	   makes the page scroll, and the reading surface stays in view to show each change. */

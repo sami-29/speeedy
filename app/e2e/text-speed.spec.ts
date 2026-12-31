@@ -308,7 +308,10 @@ for (const [width, height] of [
 		await paste(page, NOVEL);
 		const before = await controls(page).boundingBox();
 		await nudge(page, 5);
-		await expect(usualButton(page)).toBeVisible();
+		// The smallest phone has no room beside the speed: its settings panel has the button.
+		const inBar = width > 320;
+		if (inBar) await expect(usualButton(page)).toBeVisible();
+		else await expect(usualButton(page)).toHaveCount(0);
 		// Shown, the button takes no row of its own: the bar stays where it was.
 		expect((await controls(page).boundingBox())?.height).toBeCloseTo(
 			before?.height ?? 0,
@@ -327,7 +330,7 @@ for (const [width, height] of [
 					box.bottom <= window.innerHeight
 				);
 			});
-		expect(await fits()).toBe(true);
+		if (inBar) expect(await fits()).toBe(true);
 		await page.screenshot({
 			path: testInfo.outputPath(`text-speed-${width}x${height}.png`),
 		});

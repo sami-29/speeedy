@@ -12,7 +12,7 @@ import {
 	FONT_NAMES,
 	type FontFamily,
 } from "#lib/reader/display/settings.ts";
-import type { ModeId } from "#lib/reader/modes.ts";
+import { type ModeId, voiceSwitch } from "#lib/reader/modes.ts";
 import {
 	BUILTIN_PRESETS,
 	type Preset,
@@ -53,6 +53,7 @@ export type CommandAction =
 	| { kind: "toggle-word-tick" }
 	| { kind: "wpm"; wpm: number }
 	| { kind: "mode"; modeId: ModeId }
+	| { kind: "voice-switch" }
 	| { kind: "chapter"; index: number }
 	| { kind: "font"; family: FontFamily }
 	| { kind: "jump-percent"; percent: number };
@@ -191,6 +192,20 @@ export function buildCommands(ctx: CommandCatalogContext): CommandItem[] {
 				aliases: ["reading mode", "mode"],
 				active: reader.modeId === mode.id,
 				action: { kind: "mode", modeId: mode.id },
+			});
+		}
+		// The Voice button's action, in the button's words. It has no key of its own.
+		const voice = voiceSwitch(reader.modes, reader.modeId);
+		if (voice) {
+			commands.push({
+				id: "voice-switch",
+				label:
+					voice.to === "listen" ? m.reader_voice() : m.reader_back_to_rsvp(),
+				aliases:
+					voice.to === "listen"
+						? ["voice", "listen", "read aloud", "one word", "speak"]
+						: ["rsvp", "silent", "back", "voice off"],
+				action: { kind: "voice-switch" },
 			});
 		}
 		reader.chapters.forEach((chapter, index) => {

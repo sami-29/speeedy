@@ -48,7 +48,9 @@ async function sentence(page: Page) {
 
 async function expectChrome(page: Page) {
 	await expect(page.locator("html")).not.toHaveAttribute("data-focus", "on");
-	await expect(page.locator("header")).toBeVisible();
+	// A phone's reader has no site header.
+	if ((page.viewportSize()?.width ?? 0) > 860)
+		await expect(page.locator("header")).toBeVisible();
 	await expect(controls(page)).toBeVisible();
 	await expect(page.getByRole("group", { name: "Reading Mode" })).toBeVisible();
 }

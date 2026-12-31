@@ -40,10 +40,18 @@ import type { PracticeHandoff } from "./handoff.ts";
 import "./display/display.css";
 import { loadFocusOnPlay, saveFocusOnPlay } from "./focus.ts";
 import {
+	loadPrefs as loadListenPrefs,
+	savePrefs as saveListenPrefs,
+	withView,
+} from "./listen/prefs.ts";
+import { listenView } from "./listen/view-choice.svelte.ts";
+import {
 	DEFAULT_MODE_ID,
 	type ModeId,
 	pausesWhenHidden,
 	readerModes,
+	settingsShown,
+	voiceSwitch,
 } from "./modes.ts";
 import type { Chapter } from "./navigation.ts";
 import { pauseWhenHidden } from "./pacer/hidden.ts";
@@ -790,6 +798,68 @@ function selectMode(id: ModeId) {
 	useMode(id);
 }
 
+// The Voice button: RSVP to Listen's One-word view, and back. Pacer and Ticker have neither.
+const voice = $derived(voiceSwitch(modes, modeId));
+const voiceLines = $derived.by(() => {
+	const label =
+		voice?.to === "listen" ? m.reader_voice() : m.reader_back_to_rsvp();
+	const at = label.lastIndexOf(" ");
+	return at < 0 ? [label] : [label.slice(0, at), label.slice(at + 1)];
+});
+
+/**
+ * One press each way, at the same place, and paused: no voice speaks and no word flashes
+ * until the reader presses Play. It is the reader choosing the mode, so it is kept and a
+ * link's mode hint goes. The place does not move, so a long pause still goes back to its
+ * sentence at the next Play.
+ */
+function switchVoice() {
+	const to = voiceSwitch(modes, modeId)?.to;
+	if (!to) return;
+	pauseReading();
+	if (to === "listen") {
+		// Listen opens on the view handed to it, and it is kept for later. A voice that reports
+		// only sentences shows the full text with its note, and the choice stays.
+		listenView.asked = "word";
+		const storage = deviceStorage();
+		saveListenPrefs(storage, withView(loadListenPrefs(storage), "word"));
+	}
+	selectMode(to);
+}
+
+/**
+ * Turning a narrow phone moves the Voice button between the bottom row and the top bar: two
+ * copies, one shown. The keyboard follows it to the copy that shows. Same query as the CSS.
+ */
+let voiceHidFocus = false;
+function voiceBlurred(event: FocusEvent) {
+	const button = event.currentTarget as HTMLElement;
+	voiceHidFocus = event.relatedTarget === null && !button.checkVisibility();
+}
+$effect(() => {
+	const sideways = window.matchMedia(
+		"(640px <= width < 830px) and (max-height: 480px)",
+	);
+	const follow = () =>
+		requestAnimationFrame(() => {
+			const active = document.activeElement;
+			const lost =
+				voiceHidFocus ||
+				(active instanceof HTMLElement &&
+					active.classList.contains("voice") &&
+					!active.checkVisibility());
+			voiceHidFocus = false;
+			if (!lost) return;
+			for (const button of document.querySelectorAll<HTMLElement>(
+				"button.voice",
+			)) {
+				if (button.checkVisibility()) button.focus();
+			}
+		});
+	sideways.addEventListener("change", follow);
+	return () => sideways.removeEventListener("change", follow);
+});
+
 function jumpToChapter(index: number) {
 	const chapter = chapters[index];
 	if (!chapter) return;
@@ -818,6 +888,7 @@ $effect(() => {
 		cancelPreview,
 		setWpm,
 		selectMode,
+		switchVoice,
 		jumpToChapter,
 		jumpToPercent,
 	});
@@ -1053,10 +1124,11 @@ const pauseView = $derived(
 		<Icon name="back" size={18} />
 		{practice ? m.lesson_back_short() : m.reader_new_text()}
 	</button>
+	{@render voiceButton("bar")}
 	<div class="tools">
 		<button
 			type="button"
-			class="tool tooltip-trigger"
+			class="tool tooltip-trigger mute"
 			aria-label={m.reader_mute()}
 			aria-pressed={muted}
 			aria-keyshortcuts="Shift+S"
@@ -1072,7 +1144,7 @@ const pauseView = $derived(
 			onclick={enterFocus}
 			><Icon name="focus" /><Tooltip text={m.reader_focus()} side="bottom" /></button
 		>
-		<Shortcuts bind:open={helpOpen} />
+		<div class="keys"><Shortcuts bind:open={helpOpen} /></div>
 		<button
 			type="button"
 			class="tool tooltip-trigger"
@@ -1206,7 +1278,7 @@ const pauseView = $derived(
 	{/if}
 </div>
 
-<section class="controls px-gutter" data-testid="controls" data-chrome inert={checking !== undefined}>
+<section class="controls px-gutter" class:lesson={practice !== undefined} data-testid="controls" data-chrome inert={checking !== undefined}>
 	<div class="speed">
 		{#if usesWpm}
 			<WpmSlider wpm={settings.wpm} onchange={setWpm} />
@@ -1215,7 +1287,7 @@ const pauseView = $derived(
 			{/if}
 		{/if}
 	</div>
-	<div class="transport">
+	<div class="transport" class:chapterless={chapters.length === 0}>
 		<button
 			type="button"
 			class="play"
@@ -1254,6 +1326,7 @@ const pauseView = $derived(
 					<button
 						type="button"
 						class="segment border-2 border-ink icon-skip tooltip-trigger"
+						data-unit={entry.unit}
 						aria-label={shortcutName(entry.shortcut)}
 						aria-keyshortcuts={entry.keyshortcuts}
 						disabled={entry.unit === "chapter" && chapters.length === 0}
@@ -1263,7 +1336,10 @@ const pauseView = $derived(
 							name={entry.unit === "paragraph" ? "paragraph_back" : "chapter_back"}
 							size={20}
 						/>
-						<Tooltip text={shortcutName(entry.shortcut)} side="top" align="center" />
+						{#if entry.unit === "paragraph"}
+							<span class="words"><span aria-hidden="true">←</span> {rewindName(entry.unit)}</span>
+						{/if}
+						<Tooltip text={shortcutName(entry.shortcut)} side="top" align="end" />
 					</button>
 				{/if}
 			{/each}
@@ -1273,6 +1349,7 @@ const pauseView = $derived(
 				<button
 					type="button"
 					class="segment border-2 border-ink icon-skip tooltip-trigger"
+					data-unit={entry.unit}
 					aria-label={shortcutName(entry.shortcut)}
 					aria-keyshortcuts={entry.keyshortcuts}
 					disabled={entry.unit === "chapter" && chapters.length === 0}
@@ -1282,6 +1359,9 @@ const pauseView = $derived(
 						name={entry.unit === "paragraph" ? "paragraph_forward" : "chapter_forward"}
 						size={20}
 					/>
+					{#if entry.unit === "paragraph"}
+						<span class="words">{rewindName(entry.unit)} <span aria-hidden="true">→</span></span>
+					{/if}
 					<Tooltip text={shortcutName(entry.shortcut)} side="top" align="end" />
 				</button>
 			{/each}
@@ -1292,7 +1372,8 @@ const pauseView = $derived(
 		{#if timeLeft}
 			<span data-testid="time-left">{timeLeft}</span>
 		{/if}
-		<span data-testid="word-count">{wordCount}</span>
+		<!-- On a phone the count shows only where there is no time left to show. -->
+		<span class:second={timeLeft} data-testid="word-count">{wordCount}</span>
 	</div>
 	<div class="zones" data-held={running ? "" : undefined}>
 		{#if usesWpm}
@@ -1302,8 +1383,12 @@ const pauseView = $derived(
 			{/if}
 		{/if}
 	</div>
-	<!-- Go to and its undo sit here, not in the strip: four modes already fill a 320 px
-	     strip, and a second strip row takes the room Listen's settings need. -->
+	<!-- The bottom row: the Voice button at its start, in the same spot in RSVP and Listen,
+	     and on while the words play. One button that changes its words, so keyboard focus
+	     stays on it. Go to and its undo sit here, not in the strip: four modes already fill a
+	     320 px strip, and a second strip row takes the room Listen's settings need. -->
+	<div class="foot">
+	{@render voiceButton("foot")}
 	<div class="more" data-held={running ? "" : undefined}>
 		<!-- Before Go to, so that showing it moves nothing: the row is packed to the end, and
 		     while there is nothing to offer an unseen copy holds its width, so the row wraps
@@ -1322,7 +1407,8 @@ const pauseView = $derived(
 		{#if failed}
 			<p role="status" class="caption text-red-ink">{m.reader_rebuild_failed()}</p>
 		{/if}
-		<FeedbackButton onopen={pauseReading} icon />
+		<div class="feedback"><FeedbackButton onopen={pauseReading} icon /></div>
+	</div>
 	</div>
 </section>
 
@@ -1352,8 +1438,8 @@ const pauseView = $derived(
 	/>
 {/if}
 
-<!-- Beside the Speed Zones on a phone held upright, beside the speed where the bar is one row
-     wide (a wide screen, a sideways phone): either way it takes no row of its own. -->
+<!-- Beside the speed, or beside the Speed Zones where the settings sidebar leaves the bar
+     narrow: either way it takes no row of its own. -->
 {#snippet usualButton(at: "speed" | "zones")}
 	<button
 		type="button"
@@ -1367,6 +1453,28 @@ const pauseView = $derived(
 			bar?.querySelector<HTMLElement>("[role='slider']")?.focus();
 		}}>{m.reader_use_for_new_texts()}</button
 	>
+{/snippet}
+
+<!-- The Voice button: at the start of the bottom row, or in the top bar on a narrow phone
+     held sideways, where that row has no room. Only one shows. -->
+{#snippet voiceButton(at: "foot" | "bar")}
+	{#if voice}
+		<button
+			type="button"
+			class="segment border-2 border-ink voice at-{at}"
+			data-testid="voice-switch"
+			onclick={switchVoice}
+			onblur={voiceBlurred}
+		>
+			<Icon name={voice.to === "listen" ? "voice" : "rsvp"} size={20} />
+			<!-- Two lines at most where the row is short: the break is before the last word. -->
+			<span
+				>{#each voiceLines as line, i (i)}{#if i > 0}{" "}{/if}<span class="line"
+						>{line}</span
+					>{/each}</span
+			>
+		</button>
+	{/if}
 {/snippet}
 
 {#snippet checkButtonView()}
@@ -1384,7 +1492,7 @@ const pauseView = $derived(
 		bind:open={() => settingsOpen, (open) => (open ? (settingsOpen = true) : closeSettings())}
 		{settings}
 		onchange={setSettings}
-		used={mode?.settingsUsed ?? []}
+		used={mode ? settingsShown(mode, listenView.current) : []}
 		{modes}
 		{modeSwitch}
 		{muted}
@@ -1406,6 +1514,7 @@ const pauseView = $derived(
 		})}
 		onapply={applyPreset}
 		onreset={resetAllSettings}
+		onfeedback={pauseReading}
 		{offersUsual}
 		onusual={useSpeedForNewTexts}
 	/>
@@ -1700,9 +1809,20 @@ const pauseView = $derived(
 			padding-inline: var(--spacing-s-1);
 		}
 
+		.controls .foot,
 		.controls .more {
 			flex-wrap: nowrap;
 			gap: 4px;
+		}
+
+		/* Listen's place is one short line, so this row can be taller there: keep the row on
+		   the bar's bottom edge, where it is in RSVP. */
+		.foot {
+			align-self: end;
+		}
+
+		.controls .voice {
+			padding-inline: var(--spacing-s-1);
 		}
 
 		.more .check-open {
@@ -1787,8 +1907,8 @@ const pauseView = $derived(
 		}
 	}
 
-	/* No room beside the speed on the smallest sideways phones: the settings panel offers it. */
-	@container speed (width < 260px) {
+	/* No room beside the speed on the smallest phones: the settings panel offers it. */
+	@container speed (width < 255px) {
 		.speed > .usual-speed.at-speed {
 			display: none;
 		}
@@ -1806,14 +1926,94 @@ const pauseView = $derived(
 		white-space: nowrap;
 	}
 
+	/* The Voice button on the left, what is held while playing on the right. */
+	.foot {
+		grid-area: more;
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 4px var(--spacing-s-1);
+		min-width: 0;
+	}
+
+	/* The Voice button and the row beside it each give way to two short lines before the row
+	   wraps, so the button keeps its spot when its words change. It stays 44px tall. */
+	@container reader (width < 861px) {
+		.voice,
+		.foot > .more {
+			flex: 1 1 min-content;
+			max-width: max-content;
+		}
+	}
+
+	.voice {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--spacing-s-1);
+		padding-block: 0;
+		padding-inline: var(--spacing-s-1) var(--spacing-s-2);
+		line-height: 1.2;
+		text-align: start;
+	}
+
+	.voice :global(.icon) {
+		flex-shrink: 0;
+	}
+
+	.voice .line {
+		white-space: nowrap;
+	}
+
+	/* The button takes the free room first, so "Back to RSVP" takes one line where it fits (a
+	   390px phone). Both still start from their narrowest, so the row wraps where it did. */
+	@container reader (width < 861px) {
+		.voice {
+			flex-grow: 100;
+			padding-inline-end: var(--spacing-s-1);
+		}
+	}
+
+	.voice.at-bar {
+		display: none;
+	}
+
+	/* A narrow phone held sideways: the bottom row beside the transport is too short for the
+	   button, so it goes in the top bar, between New text and the tools, which is the same
+	   in every mode. */
+	@media (640px <= width < 830px) and (max-height: 480px) {
+		/* Right after New text, so its start stays put when its words change. */
+		.voice.at-bar {
+			display: inline-flex;
+			margin-inline-end: auto;
+		}
+
+		.voice.at-foot {
+			display: none;
+		}
+	}
+
 	.more {
 		position: relative;
-		grid-area: more;
+		margin-inline-start: auto;
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--spacing-s-2);
+	}
+
+	/* On a phone the row stays one row: Check yourself takes two lines first. */
+	@container reader (width < 861px) {
+		.more {
+			flex-wrap: nowrap;
+			gap: var(--spacing-s-1);
+		}
+
+		.more .check-open {
+			line-height: 1.2;
+			text-align: start;
+		}
 	}
 
 	/* Shown only while paused, in their place: the bar keeps its size while the words play. */
@@ -1954,6 +2154,119 @@ const pauseView = $derived(
 		grid-area: 2 / 4;
 	}
 
+	/* A phone shows what a thumb needs while reading, and no more. Muting, the Speed Zones and
+	   feedback are in the settings panel; the keys need a keyboard. */
+	@media (max-width: 860px), (max-width: 999px) and (max-height: 480px) {
+		.tools > .mute,
+		/* The list itself stays: a small window with a keyboard opens it with "?". */
+		.tools > .keys > :global(button),
+		.feedback,
+		.place > .second {
+			display: none;
+		}
+
+		.speed {
+			column-gap: 4px;
+		}
+
+		.usual-speed.at-speed {
+			font-size: var(--type-caption);
+		}
+
+		/* Play stays in the middle: the buttons on its right are together as wide as the
+		   rewinds on its left. */
+		.transport {
+			--side: 7.75rem;
+			/* The buttons on the right give way first, where the text is set very large. */
+			grid-template-columns:
+				minmax(min-content, var(--side)) auto
+				repeat(2, minmax(44px, calc((var(--side) - var(--spacing-s-1)) / 2)));
+		}
+
+		/* A text with no Chapters has no Chapter buttons: the paragraph pair takes their room,
+		   back over forward, as the rewinds are. */
+		.chapterless [data-unit="chapter"] {
+			display: none;
+		}
+
+		/* Not with very large text, whose own layout is below. */
+		@container reader (width >= 19.5rem) {
+			.chapterless .rewinds > [data-unit="paragraph"] {
+				grid-area: 1 / 3 / 2 / 5;
+			}
+
+			.chapterless .skips > [data-unit="paragraph"] {
+				grid-area: 2 / 3 / 3 / 5;
+			}
+		}
+	}
+
+	@media (max-width: 359px), (640px <= width < 1000px) and (max-height: 480px) {
+		.transport {
+			--side: 6.5rem;
+		}
+	}
+
+	/* With the room of a Chapter pair, the paragraph buttons say what they are. */
+	.words {
+		display: none;
+	}
+
+	/* In rem, so very large text goes back to the icon. */
+	@container reader (22.5rem <= width < 861px) {
+		.chapterless .words {
+			display: inline;
+		}
+
+		.chapterless :global(.icon):has(~ .words) {
+			display: none;
+		}
+	}
+
+	@media (min-width: 861px), (min-width: 640px) and (max-height: 480px) {
+		.chapterless .words {
+			display: none;
+		}
+
+		.chapterless :global(.icon):has(~ .words) {
+			display: block;
+		}
+	}
+
+	/* A phone held upright. On its side the Speed Zones take no height of their own. */
+	@media (max-width: 860px) and (min-height: 481px), (max-width: 639px) {
+		.controls,
+		.controls:has(> .zones:empty) {
+			grid-template-areas:
+				"transport transport"
+				"speed place"
+				"more more";
+		}
+
+		.controls {
+			column-gap: var(--spacing-s-1);
+		}
+
+		/* Listen marks the place in its text, and has no speed to share a row with. */
+		.controls:not(.lesson) > .zones,
+		.controls:has(> .zones:empty) > .place {
+			display: none;
+		}
+
+		/* A Lesson can ask for a Speed Zone by name, so there they stay. */
+		.controls.lesson:not(:has(> .zones:empty)) {
+			grid-template-areas:
+				"transport transport"
+				"speed place"
+				"zones zones"
+				"more more";
+		}
+
+		.usual-speed.at-speed {
+			display: inline-flex;
+		}
+	}
+
 	@container reader (min-width: 1200px) {
 		.transport {
 			grid-template-columns: repeat(7, auto);
@@ -1987,6 +2300,100 @@ const pauseView = $derived(
 
 		.skips > :nth-child(2) {
 			grid-area: 1 / 7;
+		}
+	}
+
+	/* Large text on a phone (200%, say) has no room for the rewinds beside Play: Play takes
+	   a row of its own, the two rewinds the row under it, and the four icons the next. The
+	   bar grows, and nothing covers anything. Normal text on a 320px phone keeps the row. */
+	@container reader (width < 19.5rem) {
+		.transport {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+			grid-template-rows: auto auto auto;
+		}
+
+		.play {
+			grid-area: 1 / 1 / 2 / -1;
+			justify-self: center;
+		}
+
+		.rewinds > button:not(.icon-skip) {
+			min-width: 0;
+			padding-inline: var(--spacing-s-1);
+			line-height: 1.2;
+			white-space: normal;
+		}
+
+		.rewinds > .icon-skip,
+		.skips > .icon-skip {
+			justify-self: center;
+			min-width: 44px;
+		}
+
+		/* The modes wrap rather than run off the screen. */
+		.modes {
+			flex-wrap: wrap;
+			justify-content: center;
+		}
+
+		/* The first-time hint would sit on the word: the stage has no room above it. */
+		.first-cue {
+			display: none;
+		}
+
+		.rewinds > :nth-child(1) {
+			grid-area: 2 / 1 / 3 / 3;
+		}
+
+		.rewinds > :nth-child(2) {
+			grid-area: 2 / 3 / 3 / 5;
+		}
+
+		.rewinds > :nth-child(3) {
+			grid-area: 3 / 1;
+		}
+
+		.rewinds > :nth-child(4) {
+			grid-area: 3 / 2;
+		}
+
+		.skips > :nth-child(1) {
+			grid-area: 3 / 3;
+		}
+
+		.skips > :nth-child(2) {
+			grid-area: 3 / 4;
+		}
+	}
+
+	/* Narrower still for the text: each rewind takes a row. */
+	@container reader (width < 12.5rem) {
+		.transport {
+			grid-template-rows: auto auto auto auto;
+		}
+
+		.rewinds > :nth-child(1) {
+			grid-area: 2 / 1 / 3 / -1;
+		}
+
+		.rewinds > :nth-child(2) {
+			grid-area: 3 / 1 / 4 / -1;
+		}
+
+		.rewinds > :nth-child(3) {
+			grid-area: 4 / 1;
+		}
+
+		.rewinds > :nth-child(4) {
+			grid-area: 4 / 2;
+		}
+
+		.skips > :nth-child(1) {
+			grid-area: 4 / 3;
+		}
+
+		.skips > :nth-child(2) {
+			grid-area: 4 / 4;
 		}
 	}
 

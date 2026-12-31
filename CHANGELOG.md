@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The reader is calmer on a phone. The site menu, mute, the keyboard shortcuts, Study / Read / Skim and feedback no longer take room there: "New text" leads to the Library, and the rest is in the settings. Every skip button stays, Play sits in the middle of them, and the chapter buttons appear only in a text that has chapters.
+- The small card about my other projects now takes turns between two of them. It still stays out of reading, and Plus still turns it off.
+- The line under the home page headline now says you can listen along and that Speeedy keeps your place. Speeedy also counts, anonymously, whether Listen started on the full text or on one word at a time.
 - With each text keeping its own speed: "Set WPM" in the Command Palette works with no text open and sets your usual speed. "Reset all settings" also clears the open text's own speed. A Preset with a speed changes only the open text's speed. When you make a Share Link for a text already in your Library, it offers that text's speed.
 - In RSVP's paused full text, tapping a word now takes you to the start of its sentence, so you read it whole. Reading stays paused until you press Play. In Pacer and Listen a tap still goes to the word you tapped.
 - Plus no longer lists "Priority feedback & roadmap", and the home page no longer says Plus readers help choose what is built next.
@@ -30,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The on-device voice is free for everyone again.** Download Kokoro once to listen offline. Every feature that is or has been free in Speeedy 2.0 stays free.
 
 ### Added
+- **One word in Listen**: choose "One word" in Listen's controls to see each word alone, in RSVP's spot, as the voice says it. Speeedy remembers your choice on this device, and switching never stops the voice.
+- **Voices that can't follow words**: some voices only tell Speeedy when a sentence ends, not which word they're on. With one of these, One word shows the full text instead, with a note saying why, and the voice keeps reading. For English text, the note offers the on-device voice if your device can run it. Speeedy remembers these voices on this device (an unnamed browser default only until you leave), and One word comes back when you pick a voice that can follow words.
+- **Voice button in RSVP**: press Voice to hear the text from the word you're on, shown one word at a time. Nothing plays until you press Play. "Back to RSVP", in the same spot, takes you back to silent reading at the word the voice reached. Both are in the Command Palette too.
 - **Back to the sentence**: after a pause of 30 seconds or more, reading starts again at the beginning of the sentence you were in, or 40 words back in a very long one. It works however you press Play (the button, a key, a tap, your headset or lock screen, the end of a Pomodoro break) and when you open a text again later. It never moves you if you went somewhere else during the pause, or in Training. Turn it off with "Back to the sentence" in the pacing settings.
 - **Each text keeps its own speed**: a speed you set while reading stays with that text, and new texts start at your usual speed. When the two differ, "Use for new texts too" beside the speed makes this text's speed your usual one. Your current speed becomes your usual speed, so nothing changes until you set one.
 - With Sync on, each text's own speed is the same on all your devices. If you change it on two devices, the later change wins. Backups and "Download my data" include it too. A text you keep on this device only keeps its speed on this device. Backups made from now on need this version of Speeedy to restore; older backups restore as before.
@@ -71,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **You always know where Sync stands**: the account page says when Sync last ran, with Sync now, and what happened when it can't run: Speeedy unreachable, Plus ended (with the date your synced copy is kept until), signed out on this device, or an app too old to keep syncing. Your changes stay on the device meanwhile. Turning Sync off asks first and deletes the server copy, texts included; turning it on again shows the consent screen. Signing out can also remove your synced Library from that device, keeping anything not synced yet. If that removal fails, you stay signed in and can try again or sign out anyway. Your Server Voice and voice speed now sync too, while a Device Voice stays on its device. A document whose text never reached a device before its synced copy was deleted says so instead of waiting forever, and one saved by a newer Speeedy asks you to update.
 
 ### Fixed
+- On a phone with text at 200%, Play no longer covers the word count and Sentence in the reader's controls, in RSVP or Listen. Scroll to reach every control. The first-time RSVP hint is hidden there to save room.
 - On a computer, the Play button no longer sits against the button to its right. It has the same room on both sides at every width.
 - The menu at the top stays on one line on narrow windows and beside the reader's open settings.
 - "Reset all settings" also puts back a usual speed you changed in another tab.

@@ -10,6 +10,7 @@ import {
 	type DisplaySettings,
 	TEXT_SETTING_IDS,
 } from "./display/settings.ts";
+import type { ListenViewChoice } from "./listen/prefs.ts";
 import type { PauseView } from "./settings.ts";
 
 /** What every Reading Mode view receives from the reader shell. */
@@ -133,9 +134,45 @@ readerModes.register({
 	settingsUsed: ["voice", "voiceRate", "backToSentence", ...TEXT_SETTING_IDS],
 });
 
+/** What does not apply to Listen's One-word view: the voice says one word at a time, unfaded. */
+const NOT_ONE_WORD: readonly string[] = [
+	"peripheral",
+	"peripheralCount",
+	"fadeWords",
+];
+
+/**
+ * The settings that change something in this mode as the reader sees it now. Listen's
+ * One-word view draws its word as RSVP does, so it adds the paused view and RSVP's word
+ * settings to Listen's own.
+ */
+export function settingsShown(
+	mode: { id: ModeId; settingsUsed: readonly string[] },
+	listenView: ListenViewChoice,
+): readonly string[] {
+	if (mode.id !== "listen" || listenView !== "word") return mode.settingsUsed;
+	const word = DISPLAY_SETTING_IDS.filter((id) => !NOT_ONE_WORD.includes(id));
+	return [...new Set([...mode.settingsUsed, "pauseView", ...word])];
+}
+
 /**
  * A visual mode pauses when its tab is hidden, so the reader does not lose text they never
  * saw. A mode on the audio or speech Clock (Listen) keeps playing.
  */
 export const pausesWhenHidden = (mode: { clock: ClockKind }): boolean =>
 	mode.clock === "timer";
+
+/**
+ * The Voice button's way: RSVP to Listen's One-word view, and Listen back to RSVP. Pacer and
+ * Ticker have neither, and nor does a reader whose mode switch does not offer both modes.
+ */
+export function voiceSwitch(
+	modes: readonly { id: ModeId }[],
+	modeId: ModeId,
+): { to: "listen" | "rsvp" } | undefined {
+	const offered = (id: ModeId) => modes.some((mode) => mode.id === id);
+	if (!offered("rsvp") || !offered("listen")) return undefined;
+	if (modeId === "rsvp") return { to: "listen" };
+	if (modeId === "listen") return { to: "rsvp" };
+	return undefined;
+}

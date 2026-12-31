@@ -166,7 +166,7 @@ test.describe("Check yourself", () => {
 			await page.getByRole("button", { name: "Jump", exact: true }).click();
 			await expect(button(page, "Undo jump")).toBeVisible();
 			await readFor(page, "02:00");
-			const names = ["Go to", "Undo jump", "Play", "Send feedback"];
+			const names = ["Go to", "Undo jump", "Play", "Settings"];
 			const boxes = async () => {
 				const found = [];
 				for (const name of names) {

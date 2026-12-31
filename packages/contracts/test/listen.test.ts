@@ -65,6 +65,30 @@ describe("listen_start", () => {
 		).toBe(false);
 	});
 
+	it("may carry the view on the page, full text or one word", () => {
+		for (const view of ["fulltext", "word"]) {
+			expect(
+				checkEvent(client, "listen_start", { document_language: "en", view })
+					.ok,
+			).toBe(true);
+		}
+	});
+
+	it("still passes without a view, so an older open app counts", () => {
+		expect(
+			checkEvent(client, "listen_start", { document_language: "en" }).ok,
+		).toBe(true);
+	});
+
+	it("refuses a view off the list", () => {
+		for (const view of ["rsvp", "One word", "", "the quick brown fox"]) {
+			expect(
+				checkEvent(client, "listen_start", { document_language: "en", view })
+					.ok,
+			).toBe(false);
+		}
+	});
+
 	it("carries nothing else, so no text and no voice name can ride along", () => {
 		for (const extra of ["text", "voice", "title", "sentence"]) {
 			expect(

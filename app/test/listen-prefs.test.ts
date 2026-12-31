@@ -8,11 +8,17 @@ import {
 	loadPrefs,
 	RATE_MAX,
 	RATE_MIN,
+	saveChangedPrefs,
 	savePrefs,
 	stepRate,
 	withRate,
+	withView,
 	withVoice,
 } from "../src/lib/reader/listen/prefs.ts";
+import {
+	listenChanges,
+	takeSyncedListen,
+} from "../src/lib/reader/listen/synced-listen.ts";
 
 function memory(initial: Record<string, string> = {}) {
 	const data = new Map(Object.entries(initial));
@@ -126,6 +132,86 @@ describe("Listen preferences", () => {
 		expect(
 			Object.keys(JSON.parse(storage.data.get(LISTEN_PREFS_KEY) ?? "{}")),
 		).toEqual(["rate", "voices"]);
+	});
+});
+
+describe("Listen preferences in two tabs", () => {
+	it("keep only what this tab changed, over what another tab saved meanwhile", () => {
+		const store = memory();
+		const opened = { rate: 1, voices: { en: "a" } };
+		savePrefs(store, opened);
+		// Another tab: a faster speed, and a French voice.
+		savePrefs(store, { rate: 1.5, voices: { en: "a", fr: "f" } });
+		saveChangedPrefs(store, opened, withView(opened, "word"));
+		expect(loadPrefs(store)).toEqual({
+			rate: 1.5,
+			voices: { en: "a", fr: "f" },
+			view: "word",
+		});
+	});
+
+	it("change one language's voice and leave the others as stored", () => {
+		const store = memory();
+		const opened = { rate: 1, voices: { en: "a" } };
+		savePrefs(store, { rate: 1, voices: { en: "a", fr: "f" }, view: "word" });
+		saveChangedPrefs(store, opened, withVoice(opened, "en", "b", 7));
+		expect(loadPrefs(store)).toEqual({
+			rate: 1,
+			voices: { en: "b", fr: "f" },
+			englishChosenAt: 7,
+			view: "word",
+		});
+		saveChangedPrefs(
+			store,
+			{ rate: 1, voices: { en: "b" } },
+			{ rate: 1, voices: {} },
+		);
+		expect(loadPrefs(store).voices).toEqual({ fr: "f" });
+	});
+
+	it("write nothing when nothing changed", () => {
+		const store = memory();
+		const opened = { rate: 1, voices: {} };
+		saveChangedPrefs(store, opened, withRate(opened, 1));
+		expect(store.data.size).toBe(0);
+	});
+});
+
+describe("Listen's view", () => {
+	it("opens in full text the first time", () => {
+		expect(loadPrefs(memory()).view).toBeUndefined();
+		expect(DEFAULT_PREFS.view).toBeUndefined();
+	});
+
+	it("comes back as the reader left it", () => {
+		const storage = memory();
+		savePrefs(storage, withView(withRate(DEFAULT_PREFS, 1.4), "word"));
+		expect(loadPrefs(storage)).toEqual({ rate: 1.4, voices: {}, view: "word" });
+		savePrefs(storage, withView(loadPrefs(storage), "fulltext"));
+		expect(loadPrefs(storage).view).toBe("fulltext");
+	});
+
+	it("reads anything else as full text", () => {
+		const loaded = loadPrefs(
+			memory({ [LISTEN_PREFS_KEY]: JSON.stringify({ rate: 1, view: "huge" }) }),
+		);
+		expect(loaded.view).toBeUndefined();
+	});
+
+	it("is never sent by Sync", () => {
+		expect(
+			listenChanges(DEFAULT_PREFS, withView(DEFAULT_PREFS, "word")),
+		).toEqual([]);
+	});
+
+	it("survives what Sync brings", async () => {
+		const storage = memory();
+		savePrefs(storage, withView(DEFAULT_PREFS, "word"));
+		const changed = await takeSyncedListen(storage, {
+			settings: async () => ({ voiceRate: { value: 1.5, changedAt: 10 } }),
+		});
+		expect(changed).toBe(true);
+		expect(loadPrefs(storage)).toMatchObject({ rate: 1.5, view: "word" });
 	});
 });
 

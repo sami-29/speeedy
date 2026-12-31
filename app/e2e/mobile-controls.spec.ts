@@ -32,22 +32,25 @@ for (const viewport of [
 				...controls.querySelectorAll(
 					'button, [role="slider"], [data-testid="time-left"], [data-testid="word-count"]',
 				),
-			].map((el) => {
-				const rect = el.getBoundingClientRect();
-				return {
-					label:
-						el.getAttribute("aria-label") ||
-						el.getAttribute("data-testid") ||
-						el.textContent?.trim() ||
-						el.tagName,
-					left: rect.left,
-					right: rect.right,
-					top: rect.top,
-					bottom: rect.bottom,
-					width: rect.width,
-					height: rect.height,
-				};
-			});
+			]
+				// Some of the bar's controls are for wider screens only.
+				.filter((el) => el.checkVisibility())
+				.map((el) => {
+					const rect = el.getBoundingClientRect();
+					return {
+						label:
+							el.getAttribute("aria-label") ||
+							el.getAttribute("data-testid") ||
+							el.textContent?.trim() ||
+							el.tagName,
+						left: rect.left,
+						right: rect.right,
+						top: rect.top,
+						bottom: rect.bottom,
+						width: rect.width,
+						height: rect.height,
+					};
+				});
 
 			const overlaps: string[] = [];
 			for (let i = 0; i < targets.length; i++) {
@@ -69,15 +72,10 @@ for (const viewport of [
 				}
 			}
 
-			const zones = controls.querySelector(".zones")?.getBoundingClientRect();
-			const more = controls.querySelector(".more")?.getBoundingClientRect();
-
 			return {
 				count: targets.length,
 				allVisible: targets.every((t) => t.width > 0 && t.height > 0),
 				overlaps,
-				zonesBottom: zones?.bottom ?? 0,
-				moreTop: more?.top ?? 0,
 				scrollX:
 					document.documentElement.scrollWidth -
 					document.documentElement.clientWidth,
@@ -87,10 +85,9 @@ for (const viewport of [
 			};
 		});
 
-		expect(layout.count).toBeGreaterThanOrEqual(12);
+		expect(layout.count).toBeGreaterThanOrEqual(9);
 		expect(layout.allVisible).toBe(true);
 		expect(layout.overlaps).toEqual([]);
-		expect(layout.zonesBottom).toBeLessThanOrEqual(layout.moreTop + 0.5);
 		expect(layout.scrollX).toBeLessThanOrEqual(0);
 		expect(layout.scrollY).toBeLessThanOrEqual(0);
 	});
@@ -99,7 +96,8 @@ for (const viewport of [
 test("Go to and Feedback use 2px-stroke icons with accessible labels and token-styled tooltips", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 390, height: 844 });
+	// A phone's bar has neither Mute nor Feedback.
+	await page.setViewportSize({ width: 1000, height: 800 });
 	await openPaused(page);
 
 	const goTo = page.getByRole("button", { name: "Go to", exact: true });

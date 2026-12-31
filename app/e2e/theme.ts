@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 export type Family = "speeedy" | "editorial" | "cozy";
 export type Saved = "system" | "light" | "dark";
@@ -21,7 +21,7 @@ export async function saveTheme(
 	);
 }
 
-/** Opens the header's Theme menu, picks a theme and/or light or dark, and closes it. */
+/** Opens the Theme menu, picks a theme and/or light or dark, and closes it. */
 export async function chooseTheme(
 	page: Page,
 	choice: {
@@ -30,7 +30,17 @@ export async function chooseTheme(
 	},
 ): Promise<void> {
 	const toggle = page.getByRole("button", { name: "Theme", exact: true });
-	await toggle.click();
+	// A phone's reader has no header: its settings open the same menu.
+	const panel = page.getByTestId("settings-panel");
+	const settings = page.getByRole("button", { name: "Settings", exact: true });
+	await expect(toggle.or(settings).first()).toBeVisible();
+	const inHeader = await toggle.isVisible();
+	const panelWasOpen = await panel.isVisible();
+	if (inHeader) await toggle.click();
+	else {
+		if (!panelWasOpen) await settings.click();
+		await panel.getByRole("button", { name: "Change Theme" }).click();
+	}
 	if (choice.theme) {
 		await page.getByRole("radio", { name: choice.theme, exact: true }).check();
 	}
@@ -39,5 +49,10 @@ export async function chooseTheme(
 			.getByRole("radio", { name: choice.appearance, exact: true })
 			.check();
 	}
-	await toggle.click();
+	if (inHeader) await toggle.click();
+	else {
+		await page.keyboard.press("Escape");
+		if (!panelWasOpen)
+			await panel.getByRole("button", { name: "Close settings" }).click();
+	}
 }

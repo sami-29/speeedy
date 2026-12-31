@@ -1,180 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { planSnapshot } from "@speeedy/contracts";
+import { cancels, type Spoken, spoken, stubSpeech } from "./speech-stub.ts";
 import { tapWord } from "./tap-word.ts";
 import { chooseTheme } from "./theme.ts";
-
-// Headless Chromium has no browser voices, so these tests replace speechSynthesis with a
-// stand-in that speaks on a timer. It can report word boundaries or, like Chrome's network
-// voices, leave them out. What a real voice does is a manual check.
-
-type StubConfig = {
-	/** Report a boundary for each word. */
-	boundaries: boolean;
-	/** Milliseconds each word takes to say. */
-	msPerWord: number;
-	/** The voices appear this long after the page asks, as in Chrome. */
-	voicesAfterMs: number;
-	/** Leave speechSynthesis out of the page altogether. */
-	missing: boolean;
-};
-
-type Spoken = {
-	text: string;
-	lang: string;
-	voice: string | null;
-	rate: number;
-};
-
-const DEFAULTS: StubConfig = {
-	boundaries: true,
-	msPerWord: 250,
-	voicesAfterMs: 0,
-	missing: false,
-};
-
-async function stubSpeech(page: Page, config: Partial<StubConfig> = {}) {
-	await page.addInitScript(
-		(given) => {
-			const settings = given as StubConfig;
-			const w = window as unknown as Record<string, unknown>;
-			const define = (name: string, value: unknown) =>
-				Object.defineProperty(window, name, { value, configurable: true });
-			if (settings.missing) {
-				define("speechSynthesis", undefined);
-				define("SpeechSynthesisUtterance", undefined);
-				return;
-			}
-			const all = [
-				{
-					voiceURI: "local-en-us",
-					name: "Local English",
-					lang: "en-US",
-					localService: true,
-					default: true,
-				},
-				{
-					voiceURI: "local-en-gb",
-					name: "British English",
-					lang: "en-GB",
-					localService: true,
-					default: false,
-				},
-				{
-					voiceURI: "local-fr",
-					name: "Voix francaise",
-					lang: "fr-FR",
-					localService: true,
-					default: false,
-				},
-			];
-			let loaded = settings.voicesAfterMs === 0;
-			const changed = new Set<() => void>();
-			if (!loaded) {
-				setTimeout(() => {
-					loaded = true;
-					for (const listener of [...changed]) listener();
-				}, settings.voicesAfterMs);
-			}
-			const state = { spoken: [] as unknown[], cancels: 0, speaking: 0 };
-			w.__speech = state;
-			type Fake = {
-				text: string;
-				lang: string;
-				voice: { voiceURI: string } | null;
-				rate: number;
-				onstart?: (event: unknown) => void;
-				onboundary?: (event: unknown) => void;
-				onend?: (event: unknown) => void;
-				onerror?: (event: unknown) => void;
-			};
-			let timers: ReturnType<typeof setTimeout>[] = [];
-			let current: Fake | null = null;
-			class Utterance {
-				lang = "";
-				voice: unknown = null;
-				rate = 1;
-				pitch = 1;
-				volume = 1;
-				onstart: Fake["onstart"];
-				onboundary: Fake["onboundary"];
-				onend: Fake["onend"];
-				onerror: Fake["onerror"];
-				text: string;
-				constructor(text: string) {
-					this.text = text;
-				}
-			}
-			define("SpeechSynthesisUtterance", Utterance);
-			define("speechSynthesis", {
-				speaking: false,
-				pending: false,
-				paused: false,
-				getVoices: () => (loaded ? all : []),
-				addEventListener: (type: string, listener: () => void) => {
-					if (type === "voiceschanged") changed.add(listener);
-				},
-				removeEventListener: (type: string, listener: () => void) => {
-					if (type === "voiceschanged") changed.delete(listener);
-				},
-				speak(utterance: Fake) {
-					state.spoken.push({
-						text: utterance.text,
-						lang: utterance.lang,
-						voice: utterance.voice ? utterance.voice.voiceURI : null,
-						rate: utterance.rate,
-					});
-					current = utterance;
-					state.speaking += 1;
-					const words = [...utterance.text.matchAll(/\S+/g)];
-					timers.push(
-						setTimeout(() => utterance.onstart?.({}), 5),
-						...words.map((word, i) =>
-							setTimeout(
-								() => {
-									if (settings.boundaries) {
-										utterance.onboundary?.({
-											name: "word",
-											charIndex: word.index ?? 0,
-										});
-									}
-								},
-								10 + i * settings.msPerWord,
-							),
-						),
-						setTimeout(
-							() => {
-								current = null;
-								utterance.onend?.({});
-							},
-							10 + words.length * settings.msPerWord,
-						),
-					);
-				},
-				cancel() {
-					state.cancels += 1;
-					for (const timer of timers) clearTimeout(timer);
-					timers = [];
-					const was = current;
-					current = null;
-					was?.onerror?.({ error: "canceled" });
-				},
-			});
-		},
-		{ ...DEFAULTS, ...config },
-	);
-}
-
-const spoken = (page: Page) =>
-	page.evaluate(
-		() =>
-			(window as unknown as { __speech: { spoken: Spoken[] } }).__speech.spoken,
-	);
-const cancels = (page: Page) =>
-	page.evaluate(
-		() =>
-			(window as unknown as { __speech: { cancels: number } }).__speech.cancels,
-	);
 
 // Fifty sentences of three words: "s7a s7b s7c." The letter gives the place inside the
 // sentence and the number the sentence.
@@ -655,6 +484,59 @@ test("Server Voices ask once, continue on this device and return with word timin
 	expect(requests.filter((text) => text.startsWith("We will"))).toHaveLength(1);
 });
 
+test("with no browser voice, a saved Server Voice plays once Plus is known", async ({
+	page,
+}) => {
+	await stubSpeech(page, { missing: true });
+	await page.addInitScript(() => {
+		localStorage.setItem("speeedy.server-voices", "true");
+		localStorage.setItem(
+			"speeedy.listen",
+			JSON.stringify({ rate: 1, voices: { en: "speeedy:server/af_heart" } }),
+		);
+	});
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({
+			json: planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+		}),
+	);
+	await page.route("**/api/voice/usage", (route) =>
+		route.fulfill({
+			json: {
+				usedSeconds: 0,
+				limitSeconds: 72000,
+				periodKey: "sub:1796256000000",
+			},
+		}),
+	);
+	await page.route("**/api/voice/warm", (route) =>
+		route.fulfill({ status: 204 }),
+	);
+	const requests: string[] = [];
+	await page.route("**/api/voice/speak", (route) => {
+		const { text } = route.request().postDataJSON() as { text: string };
+		requests.push(text);
+		const timings = [...text.matchAll(/\S+/g)].map((match, index) => [
+			match.index,
+			index * 0.3,
+			(index + 1) * 0.3,
+		]);
+		return route.fulfill({
+			path: "static/sample-audio/welcome.af_heart.m4a",
+			contentType: "audio/mp4",
+			headers: { "x-word-timings": JSON.stringify(timings) },
+		});
+	});
+	await openListen(page, ENGLISH);
+	await expect(page.getByText("This browser cannot read aloud")).toHaveCount(0);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect
+		.poll(() => requests.length, { timeout: 8000 })
+		.toBeGreaterThan(0);
+	await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+	expect(requests[0]).toMatch(/^The quick/);
+});
+
 test("A reader given extra Voice Hours sees their real limit, running low and used up", async ({
 	page,
 }) => {
@@ -719,13 +601,44 @@ test.describe("Listen start", () => {
 			})
 			.toBe(1);
 		const sent = events.find((e) => e.event === "listen_start");
-		expect(sent?.properties).toMatchObject({ document_language: "en" });
+		expect(sent?.properties).toMatchObject({
+			document_language: "en",
+			view: "fulltext",
+		});
 		expect(JSON.stringify(sent)).not.toMatch(/fox|rain|sun/i);
 		// Pausing and playing again is not another start.
 		await page.getByRole("button", { name: "Pause" }).click();
 		await page.getByRole("button", { name: "Play" }).click();
 		await page.waitForTimeout(500);
 		expect(events.filter((e) => e.event === "listen_start")).toHaveLength(1);
+	});
+
+	test("says the One-word view when that is the view on the page", async ({
+		page,
+	}) => {
+		await stubSpeech(page);
+		const events: { event: string; properties: Record<string, unknown> }[] = [];
+		await page.route("**/api/e", async (route) => {
+			const body = route.request().postDataJSON() as { events: typeof events };
+			events.push(...body.events);
+			await route.fulfill({ status: 204 });
+		});
+		await startPasted(page, ENGLISH);
+		await page.getByRole("button", { name: "Pause" }).click();
+		await modeButton(page, "Listen").click();
+		await expect(pane(page)).toBeVisible();
+		await page.getByRole("button", { name: "One word", exact: true }).click();
+		await page.getByRole("button", { name: "Play", exact: true }).click();
+		await expect
+			.poll(() => events.filter((e) => e.event === "listen_start").length, {
+				timeout: 10_000,
+			})
+			.toBe(1);
+		const sent = events.find((e) => e.event === "listen_start");
+		expect(sent?.properties).toMatchObject({
+			document_language: "en",
+			view: "word",
+		});
 	});
 });
 

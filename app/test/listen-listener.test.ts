@@ -61,6 +61,10 @@ function fakeSpeaker() {
 		error(kind: "blocked" | "failed") {
 			active?.error(kind);
 		},
+		/** The voice asked for gave way: `voice` says the rest. */
+		gaveWay(voice: VoiceLike | undefined) {
+			active?.voice?.(voice);
+		},
 		last() {
 			return jobs[jobs.length - 1] as (typeof jobs)[number];
 		},
@@ -97,6 +101,7 @@ type Options = {
 	rate?: number;
 	seekDelayMs?: number;
 	settings?: Parameters<typeof createEngine>[0]["settings"];
+	sentenceOnly?: string[];
 };
 
 function setup(doc: Document, options: Options = {}) {
@@ -108,6 +113,7 @@ function setup(doc: Document, options: Options = {}) {
 	});
 	const speech = fakeSpeaker();
 	const timers = fakeTimers();
+	const learned: [string, boolean][] = [];
 	const listener = createListener({
 		engine,
 		document: doc,
@@ -118,6 +124,9 @@ function setup(doc: Document, options: Options = {}) {
 		...(options.voice ? { voice: options.voice } : {}),
 		...(options.rate ? { rate: options.rate } : {}),
 		...(options.seekDelayMs ? { seekDelayMs: options.seekDelayMs } : {}),
+		...(options.sentenceOnly ? { sentenceOnly: options.sentenceOnly } : {}),
+		onLearn: (voice, reportsWords) =>
+			learned.push([voice.voiceURI, reportsWords]),
 	});
 	const events: string[] = [];
 	for (const name of [
@@ -129,7 +138,7 @@ function setup(doc: Document, options: Options = {}) {
 	] as EngineEventName[]) {
 		engine.on(name, () => events.push(name));
 	}
-	return { clock, engine, speech, timers, listener, events };
+	return { clock, engine, speech, timers, listener, events, learned };
 }
 
 const DOC = paragraphs("One two. Three four five. Six.");
@@ -410,6 +419,40 @@ describe("Listen: the highlight", () => {
 		expect(textOf(DOC, listener)).toBe("One");
 	});
 
+	it("marks the whole word when a voice reports a boundary inside it", () => {
+		const doc = paragraphs("I don't know a well-known word.");
+		const { engine, speech, listener } = setup(doc);
+		engine.play();
+		speech.start();
+		speech.boundary("I don".length);
+		expect(textOf(doc, listener)).toBe("don't");
+		speech.boundary("I don't kn".length);
+		expect(textOf(doc, listener)).toBe("know");
+		// The text's own words: "well-" and "known" are two, as RSVP shows them.
+		speech.boundary("I don't know a well-kn".length);
+		expect(textOf(doc, listener)).toBe("known");
+	});
+
+	it("marks the whole word in groups of words, written with spaces or without", () => {
+		const doc = paragraphs("One two three four.");
+		const spaced = setup(doc, { settings: { chunkSize: 3 } });
+		spaced.engine.play();
+		spaced.speech.start();
+		spaced.speech.boundary("One tw".length);
+		expect(textOf(doc, spaced.listener)).toBe("two");
+
+		const ja = paragraphs("私は日本語を話します。");
+		const unspaced = setup(ja, { language: "ja", settings: { chunkSize: 3 } });
+		unspaced.engine.play();
+		unspaced.speech.start();
+		// Inside 日本語: back to its start, never back to the start of the group.
+		unspaced.speech.boundary("私は日本".length);
+		expect(unspaced.listener.highlight?.from).toBe("私は".length);
+		// A boundary at a word that sits right after another stays where it is.
+		unspaced.speech.boundary("私は日本語".length);
+		expect(unspaced.listener.highlight?.from).toBe("私は日本語".length);
+	});
+
 	it("never moves the Cursor backwards on a late boundary", () => {
 		const { engine, speech } = setup(DOC);
 		engine.play();
@@ -421,14 +464,52 @@ describe("Listen: the highlight", () => {
 });
 
 describe("Listen: word boundaries that may never come", () => {
-	it("knows nothing about word timing until a boundary arrives, and says so plainly after 1.5 s without one", () => {
-		const { engine, speech, listener, timers } = setup(DOC);
+	it("knows nothing about word timing until a sentence ends: 1.5 s without a word is only a guess", () => {
+		const { engine, speech, listener, timers, learned } = setup(DOC);
 		expect(WATCHDOG_MS).toBe(1500);
 		engine.play();
 		speech.start();
 		expect(listener.wordSync).toBe("unknown");
 		timers.fire();
+		expect(listener.wordSync).toBe("unknown");
+		expect(listener.highlight?.kind).toBe("sentence");
+		speech.end();
 		expect(listener.wordSync).toBe("sentence");
+		expect(learned).toEqual([]);
+	});
+
+	it("leaves nothing behind from a guess when the sentence is paused or fails", () => {
+		const paused = setup(DOC);
+		paused.engine.play();
+		paused.speech.start();
+		paused.timers.fire();
+		paused.engine.pause();
+		expect(paused.listener.wordSync).toBe("unknown");
+		paused.engine.play();
+		expect(paused.listener.wordSync).toBe("unknown");
+
+		const failed = setup(DOC);
+		failed.engine.play();
+		failed.speech.start();
+		failed.timers.fire();
+		failed.speech.error("failed");
+		expect(failed.listener.wordSync).toBe("unknown");
+	});
+
+	it("marks the whole sentence when a voice that reports words is silent about one for 1.5 s", () => {
+		const { engine, speech, listener, timers } = setup(DOC);
+		engine.play();
+		speech.start();
+		speech.boundary(0);
+		speech.end();
+		expect(textOf(DOC, listener)).toBe("Three");
+		speech.start();
+		timers.fire();
+		expect(listener.highlight?.kind).toBe("sentence");
+		expect(textOf(DOC, listener)).toBe("Three four five.");
+		expect(listener.wordSync).toBe("word");
+		speech.boundary("Three ".length);
+		expect(textOf(DOC, listener)).toBe("four");
 	});
 
 	it("does not call the voice sentence-only once a boundary has come", () => {
@@ -440,13 +521,16 @@ describe("Listen: word boundaries that may never come", () => {
 		expect(listener.wordSync).toBe("word");
 	});
 
-	it("changes its mind if boundaries start late", () => {
+	it("takes a late first boundary as words, with no change of mind on the way", () => {
 		const { engine, speech, listener, timers } = setup(DOC);
+		const told: string[] = [];
+		listener.subscribe(() => told.push(listener.wordSync));
 		engine.play();
 		speech.start();
 		timers.fire();
-		expect(listener.wordSync).toBe("sentence");
+		expect(listener.wordSync).toBe("unknown");
 		speech.boundary(4);
+		expect(told).not.toContain("sentence");
 		expect(listener.wordSync).toBe("word");
 		expect(listener.highlight?.kind).toBe("word");
 	});
@@ -487,6 +571,8 @@ describe("Listen: word boundaries that may never come", () => {
 		expect(listener.wordSync).toBe("unknown");
 		speech.start();
 		timers.fire();
+		expect(listener.wordSync).toBe("unknown");
+		speech.end();
 		expect(listener.wordSync).toBe("sentence");
 		listener.setVoice(a);
 		expect(listener.wordSync).toBe("word");
@@ -835,5 +921,223 @@ describe("Listen: pausing as the Cursor moves on", () => {
 		expect(engine.playing).toBe(false);
 		expect(textOf(DOC, listener)).toBe("Three four five.");
 		expect(speech.texts).toEqual(["One two."]);
+	});
+});
+
+describe("Listen: voices that only report sentences", () => {
+	const local: VoiceLike = {
+		voiceURI: "local-en",
+		name: "Local",
+		lang: "en-US",
+		localService: true,
+		default: false,
+	};
+	const other: VoiceLike = { ...local, voiceURI: "other-en", name: "Other" };
+	const server: VoiceLike = {
+		...local,
+		voiceURI: "speeedy:server/af_heart",
+		name: "Heart",
+		localService: false,
+	};
+
+	it("knows a voice reports sentences only once it ends a sentence without a word, however short", () => {
+		const { engine, speech, listener, learned, timers } = setup(DOC, {
+			voice: local,
+		});
+		engine.play();
+		speech.start();
+		expect(listener.wordSync).toBe("unknown");
+		// "One two." ends long before the watchdog.
+		speech.end();
+		expect(timers.waiting).toBe(0);
+		expect(listener.wordSync).toBe("sentence");
+		expect(learned).toEqual([["local-en", false]]);
+	});
+
+	it("carries on speaking when it learns this", () => {
+		const { engine, speech } = setup(DOC, { voice: local });
+		engine.play();
+		speech.start();
+		speech.end();
+		expect(engine.playing).toBe(true);
+		expect(speech.texts).toEqual(["One two.", "Three four five."]);
+	});
+
+	it("remembers a voice once, however many sentences it says", () => {
+		const { engine, speech, learned, timers } = setup(DOC, { voice: local });
+		engine.play();
+		speech.start();
+		timers.fire();
+		speech.end();
+		speech.start();
+		speech.end();
+		expect(learned).toEqual([["local-en", false]]);
+	});
+
+	it("learns nothing from a sentence of one word", () => {
+		const doc = paragraphs("Hello. Two words.");
+		const { engine, speech, listener, learned } = setup(doc, { voice: local });
+		engine.play();
+		speech.start();
+		speech.end();
+		expect(listener.wordSync).toBe("unknown");
+		expect(learned).toEqual([]);
+	});
+
+	it("learns nothing from the last word of a sentence picked up part-way", () => {
+		const doc = paragraphs("One two three. Four five.");
+		const { engine, speech, listener, learned } = setup(doc, { voice: local });
+		engine.seek({ block: 0, offset: "One two ".length });
+		engine.play();
+		expect(speech.texts).toEqual(["three."]);
+		speech.start();
+		speech.end();
+		expect(listener.wordSync).toBe("unknown");
+		expect(learned).toEqual([]);
+	});
+
+	it("learns nothing from a sentence that was stopped, failed or never heard", () => {
+		const paused = setup(DOC, { voice: local });
+		paused.engine.play();
+		paused.speech.start();
+		paused.engine.pause();
+		paused.speech.end();
+		expect(paused.listener.wordSync).toBe("unknown");
+
+		const failed = setup(DOC, { voice: local });
+		failed.engine.play();
+		failed.speech.start();
+		failed.speech.error("failed");
+		expect(failed.listener.wordSync).toBe("unknown");
+
+		// A voice that ends without ever starting made no sound.
+		const silent = setup(DOC, { voice: local });
+		silent.engine.play();
+		silent.speech.end();
+		expect(silent.listener.wordSync).toBe("unknown");
+
+		expect([...paused.learned, ...failed.learned, ...silent.learned]).toEqual(
+			[],
+		);
+	});
+
+	it("keeps the browser's own default voice to this visit: it has no name to remember", () => {
+		const { engine, speech, listener, learned } = setup(DOC);
+		engine.play();
+		speech.start();
+		speech.end();
+		expect(listener.wordSync).toBe("sentence");
+		expect(learned).toEqual([]);
+	});
+
+	it("does not take back a voice that reported words earlier in the visit", () => {
+		const { engine, speech, listener, learned } = setup(DOC, { voice: local });
+		engine.play();
+		speech.start();
+		speech.boundary(0);
+		speech.end();
+		speech.start();
+		speech.end();
+		expect(listener.wordSync).toBe("word");
+		expect(learned).toEqual([]);
+	});
+
+	it("starts from what this device remembers", () => {
+		const { listener, engine } = setup(DOC, {
+			voice: local,
+			sentenceOnly: ["local-en"],
+		});
+		expect(listener.wordSync).toBe("sentence");
+		engine.play();
+		expect(listener.highlight?.kind).toBe("sentence");
+	});
+
+	it("forgets a remembered voice that reports a word after all", () => {
+		const { engine, speech, listener, learned } = setup(DOC, {
+			voice: local,
+			sentenceOnly: ["local-en"],
+		});
+		engine.play();
+		speech.start();
+		speech.boundary(4);
+		expect(listener.wordSync).toBe("word");
+		expect(learned).toEqual([["local-en", true]]);
+	});
+
+	it("answers for the voice chosen now, so changing to one that reports words brings words back", () => {
+		const { engine, speech, listener } = setup(DOC, {
+			voice: local,
+			sentenceOnly: ["local-en"],
+		});
+		engine.play();
+		listener.setVoice(other);
+		expect(listener.wordSync).toBe("unknown");
+		speech.start();
+		speech.boundary(0);
+		expect(listener.wordSync).toBe("word");
+		listener.setVoice(local);
+		expect(listener.wordSync).toBe("sentence");
+	});
+
+	it("judges the voice that took over from a Server Voice, never the Server Voice", () => {
+		const { engine, speech, listener, learned } = setup(DOC, { voice: server });
+		engine.play();
+		speech.gaveWay(local);
+		speech.start();
+		speech.end();
+		expect(listener.wordSync).toBe("sentence");
+		expect(learned).toEqual([["local-en", false]]);
+	});
+
+	it("answers for the voice speaking as soon as it takes over", () => {
+		const { engine, speech, listener } = setup(DOC, {
+			voice: server,
+			sentenceOnly: ["local-en"],
+		});
+		engine.play();
+		speech.start();
+		speech.boundary(0);
+		expect(listener.wordSync).toBe("word");
+		speech.end();
+		expect(listener.highlight?.kind).toBe("word");
+		speech.gaveWay(local);
+		expect(listener.wordSync).toBe("sentence");
+		expect(listener.highlight?.kind).toBe("sentence");
+		expect(textOf(DOC, listener)).toBe("Three four five.");
+	});
+
+	it("keeps the browser's default to this visit when it takes over", () => {
+		const { engine, speech, listener, learned } = setup(DOC, { voice: server });
+		engine.play();
+		speech.gaveWay(undefined);
+		speech.start();
+		speech.end();
+		expect(listener.wordSync).toBe("sentence");
+		expect(learned).toEqual([]);
+	});
+
+	it("goes back to words when the Server Voice speaks again", () => {
+		const { engine, speech, listener } = setup(DOC, { voice: server });
+		engine.play();
+		speech.gaveWay(local);
+		speech.start();
+		speech.end();
+		expect(listener.wordSync).toBe("sentence");
+		// The next sentence: the Server Voice is back.
+		speech.start();
+		speech.boundary(0);
+		expect(listener.wordSync).toBe("word");
+		expect(listener.highlight?.kind).toBe("word");
+	});
+
+	it("ignores a late report of a voice taking over a sentence already stopped", () => {
+		const { engine, speech, listener } = setup(DOC, { voice: server });
+		engine.play();
+		const stale = speech.last().handlers;
+		engine.pause();
+		stale.voice?.(local);
+		stale.start();
+		stale.end();
+		expect(listener.wordSync).toBe("unknown");
 	});
 });

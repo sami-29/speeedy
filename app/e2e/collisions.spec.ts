@@ -150,6 +150,8 @@ test("the site header stays on one line at every size, settings open or not", as
 		if (open)
 			await page.getByRole("button", { name: "Settings", exact: true }).click();
 		for (const [width, height] of SIZES) {
+			// A phone's reader has no site header.
+			if (width < 861) continue;
 			await page.setViewportSize({ width, height });
 			await settled(page);
 			expect(await lines(), `${width}, settings ${open}`).toBe(true);

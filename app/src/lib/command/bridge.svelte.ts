@@ -19,6 +19,8 @@ export type ReaderCommandBridge = {
 	cancelPreview: () => void;
 	setWpm: (wpm: number) => void;
 	selectMode: (id: ModeId) => void;
+	/** The Voice button: RSVP to Listen's One-word view, or back to RSVP, paused. */
+	switchVoice: () => void;
 	jumpToChapter: (index: number) => void;
 	jumpToPercent: (percent: number) => void;
 };

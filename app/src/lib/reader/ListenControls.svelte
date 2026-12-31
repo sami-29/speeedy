@@ -4,12 +4,14 @@ import { m } from "#lib/paraglide/messages.js";
 import type { OnDeviceState } from "#lib/voice/on-device.ts";
 import VoiceHours from "#lib/voice/VoiceHours.svelte";
 import type { VoiceHours as Usage } from "#lib/voice/voice-hours.ts";
-import { RATE_MAX, RATE_MIN } from "./listen/prefs.ts";
+import { type ListenViewChoice, RATE_MAX, RATE_MIN } from "./listen/prefs.ts";
 import { SLEEP_MINUTES, type SleepChoice } from "./listen/sleep.ts";
 import type { VoiceLike } from "./listen/voices.ts";
 
 let {
 	canSpeak,
+	view = "fulltext",
+	onview = () => {},
 	voices,
 	servers,
 	english,
@@ -27,12 +29,18 @@ let {
 	onsleep = () => {},
 	languageNote = null,
 	sentenceNote = false,
+	sentenceOnly = false,
+	offerDevice = null,
+	onusedevice = () => {},
 	problem = null,
 	device = undefined,
 	ondownload = () => {},
 	deviceNote = null,
 }: {
 	canSpeak: boolean;
+	/** How Listen shows the text: running text, or the spoken word alone. */
+	view?: ListenViewChoice;
+	onview?: (view: ListenViewChoice) => void;
 	/** The voices to choose from. */
 	voices: readonly VoiceLike[];
 	servers: readonly VoiceLike[];
@@ -56,6 +64,11 @@ let {
 	languageNote?: string | null;
 	/** The voice sends no word boundaries, so a sentence is marked. */
 	sentenceNote?: boolean;
+	/** The reader chose the One-word view, and the voice cannot say which word it is on. */
+	sentenceOnly?: boolean;
+	/** The on-device voice, offered with that note: ready to use, or to download first. */
+	offerDevice?: "use" | "download" | null;
+	onusedevice?: () => void;
 	/** What stopped the voice, if something did. */
 	problem?: string | null;
 	/** The on-device voice, where this text and this browser can use it. */
@@ -194,6 +207,24 @@ const share = $derived(
 {/snippet}
 
 <div role="group" aria-label={m.listen_settings_label()} class="settings" data-testid="listen-settings">
+	<div class="row view">
+		<div class="segment-group views" role="group" aria-label={m.listen_view_label()}>
+			<button
+				type="button"
+				class="segment"
+				aria-pressed={view === "fulltext"}
+				data-testid="listen-view-fulltext"
+				onclick={() => onview("fulltext")}>{m.listen_view_fulltext()}</button
+			>
+			<button
+				type="button"
+				class="segment"
+				aria-pressed={view === "word"}
+				data-testid="listen-view-word"
+				onclick={() => onview("word")}>{m.listen_view_word()}</button
+			>
+		</div>
+	</div>
 	<button
 		type="button"
 		class="row disclosure"
@@ -238,7 +269,11 @@ const share = $derived(
 		{#if languageNote}
 			<p class="caption note text-ink-2" data-testid="listen-note">{languageNote}</p>
 		{/if}
-		{#if sentenceNote && !serverNote}
+		{#if sentenceOnly}
+			<p class="caption note text-ink-2" data-testid="listen-sentence-only">
+				{m.listen_note_sentence_only()}
+			</p>
+		{:else if sentenceNote && !serverNote}
 			<p class="caption note text-ink-2">{m.listen_note_sentence()}</p>
 		{/if}
 		{#if device?.error === "download"}
@@ -253,12 +288,35 @@ const share = $derived(
 			<p class="label note text-red-ink" data-testid="listen-problem">{problem}</p>
 		{/if}
 	</div>
+	<!-- Outside the status region, so the note is announced once and the button never with it. -->
+	{#if offerDevice}
+		<div class="offer">
+			<button type="button" class="ghost" data-testid="listen-use-device" onclick={() => onusedevice()}>
+				{offerDevice === "download" && device
+					? m.listen_note_sentence_download({ size: device.totalLabel.replace(" ", "\u00a0") })
+					: m.listen_note_sentence_use()}
+			</button>
+		</div>
+	{/if}
 </div>
 
 <style>
 	.settings {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
+	}
+
+	/* The two views share the row's width, so each label stays whole on a 320px screen. */
+	.row.view {
+		grid-template-columns: minmax(0, 1fr);
+		min-height: 0;
+		padding-block: 4px;
+	}
+
+	.views {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		width: min(100%, 24rem);
 	}
 
 	.row.disclosure {
@@ -391,6 +449,16 @@ const share = $derived(
 
 	.notes {
 		display: grid;
+	}
+
+	.offer {
+		padding-block: 0 var(--spacing-s-1);
+	}
+
+	.offer .ghost {
+		max-width: 100%;
+		text-align: start;
+		text-wrap: balance;
 	}
 
 	.note {
