@@ -40,6 +40,12 @@ const PAGES = [
 		wpm: "250 WPM",
 	},
 	{
+		path: "/swiftread-alternative",
+		title: "Free SwiftRead Alternative, Open Source | Speeedy",
+		description: undefined,
+		wpm: "250 WPM",
+	},
+	{
 		path: "/rsvp-reader",
 		title: "RSVP Reader: Free, Open Source, in Your Browser | Speeedy",
 		description:
@@ -254,6 +260,18 @@ test.describe("/spreeder-alternative content", () => {
 	test("links Spreeder's own pages", async ({ request }) => {
 		const html = await (await request.get("/spreeder-alternative")).text();
 		expect(html).toMatch(/href="https:\/\/www\.spreeder\.com\/app\.html"/);
+	});
+});
+
+test.describe("/swiftread-alternative content", () => {
+	test("prints the checked-on date and links the page its facts come from", async ({
+		request,
+	}) => {
+		const html = await (await request.get("/swiftread-alternative")).text();
+		const body = bodyText(html);
+		expect(body).toMatch(/checked on 31 December 2026/i);
+		expect(body).toContain("10 pages a day");
+		expect(html).toMatch(/href="https:\/\/swiftread\.com\/pricing"/);
 	});
 });
 

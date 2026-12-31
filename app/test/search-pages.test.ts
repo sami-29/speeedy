@@ -27,7 +27,7 @@ const messages = JSON.parse(
 ) as Record<string, string>;
 
 // One message prefix per search page, with the route, title and description wayfinder
-// ticket 34 fixes. The Spreeder description is written with the page.
+// ticket 34 fixes. The Spreeder and SwiftRead descriptions are written with their pages.
 const PAGES = [
 	{
 		prefix: "pdf",
@@ -61,6 +61,12 @@ const PAGES = [
 		prefix: "spreeder",
 		path: "/spreeder-alternative",
 		title: "Free Spreeder Alternative, Open Source | Speeedy",
+		description: undefined,
+	},
+	{
+		prefix: "swiftread",
+		path: "/swiftread-alternative",
+		title: "Free SwiftRead Alternative, Open Source | Speeedy",
 		description: undefined,
 	},
 	{
@@ -286,6 +292,57 @@ describe("/spreeder-alternative", () => {
 		expect(copy).not.toMatch(
 			/\bper (month|year|week)\b|\blifetime\b|\bcheaper\b/i,
 		);
+	});
+
+	it("says it is not affiliated", () => {
+		expect(copy).toMatch(/not affiliated/i);
+	});
+});
+
+describe("/swiftread-alternative", () => {
+	const copy = allCopy("swiftread");
+
+	it("prints the day the vendor facts were checked, in the text and the description", () => {
+		expect(messages.swiftread_vendor_date).toMatch(
+			/checked on 31 December 2026/i,
+		);
+		expect(messages.swiftread_description).toMatch(
+			/checked on 31 December 2026/i,
+		);
+	});
+
+	it("uses the allowances and prices SwiftRead's pricing page gave on that day", () => {
+		for (const fact of [
+			"10 pages a day",
+			"1,300 words a day",
+			"$19.99 a month",
+			"$44.99 every 3 months",
+			"$119.99 a year",
+		])
+			expect(copy).toContain(fact);
+	});
+
+	it("says SwiftRead's free plan needs no account either", () => {
+		expect(messages.swiftread_vendor_free).toMatch(/no account/i);
+	});
+
+	it("keeps prices in the vendor section, where the date covers them", () => {
+		for (const [key, value] of copyOf("swiftread"))
+			if (!key.startsWith("swiftread_vendor_"))
+				expect(value, key).not.toMatch(/[$£€]\s?\d/);
+	});
+
+	it("says what SwiftRead does that Speeedy doesn't", () => {
+		const when = Object.entries(messages)
+			.filter(([key]) => key.startsWith("swiftread_when_"))
+			.map(([, value]) => value)
+			.join(" ");
+		for (const name of ["Kindle", "Libby", "iPhone", "Android", "extension"])
+			expect(when).toContain(name);
+	});
+
+	it("states the parser's real size limit", () => {
+		expect(copy).toContain(`${MAX_BYTES / 1_000_000} MB`);
 	});
 
 	it("says it is not affiliated", () => {

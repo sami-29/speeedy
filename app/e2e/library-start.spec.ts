@@ -21,6 +21,7 @@ const SEARCH_PAGES = [
 	"/reading-speed-test",
 	"/text-to-speech-reader",
 	"/spreeder-alternative",
+	"/swiftread-alternative",
 ];
 
 // /reading-speed-test has no paste box: it holds the Benchmark, and nothing may move beside
