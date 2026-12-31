@@ -120,7 +120,10 @@ $effect(() => {
 
 async function onSubmit(event: SubmitEvent) {
 	event.preventDefault();
-	const result = await createSharePayload(text);
+	const submitted = text;
+	const result = await createSharePayload(submitted);
+	// The text changed meanwhile: this link would hold the old one.
+	if (text !== submitted) return;
 	if (!result.ok) {
 		payload = "";
 		error =
@@ -132,6 +135,7 @@ async function onSubmit(event: SubmitEvent) {
 	// A text pasted just now may not be looked up yet: the link offers its own speed, never
 	// the Usual Speed by mistake.
 	await lookUp();
+	if (text !== submitted) return;
 	error = "";
 	payload = result.payload;
 }

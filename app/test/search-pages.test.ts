@@ -27,7 +27,7 @@ const messages = JSON.parse(
 ) as Record<string, string>;
 
 // One message prefix per search page, with the route, title and description wayfinder
-// ticket 34 fixes. The Spreeder description is written with the page.
+// ticket 34 fixes. The Spreeder and SwiftRead descriptions are written with their pages.
 const PAGES = [
 	{
 		prefix: "pdf",
@@ -61,6 +61,12 @@ const PAGES = [
 		prefix: "spreeder",
 		path: "/spreeder-alternative",
 		title: "Free Spreeder Alternative, Open Source | Speeedy",
+		description: undefined,
+	},
+	{
+		prefix: "swiftread",
+		path: "/swiftread-alternative",
+		title: "Free SwiftRead Alternative, Open Source | Speeedy",
 		description: undefined,
 	},
 	{
@@ -286,6 +292,50 @@ describe("/spreeder-alternative", () => {
 		expect(copy).not.toMatch(
 			/\bper (month|year|week)\b|\blifetime\b|\bcheaper\b/i,
 		);
+	});
+
+	it("says it is not affiliated", () => {
+		expect(copy).toMatch(/not affiliated/i);
+	});
+});
+
+describe("/swiftread-alternative", () => {
+	const copy = allCopy("swiftread");
+	const nextCopy = allCopy("swiftread_next");
+
+	it("prints the day the vendor facts were checked, in the text and the description", () => {
+		expect(messages.swiftread_vendor_date).toMatch(
+			/checked on 31 December 2026/i,
+		);
+		expect(messages.swiftread_description).toMatch(/on 31 December 2026/i);
+	});
+
+	it("uses the allowances and prices SwiftRead's pricing page gave on that day", () => {
+		expect(messages.swiftread_vendor_pdf).toBe("10 pages a day");
+		expect(messages.swiftread_vendor_listen).toBe("1,300 words a day");
+		expect(messages.swiftread_vendor_price).toBe(
+			"$19.99 a month or $119.99 a year",
+		);
+	});
+
+	it("writes no Speeedy price by hand: the plan data fills it in", () => {
+		for (const [key, value] of copyOf("swiftread"))
+			if (!key.startsWith("swiftread_vendor_"))
+				expect(value, key).not.toMatch(/[$£€]\s?\d/);
+	});
+
+	it("names what isn't out yet only in the section that says so", () => {
+		expect(messages.swiftread_next_intro).toMatch(/aren't out yet/);
+		for (const word of [/extension/i, /Android/, /\bAI\b/]) {
+			expect(nextCopy).toMatch(word);
+			for (const [key, value] of copyOf("swiftread"))
+				if (!key.startsWith("swiftread_next_"))
+					expect(value, key).not.toMatch(word);
+		}
+	});
+
+	it("states the parser's real size limit", () => {
+		expect(copy).toContain(`${MAX_BYTES / 1_000_000} MB`);
 	});
 
 	it("says it is not affiliated", () => {

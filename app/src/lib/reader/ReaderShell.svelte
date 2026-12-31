@@ -67,6 +67,7 @@ import PomodoroTimer from "./pomodoro/PomodoroTimer.svelte";
 import { createWallClock, type PomodoroState } from "./pomodoro/timer.ts";
 import {
 	loadReaderMode,
+	loadReaderSettings,
 	saveChangedReaderSettings,
 	saveReaderMode,
 } from "./prefs.ts";
@@ -724,6 +725,8 @@ function keepEdit(next: VisitEdit, change: Partial<ReaderSettings>) {
 /** "Reset all settings": the Usual Speed goes back too, and this text follows it. */
 function resetAllSettings() {
 	if (previewBase) cancelPreview();
+	// Over what is stored now: a setting another tab changed since goes back too.
+	saved = loadReaderSettings(deviceStorage());
 	const next = resetSettings(visitState(), DEFAULT_READER_SETTINGS, visitOnly);
 	keepEdit(next, settingsDiff(settings, next.active));
 }
@@ -2014,7 +2017,7 @@ const pauseView = $derived(
 	.transport {
 		grid-area: transport;
 		display: grid;
-		grid-template-columns: auto 3.5rem auto auto;
+		grid-template-columns: repeat(4, auto);
 		grid-template-rows: auto auto;
 		justify-content: center;
 		align-items: center;
@@ -2143,7 +2146,7 @@ const pauseView = $derived(
 
 	@container reader (min-width: 1200px) {
 		.transport {
-			grid-template-columns: auto auto auto auto 3.5rem auto auto;
+			grid-template-columns: repeat(7, auto);
 			grid-template-rows: auto;
 		}
 

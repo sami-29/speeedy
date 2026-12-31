@@ -158,21 +158,22 @@ const appearances = $derived<{ id: Appearance; label: string }[]>([
 	href="#main">{m.skip_to_content()}</a
 >
 
-<header class="flex flex-wrap items-center justify-between gap-x-s-2 px-gutter py-s-2 max-[400px]:gap-x-s-1">
+<!-- A container: with the reader's settings beside the page, the header is narrower than the screen. -->
+<header class="@container flex flex-wrap items-center justify-between gap-x-s-2 px-gutter py-s-2 max-[400px]:gap-x-s-1">
 	<!-- Inside the app, home is the Library; on a public page, the front door. -->
 	<a href={localizeHref(inApp ? "/library" : "/")} class="wordmark inline-flex min-h-11 items-center" aria-label={m.site_name()}>
 
 		<Wordmark />
 	</a>
-	<div class="flex flex-wrap items-center gap-s-4 max-[860px]:gap-s-2 max-[400px]:gap-s-1">
-		<nav aria-label={m.nav_label()} class="label flex items-center gap-s-4 max-[860px]:gap-s-2">
+	<div class="flex flex-wrap items-center gap-[clamp(var(--spacing-s-2),2.5cqi,var(--spacing-s-4))] max-[860px]:gap-s-2 max-[400px]:gap-s-1">
+		<nav aria-label={m.nav_label()} class="label flex items-center gap-[clamp(var(--spacing-s-2),2.5cqi,var(--spacing-s-4))] max-[860px]:gap-s-2">
 			{#each nav as item (item.href)}
 				<a
 					href={localizeHref(item.href)}
 					aria-current={current(item.href)}
 					class="inline-flex min-h-11 items-center no-underline hover:underline aria-[current]:underline {item.essential
 						? ''
-						: 'max-[860px]:hidden'}">{item.label}</a
+						: 'max-[860px]:hidden @max-[760px]:hidden'}">{item.label}</a
 				>
 			{/each}
 		</nav>

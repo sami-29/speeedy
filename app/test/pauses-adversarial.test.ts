@@ -133,7 +133,8 @@ describe("a long pause with things happening that are not the reader moving", ()
 		expect(t.pauses.moved).toBe(false);
 		t.wait(45_000);
 		t.pauses.beforePlay(on);
-		// w20 is in the second sentence, w9..w68: 11 words before it, so its start.
+		// w20 is in the second sentence, so its start. The first starts with w1 too.
+		expect(t.engine.frame?.position).toEqual({ block: 0, offset: 25 });
 		expect(cursorWord(t.engine)).toBe(1);
 	});
 
