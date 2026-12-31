@@ -63,6 +63,26 @@ type Made = {
 
 type From = Session<Made | undefined>;
 
+const TIMED_OUT = Symbol("timed out");
+
+/** `work`, or `TIMED_OUT` if it takes longer than `ms`. The timer does not outlive the race. */
+async function within<T>(
+	work: Promise<T>,
+	ms: number,
+): Promise<T | typeof TIMED_OUT> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			work,
+			new Promise<typeof TIMED_OUT>((resolve) => {
+				timer = setTimeout(() => resolve(TIMED_OUT), ms);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 let shared: Limiter<Made | undefined> | undefined;
 
 /** Made on first use: it listens for sign-in changes. */
@@ -104,11 +124,27 @@ export function createServerRenderer({
 		};
 	}
 
+	/**
+	 * A read that gave up and has not landed since. Reads wait behind a stuck save, so until this
+	 * one lands every sentence is asked for without one: otherwise each would wait for two reads
+	 * to give up, the second while holding a place.
+	 */
+	let stuckRead: Promise<unknown> | undefined;
+
 	async function kept(key: string): Promise<Made | undefined> {
-		const clip = await Promise.race([
-			cache.getEncoded(key),
-			new Promise<undefined>((resolve) => setTimeout(resolve, READ_MS)),
-		]);
+		if (stuckRead) return undefined;
+		const reading = cache.getEncoded(key);
+		const clip = await within(reading, READ_MS);
+		if (clip === TIMED_OUT) {
+			if (!stuckRead) {
+				stuckRead = reading;
+				const landed = () => {
+					if (stuckRead === reading) stuckRead = undefined;
+				};
+				reading.then(landed, landed);
+			}
+			return undefined;
+		}
 		return clip && { clip, sound: await decode(clip), cached: true };
 	}
 
@@ -154,6 +190,7 @@ export function createServerRenderer({
 		speed: number,
 	): Promise<Made | undefined> {
 		let saving: Promise<void> | undefined;
+		let refused = false;
 		from.take();
 		try {
 			let clip: Encoded | undefined;
@@ -162,8 +199,12 @@ export function createServerRenderer({
 				const landed = await kept(key);
 				if (landed) return landed;
 				clip = await send(from, text, speed);
+				refused = !clip;
 			} finally {
-				from.release();
+				// Refused: the place is another tab's for now, and a sentence woken at once would be
+				// refused too. It is given back when this one tries again.
+				if (refused) setTimeout(() => from.release(), RETRY_AFTER_MS);
+				else from.release();
 			}
 			if (!clip) return undefined;
 			const sound = await decode(clip);
@@ -173,11 +214,7 @@ export function createServerRenderer({
 		} finally {
 			const forget = () => from.making.delete(key);
 			// Once only: a sentence asked again after a stuck save is a new entry under the same key.
-			if (saving)
-				void Promise.race([
-					saving,
-					new Promise((resolve) => setTimeout(resolve, SAVE_MS)),
-				]).then(forget);
+			if (saving) void within(saving, SAVE_MS).then(forget);
 			else forget();
 		}
 	}
@@ -225,12 +262,25 @@ export function createServerRenderer({
 			const halves = splitSentence(text);
 			if (halves) {
 				const [head, tail] = halves;
-				const first = await speak(from, head.trimEnd(), speed, signal);
-				const second = await speak(from, tail, speed, signal);
-				return {
-					...joinClips(first, second, head.length),
-					cached: first.cached && second.cached,
-				};
+				// Both halves get in line together, ahead of the sentences after this one, and wait
+				// for their places at the same time. One failing stops the other, if it is not sent.
+				const failed = new AbortController();
+				const halfSignal = signal
+					? AbortSignal.any([signal, failed.signal])
+					: failed.signal;
+				try {
+					const [first, second] = await Promise.all([
+						speak(from, head.trimEnd(), speed, halfSignal),
+						speak(from, tail, speed, halfSignal),
+					]);
+					return {
+						...joinClips(first, second, head.length),
+						cached: first.cached && second.cached,
+					};
+				} catch (error) {
+					failed.abort();
+					throw error;
+				}
 			}
 			if (text.length > 500) throw new Error("Word too long");
 		}
