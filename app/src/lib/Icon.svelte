@@ -68,6 +68,12 @@ const ICONS = {
 	chapter_forward: {
 		stroke: ["M4 5h6v14l-3-2.5L4 19z", "M14 12h6", "M17 9l3 3-3 3"],
 	},
+	// Listening: the Voice button in RSVP.
+	voice: {
+		stroke: ["M4 17v-4a8 8 0 0 1 16 0v4", "M4 14h3v6H4z", "M17 14h3v6h-3z"],
+	},
+	// RSVP's focal word between its two short guides: the way back from Listen.
+	rsvp: { stroke: ["M12 3v4", "M12 17v4", "M4 12h16"] },
 	feedback: {
 		stroke: [
 			"M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4V5z",

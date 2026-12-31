@@ -7,6 +7,7 @@ import {
 	pausesWhenHidden,
 	readerModes,
 	settingsShown,
+	voiceSwitch,
 } from "../src/lib/reader/modes.ts";
 
 it("registers RSVP as a mode through the registry", () => {
@@ -170,4 +171,25 @@ it("shows Listen's One-word view the settings that draw its word, and no WPM", (
 	const rsvp = readerModes.get("rsvp");
 	if (!rsvp) throw new Error("RSVP is registered");
 	expect(settingsShown(rsvp, "word")).toEqual(rsvp.settingsUsed);
+});
+
+it("offers the Voice button in RSVP and the way back in Listen, and nothing in the other modes", () => {
+	const all = [
+		{ id: "rsvp" },
+		{ id: "pacer" },
+		{ id: "ticker" },
+		{ id: "listen" },
+	];
+	expect(voiceSwitch(all, "rsvp")).toEqual({ to: "listen" });
+	expect(voiceSwitch(all, "listen")).toEqual({ to: "rsvp" });
+	expect(voiceSwitch(all, "pacer")).toBeUndefined();
+	expect(voiceSwitch(all, "ticker")).toBeUndefined();
+});
+
+it("offers neither when the mode switch does not offer both RSVP and Listen", () => {
+	expect(
+		voiceSwitch([{ id: "rsvp" }, { id: "pacer" }], "rsvp"),
+	).toBeUndefined();
+	expect(voiceSwitch([{ id: "listen" }], "listen")).toBeUndefined();
+	expect(voiceSwitch([], "rsvp")).toBeUndefined();
 });

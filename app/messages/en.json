@@ -726,6 +726,8 @@
 	"mode_pacer": "Pacer",
 	"mode_ticker": "Ticker",
 	"mode_listen": "Listen",
+	"reader_voice": "Voice",
+	"reader_back_to_rsvp": "Back to RSVP",
 	"reader_pacer_label": "Running text",
 	"reader_ticker_label": "Scrolling line",
 	"reader_pacer_image": "Image",

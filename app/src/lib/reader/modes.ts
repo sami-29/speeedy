@@ -161,3 +161,18 @@ export function settingsShown(
  */
 export const pausesWhenHidden = (mode: { clock: ClockKind }): boolean =>
 	mode.clock === "timer";
+
+/**
+ * The Voice button's way: RSVP to Listen's One-word view, and Listen back to RSVP. Pacer and
+ * Ticker have neither, and nor does a reader whose mode switch does not offer both modes.
+ */
+export function voiceSwitch(
+	modes: readonly { id: ModeId }[],
+	modeId: ModeId,
+): { to: "listen" | "rsvp" } | undefined {
+	const offered = (id: ModeId) => modes.some((mode) => mode.id === id);
+	if (!offered("rsvp") || !offered("listen")) return undefined;
+	if (modeId === "rsvp") return { to: "listen" };
+	if (modeId === "listen") return { to: "rsvp" };
+	return undefined;
+}

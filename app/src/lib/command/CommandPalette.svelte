@@ -379,6 +379,9 @@ async function runAction(action: CommandAction): Promise<void> {
 		case "mode":
 			readerBridge.current?.selectMode(action.modeId);
 			break;
+		case "voice-switch":
+			readerBridge.current?.switchVoice();
+			break;
 		case "chapter":
 			readerBridge.current?.jumpToChapter(action.index);
 			break;

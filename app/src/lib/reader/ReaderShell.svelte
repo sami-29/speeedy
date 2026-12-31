@@ -39,6 +39,11 @@ import GoTo from "./GoTo.svelte";
 import type { PracticeHandoff } from "./handoff.ts";
 import "./display/display.css";
 import { loadFocusOnPlay, saveFocusOnPlay } from "./focus.ts";
+import {
+	loadPrefs as loadListenPrefs,
+	savePrefs as saveListenPrefs,
+	withView,
+} from "./listen/prefs.ts";
 import { listenView } from "./listen/view-choice.svelte.ts";
 import {
 	DEFAULT_MODE_ID,
@@ -46,6 +51,7 @@ import {
 	pausesWhenHidden,
 	readerModes,
 	settingsShown,
+	voiceSwitch,
 } from "./modes.ts";
 import type { Chapter } from "./navigation.ts";
 import { pauseWhenHidden } from "./pacer/hidden.ts";
@@ -789,6 +795,34 @@ function selectMode(id: ModeId) {
 	useMode(id);
 }
 
+// The Voice button: RSVP to Listen's One-word view, and back. Pacer and Ticker have neither.
+const voice = $derived(voiceSwitch(modes, modeId));
+const voiceLines = $derived.by(() => {
+	const label =
+		voice?.to === "listen" ? m.reader_voice() : m.reader_back_to_rsvp();
+	const at = label.lastIndexOf(" ");
+	return at < 0 ? [label] : [label.slice(0, at), label.slice(at + 1)];
+});
+
+/**
+ * One press each way, at the same place, and paused: no voice speaks and no word flashes
+ * until the reader presses Play. It is the reader choosing the mode, so it is kept and a
+ * link's mode hint goes. The place does not move, so a long pause still goes back to its
+ * sentence at the next Play.
+ */
+function switchVoice() {
+	const to = voiceSwitch(modes, modeId)?.to;
+	if (!to) return;
+	pauseReading();
+	if (to === "listen") {
+		// Listen reads its view from here as it opens. A voice that reports only sentences
+		// shows the full text with its note, and the choice stays.
+		const storage = deviceStorage();
+		saveListenPrefs(storage, withView(loadListenPrefs(storage), "word"));
+	}
+	selectMode(to);
+}
+
 function jumpToChapter(index: number) {
 	const chapter = chapters[index];
 	if (!chapter) return;
@@ -817,6 +851,7 @@ $effect(() => {
 		cancelPreview,
 		setWpm,
 		selectMode,
+		switchVoice,
 		jumpToChapter,
 		jumpToPercent,
 	});
@@ -1052,6 +1087,7 @@ const pauseView = $derived(
 		<Icon name="back" size={18} />
 		{practice ? m.lesson_back_short() : m.reader_new_text()}
 	</button>
+	{@render voiceButton("bar")}
 	<div class="tools">
 		<button
 			type="button"
@@ -1301,8 +1337,12 @@ const pauseView = $derived(
 			{/if}
 		{/if}
 	</div>
-	<!-- Go to and its undo sit here, not in the strip: four modes already fill a 320 px
-	     strip, and a second strip row takes the room Listen's settings need. -->
+	<!-- The bottom row: the Voice button at its start, in the same spot in RSVP and Listen,
+	     and on while the words play. One button that changes its words, so keyboard focus
+	     stays on it. Go to and its undo sit here, not in the strip: four modes already fill a
+	     320 px strip, and a second strip row takes the room Listen's settings need. -->
+	<div class="foot">
+	{@render voiceButton("foot")}
 	<div class="more" data-held={running ? "" : undefined}>
 		<!-- Before Go to, so that showing it moves nothing: the row is packed to the end, and
 		     while there is nothing to offer an unseen copy holds its width, so the row wraps
@@ -1322,6 +1362,7 @@ const pauseView = $derived(
 			<p role="status" class="caption text-red-ink">{m.reader_rebuild_failed()}</p>
 		{/if}
 		<FeedbackButton onopen={pauseReading} icon />
+	</div>
 	</div>
 </section>
 
@@ -1366,6 +1407,27 @@ const pauseView = $derived(
 			bar?.querySelector<HTMLElement>("[role='slider']")?.focus();
 		}}>{m.reader_use_for_new_texts()}</button
 	>
+{/snippet}
+
+<!-- The Voice button: at the start of the bottom row, or in the top bar on a narrow phone
+     held sideways, where that row has no room. Only one shows. -->
+{#snippet voiceButton(at: "foot" | "bar")}
+	{#if voice}
+		<button
+			type="button"
+			class="segment border-2 border-ink voice at-{at}"
+			data-testid="voice-switch"
+			onclick={switchVoice}
+		>
+			<Icon name={voice.to === "listen" ? "voice" : "rsvp"} size={20} />
+			<!-- Two lines at most where the row is short: the break is before the last word. -->
+			<span
+				>{#each voiceLines as line, i (i)}{#if i > 0}{" "}{/if}<span class="line"
+						>{line}</span
+					>{/each}</span
+			>
+		</button>
+	{/if}
 {/snippet}
 
 {#snippet checkButtonView()}
@@ -1699,9 +1761,20 @@ const pauseView = $derived(
 			padding-inline: var(--spacing-s-1);
 		}
 
+		.controls .foot,
 		.controls .more {
 			flex-wrap: nowrap;
 			gap: 4px;
+		}
+
+		/* Listen's place is one short line, so this row can be taller there: keep the row on
+		   the bar's bottom edge, where it is in RSVP. */
+		.foot {
+			align-self: end;
+		}
+
+		.controls .voice {
+			padding-inline: var(--spacing-s-1);
 		}
 
 		.more .check-open {
@@ -1805,14 +1878,85 @@ const pauseView = $derived(
 		white-space: nowrap;
 	}
 
+	/* The Voice button on the left, what is held while playing on the right. */
+	.foot {
+		grid-area: more;
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 4px var(--spacing-s-1);
+		min-width: 0;
+	}
+
+	/* The Voice button and the row beside it each give way to two short lines before the row
+	   wraps, so the button keeps its spot when its words change. It stays 44px tall. */
+	@container reader (width < 861px) {
+		.voice,
+		.foot > .more {
+			flex: 1 1 min-content;
+			max-width: max-content;
+		}
+	}
+
+	.voice {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--spacing-s-1);
+		padding-block: 0;
+		padding-inline: var(--spacing-s-1) var(--spacing-s-2);
+		line-height: 1.2;
+		text-align: start;
+	}
+
+	.voice :global(.icon) {
+		flex-shrink: 0;
+	}
+
+	.voice .line {
+		white-space: nowrap;
+	}
+
+	.voice.at-bar {
+		display: none;
+	}
+
+	/* A narrow phone held sideways: the bottom row beside the transport is too short for the
+	   button, so it goes in the top bar, between New text and the tools, which is the same
+	   in every mode. */
+	@media (640px <= width < 830px) and (max-height: 480px) {
+		/* Right after New text, so its start stays put when its words change. */
+		.voice.at-bar {
+			display: inline-flex;
+			margin-inline-end: auto;
+		}
+
+		.voice.at-foot {
+			display: none;
+		}
+	}
+
 	.more {
 		position: relative;
-		grid-area: more;
+		margin-inline-start: auto;
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--spacing-s-2);
+	}
+
+	/* On a phone the row stays one row: Check yourself takes two lines first. */
+	@container reader (width < 861px) {
+		.more {
+			flex-wrap: nowrap;
+			gap: var(--spacing-s-1);
+		}
+
+		.more .check-open {
+			line-height: 1.2;
+			text-align: start;
+		}
 	}
 
 	/* Shown only while paused, in their place: the bar keeps its size while the words play. */
@@ -1986,6 +2130,100 @@ const pauseView = $derived(
 
 		.skips > :nth-child(2) {
 			grid-area: 1 / 7;
+		}
+	}
+
+	/* Large text on a phone (200%, say) has no room for the rewinds beside Play: Play takes
+	   a row of its own, the two rewinds the row under it, and the four icons the next. The
+	   bar grows, and nothing covers anything. Normal text on a 320px phone keeps the row. */
+	@container reader (width < 19.5rem) {
+		.transport {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+			grid-template-rows: auto auto auto;
+		}
+
+		.play {
+			grid-area: 1 / 1 / 2 / -1;
+			justify-self: center;
+		}
+
+		.rewinds > button:not(.icon-skip) {
+			min-width: 0;
+			padding-inline: var(--spacing-s-1);
+			line-height: 1.2;
+			white-space: normal;
+		}
+
+		.rewinds > .icon-skip,
+		.skips > .icon-skip {
+			justify-self: center;
+			min-width: 44px;
+		}
+
+		/* The modes wrap rather than run off the screen. */
+		.modes {
+			flex-wrap: wrap;
+			justify-content: center;
+		}
+
+		/* The first-time hint would sit on the word: the stage has no room above it. */
+		.first-cue {
+			display: none;
+		}
+
+		.rewinds > :nth-child(1) {
+			grid-area: 2 / 1 / 3 / 3;
+		}
+
+		.rewinds > :nth-child(2) {
+			grid-area: 2 / 3 / 3 / 5;
+		}
+
+		.rewinds > :nth-child(3) {
+			grid-area: 3 / 1;
+		}
+
+		.rewinds > :nth-child(4) {
+			grid-area: 3 / 2;
+		}
+
+		.skips > :nth-child(1) {
+			grid-area: 3 / 3;
+		}
+
+		.skips > :nth-child(2) {
+			grid-area: 3 / 4;
+		}
+	}
+
+	/* Narrower still for the text: each rewind takes a row. */
+	@container reader (width < 12.5rem) {
+		.transport {
+			grid-template-rows: auto auto auto auto;
+		}
+
+		.rewinds > :nth-child(1) {
+			grid-area: 2 / 1 / 3 / -1;
+		}
+
+		.rewinds > :nth-child(2) {
+			grid-area: 3 / 1 / 4 / -1;
+		}
+
+		.rewinds > :nth-child(3) {
+			grid-area: 4 / 1;
+		}
+
+		.rewinds > :nth-child(4) {
+			grid-area: 4 / 2;
+		}
+
+		.skips > :nth-child(1) {
+			grid-area: 4 / 3;
+		}
+
+		.skips > :nth-child(2) {
+			grid-area: 4 / 4;
 		}
 	}
 

@@ -194,6 +194,49 @@ describe("reader-scoped commands", () => {
 		expect(commandIds).toContain("mode-pacer");
 	});
 
+	const withListen = {
+		...reader,
+		modes: [...reader.modes, { id: "listen" }],
+	};
+
+	it("offers Voice in RSVP and Back to RSVP in Listen, with the button's words", () => {
+		const inRsvp = buildCommands({
+			...base,
+			reader: { ...withListen, modeId: "rsvp" },
+		}).filter((command) => command.id === "voice-switch");
+		expect(inRsvp).toHaveLength(1);
+		expect(inRsvp[0]).toMatchObject({
+			label: "Voice",
+			action: { kind: "voice-switch" },
+		});
+		const inListen = buildCommands({
+			...base,
+			reader: { ...withListen, modeId: "listen", usesWpm: false },
+		}).filter((command) => command.id === "voice-switch");
+		expect(inListen).toHaveLength(1);
+		expect(inListen[0]).toMatchObject({
+			label: "Back to RSVP",
+			action: { kind: "voice-switch" },
+		});
+		expect(
+			filterCommands(
+				buildCommands({ ...base, reader: { ...withListen, modeId: "rsvp" } }),
+				"voice",
+			)[0]?.id,
+		).toBe("voice-switch");
+	});
+
+	it("leaves the voice switch out in Pacer and Ticker, and where Listen is not offered", () => {
+		for (const modeId of ["pacer", "ticker"]) {
+			expect(
+				ids(buildCommands({ ...base, reader: { ...withListen, modeId } })),
+			).not.toContain("voice-switch");
+		}
+		expect(
+			ids(buildCommands({ ...base, reader: { ...reader, modeId: "rsvp" } })),
+		).not.toContain("voice-switch");
+	});
+
 	it("omits chapter commands when the document has no chapters", () => {
 		const commandIds = ids(
 			buildCommands({
