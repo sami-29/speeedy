@@ -85,7 +85,7 @@ On a device's first 2.0 load, the import (`app/src/lib/legacy-import/`) reads 1.
 
 | 1.x | 2.0 | Rule |
 |---|---|---|
-| `wpm`, `chunkSize` | `wpm`, `chunkSize` | Clamped: 1.x's 50 becomes 100 |
+| `wpm`, `chunkSize` | `wpm`, `chunkSize` | Clamped to 2.0's range. 1.x's slowest speed, 50, is 2.0's too |
 | `theme` (`light`, `dark`, `system`) | appearance | The Theme stays Speeedy, the default |
 | `fontSize` | `textSize` | A share of 1.x's 80 px. 48 and 80 are 1.x's defaults and are not carried |
 | `pivotOffset` | `pivotOffset` | Halved (1.x counts from half the reading area). -10 and -20 are 1.x's defaults and are not carried |
