@@ -158,7 +158,6 @@ export function startReading({
 		},
 	});
 	const stops = [
-		// The screen stays on while any Reading Mode plays.
 		keepScreenOn(engine),
 		engine.on("play", ({ position }) => live.anchor(position)),
 		engine.on("seek", ({ position }) => {

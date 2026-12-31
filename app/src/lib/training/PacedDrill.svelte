@@ -168,7 +168,6 @@ function start() {
 		engine.on("pause", () => {
 			playing = false;
 		}),
-		// The screen stays on while the passage plays.
 		keepScreenOn(engine),
 		// A hidden tab stops the count as well as the words.
 		pauseWhenHidden(

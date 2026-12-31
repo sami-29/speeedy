@@ -47,7 +47,11 @@ import {
 	type ReaderSource,
 } from "#lib/reader/open.ts";
 import { listenForOpenDocument } from "#lib/reader/open-request.ts";
-import { type PastedPlace, undoPaste } from "#lib/reader/paste.ts";
+import {
+	type KeptText,
+	type PastedPlace,
+	undoPaste,
+} from "#lib/reader/paste.ts";
 import { loadReaderSettings } from "#lib/reader/prefs.ts";
 import ReaderShell from "#lib/reader/ReaderShell.svelte";
 import { type Reading, startReading } from "#lib/reader/reading.ts";
@@ -118,6 +122,22 @@ function followText(meta: Pick<DocumentMeta, "wpm"> | null) {
 			usual: savedSettings.wpm,
 		}),
 	};
+}
+
+/** What one visit adds to the reader's own settings: a Share Link's or a page preset's. */
+type Visit = { visitWpm: number | undefined; urlHints: UrlHints };
+
+/**
+ * Read on the reader's own settings as saved now, with `visit` on top. Another text opens with
+ * none: a Share Link's speed and hints were for its own text, and its link cue goes.
+ */
+function readOn(
+	visit: Visit = { visitWpm: undefined, urlHints: { settings: {} } },
+) {
+	visitWpm = visit.visitWpm;
+	urlHints = visit.urlHints;
+	savedSettings = loadReaderSettings(deviceStorage());
+	settings = applyUrlHints(savedSettings, urlHints);
 }
 
 /** The reader changed the text's speed: one not in the Library keeps it for this visit. */
@@ -204,12 +224,7 @@ onMount(() =>
 		if (gone || opening) return;
 		stopReading();
 		awaiting = undefined;
-		// A Share Link's hints were for its text: the next one opens on the reader's own
-		// settings, with no link cue.
-		visitWpm = undefined;
-		urlHints = { settings: {} };
-		savedSettings = loadReaderSettings(deviceStorage());
-		settings = savedSettings;
+		readOn();
 		void restore().finally(() => toLibrary());
 	}),
 );
@@ -349,7 +364,7 @@ async function open(
 		toLibrary(result.message);
 		return;
 	}
-	await keepAndShow(result, from, shared, result);
+	await keepAndShow(result, from, result, shared);
 	opening = false;
 }
 
@@ -358,16 +373,15 @@ type Parsed = { document: Document; title: string | null; language: string };
 
 /**
  * Keep a parsed text in the Library and show it. One the Library already held carries on from
- * its Position, at its own speed. `built`: its Timeline at the current settings, when there is
- * one already. Returns what the Library holds for it (null when the Library is out of reach),
- * or undefined when its Timeline could not be built.
+ * its Position, at its own speed. `built`: its Timeline at the current settings. Returns what
+ * the Library holds for it, or null when the Library is out of reach.
  */
 async function keepAndShow(
 	parsed: Parsed,
 	from: DocumentSource,
+	built: Built,
 	shared?: Shared,
-	built?: Built,
-): Promise<PastedPlace | undefined> {
+): Promise<PastedPlace> {
 	try {
 		await recoverPositions();
 		const store = library();
@@ -386,17 +400,15 @@ async function keepAndShow(
 		const builtAt = settings.wpm;
 		followText(meta);
 		const resumed =
-			!built || startAt || settings.wpm !== builtAt
+			startAt || settings.wpm !== builtAt
 				? await loader.build(
 						parsed.document,
 						{ language: effectiveLanguage(meta), anchor: startAt },
 						settings,
 					)
 				: null;
-		const timeline = resumed ?? built;
-		if (!timeline) return undefined;
 		show(
-			timeline,
+			resumed ?? built,
 			parsed.document,
 			meta.title,
 			meta.source,
@@ -405,27 +417,19 @@ async function keepAndShow(
 			startAt,
 			meta.positionChangedAt,
 		);
-		return { id: meta.id, duplicate };
+		return { ...kept, duplicate };
 	} catch {
 		// The Library is out of reach (private window, storage blocked): read without keeping.
 		// A speed the reader sets lasts for this visit.
 		followText(null);
-		const timeline =
-			built ??
-			(await loader.build(
-				parsed.document,
-				{ language: parsed.language },
-				settings,
-			));
-		if (!timeline) return undefined;
-		show(timeline, parsed.document, parsed.title, from, parsed.language);
+		show(built, parsed.document, parsed.title, from, parsed.language);
 		return null;
 	}
 }
 
 /** The text open before a paste, and how it was read, for Undo to bring back. */
-type Earlier = {
-	kept?: { id: string; contentHash: string };
+type Earlier = Visit & {
+	kept?: KeptText;
 	document: Document;
 	title: string | null;
 	source: DocumentSource;
@@ -433,9 +437,6 @@ type Earlier = {
 	/** Where the reader was when the paste replaced it, and when. */
 	position: Position | undefined;
 	at: number;
-	visitWpm: number | undefined;
-	urlHints: UrlHints;
-	settings: ReaderSettings;
 	textWpm: number | null;
 };
 
@@ -457,12 +458,21 @@ async function announce(message: string) {
 	pasteStatus = message;
 }
 
-/** How the earlier text was being read: Undo, or a paste that failed, puts it back. */
+/**
+ * Undo puts back how the earlier text was read: its visit's speed and link hints, and its own
+ * speed, on the settings as saved now, so a setting changed since the paste stays changed.
+ */
 function readAsBefore(earlier: Earlier) {
-	visitWpm = earlier.visitWpm;
-	urlHints = earlier.urlHints;
-	settings = earlier.settings;
+	readOn(earlier);
 	textWpm = earlier.textWpm;
+	settings = {
+		...settings,
+		wpm: speedInUse({
+			visit: visitWpm,
+			text: textWpm,
+			usual: savedSettings.wpm,
+		}),
+	};
 }
 
 const sameText = async (a: Document, b: Document) =>
@@ -491,6 +501,20 @@ async function openPasted(text: string) {
 	}
 	if (await sameText(parsed.document, current.document)) return;
 	if (gone || opening || session !== current) return;
+	// Prepared before anything changes, on the settings it opens with (as for a text opened
+	// from the Command Palette): one that can't be prepared leaves the reading and the Library
+	// as they were.
+	const built = await loader.build(
+		parsed.document,
+		{ language: parsed.language },
+		loadReaderSettings(deviceStorage()),
+	);
+	if (gone || opening || session !== current) return;
+	if (!built) {
+		pasteError = BUILD_FAILED;
+		void announce(BUILD_FAILED);
+		return;
+	}
 	const { engine } = current.reading;
 	engine.pause();
 	const earlier: Earlier = {
@@ -504,28 +528,13 @@ async function openPasted(text: string) {
 		at: Date.now(),
 		visitWpm,
 		urlHints: $state.snapshot(urlHints),
-		settings: $state.snapshot(settings),
 		textWpm,
 	};
 	opening = true;
-	// As for a text opened from the Command Palette, a Share Link's hints were for its own text.
-	visitWpm = undefined;
-	urlHints = { settings: {} };
-	savedSettings = loadReaderSettings(deviceStorage());
-	settings = savedSettings;
-	const place = await keepAndShow(parsed, "own");
+	readOn();
+	const place = await keepAndShow(parsed, "own", built);
 	opening = false;
 	if (gone) return;
-	if (place === undefined) {
-		// Not built: the earlier text stays open, and current.
-		readAsBefore(earlier);
-		await library()
-			.setCurrent(earlier.kept?.id ?? null)
-			.catch(() => undefined);
-		pasteError = BUILD_FAILED;
-		void announce(BUILD_FAILED);
-		return;
-	}
 	undo = { earlier, pasted: place };
 	void announce(m.reader_pasted());
 }
@@ -538,10 +547,16 @@ async function undoLastPaste() {
 	opening = true;
 	stopReading();
 	readAsBefore(earlier);
+	let kept = earlier.kept;
+	let stayed = false;
 	try {
-		await undoPaste(library(), pasted, earlier.kept?.id ?? null);
+		// Sync may have moved the earlier text to another ID since.
+		const id = await undoPaste(library(), pasted, kept ?? null);
+		kept = kept && id ? { ...kept, id } : undefined;
 	} catch {
-		// The Library is out of reach: the earlier text still opens for this visit.
+		// The earlier text still opens, for this visit. A pasted text the Library kept is still
+		// there, and the reader is told.
+		stayed = pasted !== null && !pasted.duplicate;
 	}
 	const built = await loader.build(
 		earlier.document,
@@ -560,10 +575,14 @@ async function undoLastPaste() {
 		earlier.title,
 		earlier.source,
 		earlier.language,
-		earlier.kept,
+		kept,
 		earlier.position,
 		earlier.at,
 	);
+	if (stayed) {
+		pasteError = m.reader_paste_undo_failed();
+		void announce(pasteError);
+	}
 }
 
 /**

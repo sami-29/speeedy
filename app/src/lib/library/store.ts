@@ -436,9 +436,10 @@ export type LibraryStore = {
 	): Promise<boolean>;
 	/**
 	 * Deletes it everywhere it synced to. One whose text is gone (`textGone`) leaves this
-	 * device only, and is listed again when the account holds it.
+	 * device only, and is listed again when the account holds it. With `contentHash`, only
+	 * while `id` holds that text: one Sync has put another text under is not found.
 	 */
-	deleteDocument(id: string): Promise<RemovedDocument>;
+	deleteDocument(id: string, contentHash?: string): Promise<RemovedDocument>;
 	/**
 	 * Undo a delete. False when the same text has been added again since. Listed again by Sync
 	 * under its own ID, it gets its text back there.
@@ -448,7 +449,12 @@ export type LibraryStore = {
 
 	/** The document `/reader` resumes, or null. */
 	currentId(): Promise<string | null>;
-	setCurrent(id: string | null): Promise<void>;
+	/**
+	 * With `contentHash`, like `savePosition`, it follows a re-key to the text opened as `id`,
+	 * and leaves no current text when the Library no longer holds it. Returns the ID made
+	 * current.
+	 */
+	setCurrent(id: string | null, contentHash?: string): Promise<string | null>;
 
 	/**
 	 * Sets a setting as of now, for the Account signed in. `unowned`: for nobody, so the next Sync
@@ -1073,14 +1079,17 @@ export function createLibraryStore(
 			return taken;
 		},
 
-		async deleteDocument(id) {
+		async deleteDocument(id, contentHash) {
 			const db = await database();
 			const tx = db.transaction(
 				["documents", "contents", "sessions", "tombstones", "meta"],
 				"readwrite",
 			);
 			const meta = await tx.objectStore("documents").get(id);
-			if (!isMeta(meta)) {
+			if (
+				!isMeta(meta) ||
+				(contentHash !== undefined && meta.contentHash !== contentHash)
+			) {
 				tx.abort();
 				await tx.done.catch(() => undefined);
 				throw new LibraryError("not-found", "No such document.");
@@ -1180,10 +1189,17 @@ export function createLibraryStore(
 				: null;
 		},
 
-		async setCurrent(id) {
+		async setCurrent(given, contentHash) {
 			const db = await database();
-			if (id === null) await db.delete("meta", CURRENT_KEY);
-			else await db.put("meta", { key: CURRENT_KEY, value: id });
+			const tx = db.transaction(["documents", "meta"], "readwrite");
+			const id =
+				given === null || contentHash === undefined
+					? given
+					: ((await openedAs(tx, given, contentHash))?.id ?? null);
+			if (id === null) await tx.objectStore("meta").delete(CURRENT_KEY);
+			else await tx.objectStore("meta").put({ key: CURRENT_KEY, value: id });
+			await tx.done;
+			return id;
 		},
 
 		async setSetting(key, value, options) {

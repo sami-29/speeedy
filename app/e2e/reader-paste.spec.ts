@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { asTable } from "./library-view.ts";
+import { settings } from "./settings-panel.ts";
 
 // A paste in the reader opens its text in place of the one being read, and Undo goes back to
 // that one where the reader left it (ticket 155).
@@ -99,6 +100,101 @@ test("a paste opens its text, and Undo goes back and takes it out of the Library
 	await expect(row("Novel")).toHaveCount(1);
 	await expect(row("Memo")).toHaveCount(1);
 	await expect(row("Essay")).toHaveCount(0);
+});
+
+test("a setting changed after a paste stays changed after Undo", async ({
+	page,
+}) => {
+	await start(page, NOVEL);
+	await pasteOnPage(page, ESSAY);
+	await expect(notice(page)).toBeVisible();
+	const panel = await settings(page);
+	const peripheral = panel.getByRole("checkbox", {
+		name: "Peripheral context",
+	});
+	await expect(peripheral).not.toBeChecked();
+	await peripheral.check();
+	await page.keyboard.press("Escape");
+	await notice(page).getByRole("button", { name: "Undo" }).click();
+	await expect(word(page)).toHaveText("Novel");
+	await expect(
+		(await settings(page)).getByRole("checkbox", {
+			name: "Peripheral context",
+		}),
+	).toBeChecked();
+});
+
+test("a pasted text that can't be prepared leaves the Library and the reading alone", async ({
+	page,
+}) => {
+	// The Timeline worker refuses any text with this word in it.
+	await page.addInitScript(() => {
+		const post = Worker.prototype.postMessage;
+		Worker.prototype.postMessage = function (
+			this: Worker,
+			message: unknown,
+			...rest: unknown[]
+		) {
+			const request = message as { kind?: string; id?: number };
+			if (
+				request?.kind === "build" &&
+				JSON.stringify(message).includes("Unbuildable")
+			) {
+				queueMicrotask(() =>
+					this.dispatchEvent(
+						new MessageEvent("message", {
+							data: { kind: "failed", id: request.id, error: "refused" },
+						}),
+					),
+				);
+				return;
+			}
+			return (post as (...args: unknown[]) => void).call(
+				this,
+				message,
+				...rest,
+			);
+		};
+	});
+	await start(page, NOVEL);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await pasteOnPage(page, words("Unbuildable"));
+	await expect(page.getByTestId("paste-error")).toContainText(
+		"Speeedy could not prepare that text for reading.",
+	);
+	// Still reading the earlier text.
+	await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+	await page.getByRole("button", { name: "Pause" }).click();
+	await page.getByRole("button", { name: "New text", exact: true }).click();
+	await expect(page).toHaveURL(/\/library/);
+	await expect(page.getByRole("row").filter({ hasText: "Novel" })).toHaveCount(
+		1,
+	);
+	await expect(
+		page.getByRole("row").filter({ hasText: "Unbuildable" }),
+	).toHaveCount(0);
+});
+
+test("an Undo that can't take the pasted text out of the Library says so", async ({
+	page,
+}) => {
+	await start(page, NOVEL);
+	await pasteOnPage(page, ESSAY);
+	await expect(notice(page)).toBeVisible();
+	// The Library stops taking deletes.
+	await page.evaluate(() => {
+		IDBObjectStore.prototype.delete = () => {
+			throw new DOMException("Refused", "UnknownError");
+		};
+	});
+	await notice(page).getByRole("button", { name: "Undo" }).click();
+	await expect(word(page)).toHaveText("Novel");
+	await expect(page.getByTestId("paste-error")).toContainText(
+		"Speeedy could not take the pasted text out of the Library.",
+	);
+	await expect(page.getByTestId("paste-status")).toHaveText(
+		/could not take the pasted text out/,
+	);
 });
 
 test("a link pasted in the reader says so and leaves the open text alone", async ({

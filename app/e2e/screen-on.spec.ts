@@ -4,20 +4,21 @@ import { expect, type Page, test } from "@playwright/test";
 // hold, so navigator.wakeLock is a stand-in that counts what is held and can refuse. Whether a
 // real phone's screen stays lit is a check by hand.
 
-type Wake = { held: number; requests: number; refuse: boolean };
+type Wake = { held: number; refused: number; refuse: boolean };
 
 async function stubWakeLock(page: Page) {
 	await page.addInitScript(() => {
-		const wake: Wake = { held: 0, requests: 0, refuse: false };
+		const wake: Wake = { held: 0, refused: 0, refuse: false };
 		(window as unknown as { __wake: Wake }).__wake = wake;
 		Object.defineProperty(navigator, "wakeLock", {
 			configurable: true,
 			value: {
 				async request(type: string) {
 					if (type !== "screen") throw new Error("not a screen lock");
-					wake.requests += 1;
-					if (wake.refuse)
+					if (wake.refuse) {
+						wake.refused += 1;
 						throw new DOMException("low battery", "NotAllowedError");
+					}
 					wake.held += 1;
 					const sentinel = new EventTarget() as EventTarget & {
 						release(): Promise<void>;
@@ -109,10 +110,10 @@ test("the screen is held while a text plays and let go on pause, a hidden tab an
 	await expect
 		.poll(() =>
 			page.evaluate(
-				() => (window as unknown as { __wake: Wake }).__wake.requests,
+				() => (window as unknown as { __wake: Wake }).__wake.refused,
 			),
 		)
-		.toBeGreaterThan(3);
+		.toBe(1);
 	expect(await held(page)).toBe(0);
 	expect(errors).toEqual([]);
 });
