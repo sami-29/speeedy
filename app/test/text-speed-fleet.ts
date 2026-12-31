@@ -105,7 +105,13 @@ export function createFleet() {
 				await db.put("documents", record);
 				db.close();
 			},
-			async sync(pass: { sendHeld?: boolean } = {}) {
+			async sync(
+				pass: {
+					sendHeld?: boolean;
+					otherAccount?: string;
+					firstSyncAnswer?: "add" | "keep";
+				} = {},
+			) {
 				const outcome = await runSync({
 					port: port(),
 					fetcher,
