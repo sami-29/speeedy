@@ -217,8 +217,14 @@ let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 /** Counts sign-in changes, so a read that began before one is dropped. */
 let signIns = 0;
 
-/** What this device keeps now, or this page's own copy where storage is blocked. */
-const keptConsent = () => readJson(storage, consentKey) ?? consent;
+/**
+ * What this device keeps now. This page's own copy where storage is blocked, or where it still
+ * holds the plain `true` this page has tied to an Account since: that write failed.
+ */
+function keptConsent(): unknown {
+	const kept = readJson(storage, consentKey) ?? consent;
+	return kept === true ? consent : kept;
+}
 
 async function refreshHours() {
 	const before = signIns;
@@ -750,18 +756,23 @@ function keepPrefs(next: ListenPrefs) {
 		.catch(() => undefined);
 }
 
+/** Counts the answers, so one that waited for the Account gives way to a later one. */
+let answers = 0;
+
 /**
  * The answer is the Account's, so it is kept only once this page knows whose it is. Until then
  * a Device Voice reads.
  */
 async function answerConsent(allow: boolean) {
+	const mine = ++answers;
 	const uri = pending;
 	pending = undefined;
 	const before = signIns;
 	const asked = voiceChoices;
 	if (account === undefined) await refreshHours();
-	// Signed in or out meanwhile: the next Account is asked for itself.
-	if (gone || before !== signIns) return;
+	// Signed in or out meanwhile: the next Account is asked for itself. Answered again
+	// meanwhile: the later answer is the one that counts.
+	if (gone || before !== signIns || mine !== answers) return;
 	if (account === undefined) {
 		// Voice Hours could not be read. The question stays for another try.
 		if (allow && asked === voiceChoices) pending = uri;

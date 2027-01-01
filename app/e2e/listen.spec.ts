@@ -734,6 +734,101 @@ test("an answer given before the page knows the Account waits for it, and is nev
 	await expect(voice).toHaveValue("speeedy:server/af_heart");
 });
 
+/** Plus, with Voice Hours reads the test answers itself, in any order. */
+async function heldVoiceHours(page: Page) {
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({
+			json: planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+		}),
+	);
+	await page.route("**/api/voice/warm", (route) =>
+		route.fulfill({ status: 204 }),
+	);
+	const reads: ((account: string) => Promise<void>)[] = [];
+	await page.route("**/api/voice/usage", (route) => {
+		reads.push((account) =>
+			route.fulfill({
+				json: {
+					usedSeconds: 36_000,
+					limitSeconds: 72_000,
+					periodKey: "sub:1796256000000",
+					account,
+				},
+			}),
+		);
+	});
+	return reads;
+}
+
+test("a decline stays when an earlier yes was still waiting for Voice Hours", async ({
+	page,
+}) => {
+	await stubSpeech(page);
+	const reads = await heldVoiceHours(page);
+	await openListen(page, ENGLISH);
+	await voiceButton(page).click();
+	await expect.poll(() => reads.length).toBe(1);
+	const voice = page.getByLabel("Voice", { exact: true });
+	await voice.selectOption("speeedy:server/af_heart");
+	await page.getByRole("button", { name: "Use Server Voices" }).click();
+	await expect.poll(() => reads.length).toBe(2);
+	await voice.selectOption("speeedy:server/bf_lily");
+	await page.getByRole("button", { name: "Not now" }).click();
+	await expect.poll(() => reads.length).toBe(3);
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("speeedy.server-voices"));
+	const declined = JSON.stringify({ accounts: [], declined: true });
+	await reads[2]?.("acc_a");
+	await expect.poll(stored).toBe(declined);
+	const late = page.waitForResponse("**/api/voice/usage");
+	await reads[1]?.("acc_a");
+	await (await late).finished();
+	await page.waitForTimeout(300);
+	expect(await stored()).toBe(declined);
+});
+
+test("consent the browser could not save again is not the next Account's", async ({
+	page,
+}) => {
+	await stubSpeech(page, { msPerWord: 300 });
+	await page.addInitScript(() => {
+		localStorage.setItem("speeedy.server-voices", "true");
+		localStorage.setItem(
+			"speeedy.listen",
+			JSON.stringify({ rate: 1, voices: { en: "speeedy:server/af_heart" } }),
+		);
+		// The store is full from here on for the consent.
+		const real = Storage.prototype.setItem;
+		Storage.prototype.setItem = function (key, value) {
+			if (key === "speeedy.server-voices")
+				throw new DOMException("full", "QuotaExceededError");
+			real.call(this, key, value);
+		};
+	});
+	const reads = await heldVoiceHours(page);
+	const asked: string[] = [];
+	await page.route("**/api/voice/speak", (route) => {
+		asked.push(route.request().postDataJSON().account);
+		return route.fulfill({ status: 503, json: { error: "busy" } });
+	});
+	await openListen(page, ENGLISH);
+	await voiceButton(page).click();
+	await expect.poll(() => reads.length).toBe(1);
+	await reads[0]?.("acc_a");
+	const meter = page.getByText(/^10\.0 of 20 h used/);
+	await expect(meter).toBeVisible();
+	await page.evaluate(() =>
+		new BroadcastChannel("speeedy.signed-in").postMessage("changed"),
+	);
+	await expect(meter).toHaveCount(0);
+	await expect.poll(() => reads.length).toBe(2);
+	await reads[1]?.("acc_b");
+	await expect(meter).toBeVisible();
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+	expect(asked).toEqual([]);
+});
+
 test("A reader given extra Voice Hours sees their real limit, running low and used up", async ({
 	page,
 }) => {
