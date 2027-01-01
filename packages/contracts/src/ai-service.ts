@@ -8,10 +8,32 @@ import type { QuizQuestion } from "./ai-quiz.ts";
 export const AI_QUIZ_PATH = "/api/ai/quiz";
 export const AI_REMINDER_PATH = "/api/ai/reminder";
 export const AI_USAGE_PATH = "/api/ai/usage";
+export const AI_PERMISSION_PATH = "/api/ai/permission";
 
 /** What an AI action makes. Quizzes and reminders share one monthly limit. */
 export const AI_KINDS = ["quiz", "reminder"] as const;
 export type AiKind = (typeof AI_KINDS)[number];
+
+/** Current permission notice version per AI feature. Changing a notice bumps its version so readers are asked again. */
+export const AI_NOTICE_VERSION = {
+	quiz: "2027-01-01-quiz-v1",
+	reminder: "2027-01-01-reminder-v1",
+} as const satisfies Record<AiKind, string>;
+
+/** Machine-readable provenance mark for AI-generated output (EU AI Act Art. 50(2)). */
+export const AI_PROVENANCE_SCHEMA =
+	"https://speeedy.app/schemas/ai-provenance/v1" as const;
+
+export type AiProvenance = {
+	schema: typeof AI_PROVENANCE_SCHEMA;
+	aiGenerated: true;
+	kind: AiKind;
+	generator: "speeedy";
+	model: string;
+	generatedAt: string;
+	generatedFields: readonly string[];
+	quotedFields: readonly string[];
+};
 
 /** The most text one request may send, in UTF-16 code units (JavaScript's `length`). */
 export const AI_MAX_TEXT_CHARS = 50_000;
@@ -33,6 +55,10 @@ export const AI_ERRORS = {
 	signed_out: 401,
 	/** The Account has no Plus. */
 	plus_required: 403,
+	/** The Account has not confirmed 18 or older. */
+	adult_required: 403,
+	/** The Account has not granted current permission for this AI feature. */
+	ai_consent_required: 403,
 	/** The owner switched AI off, or the Worker has no key for the AI service. */
 	ai_unavailable: 503,
 	/** Not a passage and a language. */
@@ -81,11 +107,23 @@ export type AiUsage = {
 	/** When the period's actions come back (epoch ms), or null when no date is known. */
 	resetsAt: number | null;
 	state: AiState;
+	/** Whether this Account has confirmed 18 or older. */
+	adult: boolean;
+	/** Whether this Account has granted permission for the current notice version. */
+	permission: boolean;
 };
 
-export type ReminderAnswer = { reminder: string; usage: AiUsage };
+export type ReminderAnswer = {
+	reminder: string;
+	provenance: AiProvenance;
+	usage: AiUsage;
+};
 /** `POST /api/ai/quiz` with `{ passage, language }`: five questions that passed every rule. */
-export type QuizAnswer = { questions: QuizQuestion[]; usage: AiUsage };
+export type QuizAnswer = {
+	questions: QuizQuestion[];
+	provenance: AiProvenance;
+	usage: AiUsage;
+};
 
 /** Why a reader threw a question out of their score. Only this is sent, never the question. */
 export const BAD_QUESTION_REASONS = [

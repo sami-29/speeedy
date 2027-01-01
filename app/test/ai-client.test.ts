@@ -2,17 +2,23 @@ import { readFileSync } from "node:fs";
 import {
 	AI_ERRORS,
 	AI_MAX_TEXT_CHARS,
+	AI_NOTICE_VERSION,
+	AI_PERMISSION_PATH,
+	AI_PROVENANCE_SCHEMA,
 	type AiErrorCode,
+	type AiProvenance,
 	type AiUsage,
 } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	grantAiPermission,
 	makeQuiz,
 	makeReminder,
 	readAiUsage,
 	resetDate,
 	resetTime,
 	usageBlocks,
+	withdrawAiPermission,
 } from "../src/lib/ai/client.ts";
 import { ERROR_LINES, lineFor } from "../src/lib/ai/error-lines.ts";
 
@@ -22,6 +28,8 @@ const usage: AiUsage = {
 	period: "month",
 	resetsAt: 1_767_225_600_000,
 	state: "on",
+	adult: true,
+	permission: true,
 };
 const dailyUsage: AiUsage = {
 	used: 1,
@@ -29,6 +37,28 @@ const dailyUsage: AiUsage = {
 	period: "day",
 	resetsAt: Date.UTC(2026, 11, 10, 0, 0, 0),
 	state: "on",
+	adult: true,
+	permission: true,
+};
+const quizProvenance: AiProvenance = {
+	schema: AI_PROVENANCE_SCHEMA,
+	aiGenerated: true,
+	kind: "quiz",
+	generator: "speeedy",
+	model: "deepseek/deepseek-v4.1-flash-1214",
+	generatedAt: "2027-01-01T12:00:00.000Z",
+	generatedFields: ["questions.q", "questions.options"],
+	quotedFields: ["questions.evidence"],
+};
+const reminderProvenance: AiProvenance = {
+	schema: AI_PROVENANCE_SCHEMA,
+	aiGenerated: true,
+	kind: "reminder",
+	generator: "speeedy",
+	model: "anthropic/claude-opus-5.5",
+	generatedAt: "2027-01-01T12:00:00.000Z",
+	generatedFields: ["reminder"],
+	quotedFields: [],
 };
 const question = (n: number) => ({
 	q: `Question ${n}?`,
@@ -38,6 +68,7 @@ const question = (n: number) => ({
 });
 const quiz = {
 	questions: [1, 2, 3, 4, 5].map(question),
+	provenance: quizProvenance,
 	usage,
 };
 
@@ -192,14 +223,22 @@ describe("making a quiz", () => {
 
 describe("making a reminder", () => {
 	const passage = "The cat jumped over the wall and ran into the garden.";
-	it("takes a plain reminder and the count", async () => {
+	it("takes a plain reminder, provenance and the count", async () => {
 		const result = await makeReminder(
 			{ passage, language: "en" },
-			fetcher(200, { reminder: "The cat jumped the wall.", usage }),
+			fetcher(200, {
+				reminder: "The cat jumped the wall.",
+				provenance: reminderProvenance,
+				usage,
+			}),
 		);
 		expect(result).toEqual({
 			ok: true,
-			value: { reminder: "The cat jumped the wall.", usage },
+			value: {
+				reminder: "The cat jumped the wall.",
+				provenance: reminderProvenance,
+				usage,
+			},
 		});
 	});
 
@@ -268,6 +307,45 @@ describe("reading usage", () => {
 		expect(
 			await readAiUsage(fetcher(200, { ...usage, period: "week" })),
 		).toEqual({ ok: false, error: "unknown" });
+	});
+});
+
+describe("granting and withdrawing AI permission on the server (ticket 160)", () => {
+	it("sends kind, state, current notice version and optional adult tick when granting", async () => {
+		const calls: Call[] = [];
+		const result = await grantAiPermission(
+			"quiz",
+			{ adult: true },
+			fetcher(200, { ok: true }, calls),
+		);
+		expect(result).toEqual({ ok: true, value: true });
+		expect(calls[0]?.url).toBe(AI_PERMISSION_PATH);
+		expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+			kind: "quiz",
+			state: "granted",
+			noticeVersion: AI_NOTICE_VERSION.quiz,
+			adult: true,
+		});
+	});
+
+	it("withdraws permission for one kind or all kinds", async () => {
+		const calls: Call[] = [];
+		expect(
+			await withdrawAiPermission("quiz", fetcher(200, { ok: true }, calls)),
+		).toEqual({ ok: true, value: true });
+		expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+			kind: "quiz",
+			state: "withdrawn",
+		});
+
+		const allCalls: Call[] = [];
+		expect(
+			await withdrawAiPermission("all", fetcher(200, { ok: true }, allCalls)),
+		).toEqual({ ok: true, value: true });
+		expect(JSON.parse(String(allCalls[0]?.init?.body))).toEqual({
+			kind: "all",
+			state: "withdrawn",
+		});
 	});
 });
 

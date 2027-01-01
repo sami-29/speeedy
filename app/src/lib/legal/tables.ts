@@ -9,8 +9,6 @@ export type ProcessorId =
 	| "modal"
 	| "openrouter"
 	| "doubleword"
-	| "inceptron"
-	| "google"
 	| "posthog"
 	| "buttondown"
 	| "polar";
@@ -59,20 +57,6 @@ export const PROCESSORS: readonly Processor[] = [
 		],
 	},
 	{
-		id: "inceptron",
-		name: "Inceptron",
-		evidence: [
-			{ file: "packages/contracts/src/ai.ts", includes: '"inceptron"' },
-		],
-	},
-	{
-		id: "google",
-		name: "Google Cloud",
-		evidence: [
-			{ file: "packages/contracts/src/ai.ts", includes: '"google-vertex"' },
-		],
-	},
-	{
 		id: "posthog",
 		name: "PostHog",
 		evidence: [
@@ -117,6 +101,7 @@ export const RETENTION_ROWS = [
 	"analytics",
 	"payments",
 	"alerts",
+	"ai_permission",
 	"ai",
 ] as const;
 

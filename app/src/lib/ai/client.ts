@@ -1,12 +1,16 @@
 import {
 	AI_MAX_TEXT_CHARS,
+	AI_NOTICE_VERSION,
 	AI_PERIODS,
+	AI_PERMISSION_PATH,
+	AI_PROVENANCE_SCHEMA,
 	AI_QUIZ_PATH,
 	AI_REMINDER_PATH,
 	AI_USAGE_PATH,
 	type AiErrorCode,
 	type AiKind,
 	type AiPeriod,
+	type AiProvenance,
 	type AiState,
 	type AiUsage,
 	isAiErrorCode,
@@ -17,6 +21,7 @@ import {
 	type ReminderAnswer,
 } from "@speeedy/contracts";
 import { isRecord } from "../device-storage.ts";
+import { aiPermissionChanged } from "./prefs.ts";
 
 /** Why a request gave nothing: a code from the Worker, or what the device saw. */
 export type Failure = AiErrorCode | "offline" | "cancelled" | "unknown";
@@ -63,17 +68,65 @@ const count = (value: unknown): value is number =>
 
 function readUsage(body: unknown): AiUsage | undefined {
 	if (!isRecord(body)) return undefined;
-	const { used, limit, period, resetsAt, state } = body;
+	const { used, limit, period, resetsAt, state, adult, permission } = body;
 	if (!count(used) || !count(limit)) return undefined;
 	if (!AI_PERIODS.includes(period as AiPeriod)) return undefined;
 	if (resetsAt !== null && !count(resetsAt)) return undefined;
 	if (!STATES.includes(state as AiState)) return undefined;
+	if (typeof adult !== "boolean" || typeof permission !== "boolean")
+		return undefined;
 	return {
 		used,
 		limit,
 		period: period as AiPeriod,
 		resetsAt,
 		state: state as AiState,
+		adult,
+		permission,
+	};
+}
+
+const stringArray = (value: unknown): value is string[] =>
+	Array.isArray(value) && value.every((entry) => typeof entry === "string");
+
+/** Machine-readable origin mark from the Worker or local cache, or undefined if damaged. */
+export function readProvenance(
+	body: unknown,
+	kind: AiKind,
+): AiProvenance | undefined {
+	if (!isRecord(body)) return undefined;
+	const {
+		schema,
+		aiGenerated,
+		kind: bodyKind,
+		generator,
+		model,
+		generatedAt,
+		generatedFields,
+		quotedFields,
+	} = body;
+	if (
+		schema !== AI_PROVENANCE_SCHEMA ||
+		aiGenerated !== true ||
+		bodyKind !== kind ||
+		generator !== "speeedy" ||
+		typeof model !== "string" ||
+		model.length === 0 ||
+		typeof generatedAt !== "string" ||
+		generatedAt.length === 0 ||
+		!stringArray(generatedFields) ||
+		!stringArray(quotedFields)
+	)
+		return undefined;
+	return {
+		schema,
+		aiGenerated,
+		kind,
+		generator,
+		model,
+		generatedAt,
+		generatedFields: [...generatedFields],
+		quotedFields: [...quotedFields],
 	};
 }
 
@@ -103,14 +156,19 @@ function readQuiz(body: unknown): QuizAnswer | undefined {
 	if (body.questions.length !== QUIZ_QUESTIONS_KEPT) return undefined;
 	const questions = body.questions.map(readQuestion);
 	const usage = readUsage(body.usage);
-	if (!usage || questions.some((question) => question === undefined))
+	const provenance = readProvenance(body.provenance, "quiz");
+	if (
+		!usage ||
+		!provenance ||
+		questions.some((question) => question === undefined)
+	)
 		return undefined;
-	return { questions: questions as QuizQuestion[], usage };
+	return { questions: questions as QuizQuestion[], provenance, usage };
 }
 
 /**
- * The current period's AI actions and whether AI is on. It sends nothing the reader wrote,
- * so it may run before they have said yes.
+ * The current period's AI actions, state, 18+ confirmation and permission. It sends nothing
+ * the reader wrote, so it may run before they have said yes.
  */
 export function readAiUsage(
 	fetcher: typeof fetch = fetch,
@@ -118,7 +176,64 @@ export function readAiUsage(
 	kind?: AiKind,
 ): Promise<Outcome<AiUsage>> {
 	const path = kind ? `${AI_USAGE_PATH}?kind=${kind}` : AI_USAGE_PATH;
-	return ask(fetcher, path, { signal }, readUsage);
+	return ask(fetcher, path, { signal, credentials: "same-origin" }, readUsage);
+}
+
+/** Records per-Account, per-feature permission on the server (and optionally 18+ confirmation). */
+export async function grantAiPermission(
+	kind: AiKind,
+	options: { adult?: boolean } = {},
+	fetcher: typeof fetch = fetch,
+	signal?: AbortSignal,
+): Promise<Outcome<true>> {
+	const payload = options.adult
+		? {
+				kind,
+				state: "granted",
+				noticeVersion: AI_NOTICE_VERSION[kind],
+				adult: true,
+			}
+		: {
+				kind,
+				state: "granted",
+				noticeVersion: AI_NOTICE_VERSION[kind],
+			};
+	const result = await ask(
+		fetcher,
+		AI_PERMISSION_PATH,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(payload),
+			credentials: "same-origin",
+			signal,
+		},
+		(body) => (isRecord(body) && body.ok === true ? true : undefined),
+	);
+	if (result.ok) aiPermissionChanged();
+	return result;
+}
+
+/** Withdraws server-side AI permission for one feature or all features, and notifies open tabs. */
+export async function withdrawAiPermission(
+	kind: AiKind | "all" = "all",
+	fetcher: typeof fetch = fetch,
+	signal?: AbortSignal,
+): Promise<Outcome<true>> {
+	const result = await ask(
+		fetcher,
+		AI_PERMISSION_PATH,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ kind, state: "withdrawn" }),
+			credentials: "same-origin",
+			signal,
+		},
+		(body) => (isRecord(body) && body.ok === true ? true : undefined),
+	);
+	if (result.ok) aiPermissionChanged();
+	return result;
 }
 
 type Input = { passage: string; language: string };
@@ -140,6 +255,7 @@ async function post<T>(
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ passage, language }),
+			credentials: "same-origin",
 			signal,
 		},
 		read,
@@ -165,7 +281,9 @@ export function makeReminder(
 		(body) => {
 			if (!isRecord(body) || !isReminder(body.reminder, input.passage)) return;
 			const usage = readUsage(body.usage);
-			if (usage) return { usage, reminder: body.reminder };
+			const provenance = readProvenance(body.provenance, "reminder");
+			if (usage && provenance)
+				return { usage, provenance, reminder: body.reminder };
 		},
 		fetcher,
 		signal,

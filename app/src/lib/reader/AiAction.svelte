@@ -1,6 +1,7 @@
 <script lang="ts" generics="T extends { usage: AiUsage }">
 import { type AiKind, type AiUsage, readFeature } from "@speeedy/contracts";
 import { onDestroy, onMount } from "svelte";
+import { onSignedInChange } from "#lib/account/signed-in.ts";
 import { plusFigures } from "#lib/legal/figures.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
@@ -8,6 +9,7 @@ import { visitContext } from "#lib/visit.ts";
 import {
 	type Allowance,
 	type Failure,
+	grantAiPermission,
 	type Outcome,
 	readAiUsage,
 	resetDate,
@@ -15,8 +17,7 @@ import {
 	usageBlocks,
 } from "../ai/client.ts";
 import { type Line, type LineId, lineFor } from "../ai/error-lines.ts";
-import { loadAiConsent, saveAiConsent } from "../ai/prefs.ts";
-import { deviceStorage } from "../device-storage.ts";
+import { onAiPermissionChange } from "../ai/prefs.ts";
 import AiUsageLine from "./AiUsageLine.svelte";
 import { holdsFocus as keyboardIn, moveFocus } from "./hand-focus.ts";
 
@@ -45,9 +46,12 @@ let stage = $state<Stage>("plan");
 let usage = $state.raw<AiUsage>();
 /** The one line shown when something stops an AI action, and what its Try again does. */
 let stopped = $state.raw<{ line: Line; again: "begin" | "make" }>();
-let consent = $state(loadAiConsent(deviceStorage()));
 let declined = $state(false);
 let cancelled = $state(false);
+let withdrawnNote = $state(false);
+let adultTick = $state(false);
+let granting = $state(false);
+let grantProblem = $state("");
 
 /** The count before the quiz was asked for: what a cancelled request goes back to. */
 let beforeMake: AiUsage | undefined;
@@ -66,7 +70,9 @@ let controller: AbortController | undefined;
 const surface = visitContext().surface;
 const figures = plusFigures();
 
-const asked = $derived(!consent && !declined);
+const needsAdult = $derived(usage !== undefined && !usage.adult);
+const permitted = $derived(Boolean(usage?.adult && usage.permission));
+const asked = $derived(!permitted && !declined);
 
 /** How long after Cancel the counter is read again: the Worker gives the action back by then. */
 const RECOUNT_MS = 1_000;
@@ -89,6 +95,10 @@ async function begin() {
 	const { signal } = controller;
 	const held = holdsFocus();
 	stopped = undefined;
+	grantProblem = "";
+	adultTick = false;
+	withdrawnNote = false;
+	making = false;
 	stage = "plan";
 	// Catch me up stays Plus only: check its feature first so free and signed-out readers see
 	// the Plus teaser without asking for usage. Quiz me works on free Accounts, so check usage
@@ -155,6 +165,8 @@ async function make() {
 	controller = new AbortController();
 	const held = holdsFocus();
 	cancelled = false;
+	withdrawnNote = false;
+	grantProblem = "";
 	stopped = undefined;
 	beforeMake = usage;
 	stage = "making";
@@ -168,6 +180,25 @@ async function make() {
 		if (result.error === "cancelled") return;
 		// Cancel is still on screen: the keyboard on it goes to the line that replaces it.
 		const heldNow = holdsFocus();
+		if (
+			result.error === "ai_consent_required" ||
+			result.error === "adult_required"
+		) {
+			if (usage) {
+				usage = {
+					...usage,
+					...(result.error === "adult_required"
+						? { adult: false }
+						: { permission: false }),
+				};
+			}
+			declined = false;
+			adultTick = false;
+			withdrawnNote = result.error === "ai_consent_required";
+			stage = "ready";
+			await moveFocus(heldNow, () => noticeHeading);
+			return;
+		}
 		if (
 			result.error === "ai_limit_reached" ||
 			result.error === "ai_failure_limit"
@@ -191,25 +222,58 @@ async function cancel() {
 	void recount(beforeMake, mine);
 }
 
-function allow() {
-	consent = true;
-	saveAiConsent(deviceStorage(), true);
+async function allow() {
+	if (granting || (needsAdult && !adultTick)) return;
+	const mine = attempt;
+	granting = true;
+	grantProblem = "";
+	const res = await grantAiPermission(
+		kind,
+		needsAdult ? { adult: true } : {},
+		fetch,
+	);
+	granting = false;
+	if (mine !== attempt) return;
+	if (!res.ok) {
+		if (res.error === "signed_out") {
+			if (quiz) stage = "teaser";
+			else await stop("signed_out", "begin", holdsFocus());
+			return;
+		}
+		grantProblem = TEXTS[lineFor(res.error).id]();
+		return;
+	}
+	if (usage) usage = { ...usage, adult: true, permission: true };
+	adultTick = false;
+	withdrawnNote = false;
 	void make();
 }
 
 async function decline() {
 	declined = true;
+	grantProblem = "";
 	await moveFocus(true, () => makeButton);
 }
 
 async function start() {
-	if (consent) return make();
+	if (permitted) return make();
 	declined = false;
+	grantProblem = "";
 	await moveFocus(true, () => noticeHeading);
 }
 
 onMount(() => {
 	void begin();
+	const stopSignIn = onSignedInChange(() => {
+		void begin();
+	});
+	const stopPerm = onAiPermissionChange(() => {
+		if (stage === "ready" || stage === "stopped") void begin();
+	});
+	return () => {
+		stopSignIn();
+		stopPerm();
+	};
 });
 onDestroy(() => {
 	attempt++;
@@ -229,6 +293,8 @@ const TEXTS: Record<LineId, () => string> = {
 		m.quiz_line_plus_required({
 			feature: quiz ? m.check_quiz_name() : m.catch_up_name(),
 		}),
+	adult_required: m.quiz_line_adult_required,
+	consent_required: m.quiz_line_consent_required,
 	unavailable: () =>
 		m.quiz_line_unavailable({
 			feature: quiz ? m.check_quiz_name() : m.catch_up_name(),
@@ -324,11 +390,27 @@ const TEXTS: Record<LineId, () => string> = {
 		<p class="lead">{quiz ? m.quiz_lead() : m.catch_up_lead()}</p>
 		{#if asked}
 			<section class="notice" aria-labelledby="{kind}-notice-title" data-testid="{kind}-notice">
-				<h3 id="{kind}-notice-title" class="title" tabindex="-1" bind:this={noticeHeading}>{m.quiz_notice_title()}</h3>
-				<p class="label">{m.quiz_notice_what()}</p>
+				<h4 id="{kind}-notice-title" class="title" tabindex="-1" bind:this={noticeHeading}>{m.quiz_notice_title()}</h4>
+				<p class="label">{quiz ? m.quiz_notice_what() : m.catch_up_notice_what()}</p>
+				<p class="caption text-ink-2">{m.quiz_notice_rights()}</p>
+				<p class="caption"><a class="text-button" href={localizeHref("/privacy#ai")}>{m.quiz_notice_privacy()}</a></p>
+				{#if needsAdult}
+					<label class="check" for="{kind}-adult">
+						<input id="{kind}-adult" type="checkbox" required bind:checked={adultTick} />
+						<span>{m.account_checkout_adult()}</span>
+					</label>
+				{/if}
+				{#if grantProblem}
+					<p role="alert" class="caption text-red-ink">{grantProblem}</p>
+				{/if}
 				<div class="actions">
-					<button type="button" class="button-primary" onclick={allow}>{quiz ? m.quiz_notice_allow() : m.catch_up_notice_allow()}</button>
-					<button type="button" class="segment border-2 border-ink" onclick={decline}>{m.quiz_notice_decline()}</button>
+					<button
+						type="button"
+						class="button-primary"
+						disabled={granting || (needsAdult && !adultTick)}
+						onclick={allow}>{quiz ? m.quiz_notice_allow() : m.catch_up_notice_allow()}</button
+					>
+					<button type="button" class="segment border-2 border-ink" disabled={granting} onclick={decline}>{m.quiz_notice_decline()}</button>
 				</div>
 			</section>
 		{:else}
@@ -338,7 +420,7 @@ const TEXTS: Record<LineId, () => string> = {
 		{/if}
 		<AiUsageLine {kind} {usage}/>
 		<p role="status" class="caption text-ink-2" data-testid="{kind}-note">
-			{#if declined && !consent}{quiz ? m.quiz_declined() : m.catch_up_declined()}{:else if cancelled}{m.quiz_cancelled()}{/if}
+			{#if declined && !permitted}{quiz ? m.quiz_declined() : m.catch_up_declined()}{:else if withdrawnNote}{m.quiz_line_consent_required()}{:else if cancelled}{m.quiz_cancelled()}{/if}
 		</p>
 	{:else if stage === "making"}
 		<p role="status" class="lead" data-testid="{kind}-making">{quiz ? m.quiz_making() : m.catch_up_making()}</p>
@@ -366,7 +448,7 @@ const TEXTS: Record<LineId, () => string> = {
 	}
 
 	.action p,
-	.action h3 {
+	.action h4 {
 		margin: 0;
 	}
 
@@ -375,6 +457,20 @@ const TEXTS: Record<LineId, () => string> = {
 	.stopped > p,
 	.notice > p {
 		max-width: 52ch;
+	}
+
+	.check {
+		display: flex;
+		align-items: center;
+		gap: var(--spacing-s-1);
+		min-height: 44px;
+		cursor: pointer;
+	}
+
+	.check input {
+		width: 24px;
+		height: 24px;
+		margin: 0;
 	}
 
 	/* The Plus label: a small ruled word, ink on the ground, never a colour of its own. */
@@ -390,7 +486,7 @@ const TEXTS: Record<LineId, () => string> = {
 		border-block: 2px solid var(--color-ink);
 	}
 
-	h3:focus-visible {
+	h4:focus-visible {
 		outline: 3px solid var(--color-accent-ink);
 		outline-offset: 3px;
 	}

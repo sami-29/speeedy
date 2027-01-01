@@ -1,5 +1,12 @@
 import { expect, type Page } from "@playwright/test";
-import { type AiState, type AiUsage, planSnapshot } from "@speeedy/contracts";
+import {
+	AI_PROVENANCE_SCHEMA,
+	type AiKind,
+	type AiProvenance,
+	type AiState,
+	type AiUsage,
+	planSnapshot,
+} from "@speeedy/contracts";
 import { openHydrated } from "./hydrated.ts";
 
 // The stand-in for the Worker's AI routes and the helpers every Quiz me journey uses. Nothing
@@ -36,29 +43,77 @@ export const usageOf = (
 	used: number,
 	state: AiState = "on",
 	limit = 300,
+	{
+		adult = true,
+		permission = false,
+	}: { adult?: boolean; permission?: boolean } = {},
 ): AiUsage => ({
 	used,
 	limit,
 	period: "month",
 	resetsAt: RESETS,
 	state,
+	adult,
+	permission,
 });
 export const dailyUsageOf = (
 	used: number,
 	state: AiState = "on",
 	limit = 3,
+	{
+		adult = true,
+		permission = false,
+	}: { adult?: boolean; permission?: boolean } = {},
 ): AiUsage => ({
 	used,
 	limit,
 	period: "day",
 	resetsAt: DAY_RESETS,
 	state,
+	adult,
+	permission,
+});
+
+export const quizProvenance = (
+	model = "deepseek/deepseek-v4.1-flash-1214",
+): AiProvenance => ({
+	schema: AI_PROVENANCE_SCHEMA,
+	aiGenerated: true,
+	kind: "quiz",
+	generator: "speeedy",
+	model,
+	generatedAt: "2027-01-01T12:00:00.000Z",
+	generatedFields: ["questions.q", "questions.options"],
+	quotedFields: ["questions.evidence"],
+});
+
+export const reminderProvenance = (
+	model = "anthropic/claude-opus-5.5",
+): AiProvenance => ({
+	schema: AI_PROVENANCE_SCHEMA,
+	aiGenerated: true,
+	kind: "reminder",
+	generator: "speeedy",
+	model,
+	generatedAt: "2027-01-01T12:00:00.000Z",
+	generatedFields: ["reminder"],
+	quotedFields: [],
 });
 
 export type Body = { passage: string; language: string };
+export type PermissionCall = {
+	kind?: AiKind | "all";
+	state: "granted" | "withdrawn";
+	noticeVersion?: string;
+	adult?: boolean;
+};
 export type World = {
 	plan: "plus" | "free" | "down";
 	usage: AiUsage | "signed_out" | "down";
+	/** Per-kind permission state held by the fake Worker. */
+	permissions: Record<AiKind, boolean>;
+	/** Whether the fake Worker's signed-in Account has confirmed 18+. */
+	adult: boolean;
 	quiz: (body: Body, call: number) => [number, unknown];
 	/** The quiz route answers when this settles. */
 	hold?: Promise<void>;
@@ -94,7 +149,8 @@ export function quizFrom(
 			twist(question, i);
 			return question;
 		}),
-		usage,
+		provenance: quizProvenance(),
+		usage: { ...usage, adult: true, permission: true },
 	};
 }
 
@@ -132,15 +188,27 @@ export async function standIn(
 	{ flags = true }: { flags?: boolean } = {},
 ) {
 	if (flags) await aiFlagsOn(page);
+	const initialUsage = start.usage;
+	const startPerm =
+		initialUsage && typeof initialUsage === "object"
+			? initialUsage.permission
+			: false;
+	const startAdult =
+		initialUsage && typeof initialUsage === "object"
+			? initialUsage.adult
+			: true;
 	const world: World = {
 		plan: "plus",
 		usage: usageOf(14),
+		permissions: { quiz: startPerm, reminder: startPerm },
+		adult: startAdult,
 		quiz: (body) => [200, quizFrom(body.passage, usageOf(15))],
 		...start,
 	};
 	const seen = {
 		plan: 0,
 		usage: 0,
+		permissions: [] as PermissionCall[],
 		quiz: [] as Body[],
 		answered: 0,
 		aborted: 0,
@@ -165,16 +233,75 @@ export async function standIn(
 				contentType: "application/json",
 				body: JSON.stringify({ error: "signed_out" }),
 			});
+		const url = new URL(route.request().url());
+		const kind = (url.searchParams.get("kind") ?? "quiz") as AiKind;
 		return route.fulfill({
 			status: 200,
 			contentType: "application/json",
-			body: JSON.stringify(world.usage),
+			body: JSON.stringify({
+				...world.usage,
+				adult: world.adult,
+				permission: world.permissions[kind] ?? false,
+			}),
+		});
+	});
+	await page.route("**/api/ai/permission", async (route) => {
+		if (world.usage === "down") return route.abort();
+		if (world.usage === "signed_out")
+			return route.fulfill({
+				status: 401,
+				contentType: "application/json",
+				body: JSON.stringify({ error: "signed_out" }),
+			});
+		const body = route.request().postDataJSON() as PermissionCall;
+		seen.permissions.push(body);
+		if (body.state === "withdrawn") {
+			if (!body.kind || body.kind === "all") {
+				world.permissions.quiz = false;
+				world.permissions.reminder = false;
+			} else {
+				world.permissions[body.kind] = false;
+			}
+			return route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({ ok: true, state: "withdrawn" }),
+			});
+		}
+		if (body.adult) world.adult = true;
+		if (!world.adult)
+			return route.fulfill({
+				status: 403,
+				contentType: "application/json",
+				body: JSON.stringify({ error: "adult_required" }),
+			});
+		if (body.kind && body.kind !== "all") world.permissions[body.kind] = true;
+		return route.fulfill({
+			status: 200,
+			contentType: "application/json",
+			body: JSON.stringify({ ok: true, state: "granted", adult: true }),
 		});
 	});
 	await page.route("**/api/ai/quiz", async (route) => {
 		const body = route.request().postDataJSON() as Body;
 		seen.quiz.push(body);
 		await world.hold;
+		if (!world.adult) {
+			await route.fulfill({
+				status: 403,
+				contentType: "application/json",
+				body: JSON.stringify({ error: "adult_required" }),
+			});
+			return;
+		}
+		if (!world.permissions.quiz) {
+			await route.fulfill({
+				status: 403,
+				contentType: "application/json",
+				body: JSON.stringify({ error: "ai_consent_required" }),
+			});
+			return;
+		}
 		const [status, answer] = world.quiz(body, seen.quiz.length);
 		try {
 			await route.fulfill({

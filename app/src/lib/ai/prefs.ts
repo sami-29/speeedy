@@ -1,26 +1,40 @@
 import { readJson, writeJson } from "../device-storage.ts";
 import { quizLanguage } from "./passage-text.ts";
 
-/**
- * Whether the reader has said yes to sending the text they just read to the AI service. One
- * yes covers every AI feature, on this device only: it is never synced and never sent.
- */
-export const AI_CONSENT_KEY = "speeedy.ai.consent";
-/** Whether "Hide AI features" is on: every AI control is left out. */
+/** Whether "Hide AI features" is on: every AI control is left out on this device. */
 export const AI_HIDDEN_KEY = "speeedy.ai.hidden";
 
-/** True only for a saved yes. Anything missing, damaged or out of reach is no. */
-export function loadAiConsent(
-	storage: Pick<Storage, "getItem"> | undefined,
-): boolean {
-	return readJson(storage, AI_CONSENT_KEY) === true;
+const PERMISSION_CHANNEL = "speeedy.ai.permission";
+const permissionListeners = new Set<() => void>();
+let permissionChannel: BroadcastChannel | undefined;
+
+function openPermissionChannel(): BroadcastChannel | undefined {
+	if (
+		permissionChannel === undefined &&
+		typeof BroadcastChannel !== "undefined"
+	) {
+		permissionChannel = new BroadcastChannel(PERMISSION_CHANNEL);
+		permissionChannel.onmessage = notifyPermissionChange;
+		(permissionChannel as { unref?: () => void }).unref?.();
+	}
+	return permissionChannel;
 }
 
-export function saveAiConsent(
-	storage: Pick<Storage, "setItem"> | undefined,
-	allowed: boolean,
-): void {
-	writeJson(storage, AI_CONSENT_KEY, allowed);
+function notifyPermissionChange() {
+	for (const listener of [...permissionListeners]) listener();
+}
+
+/** Tells this tab and other open tabs that the Account's AI permission changed. */
+export function aiPermissionChanged(): void {
+	notifyPermissionChange();
+	openPermissionChannel()?.postMessage("changed");
+}
+
+/** Runs `listener` whenever AI permission changes in this tab or another. */
+export function onAiPermissionChange(listener: () => void): () => void {
+	openPermissionChannel();
+	permissionListeners.add(listener);
+	return () => permissionListeners.delete(listener);
 }
 
 export function loadAiHidden(
@@ -30,15 +44,14 @@ export function loadAiHidden(
 }
 
 /**
- * Keep the choice. Hiding AI features withdraws the permission too, so that showing them
- * again asks again.
+ * Keep the device-only "Hide AI features" choice. Server-side permission is withdrawn
+ * separately through `withdrawAiPermission` (the retired `speeedy.ai.consent` key is ignored).
  */
 export function saveAiHidden(
 	storage: Pick<Storage, "setItem"> | undefined,
 	hidden: boolean,
 ): void {
 	writeJson(storage, AI_HIDDEN_KEY, hidden);
-	if (hidden) saveAiConsent(storage, false);
 }
 
 /** Whether the Quiz me choice is shown: a language AI supports, and AI not hidden. */

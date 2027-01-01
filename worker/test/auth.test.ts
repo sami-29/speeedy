@@ -162,6 +162,7 @@ describe("send-code (ticket 46)", () => {
 			email,
 			code: latest,
 			surface: "web",
+			adult: true,
 		});
 		expect(current.status).toBe(200);
 	});
@@ -171,7 +172,7 @@ const signIn = async (email: string, ip: string) => {
 	await sendCode(email, ip);
 	return post(
 		"verify",
-		{ email, code: codeIn(sent.at(-1)), surface: "web" },
+		{ email, code: codeIn(sent.at(-1)), surface: "web", adult: true },
 		{ ip },
 	);
 };
@@ -203,6 +204,7 @@ describe("input (ticket 46)", () => {
 			email: ` ${email.toUpperCase()}`,
 			code: codeIn(sent.at(-1)),
 			surface: "pwa",
+			adult: true,
 		});
 		expect(response.status).toBe(200);
 		const session = await requireSession(requestWith(cookieFrom(response)));
@@ -213,12 +215,18 @@ describe("input (ticket 46)", () => {
 		const { email, ip } = fresh();
 		await sendCode(email, ip);
 		const code = codeIn(sent.at(-1));
-		const odd = await post("verify", { email, code, surface: "desktop" });
+		const odd = await post("verify", {
+			email,
+			code,
+			surface: "desktop",
+			adult: true,
+		});
 		expect(odd.status).toBe(400);
 		expect(odd.headers.get("set-cookie")).toBeNull();
-		expect((await post("verify", { email, code, surface: "twa" })).status).toBe(
-			200,
-		);
+		expect(
+			(await post("verify", { email, code, surface: "twa", adult: true }))
+				.status,
+		).toBe(200);
 	});
 });
 
@@ -383,6 +391,7 @@ describe("codes (ticket 46)", () => {
 			email: early.email,
 			code: codeIn(sent.at(-1)),
 			surface: "web",
+			adult: true,
 		});
 		expect(inTime.status).toBe(200);
 
@@ -411,7 +420,12 @@ describe("codes (ticket 46)", () => {
 				});
 				expect(response.status).toBe(400);
 			}
-			return post("verify", { email, code: right, surface: "web" });
+			return post("verify", {
+				email,
+				code: right,
+				surface: "web",
+				adult: true,
+			});
 		};
 		const four = fresh();
 		await sendCode(four.email, four.ip);
@@ -450,6 +464,7 @@ describe("codes (ticket 46)", () => {
 			email,
 			code: codeIn(sent.at(-1)),
 			surface: "web",
+			adult: true,
 		});
 		const attempt = async (headers: Record<string, string>) => {
 			const ctx = createExecutionContext();
@@ -498,12 +513,14 @@ describe("codes (ticket 46)", () => {
 		const { email, ip } = fresh();
 		await sendCode(email, ip);
 		const code = codeIn(sent.at(-1));
-		expect((await post("verify", { email, code, surface: "web" })).status).toBe(
-			200,
-		);
-		expect((await post("verify", { email, code, surface: "web" })).status).toBe(
-			400,
-		);
+		expect(
+			(await post("verify", { email, code, surface: "web", adult: true }))
+				.status,
+		).toBe(200);
+		expect(
+			(await post("verify", { email, code, surface: "web", adult: true }))
+				.status,
+		).toBe(400);
 	});
 });
 
@@ -580,7 +597,12 @@ describe("retention (ticket 46)", () => {
 		expect(await at(START, 1)).toBe(200);
 		expect(await at(START + DAY - 2 * MINUTE, 2)).toBe(200);
 		expect(await at(START + DAY - MINUTE, 3)).toBe(200);
-		await post("verify", { email, code: codeIn(sent.at(-1)), surface: "web" });
+		await post("verify", {
+			email,
+			code: codeIn(sent.at(-1)),
+			surface: "web",
+			adult: true,
+		});
 		await sweepAt(START + DAY + MINUTE);
 		expect(await at(START + DAY + 2 * MINUTE, 4)).toBe(200);
 		// Three codes in the last 15 minutes, across the day's end.
@@ -823,7 +845,7 @@ async function signInOn(email: string, surface: string): Promise<string> {
 	await sendCode(email, ip);
 	const response = await post(
 		"verify",
-		{ email, code: codeIn(sent.at(-1)), surface },
+		{ email, code: codeIn(sent.at(-1)), surface, adult: true },
 		{ ip },
 	);
 	return cookieFrom(response);
@@ -1110,6 +1132,7 @@ describe("email-change codes after the security gate (ticket 47)", () => {
 			email: victim,
 			code: signInCode,
 			surface: "web",
+			adult: true,
 		});
 		expect(signedIn.status).toBe(200);
 	});
@@ -1649,6 +1672,7 @@ describe("one cap for every spelling of a mailbox (issue 97)", () => {
 			email: address,
 			code: pending,
 			surface: "web",
+			adult: true,
 		});
 		expect(response.status).toBe(200);
 	});

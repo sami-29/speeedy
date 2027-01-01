@@ -164,6 +164,16 @@ async function readAccountSection(
 			period_key: string;
 			created_at: number;
 		}>();
+	const { results: aiPermissions } = await env.DB.prepare(
+		"SELECT kind, state, notice_version, changed_at FROM ai_permissions WHERE account_id = ?1 ORDER BY kind",
+	)
+		.bind(accountId)
+		.all<{
+			kind: string;
+			state: string;
+			notice_version: string;
+			changed_at: number;
+		}>();
 	const syncConsent = await env.DB.prepare(
 		"SELECT consent, changed_at FROM sync_consent WHERE account_id = ?1",
 	)
@@ -211,6 +221,13 @@ async function readAccountSection(
 			state: row.state,
 			periodKey: row.period_key,
 			at: row.created_at,
+		})),
+		// Per-feature AI permission choices (ticket 160): state, notice version, time; no text.
+		aiPermissions: aiPermissions.map((row) => ({
+			kind: row.kind,
+			state: row.state,
+			noticeVersion: row.notice_version,
+			changedAt: row.changed_at,
 		})),
 		voicePlaces: voicePlaces.map((p) => ({ expiresAt: p.expires_at })),
 		voiceTimeouts: voiceTimeouts

@@ -1,43 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-	AI_CONSENT_KEY,
 	AI_HIDDEN_KEY,
-	loadAiConsent,
+	aiPermissionChanged,
 	loadAiHidden,
+	onAiPermissionChange,
 	quizOffered,
-	saveAiConsent,
 	saveAiHidden,
 } from "../src/lib/ai/prefs.ts";
 import { memoryStorage } from "./fake-audio.ts";
-
-describe("permission to send text to the AI service", () => {
-	it("is not given until the reader says yes", () => {
-		expect(loadAiConsent(memoryStorage())).toBe(false);
-		expect(loadAiConsent(undefined)).toBe(false);
-	});
-
-	it("keeps a yes on this device, and a withdrawal", () => {
-		const storage = memoryStorage();
-		saveAiConsent(storage, true);
-		expect(loadAiConsent(storage)).toBe(true);
-		saveAiConsent(storage, false);
-		expect(loadAiConsent(storage)).toBe(false);
-	});
-
-	it("reads anything but a plain yes as no", () => {
-		for (const bad of ["{", "null", "[]", '"yes"', "1", '{"allowed":true}']) {
-			expect(loadAiConsent(memoryStorage({ [AI_CONSENT_KEY]: bad }))).toBe(
-				false,
-			);
-		}
-	});
-
-	it("stores one flag and nothing else", () => {
-		const storage = memoryStorage();
-		saveAiConsent(storage, true);
-		expect([...storage.data.keys()]).toEqual([AI_CONSENT_KEY]);
-	});
-});
 
 describe("Hide AI features", () => {
 	it("is off until the reader turns it on", () => {
@@ -53,37 +23,31 @@ describe("Hide AI features", () => {
 		expect(loadAiHidden(storage)).toBe(false);
 	});
 
-	it("withdraws the permission when it is turned on", () => {
-		const storage = memoryStorage();
-		saveAiConsent(storage, true);
-		saveAiHidden(storage, true);
-		expect(loadAiConsent(storage)).toBe(false);
-		// Showing AI again does not bring the permission back: the notice asks again.
-		saveAiHidden(storage, false);
-		expect(loadAiConsent(storage)).toBe(false);
-	});
-
-	it("leaves the permission alone when it is turned off", () => {
-		const storage = memoryStorage();
-		saveAiConsent(storage, true);
-		saveAiHidden(storage, false);
-		expect(loadAiConsent(storage)).toBe(true);
-	});
-
 	it("reads damaged storage as shown", () => {
 		for (const bad of ["{", "null", '"yes"', "0", "[]"]) {
 			expect(loadAiHidden(memoryStorage({ [AI_HIDDEN_KEY]: bad }))).toBe(false);
 		}
 	});
 
-	it("is never sent anywhere: two device flags and no text", () => {
+	it("stores only the hidden flag and never writes the retired device-wide consent key", () => {
 		const storage = memoryStorage();
-		saveAiConsent(storage, true);
 		saveAiHidden(storage, true);
-		expect([...storage.data.keys()].sort()).toEqual([
-			AI_CONSENT_KEY,
-			AI_HIDDEN_KEY,
-		]);
+		expect([...storage.data.keys()]).toEqual([AI_HIDDEN_KEY]);
+		expect(storage.data.has("speeedy.ai.consent")).toBe(false);
+	});
+});
+
+describe("cross-tab AI permission notifications (ticket 160)", () => {
+	it("notifies listeners when permission changes and stops after unsubscribe", () => {
+		let count = 0;
+		const stop = onAiPermissionChange(() => {
+			count += 1;
+		});
+		aiPermissionChanged();
+		expect(count).toBe(1);
+		stop();
+		aiPermissionChanged();
+		expect(count).toBe(1);
 	});
 });
 

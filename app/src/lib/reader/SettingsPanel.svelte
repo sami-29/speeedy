@@ -1,11 +1,14 @@
 <script lang="ts">
-import { type Snippet, tick, untrack } from "svelte";
+import { onMount, type Snippet, tick, untrack } from "svelte";
+import { onSignedInChange } from "#lib/account/signed-in.ts";
 import SoundSettings from "#lib/audio/SoundSettings.svelte";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import Icon from "#lib/Icon.svelte";
 import PromotionSetting from "#lib/PromotionSetting.svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { readAiUsage, withdrawAiPermission } from "../ai/client.ts";
 import { aiFeatures } from "../ai/features.svelte.ts";
+import { onAiPermissionChange } from "../ai/prefs.ts";
 import {
 	deviceStorage,
 	isRecord,
@@ -105,8 +108,63 @@ let {
 // Which AI features are on, read each time the panel opens: a flag that arrives while it is
 // open never adds a setting under the reader's pointer. With neither on, there is no AI setting.
 let aiOn = $state({ quiz: false, catchUp: false });
+let quizPermitted = $state(false);
+let withdrawingQuiz = $state(false);
+let aiPermissionNote = $state("");
+let aiPermissionProblem = $state("");
+let permController: AbortController | undefined;
+
+async function refreshQuizPermission() {
+	permController?.abort();
+	if (!aiOn.quiz) {
+		quizPermitted = false;
+		return;
+	}
+	const control = new AbortController();
+	permController = control;
+	const read = await readAiUsage(fetch, control.signal, "quiz");
+	if (permController !== control) return;
+	quizPermitted = read.ok && read.value.permission;
+}
+
+async function withdrawQuiz() {
+	if (withdrawingQuiz) return;
+	withdrawingQuiz = true;
+	aiPermissionProblem = "";
+	aiPermissionNote = "";
+	const res = await withdrawAiPermission("quiz", fetch);
+	withdrawingQuiz = false;
+	if (res.ok) {
+		quizPermitted = false;
+		aiPermissionNote = m.ai_withdraw_done();
+	} else {
+		aiPermissionProblem = m.ai_withdraw_failed();
+	}
+}
+
 $effect.pre(() => {
-	if (open) aiOn = untrack(() => ({ ...aiFeatures }));
+	if (open) {
+		aiOn = untrack(() => ({ ...aiFeatures }));
+		aiPermissionNote = "";
+		aiPermissionProblem = "";
+		void refreshQuizPermission();
+	} else {
+		permController?.abort();
+	}
+});
+
+onMount(() => {
+	const stopPerm = onAiPermissionChange(() => {
+		if (open) void refreshQuizPermission();
+	});
+	const stopSignIn = onSignedInChange(() => {
+		if (open) void refreshQuizPermission();
+	});
+	return () => {
+		permController?.abort();
+		stopPerm();
+		stopSignIn();
+	};
 });
 
 let close: HTMLButtonElement | undefined = $state();
@@ -554,6 +612,21 @@ function remove(preset: Preset) {
 							? m.ai_hide_note_quiz()
 							: m.ai_hide_note_catch_up()}
 				</p>
+				{#if aiOn.quiz && !aiHidden && quizPermitted}
+					<button
+						type="button"
+						class="text-button justify-self-start"
+						data-testid="ai-withdraw-quiz"
+						disabled={withdrawingQuiz}
+						onclick={withdrawQuiz}>{m.ai_withdraw_quiz()}</button
+					>
+				{/if}
+				{#if aiPermissionNote}
+					<p role="status" class="caption text-ink-2" data-testid="ai-withdraw-status">{aiPermissionNote}</p>
+				{/if}
+				{#if aiPermissionProblem}
+					<p role="alert" class="caption text-red-ink" data-testid="ai-withdraw-problem">{aiPermissionProblem}</p>
+				{/if}
 			{/if}
 			<label class="check label">
 				<input

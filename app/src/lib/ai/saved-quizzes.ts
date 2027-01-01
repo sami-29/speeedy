@@ -1,4 +1,5 @@
 import {
+	type AiProvenance,
 	BAD_QUESTION_REASONS,
 	type BadQuestionReason,
 	type Position,
@@ -10,7 +11,7 @@ import {
 } from "@speeedy/contracts";
 import { isRecord } from "../device-storage.ts";
 import type { AiCache, CacheItem } from "./cache.ts";
-import { readQuestion } from "./client.ts";
+import { readProvenance, readQuestion } from "./client.ts";
 import { countScore } from "./quiz-after.ts";
 
 /**
@@ -44,8 +45,10 @@ export type SavedQuiz = {
 	/** The speed the passage was read at, or null when it is not known. */
 	wpm: number | null;
 	questions: QuizQuestion[];
-	/** Where each proving sentence was found when the quiz was made, or null. */
+	/** Where each sentence the AI used was found when the quiz was made, or null. */
 	places: (Position | null)[];
+	/** Machine-readable origin mark; absent on quizzes saved before ticket 160. */
+	provenance?: AiProvenance;
 	/** Absent until the reader has scored it once. */
 	attempt?: Attempt;
 };
@@ -131,7 +134,8 @@ function readAttempt(
 /** A saved quiz from what the cache holds, or nothing when it is damaged. */
 function readQuiz(item: CacheItem): SavedQuiz | undefined {
 	if (item.kind !== "quiz" || !isRecord(item.data)) return undefined;
-	const { language, lead, start, wpm, questions, places, attempt } = item.data;
+	const { language, lead, start, wpm, questions, places, provenance, attempt } =
+		item.data;
 	if (typeof language !== "string" || typeof lead !== "string")
 		return undefined;
 	const began = readPosition(start);
@@ -159,6 +163,11 @@ function readQuiz(item: CacheItem): SavedQuiz | undefined {
 		questions: read as QuizQuestion[],
 		places: where as (Position | null)[],
 	};
+	if (provenance !== undefined) {
+		const validProvenance = readProvenance(provenance, "quiz");
+		if (!validProvenance) return undefined;
+		quiz.provenance = validProvenance;
+	}
 	if (attempt !== undefined) {
 		const settled = readAttempt(attempt, quiz.questions);
 		if (!settled) return undefined;

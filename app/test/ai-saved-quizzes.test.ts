@@ -1,3 +1,4 @@
+import { AI_PROVENANCE_SCHEMA, type AiProvenance } from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import { memoryAiCache } from "../src/lib/ai/cache.ts";
 import { leadOf, placeStillHolds } from "../src/lib/ai/passage-text.ts";
@@ -56,6 +57,27 @@ describe("saving a quiz", () => {
 		expect(back?.places[0]).toEqual({ block: 0, offset: 0 });
 		expect(back?.places[1]).toBeNull();
 		expect(back?.attempt).toBeUndefined();
+	});
+
+	it("preserves machine-readable provenance and still opens legacy quizzes saved without it (ticket 160)", async () => {
+		const env = setup();
+		const provenance: AiProvenance = {
+			schema: AI_PROVENANCE_SCHEMA,
+			aiGenerated: true,
+			kind: "quiz",
+			generator: "speeedy",
+			model: "deepseek/deepseek-v4.1-flash-1214",
+			generatedAt: "2027-01-01T12:00:00.000Z",
+			generatedFields: ["questions.q", "questions.options"],
+			quotedFields: ["questions.evidence"],
+		};
+		await saveQuiz(env, quiz({ provenance }));
+		// Legacy quiz saved before ticket 160 has no provenance field.
+		await saveQuiz(env, quiz());
+		const listed = await listQuizzes(env.cache, "h1");
+		expect(listed).toHaveLength(2);
+		expect(listed.find((q) => q.id === "q1")?.provenance).toEqual(provenance);
+		expect(listed.find((q) => q.id === "q2")?.provenance).toBeUndefined();
 	});
 
 	it("lists the newest first, and one document's quizzes only", async () => {

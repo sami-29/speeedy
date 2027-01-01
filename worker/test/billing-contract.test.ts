@@ -1101,7 +1101,7 @@ describe("forced switch from Polar to Stripe (ticket 49)", () => {
 		const res = await call("/api/auth/verify", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ email, code, surface: "web" }),
+			body: JSON.stringify({ email, code, surface: "web", adult: true }),
 		});
 		const cookie = res.headers.get("set-cookie")?.split(";")[0] ?? "";
 		const session = await requireSession(

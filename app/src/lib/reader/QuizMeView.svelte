@@ -1,5 +1,7 @@
 <script lang="ts">
 import {
+	AI_PROVENANCE_SCHEMA,
+	type AiProvenance,
 	type AiUsage,
 	BAD_QUESTION_REASONS,
 	type BadQuestionReason,
@@ -89,6 +91,8 @@ let thrown = $state<(BadQuestionReason | null)[]>([]);
 let asking = $state<number>();
 /** The quiz in view, as kept on this device: none when it could not be kept. */
 let current = $state.raw<SavedQuiz>();
+/** Machine-readable origin mark for the quiz in view (falls back cleanly for pre-160 quizzes). */
+let provenance = $state.raw<AiProvenance>();
 let saved = $state.raw<SavedQuiz[]>([]);
 /**
  * `first`: the reader's first time through, whose score is saved when they leave. `review`: a
@@ -130,6 +134,7 @@ const dateOf = (at: number) => dayLabel(localDate(at));
 
 function load(quiz: SavedQuiz, from: "made" | "opened") {
 	current = quiz;
+	provenance = quiz.provenance;
 	questions = quiz.questions;
 	answers = quiz.questions.map(() => null);
 	thrown = quiz.questions.map(() => null);
@@ -191,6 +196,7 @@ async function made(
 					wpm: speed ?? null,
 					questions: value.questions,
 					places: found.map((each) => each ?? null),
+					provenance: value.provenance,
 				},
 			)
 		: undefined;
@@ -203,6 +209,7 @@ async function made(
 		places = found;
 	} else {
 		current = undefined;
+		provenance = value.provenance;
 		questions = value.questions;
 		answers = questions.map(() => null);
 		thrown = questions.map(() => null);
@@ -365,6 +372,22 @@ function undoSpeed() {
 	undoTo = undefined;
 }
 
+const pageProvenance = $derived(
+	stage === "quiz" || stage === "results"
+		? (provenance ?? {
+				schema: AI_PROVENANCE_SCHEMA,
+				aiGenerated: true as const,
+				kind: "quiz" as const,
+				generator: "speeedy" as const,
+				generatedAt: current
+					? new Date(current.savedAt).toISOString()
+					: undefined,
+				generatedFields: ["questions.q", "questions.options"],
+				quotedFields: ["questions.evidence"],
+			})
+		: undefined,
+);
+
 /** The questions in the Drills' own form. */
 const form = $derived(
 	questions.map((each) => ({
@@ -392,7 +415,7 @@ const REASONS: Record<
 {#snippet savedQuizzes()}
 	{#if saved.length > 0}
 		<section class="saved" aria-labelledby="quiz-saved-title" data-testid="quiz-saved">
-			<h3 id="quiz-saved-title" class="title">{m.quiz_saved_title()}</h3>
+			<h4 id="quiz-saved-title" class="title">{m.quiz_saved_title()}</h4>
 			<p class="caption text-ink-2">{m.quiz_saved_note()}</p>
 			<ul class="saved-list">
 				{#each saved as each (each.id)}
@@ -414,13 +437,28 @@ const REASONS: Record<
 	{/if}
 {/snippet}
 
-<div class="quiz" bind:this={root} data-testid="quiz-me">
-	<p class="caption text-ink-2">{m.ai_accuracy()}</p>
+<div
+	class="quiz"
+	bind:this={root}
+	data-testid="quiz-me"
+	data-ai-generated={pageProvenance ? "true" : undefined}
+	data-ai-kind={pageProvenance ? "quiz" : undefined}
+	data-ai-model={provenance?.model}
+	data-ai-generated-at={pageProvenance?.generatedAt}
+>
+	{#if pageProvenance}
+		<svelte:element this={"script"} type="application/json" data-ai-provenance>
+			{JSON.stringify(pageProvenance)}
+		</svelte:element>
+	{/if}
 	{#if stage === "start"}
+		<h3 class="title">{m.quiz_heading()}</h3>
+		<p class="caption text-ink-2">{m.ai_accuracy()}</p>
 		<AiAction kind="quiz" {request} onmade={made} bind:making/>
 		{#if !making}{@render savedQuizzes()}{/if}
 	{:else if stage === "quiz" && questions.length > 0}
 		<h3 class="title" tabindex="-1" bind:this={quizHeading}>{m.quiz_title()}</h3>
+		<p class="caption text-ink-2">{m.ai_accuracy()}</p>
 		<p role="status" class="caption text-ink-2">{m.quiz_ready({ count: questions.length })}</p>
 		{#if mode === "again"}
 			<p class="caption text-ink-2" data-testid="quiz-again-note">{m.quiz_again_note()}</p>
@@ -436,6 +474,7 @@ const REASONS: Record<
 		</div>
 	{:else if stage === "results" && questions.length > 0}
 		<h3 class="title" tabindex="-1" bind:this={resultsHeading}>{m.quiz_results_title()}</h3>
+		<p class="caption text-ink-2">{m.ai_accuracy()}</p>
 		{#if mode === "review" && current}
 			<p class="caption text-ink-2" data-testid="quiz-review-note">{m.quiz_review_note()}</p>
 		{:else if mode === "again"}
@@ -490,7 +529,7 @@ const REASONS: Record<
 						<p>{m.quiz_the_answer()} <strong><bdi>{question.options[question.answer]}</bdi></strong></p>
 					{/if}
 					<p class="caption text-ink-2">{m.quiz_proof()}</p>
-					<blockquote dir="auto" data-testid="quiz-proof">{question.evidence}</blockquote>
+					<blockquote dir="auto" data-testid="quiz-proof" data-ai-source="quote">{question.evidence}</blockquote>
 					{#if at}
 						<button type="button" class="text-button" onclick={() => leave(() => onjump(at))}>{m.quiz_jump()}</button>
 					{/if}
@@ -537,7 +576,7 @@ const REASONS: Record<
  gap:var(--spacing-s-3);
  align-content:start;
 }
-.quiz p,.quiz h3{margin:0;}
+.quiz p,.quiz h3,.quiz h4{margin:0;}
 .quiz > p{max-width:52ch;}
 h3:focus-visible {
 		outline: 3px solid var(--color-accent-ink);

@@ -19,6 +19,7 @@ import Tooltip from "#lib/Tooltip.svelte";
 import { trackEvent } from "#lib/telemetry.ts";
 import PracticeStrip from "#lib/training/course/PracticeStrip.svelte";
 import { catchUpPlace } from "../ai/catch-up.ts";
+import { withdrawAiPermission } from "../ai/client.ts";
 import { quizLanguage } from "../ai/passage-text.ts";
 import { loadAiHidden, saveAiHidden } from "../ai/prefs.ts";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
@@ -354,7 +355,10 @@ function setCheckOffered(on: boolean) {
 
 function setAiHidden(hidden: boolean) {
 	aiHidden = hidden;
-	if (hidden) reminderAt = undefined;
+	if (hidden) {
+		reminderAt = undefined;
+		void withdrawAiPermission("all");
+	}
 	saveAiHidden(deviceStorage(), hidden);
 }
 

@@ -9,6 +9,8 @@ import { env } from "cloudflare:workers";
 import {
 	AI_HOSTS,
 	AI_MAX_TEXT_CHARS,
+	AI_NOTICE_VERSION,
+	AI_REMINDER_HOSTS,
 	NO_STORAGE_PROVIDER,
 	quizRequest,
 	TURNSTILE_ACTION,
@@ -35,6 +37,7 @@ const PRICES = {
 };
 /** What the Worker asks of OpenRouter: no storage, and only the hosts the policy names. */
 const PROVIDER = { ...NO_STORAGE_PROVIDER, only: AI_HOSTS };
+const REMINDER_PROVIDER = { ...NO_STORAGE_PROVIDER, only: AI_REMINDER_HOSTS };
 const NOW = Date.UTC(2026, 11, 9, 12, 0, 0);
 const DAY_RESET = Date.UTC(2026, 11, 10, 0, 0, 0);
 const PERIOD_END = Date.UTC(2027, 0, 9, 12, 0, 0);
@@ -203,13 +206,23 @@ async function signIn(email: string, withPlus = true) {
 	const res = await call("/api/auth/verify", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ email, code, surface: "web" }),
+		body: JSON.stringify({ email, code, surface: "web", adult: true }),
 	});
 	const cookie = res.headers.get("set-cookie")?.split(";")[0] ?? "";
 	const session = await requireSession(
 		new Request(`${SITE}/api/plan`, { headers: { cookie } }),
 	);
 	if (!session) throw new Error("sign-in failed");
+	await env.DB.batch([
+		env.DB.prepare(
+			`INSERT INTO ai_permissions (account_id, kind, state, notice_version, changed_at)
+			 VALUES (?1, 'quiz', 'granted', ?2, ?3)`,
+		).bind(session.account.id, AI_NOTICE_VERSION.quiz, NOW),
+		env.DB.prepare(
+			`INSERT INTO ai_permissions (account_id, kind, state, notice_version, changed_at)
+			 VALUES (?1, 'reminder', 'granted', ?2, ?3)`,
+		).bind(session.account.id, AI_NOTICE_VERSION.reminder, NOW),
+	]);
 	if (withPlus) {
 		await env.DB.prepare(
 			`INSERT INTO billing_entitlements (account_id, plan, status, provider, period_end, first_active_at, as_of)
@@ -639,7 +652,7 @@ describe("POST /api/ai/reminder", () => {
 		expect((await quiz(cookie)).status).toBe(429);
 		expect(chats).toHaveLength(1);
 		expect(chats[0]?.url).toBe(CHAT);
-		expect(chats[0]?.body.provider).toEqual(PROVIDER);
+		expect(chats[0]?.body.provider).toEqual(REMINDER_PROVIDER);
 		expect(chats[0]?.body.messages).toEqual([
 			{ role: "system", content: expect.not.stringContaining("SPOILER_MARK") },
 			{ role: "user", content: passage },
@@ -737,6 +750,8 @@ describe("POST /api/ai/quiz: a quiz", () => {
 			period: "month",
 			resetsAt: PERIOD_END,
 			state: "on",
+			adult: true,
+			permission: true,
 		});
 
 		expect(chats).toHaveLength(1);
@@ -786,6 +801,8 @@ describe("POST /api/ai/quiz: a quiz", () => {
 			period: "month",
 			resetsAt: PERIOD_END,
 			state: "on",
+			adult: true,
+			permission: true,
 		});
 		expect(aiEvents().at(-1)).toEqual({
 			kind: "quiz",
@@ -1291,6 +1308,8 @@ describe("GET /api/ai/usage", () => {
 			period: "day",
 			resetsAt: DAY_RESET,
 			state: "on",
+			adult: true,
+			permission: true,
 		});
 	});
 
@@ -1508,6 +1527,8 @@ describe("free Accounts: daily limits, midnight reset, concurrency and refunds (
 			period: "day",
 			resetsAt: DAY_RESET,
 			state: "on",
+			adult: true,
+			permission: true,
 		});
 
 		// At 00:00:00.000 UTC exactly: fresh day, 3 uses available.
@@ -1518,6 +1539,8 @@ describe("free Accounts: daily limits, midnight reset, concurrency and refunds (
 			period: "day",
 			resetsAt: DAY_RESET + 86_400_000,
 			state: "on",
+			adult: true,
+			permission: true,
 		});
 		const nextDay = await quiz(cookie);
 		expect(nextDay.status).toBe(200);
@@ -1959,6 +1982,8 @@ describe("plan changes mid-day and mid-month (ticket 159)", () => {
 			period: "month",
 			resetsAt: PERIOD_END,
 			state: "on",
+			adult: true,
+			permission: true,
 		});
 		const fourth = await quiz(cookie);
 		expect(fourth.status).toBe(200);
@@ -1988,6 +2013,8 @@ describe("plan changes mid-day and mid-month (ticket 159)", () => {
 			period: "day",
 			resetsAt: DAY_RESET,
 			state: "on",
+			adult: true,
+			permission: true,
 		});
 		for (let i = 0; i < 3; i++) expect((await quiz(cookie)).status).toBe(200);
 		expect((await quiz(cookie)).status).toBe(429);
@@ -2018,6 +2045,8 @@ describe("plan changes mid-day and mid-month (ticket 159)", () => {
 			period: "day",
 			resetsAt: DAY_RESET,
 			state: "on",
+			adult: true,
+			permission: true,
 		});
 		// One left today, then refused until 00:00 UTC.
 		expect((await quiz(cookie)).status).toBe(200);

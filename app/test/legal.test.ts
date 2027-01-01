@@ -212,8 +212,6 @@ describe("the processor table", () => {
 			"buttondown",
 			"cloudflare",
 			"doubleword",
-			"google",
-			"inceptron",
 			"modal",
 			"openrouter",
 			"polar",
@@ -251,16 +249,20 @@ describe("the processor table", () => {
 		}
 	});
 
-	it("names every company that may run the AI model, and the Worker uses no other", () => {
+	it("names every company that may run the Quiz me AI model, and leaves Inceptron and Catch me up out", () => {
 		const names: Record<(typeof AI_HOSTS)[number], string> = {
 			doubleword: "Doubleword",
-			inceptron: "Inceptron",
-			"google-vertex": "Google Cloud",
 		};
 		const rows = PROCESSORS.map((p) => p.name);
+		expect(AI_HOSTS).toEqual(["doubleword"]);
 		for (const host of AI_HOSTS) {
 			expect(rows).toContain(names[host]);
 			expect(text("privacy_ai_text")).toContain(names[host]);
+		}
+		for (const [key, value] of legalCopy()) {
+			expect(value, key).not.toMatch(/inceptron/i);
+			expect(value, key).not.toMatch(/catch me up/i);
+			expect(value, key).not.toMatch(/google cloud/i);
 		}
 	});
 
@@ -333,11 +335,16 @@ describe("the tables have a message behind every cell", () => {
 	it("keeps the drafted retention periods", () => {
 		expect(text("privacy_keep_codes_kept")).toMatch(/10 minutes/);
 		expect(text("privacy_keep_sessions_kept")).toMatch(/1 year/);
-		expect(text("privacy_keep_unpaid_data")).toMatch(/never paid or used AI/);
+		expect(text("privacy_keep_unpaid_data")).toMatch(
+			/never had Plus and never used AI/,
+		);
 		expect(text("privacy_keep_unpaid_kept")).toMatch(/7 days/);
 		expect(text("privacy_keep_free_kept")).toMatch(/12 months/);
+		expect(text("privacy_keep_ended_data")).toMatch(/Plus trial/);
 		expect(text("privacy_keep_ended_kept")).toMatch(/30 days/);
 		expect(text("privacy_keep_ended_kept")).toMatch(/Account stays as a free/);
+		expect(RETENTION_ROWS).toContain("ai_permission");
+		expect(text("privacy_keep_ai_permission_data")).toMatch(/notice version/i);
 	});
 
 	it("names what sign-in and checkout keep (ticket 99)", () => {
@@ -441,17 +448,29 @@ describe("the terms follow the ticket 56 draft", () => {
 		expect(plusFigures().launchEnds).toMatch(/UTC$/);
 	});
 
-	it("says the free and Plus AI limits, the Free Pledge sentence for Quiz me, and that AI can be wrong (tickets 119, 159)", () => {
+	it("says the free and Plus AI limits, the Free Pledge sentence for Quiz me, and the accuracy line (tickets 119, 159, 160)", () => {
 		expect(text("terms_pledge_ai")).toMatch(/stays free/);
 		expect(text("terms_pledge_ai")).toMatch(/\{freeQuizzes\}/);
 		expect(text("terms_pledge_ai")).toMatch(/may change/);
 		expect(text("terms_pledge_ai")).toMatch(/pause until next month/);
 		expect(text("terms_plus_ai")).toMatch(/\{freeQuizzes\}/);
-		expect(text("terms_plus_ai")).toMatch(/\{quizzes\} uses a month/);
+		expect(text("terms_plus_ai")).toMatch(/\{quizzes\} quizzes a month/);
 		expect(text("terms_plus_ai")).toMatch(/no daily limit/);
 		expect(text("terms_plus_ai")).toMatch(/pause until next month/);
-		expect(text("terms_plus_ai")).toMatch(/AI can be wrong/);
+		expect(text("terms_plus_ai")).toContain(
+			"AI isn't always accurate. Double-check anything important.",
+		);
 		expect(text("terms_plus_ai")).not.toMatch(/Catch me up/i);
+		expect(text("terms_reading_text")).toMatch(/OpenRouter/);
+		expect(text("terms_reading_text")).toMatch(/Doubleword/);
+		expect(text("terms_reading_text")).toContain(
+			"Only send text you're allowed to share",
+		);
+		// Privacy Policy tells only what is true: no "EU only", no "nothing is kept".
+		const privacyAi = text("privacy_ai_text");
+		expect(privacyAi).not.toMatch(/none of them keeps/i);
+		expect(privacyAi).toMatch(/flagged material/i);
+		expect(privacyAi).toMatch(/outside Europe/i);
 	});
 
 	it("keeps /plus, the Terms, Privacy Policy, Android Data safety and /swiftread-alternative aligned on free AI uses (ticket 159)", () => {
@@ -478,9 +497,9 @@ describe("the terms follow the ticket 56 draft", () => {
 		}
 	});
 
-	it("keeps the 14-day refund, 18+ for Plus, Delaware law and the controller", () => {
+	it("keeps the 14-day refund, 18+ for Accounts, Delaware law and the controller", () => {
 		expect(joined("terms_plus")).toMatch(/14 days/);
-		expect(joined("terms_accounts")).toMatch(/18 or over/);
+		expect(joined("terms_accounts")).toMatch(/18 or older/);
 		expect(joined("terms_law")).toMatch(/Delaware/);
 		expect(joined("terms_law")).toMatch(/consumer protections/);
 		expect(terms).toContain("SamDev LLC");

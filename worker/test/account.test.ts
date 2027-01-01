@@ -104,7 +104,7 @@ async function signIn(email: string) {
 	const res = await call("/api/auth/verify", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ email, code, surface: "web" }),
+		body: JSON.stringify({ email, code, surface: "web", adult: true }),
 	});
 	const cookie = res.headers.get("set-cookie")?.split(";")[0] ?? "";
 	const session = await requireSession(

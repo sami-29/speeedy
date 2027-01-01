@@ -4,10 +4,14 @@ import {
 	AI_KINDS,
 	AI_LANGUAGES,
 	AI_MAX_TEXT_CHARS,
+	AI_NOTICE_VERSION,
+	AI_PROVENANCE_SCHEMA,
+	AI_REMINDER_HOSTS,
 	type AiEffort,
 	type AiErrorCode,
 	type AiKind,
 	type AiOutcome,
+	type AiProvenance,
 	type AiRequest,
 	type AiState,
 	type AiUsage,
@@ -32,7 +36,7 @@ import {
 import { clock, requireSession } from "./auth";
 import { entitlementOf, entitlementSnapshot } from "./billing/entitlement";
 import { monthlyPeriodKey, periodResetsAt } from "./billing/monthly-period";
-import { readCapped } from "./body";
+import { readCapped, readJson } from "./body";
 import { sendMail } from "./mail";
 import { json, notFound } from "./respond";
 import { refuseCrossSite } from "./same-site";
@@ -313,6 +317,47 @@ function windowFor(
 /** An action counts while it is used, or pending with its lease still running. */
 const COUNTS = `(state = 'used' OR (state = 'pending' AND lease_until > ?3))`;
 
+/** Reads the Account's 18+ confirmation and current-notice AI permission for `kind`. */
+async function readAgeAndPermission(
+	env: AiEnv,
+	accountId: string,
+	kind: AiKind,
+): Promise<{ adult: boolean; permission: boolean }> {
+	const row = await env.DB.prepare(
+		`SELECT a.adult_at, p.state, p.notice_version
+		 FROM auth_accounts a
+		 LEFT JOIN ai_permissions p ON p.account_id = a.id AND p.kind = ?2
+		 WHERE a.id = ?1`,
+	)
+		.bind(accountId, kind)
+		.first<{
+			adult_at: number | null;
+			state: string | null;
+			notice_version: string | null;
+		}>();
+	return {
+		adult: row !== null && row.adult_at !== null,
+		permission:
+			row?.state === "granted" &&
+			row.notice_version === AI_NOTICE_VERSION[kind],
+	};
+}
+
+async function checkAgeAndPermission(
+	env: AiEnv,
+	accountId: string,
+	kind: AiKind,
+): Promise<"adult_required" | "ai_consent_required" | null> {
+	const { adult, permission } = await readAgeAndPermission(
+		env,
+		accountId,
+		kind,
+	);
+	if (!adult) return "adult_required";
+	if (!permission) return "ai_consent_required";
+	return null;
+}
+
 async function usageFor(
 	env: AiEnv,
 	accountId: string,
@@ -324,26 +369,31 @@ async function usageFor(
 	);
 	const account = entitlement ? { entitlement } : null;
 	const win = windowFor(periodEnd, account, now);
-	const row =
+	const [row, state, gate] = await Promise.all([
 		win.period === "day"
-			? await env.DB.prepare(
+			? env.DB.prepare(
 					`SELECT COUNT(*) AS used FROM ai_actions
 					 WHERE account_id = ?1 AND created_at >= ?2 AND created_at < ?4 AND ${COUNTS}`,
 				)
 					.bind(accountId, win.start, now, win.end)
 					.first<{ used: number }>()
-			: await env.DB.prepare(
+			: env.DB.prepare(
 					`SELECT COUNT(*) AS used FROM ai_actions
 					 WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}`,
 				)
 					.bind(accountId, win.key, now)
-					.first<{ used: number }>();
+					.first<{ used: number }>(),
+		stateOf(env, account, now, kind),
+		readAgeAndPermission(env, accountId, kind ?? "quiz"),
+	]);
 	return {
 		used: row?.used ?? 0,
 		limit: win.limit,
 		period: win.period,
 		resetsAt: win.resetsAt,
-		state: await stateOf(env, account, now, kind),
+		state,
+		adult: gate.adult,
+		permission: gate.permission,
 	};
 }
 
@@ -700,6 +750,8 @@ async function runTask<Answer>(
 	const account = entitlement ? { entitlement } : null;
 	if (!hasFeature(account, AI_FEATURE[task.kind]))
 		return refuse("plus_required");
+	const gateRefusal = await checkAgeAndPermission(env, accountId, task.kind);
+	if (gateRefusal) return refuse(gateRefusal);
 	const plan = planSnapshot(account).plan;
 	const capture = (outcome: AiOutcome) =>
 		events.capture("ai_action", { kind: task.kind, plan, outcome });
@@ -726,10 +778,21 @@ async function runTask<Answer>(
 	let sent = false;
 	try {
 		for (let attempt = 1; attempt <= 2; attempt++) {
-			if (attempt > 1 && !(await aiSwitchedOn(env, task.kind))) {
-				await action.giveBack(sent);
-				capture("disabled");
-				return refuse("ai_unavailable");
+			if (attempt > 1) {
+				if (!(await aiSwitchedOn(env, task.kind))) {
+					await action.giveBack(sent);
+					capture("disabled");
+					return refuse("ai_unavailable");
+				}
+				const retryRefusal = await checkAgeAndPermission(
+					env,
+					accountId,
+					task.kind,
+				);
+				if (retryRefusal) {
+					await action.giveBack(sent);
+					return refuse(retryRefusal);
+				}
 			}
 			const left = aiTiming.totalMs - (Date.now() - started);
 			if (attempt > 1 && left < aiTiming.minRetryMs) break;
@@ -793,9 +856,22 @@ async function runTask<Answer>(
 					capture("timeout");
 					return refuse("ai_timeout");
 				}
+				const provenance: AiProvenance = {
+					schema: AI_PROVENANCE_SCHEMA,
+					aiGenerated: true,
+					kind: task.kind,
+					generator: "speeedy",
+					model: task.request.model,
+					generatedAt: new Date(attemptAt).toISOString(),
+					generatedFields:
+						task.kind === "quiz"
+							? ["questions.q", "questions.options"]
+							: ["reminder"],
+					quotedFields: task.kind === "quiz" ? ["questions.evidence"] : [],
+				};
 				const response = json(
 					200,
-					{ ...answer, usage },
+					{ ...answer, provenance, usage },
 					{ "set-cookie": signedIn.cookie },
 				);
 				response.headers.set("x-content-type-options", "nosniff");
@@ -815,7 +891,7 @@ const quizTask = (
 	{ model, effort, prices }: ModelSettings,
 	passage: string,
 	language: string,
-): Task<Omit<QuizAnswer, "usage">> => ({
+): Task<Omit<QuizAnswer, "usage" | "provenance">> => ({
 	kind: "quiz",
 	request: quizRequest({ model, passage, language, effort }),
 	prices,
@@ -853,6 +929,12 @@ async function generate(
 		capture("disabled");
 		return refuse("ai_unavailable");
 	}
+	const gateRefusal = await checkAgeAndPermission(
+		env,
+		signedIn.account.id,
+		kind,
+	);
+	if (gateRefusal) return refuse(gateRefusal);
 	// Short per-address limit: the IP is the limiter's key only and is never stored or forwarded.
 	const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
 	if (!(await env.AI_LIMITER.limit({ key: ip })).success) {
@@ -891,7 +973,10 @@ async function generate(
 	}
 
 	const settings = settingsOf(env, kind);
-	const task: Task<Omit<QuizAnswer, "usage"> | Omit<ReminderAnswer, "usage">> =
+	const task: Task<
+		| Omit<QuizAnswer, "usage" | "provenance">
+		| Omit<ReminderAnswer, "usage" | "provenance">
+	> =
 		kind === "quiz"
 			? quizTask(settings, passage, language)
 			: {
@@ -905,12 +990,115 @@ async function generate(
 					prices: settings.prices,
 					check: (content) => checkReminder(content, passage),
 				};
-	// Only the hosts the Privacy Policy names.
+	// Only the hosts cleared for this kind (Doubleword for Quiz me; Catch me up stays off).
 	task.request = {
 		...task.request,
-		provider: { ...task.request.provider, only: AI_HOSTS },
+		provider: {
+			...task.request.provider,
+			only: kind === "quiz" ? AI_HOSTS : AI_REMINDER_HOSTS,
+		},
 	};
 	return runTask(env, events, signedIn, request.signal, task);
+}
+
+/**
+ * `POST /api/ai/permission`: records or withdraws per-Account, per-feature permission to
+ * send passages to the AI service (never any passage). Also accepts `adult: true` so an
+ * existing Account without an 18+ tick can confirm once where it first matters.
+ */
+async function setPermission(request: Request, env: AiEnv): Promise<Response> {
+	const refused = refuseCrossSite(request);
+	if (refused) return refused;
+	const signedIn = await requireSession(request);
+	if (!signedIn) return refuse("signed_out");
+	const body = (await readJson(request, 1024)) as
+		| {
+				kind?: unknown;
+				state?: unknown;
+				noticeVersion?: unknown;
+				adult?: unknown;
+		  }
+		| undefined;
+	const state = body?.state;
+	const now = clock.now();
+	const accountId = signedIn.account.id;
+	if (state === "withdrawn") {
+		const rawKind = body?.kind;
+		if (rawKind === undefined || rawKind === "all") {
+			await env.DB.prepare(
+				"UPDATE ai_permissions SET state = 'withdrawn', changed_at = ?2 WHERE account_id = ?1 AND state = 'granted'",
+			)
+				.bind(accountId, now)
+				.run();
+			return json(
+				200,
+				{ ok: true, state: "withdrawn", changedAt: now },
+				{ "set-cookie": signedIn.cookie },
+			);
+		}
+		const kind = AI_KINDS.find((each) => each === rawKind);
+		if (!kind) return refuse("bad_request");
+		await env.DB.prepare(
+			"UPDATE ai_permissions SET state = 'withdrawn', changed_at = ?3 WHERE account_id = ?1 AND kind = ?2 AND state = 'granted'",
+		)
+			.bind(accountId, kind, now)
+			.run();
+		return json(
+			200,
+			{ ok: true, kind, state: "withdrawn", changedAt: now },
+			{ "set-cookie": signedIn.cookie },
+		);
+	}
+	if (state !== "granted") return refuse("bad_request");
+	const kind = AI_KINDS.find((each) => each === body?.kind);
+	const noticeVersion = body?.noticeVersion;
+	const adult = body?.adult;
+	if (
+		!kind ||
+		typeof noticeVersion !== "string" ||
+		noticeVersion !== AI_NOTICE_VERSION[kind] ||
+		(adult !== undefined && typeof adult !== "boolean")
+	)
+		return refuse("bad_request");
+	if (adult !== true) {
+		const row = await env.DB.prepare(
+			"SELECT adult_at FROM auth_accounts WHERE id = ?1",
+		)
+			.bind(accountId)
+			.first<{ adult_at: number | null }>();
+		if (!row || row.adult_at === null) return refuse("adult_required");
+	}
+	const statements: D1PreparedStatement[] = [];
+	if (adult === true) {
+		statements.push(
+			env.DB.prepare(
+				"UPDATE auth_accounts SET adult_at = ?2 WHERE id = ?1 AND adult_at IS NULL",
+			).bind(accountId, now),
+		);
+	}
+	statements.push(
+		env.DB.prepare(
+			`INSERT INTO ai_permissions (account_id, kind, state, notice_version, changed_at)
+			 VALUES (?1, ?2, 'granted', ?3, ?4)
+			 ON CONFLICT (account_id, kind) DO UPDATE SET
+			   state = 'granted',
+			   notice_version = excluded.notice_version,
+			   changed_at = excluded.changed_at`,
+		).bind(accountId, kind, noticeVersion, now),
+	);
+	await env.DB.batch(statements);
+	return json(
+		200,
+		{
+			ok: true,
+			kind,
+			state: "granted",
+			noticeVersion,
+			changedAt: now,
+			adult: true,
+		},
+		{ "set-cookie": signedIn.cookie },
+	);
 }
 
 /** `GET /api/ai/usage`: the current period's AI actions, the limit, when it resets, and AI's state. */
@@ -944,6 +1132,10 @@ export async function handleAi(
 		return request.method === "GET"
 			? usage(request, env)
 			: json(405, { error: "method_not_allowed" }, { allow: "GET" });
+	if (action === "permission")
+		return request.method === "POST"
+			? setPermission(request, env)
+			: json(405, { error: "method_not_allowed" }, { allow: "POST" });
 	const kind = AI_KINDS.find((each) => each === action);
 	if (kind) {
 		if (request.method !== "POST")

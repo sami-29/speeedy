@@ -12,11 +12,15 @@ import { visitContext } from "#lib/visit.ts";
 
 // Sign-in by emailed code, shared by checkout and the account page (ticket 47). Step one
 // sends the code once Cloudflare's challenge has passed; step two signs this browser in.
-let { onSignedIn }: { onSignedIn: () => void } = $props();
+let {
+	onSignedIn,
+	askAdult = true,
+}: { onSignedIn: () => void; askAdult?: boolean } = $props();
 const uid = $props.id();
 
 let step = $state<"email" | "code">("email");
 let email = $state("");
+let adult = $state(false);
 let code = $state("");
 let busy = $state(false);
 let token = $state<string | null>(null);
@@ -60,6 +64,10 @@ const VERIFY_PROBLEMS: Record<
 	() => string
 > = {
 	wrong_code: m.account_sign_in_wrong_code,
+	adult_required: () =>
+		askAdult
+			? m.account_sign_in_adult_required()
+			: m.account_delete_not_found(),
 	rate_limited: m.account_sign_in_rate_limited,
 	invalid: m.account_sign_in_invalid_code,
 	failed: m.account_sign_in_failed,
@@ -75,7 +83,7 @@ function focusIsHere(): boolean {
 
 async function send(event: SubmitEvent) {
 	event.preventDefault();
-	if (busy || !token) return;
+	if (busy || !token || (askAdult && !adult)) return;
 	busy = true;
 	problem = null;
 	const result = await sendCode(email.trim(), token, fetch);
@@ -101,6 +109,7 @@ async function verify(event: SubmitEvent) {
 		code.trim(),
 		visitContext().surface,
 		fetch,
+		askAdult ? adult : undefined,
 	);
 	busy = false;
 	if (result === "signed_in") {
@@ -139,6 +148,17 @@ async function startOver() {
 				bind:value={email}
 			/>
 		</div>
+		{#if askAdult}
+			<label class="check" for="{uid}-adult">
+				<input
+					id="{uid}-adult"
+					type="checkbox"
+					required
+					bind:checked={adult}
+				/>
+				<span>{m.account_checkout_adult()}</span>
+			</label>
+		{/if}
 		<div class="field">
 			<p class="caption muted">{m.account_sign_in_challenge()}</p>
 			<div class="challenge" bind:this={challengeBox}></div>
@@ -148,8 +168,8 @@ async function startOver() {
 				<p class="caption muted">{m.account_sign_in_challenge_wait()}</p>
 			{/if}
 		</div>
-		<!-- Disabled until the challenge passes: a code is sent only with its token. -->
-		<button class="button-primary action" type="submit" disabled={busy || !token}>
+		<!-- Disabled until 18+ is ticked and the challenge passes: a code is sent only with its token. -->
+		<button class="button-primary action" type="submit" disabled={busy || !token || (askAdult && !adult)}>
 			{busy ? m.account_sign_in_sending() : m.account_sign_in_send()}
 		</button>
 	</form>
@@ -218,6 +238,18 @@ async function startOver() {
 	.field {
 		display: grid;
 		gap: 4px;
+	}
+	.check {
+		display: flex;
+		align-items: center;
+		gap: var(--spacing-s-1);
+		min-height: 44px;
+		cursor: pointer;
+	}
+	.check input {
+		width: 24px;
+		height: 24px;
+		margin: 0;
 	}
 	.input {
 		min-width: 0;

@@ -20,8 +20,6 @@ const PLUS_ONLY_PROCESSORS = new Set([
 	"polar",
 	"openrouter",
 	"doubleword",
-	"inceptron",
-	"google",
 ]);
 /**
  * Data that exists only once Plus or free AI uses are live. Sign-in's codes, sessions and
@@ -34,6 +32,7 @@ const PLUS_ONLY_RETENTION = new Set<RetentionRow>([
 	"deleted",
 	"payments",
 	"alerts",
+	"ai_permission",
 	"ai",
 ]);
 /** Declared only once the Android app has sign-in and Sync (ticket 96). */

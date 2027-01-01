@@ -60,6 +60,7 @@ export async function sendCode(
 export type VerifyResult =
 	| "signed_in"
 	| "wrong_code"
+	| "adult_required"
 	| "rate_limited"
 	| "invalid"
 	| "failed";
@@ -70,22 +71,24 @@ export async function verifyCode(
 	code: string,
 	surface: Surface,
 	fetcher: typeof fetch = fetch,
+	adult?: boolean,
 ): Promise<VerifyResult> {
-	const response = await post(
-		"/api/auth/verify",
-		{ email, code, surface },
-		fetcher,
-	);
+	const payload = adult
+		? { email, code, surface, adult: true }
+		: { email, code, surface };
+	const response = await post("/api/auth/verify", payload, fetcher);
 	if (!response) return "failed";
 	if (response.status === 200) {
 		signedInChanged();
 		return "signed_in";
 	}
 	if (response.status === 429) return "rate_limited";
-	if (response.status === 400)
-		return (await errorOf(response)) === "wrong_code"
-			? "wrong_code"
-			: "invalid";
+	if (response.status === 400) {
+		const code = await errorOf(response);
+		if (code === "wrong_code") return "wrong_code";
+		if (code === "adult_required") return "adult_required";
+		return "invalid";
+	}
 	return "failed";
 }
 

@@ -642,33 +642,49 @@ async function verify(request: Request, env: Env): Promise<Response> {
 	if (!(await env.VERIFY_LIMITER.limit({ key: ipOf(request) })).success)
 		return json(429, { error: "rate_limited" });
 	const body = (await readJson(request, MAX_BODY_BYTES)) as
-		| { email?: unknown; code?: unknown; surface?: unknown }
+		| { email?: unknown; code?: unknown; surface?: unknown; adult?: unknown }
 		| undefined;
 	const email = emailAddress(body?.email)?.toLowerCase();
 	const code = body?.code;
 	const surface = body?.surface;
+	const adult = body?.adult;
 	if (
 		!email ||
 		typeof code !== "string" ||
 		!CODE.test(code) ||
-		!SURFACES.includes(surface as Surface)
+		!SURFACES.includes(surface as Surface) ||
+		(adult !== undefined && typeof adult !== "boolean")
 	)
 		return json(400, { error: "invalid_request" });
 	const now = clock.now();
 	if (!(await claimCode(env, await keyed(env, email), code, now)))
 		return json(400, { error: "wrong_code" });
 	const token = newToken();
-	// One batch is one transaction: the sweep cannot delete the Account between the two.
-	await env.DB.batch([
-		env.DB.prepare(
-			`INSERT INTO auth_accounts (id, email, created_at) VALUES (?1, ?2, ?3)
-			 ON CONFLICT (email) DO NOTHING`,
-		).bind(crypto.randomUUID(), email, now),
-		env.DB.prepare(
-			`INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface)
-			 SELECT ?1, id, ?3, ?3, ?4 FROM auth_accounts WHERE email = ?2`,
-		).bind(await sessionId(token), email, now, surface),
-	]);
+	if (adult === true) {
+		// One batch is one transaction: the sweep cannot delete the Account between the two.
+		// Keeps the date of the first 18+ confirmation if the Account already had one.
+		await env.DB.batch([
+			env.DB.prepare(
+				`INSERT INTO auth_accounts (id, email, created_at, adult_at) VALUES (?1, ?2, ?3, ?3)
+				 ON CONFLICT (email) DO UPDATE SET adult_at = COALESCE(auth_accounts.adult_at, excluded.adult_at)`,
+			).bind(crypto.randomUUID(), email, now),
+			env.DB.prepare(
+				`INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface)
+				 SELECT ?1, id, ?3, ?3, ?4 FROM auth_accounts WHERE email = ?2`,
+			).bind(await sessionId(token), email, now, surface),
+		]);
+		return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
+	}
+	// Existing Accounts may still sign in without ticking 18+ again (e.g. on /account/delete
+	// or from an older tab); creating a new Account requires `adult: true`.
+	const inserted = await env.DB.prepare(
+		`INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface)
+		 SELECT ?1, id, ?3, ?3, ?4 FROM auth_accounts WHERE email = ?2
+		 RETURNING id`,
+	)
+		.bind(await sessionId(token), email, now, surface)
+		.first<{ id: string }>();
+	if (!inserted) return json(400, { error: "adult_required" });
 	return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
 }
 

@@ -150,6 +150,7 @@ async function signedIn(): Promise<{
 		email,
 		code,
 		surface: "web",
+		adult: true,
 	});
 	const cookie = (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
 	const session = await requireSession(
