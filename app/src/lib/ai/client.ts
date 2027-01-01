@@ -1,9 +1,12 @@
 import {
 	AI_MAX_TEXT_CHARS,
+	AI_PERIODS,
 	AI_QUIZ_PATH,
 	AI_REMINDER_PATH,
 	AI_USAGE_PATH,
 	type AiErrorCode,
+	type AiKind,
+	type AiPeriod,
 	type AiState,
 	type AiUsage,
 	isAiErrorCode,
@@ -60,11 +63,18 @@ const count = (value: unknown): value is number =>
 
 function readUsage(body: unknown): AiUsage | undefined {
 	if (!isRecord(body)) return undefined;
-	const { used, limit, resetsAt, state } = body;
+	const { used, limit, period, resetsAt, state } = body;
 	if (!count(used) || !count(limit)) return undefined;
+	if (!AI_PERIODS.includes(period as AiPeriod)) return undefined;
 	if (resetsAt !== null && !count(resetsAt)) return undefined;
 	if (!STATES.includes(state as AiState)) return undefined;
-	return { used, limit, resetsAt, state: state as AiState };
+	return {
+		used,
+		limit,
+		period: period as AiPeriod,
+		resetsAt,
+		state: state as AiState,
+	};
 }
 
 /** A question as the Worker sends it and the cache keeps it, or nothing when it is not one. */
@@ -99,14 +109,16 @@ function readQuiz(body: unknown): QuizAnswer | undefined {
 }
 
 /**
- * This month's AI actions and whether AI is on. It sends nothing the reader wrote, so it may
- * run before they have said yes.
+ * The current period's AI actions and whether AI is on. It sends nothing the reader wrote,
+ * so it may run before they have said yes.
  */
 export function readAiUsage(
 	fetcher: typeof fetch = fetch,
 	signal?: AbortSignal,
+	kind?: AiKind,
 ): Promise<Outcome<AiUsage>> {
-	return ask(fetcher, AI_USAGE_PATH, { signal }, readUsage);
+	const path = kind ? `${AI_USAGE_PATH}?kind=${kind}` : AI_USAGE_PATH;
+	return ask(fetcher, path, { signal }, readUsage);
 }
 
 type Input = { passage: string; language: string };
@@ -170,6 +182,19 @@ const date = new Intl.DateTimeFormat("en-GB", {
 export function resetDate(resetsAt: number | null): string | undefined {
 	if (resetsAt === null || !Number.isFinite(resetsAt)) return undefined;
 	return date.format(resetsAt);
+}
+
+/** The daily reset time (00:00 UTC), formatted in the reader's own local time zone. */
+export function resetTime(
+	resetsAt: number | null,
+	locale?: string,
+	timeZone?: string,
+): string | undefined {
+	if (resetsAt === null || !Number.isFinite(resetsAt)) return undefined;
+	return new Intl.DateTimeFormat(locale, {
+		timeStyle: "short",
+		...(timeZone ? { timeZone } : {}),
+	}).format(resetsAt);
 }
 
 /** What the counter allows: ready to use, or why not. */

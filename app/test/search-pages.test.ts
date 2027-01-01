@@ -326,12 +326,20 @@ describe("/swiftread-alternative", () => {
 
 	it("names what isn't out yet only in the section that says so", () => {
 		expect(messages.swiftread_next_intro).toMatch(/aren't out yet/);
-		for (const word of [/extension/i, /Android/, /\bAI\b/]) {
+		for (const word of [/extension/i, /Android/, /summaries/i]) {
 			expect(nextCopy).toMatch(word);
 			for (const [key, value] of copyOf("swiftread"))
 				if (!key.startsWith("swiftread_next_"))
 					expect(value, key).not.toMatch(word);
 		}
+	});
+
+	it("matches the free and Plus Quiz me limits without mentioning Catch me up", () => {
+		expect(messages.swiftread_free_quiz).toMatch(/\{freeQuizzes\}/);
+		expect(messages.swiftread_free_quiz).toMatch(/pause until next month/);
+		expect(messages.swiftread_free_plus_quiz).toMatch(/\{quizzes\}/);
+		expect(messages.swiftread_free_plus_quiz).toMatch(/no daily limit/);
+		expect(copy).not.toMatch(/Catch me up/i);
 	});
 
 	it("states the parser's real size limit", () => {

@@ -25,7 +25,7 @@ onMount(() => {
 });
 
 const rows = $derived(plusFeatures(figures));
-const free = freeFeatures();
+const free = $derived(freeFeatures(figures));
 </script>
 
 <Seo title={m.plus_title()} description={m.plus_description()} path="/plus" />

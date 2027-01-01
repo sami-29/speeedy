@@ -18,12 +18,14 @@ const FREE = {
 		serverVoices: false,
 		customThemes: false,
 		course: false,
-		aiReading: false,
+		aiReading: true,
+		aiCatchUp: false,
 	},
 	limits: {
 		voiceHoursPerMonth: 0,
 		syncBytes: 0,
 		syncDocumentBytes: 0,
+		aiActionsPerDay: 3,
 		aiActionsPerMonth: 0,
 	},
 };
@@ -35,12 +37,14 @@ const PLUS = {
 		customThemes: true,
 		course: true,
 		aiReading: true,
+		aiCatchUp: true,
 	},
 	limits: {
 		voiceHoursPerMonth: 20,
 		syncBytes: 1_000_000_000,
 		syncDocumentBytes: 100_000_000,
-		aiActionsPerMonth: 60,
+		aiActionsPerDay: 0,
+		aiActionsPerMonth: 300,
 	},
 };
 

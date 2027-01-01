@@ -11,13 +11,16 @@ import {
 	type AiRequest,
 	type AiState,
 	type AiUsage,
+	aiBudgetShare,
 	checkQuiz,
 	checkReminder,
 	type EntitlementAccount,
+	type Feature,
 	hasFeature,
 	isSessionLanguage,
 	limit,
 	OPENROUTER_EU_API,
+	planSnapshot,
 	QUIZ_MAX_TOKENS,
 	type QuizAnswer,
 	quizRequest,
@@ -71,13 +74,22 @@ const LEASE_MARGIN_MS = 20_000;
 const MAX_IN_FLIGHT = 2;
 const BURST_WINDOW_MS = 5 * 60 * 1000;
 const BURST_MAX = 10;
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** Rows older than this are cleared by the daily job: no period lasts that long. */
-const KEEP_ROWS_MS = 90 * 24 * 60 * 60 * 1000;
+const KEEP_ROWS_MS = 90 * DAY_MS;
 /** Room for the longest passage even if every character arrives escaped as `\uXXXX`. */
 const MAX_BODY_BYTES = AI_MAX_TEXT_CHARS * 6 + 4096;
 const MAX_ANSWER_BYTES = 256 * 1024;
-/** The FLAGS_KV key that switches AI on: the owner writes `on` there, and anything else is off. */
+/** The FLAGS_KV keys that switch AI on: `ai` plus each kind's own switch must say `on`. */
 const SWITCH_KEY = "ai";
+const KIND_SWITCH_KEY: Record<AiKind, string> = {
+	quiz: "ai_quiz",
+	reminder: "ai_reminder",
+};
+const AI_FEATURE: Record<AiKind, Feature> = {
+	quiz: "aiReading",
+	reminder: "aiCatchUp",
+};
 const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 const DEFAULT_BUDGET_USD = 20;
 const DEFAULT_PROMPT_USD_PER_MILLION = 0.18;
@@ -146,16 +158,23 @@ function estimateOf(body: AiRequest, prices: Prices): number {
 }
 
 /** What the smallest request costs: with less than this left, AI is paused. */
-function smallestEstimate(env: AiEnv): number {
+function smallestEstimate(
+	env: AiEnv,
+	account?: EntitlementAccount,
+	kind?: AiKind,
+): number {
 	const quiz = settingsOf(env, "quiz");
+	const quizMin = Math.ceil(QUIZ_MAX_TOKENS * quiz.prices.completion);
+	if (kind === "quiz") return quizMin;
 	const reminder = settingsOf(env, "reminder");
 	const thinking = reminder.effort === "low" ? THINKING_TOKENS : 0;
-	return Math.ceil(
-		Math.min(
-			QUIZ_MAX_TOKENS * quiz.prices.completion,
-			(REMINDER_MAX_TOKENS + thinking) * reminder.prices.completion,
-		),
+	const reminderMin = Math.ceil(
+		(REMINDER_MAX_TOKENS + thinking) * reminder.prices.completion,
 	);
+	if (kind === "reminder") return reminderMin;
+	if (account !== undefined && !hasFeature(account, "aiCatchUp"))
+		return quizMin;
+	return Math.min(quizMin, reminderMin);
 }
 
 const calendarMonth = (now: number) => new Date(now).toISOString().slice(0, 7);
@@ -185,25 +204,111 @@ function costOf(usage: unknown, prices: Prices, estimate: number): number {
 /** The answer for a refusal or failure: its code only, never a message, text or cause. */
 const refuse = (code: AiErrorCode) => json(AI_ERRORS[code], { error: code });
 
-export async function aiSwitchedOn(env: AiEnv): Promise<boolean> {
-	if (!env.OPENROUTER_API_KEY) return false;
+async function kvOn(env: AiEnv, key: string): Promise<boolean> {
 	try {
-		const value = await env.FLAGS_KV.get(SWITCH_KEY);
+		const value = await env.FLAGS_KV.get(key);
 		return value?.trim().toLowerCase() === "on";
 	} catch {
 		return false;
 	}
 }
 
-async function stateOf(env: AiEnv, now: number): Promise<AiState> {
-	if (!(await aiSwitchedOn(env))) return "off";
+export async function aiSwitchedOn(
+	env: AiEnv,
+	kind?: AiKind,
+): Promise<boolean> {
+	if (!env.OPENROUTER_API_KEY) return false;
+	if (!(await kvOn(env, SWITCH_KEY))) return false;
+	if (kind) return kvOn(env, KIND_SWITCH_KEY[kind]);
+	const [quiz, reminder] = await Promise.all([
+		kvOn(env, KIND_SWITCH_KEY.quiz),
+		kvOn(env, KIND_SWITCH_KEY.reminder),
+	]);
+	return quiz || reminder;
+}
+
+async function totalBudgetPaused(env: AiEnv, now: number): Promise<boolean> {
 	const row = await env.DB.prepare(
 		"SELECT used_microdollars FROM ai_global_budget WHERE month = ?1",
 	)
 		.bind(calendarMonth(now))
 		.first<{ used_microdollars: number }>();
+	return (row?.used_microdollars ?? 0) + smallestEstimate(env) > budgetCap(env);
+}
+
+async function stateOf(
+	env: AiEnv,
+	account: EntitlementAccount,
+	now: number,
+	kind?: AiKind,
+): Promise<AiState> {
+	if (kind) {
+		if (!(await aiSwitchedOn(env, kind))) return "off";
+	} else {
+		const quizOn =
+			hasFeature(account, "aiReading") && (await aiSwitchedOn(env, "quiz"));
+		const reminderOn =
+			hasFeature(account, "aiCatchUp") && (await aiSwitchedOn(env, "reminder"));
+		if (!quizOn && !reminderOn) return "off";
+	}
+	const row = await env.DB.prepare(
+		"SELECT used_microdollars, free_used_microdollars FROM ai_global_budget WHERE month = ?1",
+	)
+		.bind(calendarMonth(now))
+		.first<{ used_microdollars: number; free_used_microdollars: number }>();
 	const used = row?.used_microdollars ?? 0;
-	return used + smallestEstimate(env) > budgetCap(env) ? "paused" : "on";
+	const freeUsed = row?.free_used_microdollars ?? 0;
+	const cap = budgetCap(env);
+	const share = aiBudgetShare(account);
+	const minCost = smallestEstimate(env, account, kind);
+	if (used + minCost > cap) return "paused";
+	if (share < 1 && freeUsed + minCost > Math.floor(cap * share))
+		return "paused";
+	return "on";
+}
+
+type UsageWindow =
+	| {
+			period: "day";
+			limit: number;
+			key: string;
+			start: number;
+			end: number;
+			resetsAt: number;
+	  }
+	| {
+			period: "month";
+			limit: number;
+			key: string;
+			resetsAt: number | null;
+	  };
+
+async function windowFor(
+	env: AiEnv,
+	accountId: string,
+	account: EntitlementAccount,
+	now: number,
+): Promise<UsageWindow> {
+	const daily = limit(account, "aiActionsPerDay");
+	if (daily > 0) {
+		const start = Math.floor(now / DAY_MS) * DAY_MS;
+		const end = start + DAY_MS;
+		return {
+			period: "day",
+			limit: daily,
+			key: `day:${new Date(now).toISOString().slice(0, 10)}`,
+			start,
+			end,
+			resetsAt: end,
+		};
+	}
+	const key = await accountPeriodKey(env, accountId, now);
+	return {
+		period: "month",
+		limit: limit(account, "aiActionsPerMonth"),
+		key,
+		resetsAt: periodResetsAt(key, now),
+	};
 }
 
 /** An action counts while it is used, or pending with its lease still running. */
@@ -214,19 +319,29 @@ async function usageFor(
 	accountId: string,
 	account: EntitlementAccount,
 	now: number,
+	kind?: AiKind,
 ): Promise<AiUsage> {
-	const periodKey = await accountPeriodKey(env, accountId, now);
-	const row = await env.DB.prepare(
-		`SELECT COUNT(*) AS used FROM ai_actions
-		 WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}`,
-	)
-		.bind(accountId, periodKey, now)
-		.first<{ used: number }>();
+	const win = await windowFor(env, accountId, account, now);
+	const row =
+		win.period === "day"
+			? await env.DB.prepare(
+					`SELECT COUNT(*) AS used FROM ai_actions
+					 WHERE account_id = ?1 AND created_at >= ?2 AND created_at < ?4 AND ${COUNTS}`,
+				)
+					.bind(accountId, win.start, now, win.end)
+					.first<{ used: number }>()
+			: await env.DB.prepare(
+					`SELECT COUNT(*) AS used FROM ai_actions
+					 WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}`,
+				)
+					.bind(accountId, win.key, now)
+					.first<{ used: number }>();
 	return {
 		used: row?.used ?? 0,
-		limit: limit(account, "aiActionsPerMonth"),
-		resetsAt: periodResetsAt(periodKey, now),
-		state: await stateOf(env, now),
+		limit: win.limit,
+		period: win.period,
+		resetsAt: win.resetsAt,
+		state: await stateOf(env, account, now, kind),
 	};
 }
 
@@ -289,21 +404,32 @@ async function notifyBudget(
 	}
 }
 
-/** Sets aside `estimate` of this month's budget, in one statement, or says there is no room. */
+/** Sets aside `estimate` of this month's budget (and its shared cap if any), in one statement. */
 async function reserveBudget(
 	env: AiEnv,
 	month: string,
 	estimate: number,
 	cap: number,
+	shareCap: number | null,
 ): Promise<boolean> {
 	const [, reserved] = await env.DB.batch([
 		env.DB.prepare(
-			"INSERT OR IGNORE INTO ai_global_budget (month, used_microdollars) VALUES (?1, 0)",
+			"INSERT OR IGNORE INTO ai_global_budget (month, used_microdollars, free_used_microdollars) VALUES (?1, 0, 0)",
 		).bind(month),
-		env.DB.prepare(
-			`UPDATE ai_global_budget SET used_microdollars = used_microdollars + ?2
-			 WHERE month = ?1 AND used_microdollars + ?2 <= ?3`,
-		).bind(month, estimate, cap),
+		shareCap !== null
+			? env.DB.prepare(
+					`UPDATE ai_global_budget
+					 SET used_microdollars = used_microdollars + ?2,
+					     free_used_microdollars = free_used_microdollars + ?2
+					 WHERE month = ?1
+					   AND used_microdollars + ?2 <= ?3
+					   AND free_used_microdollars + ?2 <= ?4`,
+				).bind(month, estimate, cap, shareCap)
+			: env.DB.prepare(
+					`UPDATE ai_global_budget
+					 SET used_microdollars = used_microdollars + ?2
+					 WHERE month = ?1 AND used_microdollars + ?2 <= ?3`,
+				).bind(month, estimate, cap),
 	]);
 	return (reserved?.meta.changes ?? 0) === 1;
 }
@@ -314,11 +440,20 @@ async function settleBudget(
 	month: string,
 	delta: number,
 	cap: number,
+	shared: boolean,
 	now: number,
 ): Promise<void> {
 	if (delta !== 0)
-		await env.DB.prepare(
-			"UPDATE ai_global_budget SET used_microdollars = MAX(0, used_microdollars + ?2) WHERE month = ?1",
+		await (shared
+			? env.DB.prepare(
+					`UPDATE ai_global_budget
+					 SET used_microdollars = MAX(0, used_microdollars + ?2),
+					     free_used_microdollars = MAX(0, free_used_microdollars + ?2)
+					 WHERE month = ?1`,
+				)
+			: env.DB.prepare(
+					"UPDATE ai_global_budget SET used_microdollars = MAX(0, used_microdollars + ?2) WHERE month = ?1",
+				)
 		)
 			.bind(month, delta)
 			.run();
@@ -327,7 +462,7 @@ async function settleBudget(
 
 /**
  * An action that was or may yet be given back: refunded, or pending with its lease running.
- * An Account gets at most its monthly limit of these in a period, so failures it can cause
+ * An Account gets at most its period limit of these in a period, so failures it can cause
  * on purpose cannot drain the global budget.
  */
 const GIVEN_BACK = `(state = 'refunded' OR (state = 'pending' AND lease_until > ?3))`;
@@ -340,50 +475,94 @@ const GIVEN_BACK = `(state = 'refunded' OR (state = 'pending' AND lease_until > 
 async function reserveAction(
 	env: AiEnv,
 	accountId: string,
-	periodKey: string,
+	win: UsageWindow,
 	kind: AiKind,
-	monthly: number,
 	now: number,
 ): Promise<{ id: string } | { refused: AiErrorCode; outcome: AiOutcome }> {
 	const id = crypto.randomUUID();
-	const inserted = await env.DB.prepare(
-		`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
-		 SELECT ?4, ?1, ?5, ?2, 'pending', ?3, ?6
-		 WHERE (SELECT COUNT(*) FROM ai_actions
-		        WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}) < ?7
-		   AND (SELECT COUNT(*) FROM ai_actions
-		        WHERE account_id = ?1 AND period_key = ?2 AND ${GIVEN_BACK}) < ?7
-		   AND (SELECT COUNT(*) FROM ai_actions
-		        WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) < ?8
-		   AND (SELECT COUNT(*) FROM ai_actions
-		        WHERE account_id = ?1 AND created_at > ?3 - ?9) < ?10`,
-	)
-		.bind(
-			accountId,
-			periodKey,
-			now,
-			id,
-			kind,
-			now + aiTiming.totalMs + LEASE_MARGIN_MS,
-			monthly,
-			MAX_IN_FLIGHT,
-			BURST_WINDOW_MS,
-			BURST_MAX,
-		)
-		.run();
+	const inserted =
+		win.period === "day"
+			? await env.DB.prepare(
+					`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
+					 SELECT ?4, ?1, ?5, ?2, 'pending', ?3, ?6
+					 WHERE (SELECT COUNT(*) FROM ai_actions
+					        WHERE account_id = ?1 AND created_at >= ?11 AND created_at < ?12 AND ${COUNTS}) < ?7
+					   AND (SELECT COUNT(*) FROM ai_actions
+					        WHERE account_id = ?1 AND created_at >= ?11 AND created_at < ?12 AND ${GIVEN_BACK}) < ?7
+					   AND (SELECT COUNT(*) FROM ai_actions
+					        WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) < ?8
+					   AND (SELECT COUNT(*) FROM ai_actions
+					        WHERE account_id = ?1 AND created_at > ?3 - ?9) < ?10`,
+				)
+					.bind(
+						accountId,
+						win.key,
+						now,
+						id,
+						kind,
+						now + aiTiming.totalMs + LEASE_MARGIN_MS,
+						win.limit,
+						MAX_IN_FLIGHT,
+						BURST_WINDOW_MS,
+						BURST_MAX,
+						win.start,
+						win.end,
+					)
+					.run()
+			: await env.DB.prepare(
+					`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
+					 SELECT ?4, ?1, ?5, ?2, 'pending', ?3, ?6
+					 WHERE (SELECT COUNT(*) FROM ai_actions
+					        WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}) < ?7
+					   AND (SELECT COUNT(*) FROM ai_actions
+					        WHERE account_id = ?1 AND period_key = ?2 AND ${GIVEN_BACK}) < ?7
+					   AND (SELECT COUNT(*) FROM ai_actions
+					        WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) < ?8
+					   AND (SELECT COUNT(*) FROM ai_actions
+					        WHERE account_id = ?1 AND created_at > ?3 - ?9) < ?10`,
+				)
+					.bind(
+						accountId,
+						win.key,
+						now,
+						id,
+						kind,
+						now + aiTiming.totalMs + LEASE_MARGIN_MS,
+						win.limit,
+						MAX_IN_FLIGHT,
+						BURST_WINDOW_MS,
+						BURST_MAX,
+					)
+					.run();
 	if ((inserted.meta.changes ?? 0) === 1) return { id };
-	const counts = await env.DB.prepare(
-		`SELECT
-		   (SELECT COUNT(*) FROM ai_actions
-		    WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}) AS used,
-		   (SELECT COUNT(*) FROM ai_actions
-		    WHERE account_id = ?1 AND period_key = ?2 AND ${GIVEN_BACK}) AS given_back,
-		   (SELECT COUNT(*) FROM ai_actions
-		    WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) AS running`,
+	const counts =
+		win.period === "day"
+			? await env.DB.prepare(
+					`SELECT
+					   (SELECT COUNT(*) FROM ai_actions
+					    WHERE account_id = ?1 AND created_at >= ?2 AND created_at < ?4 AND ${COUNTS}) AS used,
+					   (SELECT COUNT(*) FROM ai_actions
+					    WHERE account_id = ?1 AND created_at >= ?2 AND created_at < ?4 AND ${GIVEN_BACK}) AS given_back,
+					   (SELECT COUNT(*) FROM ai_actions
+					    WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) AS running`,
+				)
+					.bind(accountId, win.start, now, win.end)
+					.first<{ used: number; given_back: number; running: number }>()
+			: await env.DB.prepare(
+					`SELECT
+					   (SELECT COUNT(*) FROM ai_actions
+					    WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}) AS used,
+					   (SELECT COUNT(*) FROM ai_actions
+					    WHERE account_id = ?1 AND period_key = ?2 AND ${GIVEN_BACK}) AS given_back,
+					   (SELECT COUNT(*) FROM ai_actions
+					    WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) AS running`,
+				)
+					.bind(accountId, win.key, now)
+					.first<{ used: number; given_back: number; running: number }>();
+	if (
+		(counts?.used ?? 0) >= win.limit ||
+		(counts?.given_back ?? 0) >= win.limit
 	)
-		.bind(accountId, periodKey, now)
-		.first<{ used: number; given_back: number; running: number }>();
-	if ((counts?.used ?? 0) >= monthly || (counts?.given_back ?? 0) >= monthly)
 		return { refused: "ai_limit_reached", outcome: "quota_exceeded" };
 	if ((counts?.running ?? 0) >= MAX_IN_FLIGHT)
 		return { refused: "too_many_in_flight", outcome: "too_many_in_flight" };
@@ -507,18 +686,12 @@ async function runTask<Answer>(
 	reader: AbortSignal,
 	task: Task<Answer>,
 ): Promise<Response> {
+	const plan = planSnapshot(account).plan;
 	const capture = (outcome: AiOutcome) =>
-		events.capture("ai_action", { kind: task.kind, outcome });
+		events.capture("ai_action", { kind: task.kind, plan, outcome });
 	const accountId = signedIn.account.id;
-	const periodKey = await accountPeriodKey(env, accountId, now);
-	const reserved = await reserveAction(
-		env,
-		accountId,
-		periodKey,
-		task.kind,
-		limit(account, "aiActionsPerMonth"),
-		now,
-	);
+	const win = await windowFor(env, accountId, account, now);
+	const reserved = await reserveAction(env, accountId, win, task.kind, now);
 	if ("refused" in reserved) {
 		capture(reserved.outcome);
 		return refuse(reserved.refused);
@@ -527,6 +700,8 @@ async function runTask<Answer>(
 	const action = heldAction(env, reserved.id);
 	const month = calendarMonth(now);
 	const cap = budgetCap(env);
+	const share = aiBudgetShare(account);
+	const shareCap = share < 1 ? Math.floor(cap * share) : null;
 	const { prices } = task;
 	const estimate = estimateOf(task.request, prices);
 	const started = Date.now();
@@ -535,16 +710,16 @@ async function runTask<Answer>(
 		for (let attempt = 1; attempt <= 2; attempt++) {
 			const left = aiTiming.totalMs - (Date.now() - started);
 			if (attempt > 1 && left < aiTiming.minRetryMs) break;
-			if (!(await reserveBudget(env, month, estimate, cap))) {
+			if (!(await reserveBudget(env, month, estimate, cap, shareCap))) {
 				await action.giveBack(sent);
-				// One large request can miss while smaller ones still fit: only a real pause
-				// sends the 100% email.
+				// One large request or a free-half pause can miss while Plus still fits:
+				// only a full-budget pause sends the 100% email.
 				await notifyBudget(
 					env,
 					month,
 					cap,
 					now,
-					(await stateOf(env, now)) === "paused",
+					await totalBudgetPaused(env, now),
 				);
 				capture("budget_paused");
 				return refuse("ai_budget_paused");
@@ -558,7 +733,14 @@ async function runTask<Answer>(
 				prices,
 				estimate,
 			);
-			await settleBudget(env, month, tried.cost - estimate, cap, now);
+			await settleBudget(
+				env,
+				month,
+				tried.cost - estimate,
+				cap,
+				shareCap !== null,
+				now,
+			);
 			const answer =
 				tried.type === "answer" && typeof tried.content === "string"
 					? task.check(tried.content)
@@ -581,7 +763,7 @@ async function runTask<Answer>(
 			if (answer !== null) {
 				// Read first: a failure here gives the action back. The count already holds this
 				// action, as its lease is running. Success is reported last.
-				const usage = await usageFor(env, accountId, account, now);
+				const usage = await usageFor(env, accountId, account, now, task.kind);
 				await action.use();
 				const response = json(
 					200,
@@ -616,8 +798,9 @@ const quizTask = (
 });
 
 /**
- * `POST /api/ai/quiz` or `POST /api/ai/reminder` with `{ passage, language }`. Guards in order: same-site, signed in,
- * Plus, AI switched on, size, then the reservations.
+ * `POST /api/ai/quiz` or `POST /api/ai/reminder` with `{ passage, language }`. Guards in order:
+ * same-site, signed in, feature on plan (Quiz me on free + Plus, Catch me up on Plus only),
+ * per-kind server switch, short per-address rate limit, size, then the reservations.
  */
 async function generate(
 	kind: AiKind,
@@ -631,15 +814,22 @@ async function generate(
 	if (!signedIn) return refuse("signed_out");
 
 	const events = createServerEvents(env, ctx);
-	const capture = (outcome: AiOutcome) =>
-		events.capture("ai_action", { kind, outcome });
 	const now = clock.now();
 	const entitlement = await entitlementOf(env, signedIn.account.id, now);
 	const account = entitlement ? { entitlement } : null;
-	if (!hasFeature(account, "aiReading")) return refuse("plus_required");
-	if (!(await aiSwitchedOn(env))) {
+	const plan = planSnapshot(account).plan;
+	const capture = (outcome: AiOutcome) =>
+		events.capture("ai_action", { kind, plan, outcome });
+	if (!hasFeature(account, AI_FEATURE[kind])) return refuse("plus_required");
+	if (!(await aiSwitchedOn(env, kind))) {
 		capture("disabled");
 		return refuse("ai_unavailable");
+	}
+	// Short per-address limit: the IP is the limiter's key only and is never stored or forwarded.
+	const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+	if (!(await env.AI_LIMITER.limit({ key: ip })).success) {
+		capture("rate_limited");
+		return refuse("rate_limited");
 	}
 
 	const text = await readCapped(request, MAX_BODY_BYTES);
@@ -695,10 +885,14 @@ async function generate(
 	return runTask(env, events, signedIn, account, now, request.signal, task);
 }
 
-/** `GET /api/ai/usage`: this month's AI actions, the limit, when it resets, and AI's state. */
+/** `GET /api/ai/usage`: the current period's AI actions, the limit, when it resets, and AI's state. */
 async function usage(request: Request, env: AiEnv): Promise<Response> {
 	const signedIn = await requireSession(request);
 	if (!signedIn) return refuse("signed_out");
+	const rawKind = new URL(request.url).searchParams.get("kind");
+	const kind =
+		rawKind === null ? undefined : AI_KINDS.find((each) => each === rawKind);
+	if (rawKind !== null && !kind) return refuse("bad_request");
 	const now = clock.now();
 	const entitlement = await entitlementOf(env, signedIn.account.id, now);
 	return json(
@@ -708,6 +902,7 @@ async function usage(request: Request, env: AiEnv): Promise<Response> {
 			signedIn.account.id,
 			entitlement ? { entitlement } : null,
 			now,
+			kind,
 		),
 		{ "set-cookie": signedIn.cookie },
 	);

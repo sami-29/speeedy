@@ -153,6 +153,13 @@
 			"name": "VOICE_LIMITER",
 			"namespace_id": "1010",
 			"simple": { "limit": 360, "period": 60 }
+		},
+		// AI requests (/api/ai/quiz, /api/ai/reminder), per IP, on the same terms as the other
+		// routes: the IP is the limiter's key only and is never stored, logged or sent on.
+		{
+			"name": "AI_LIMITER",
+			"namespace_id": "1011",
+			"simple": { "limit": 10, "period": 60 }
 		}
 	],
 	// One EU D1 for every module; each owns its prefixed tables.

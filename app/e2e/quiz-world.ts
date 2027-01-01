@@ -31,17 +31,34 @@ export const PLUS = planSnapshot({
 });
 export const FREE = planSnapshot(null);
 export const RESETS = Date.UTC(2027, 0, 1);
-export const usageOf = (used: number, state: AiState = "on"): AiUsage => ({
+export const DAY_RESETS = Date.UTC(2026, 11, 10, 0, 0, 0);
+export const usageOf = (
+	used: number,
+	state: AiState = "on",
+	limit = 300,
+): AiUsage => ({
 	used,
-	limit: 60,
+	limit,
+	period: "month",
 	resetsAt: RESETS,
+	state,
+});
+export const dailyUsageOf = (
+	used: number,
+	state: AiState = "on",
+	limit = 3,
+): AiUsage => ({
+	used,
+	limit,
+	period: "day",
+	resetsAt: DAY_RESETS,
 	state,
 });
 
 export type Body = { passage: string; language: string };
 export type World = {
 	plan: "plus" | "free" | "down";
-	usage: AiUsage | "down";
+	usage: AiUsage | "signed_out" | "down";
 	quiz: (body: Body, call: number) => [number, unknown];
 	/** The quiz route answers when this settles. */
 	hold?: Promise<void>;
@@ -139,9 +156,15 @@ export async function standIn(
 			body: JSON.stringify({ plus: PLUS, free: FREE, down: FREE }[world.plan]),
 		});
 	});
-	await page.route("**/api/ai/usage", async (route) => {
+	await page.route("**/api/ai/usage*", async (route) => {
 		seen.usage++;
 		if (world.usage === "down") return route.abort();
+		if (world.usage === "signed_out")
+			return route.fulfill({
+				status: 401,
+				contentType: "application/json",
+				body: JSON.stringify({ error: "signed_out" }),
+			});
 		return route.fulfill({
 			status: 200,
 			contentType: "application/json",

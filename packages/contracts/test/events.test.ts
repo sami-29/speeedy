@@ -369,23 +369,53 @@ describe("the Custom Theme events", () => {
 });
 
 describe("ai_action", () => {
-	it("is a server event carrying only the action's kind and outcome, both enums", () => {
+	it("is a server event carrying only the action's kind, plan and outcome, all enums", () => {
 		const def = EVENTS.ai_action;
 		assert.equal(def.origin, "server");
-		assert.deepEqual(Object.keys(def.props).sort(), ["kind", "outcome"]);
+		assert.deepEqual(Object.keys(def.props).sort(), [
+			"kind",
+			"outcome",
+			"plan",
+		]);
 		assert.deepEqual([...def.props.kind.values], [...AI_KINDS]);
+		assert.deepEqual([...def.props.plan.values], ["free", "plus"]);
 		assert.deepEqual([...def.props.outcome.values], [...AI_OUTCOMES]);
 	});
 
-	it("refuses free text and is not a client event", () => {
+	it("refuses free text, missing plan and client submissions", () => {
 		const server = serverEvents(EVENTS);
 		assert.equal(
-			checkEvent(server, "ai_action", { kind: "quiz", outcome: "ok" }).ok,
+			checkEvent(server, "ai_action", {
+				kind: "quiz",
+				plan: "free",
+				outcome: "ok",
+			}).ok,
 			true,
 		);
 		assert.equal(
 			checkEvent(server, "ai_action", {
 				kind: "quiz",
+				plan: "plus",
+				outcome: "ok",
+			}).ok,
+			true,
+		);
+		assert.equal(
+			checkEvent(server, "ai_action", { kind: "quiz", outcome: "ok" }).ok,
+			false,
+		);
+		assert.equal(
+			checkEvent(server, "ai_action", {
+				kind: "quiz",
+				plan: "gold",
+				outcome: "ok",
+			} as never).ok,
+			false,
+		);
+		assert.equal(
+			checkEvent(server, "ai_action", {
+				kind: "quiz",
+				plan: "free",
 				outcome: "ok",
 				passage: "secret",
 			} as never).ok,
@@ -394,6 +424,7 @@ describe("ai_action", () => {
 		assert.equal(
 			checkEvent(server, "ai_action", {
 				kind: "quiz",
+				plan: "free",
 				outcome: "a passage",
 			} as never).ok,
 			false,
@@ -401,6 +432,7 @@ describe("ai_action", () => {
 		assert.equal(
 			checkEvent(clientEvents(EVENTS), "ai_action", {
 				kind: "quiz",
+				plan: "free",
 				outcome: "ok",
 			}).ok,
 			false,

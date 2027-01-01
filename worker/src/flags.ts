@@ -26,13 +26,10 @@ export async function handleFlags(
 		// Missing namespace, unreadable or not JSON: serve the empty config.
 	}
 	const config = parseFlagConfig(stored);
-	// Keep the reader off the AI routes altogether while the Worker is switched off.
-	if (
-		(config.flags.quiz_me || config.flags.catch_up) &&
-		!(await aiSwitchedOn(env))
-	) {
-		const { quiz_me, catch_up, ...flags } = config.flags;
-		return json(200, { ...config, flags });
-	}
-	return json(200, config);
+	// Keep the reader off each AI route while its Worker switch (or the master `ai` switch) is off.
+	const flags = { ...config.flags };
+	if (flags.quiz_me && !(await aiSwitchedOn(env, "quiz"))) delete flags.quiz_me;
+	if (flags.catch_up && !(await aiSwitchedOn(env, "reminder")))
+		delete flags.catch_up;
+	return json(200, { ...config, flags });
 }

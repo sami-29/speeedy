@@ -1,6 +1,7 @@
 <script lang="ts" generics="T extends { usage: AiUsage }">
 import { type AiKind, type AiUsage, readFeature } from "@speeedy/contracts";
 import { onDestroy, onMount } from "svelte";
+import { plusFigures } from "#lib/legal/figures.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { visitContext } from "#lib/visit.ts";
@@ -10,6 +11,7 @@ import {
 	type Outcome,
 	readAiUsage,
 	resetDate,
+	resetTime,
 	usageBlocks,
 } from "../ai/client.ts";
 import { type Line, type LineId, lineFor } from "../ai/error-lines.ts";
@@ -62,6 +64,7 @@ let stoppedLine = $state<HTMLParagraphElement>();
 let attempt = 0;
 let controller: AbortController | undefined;
 const surface = visitContext().surface;
+const figures = plusFigures();
 
 const asked = $derived(!consent && !declined);
 
@@ -87,17 +90,27 @@ async function begin() {
 	const held = holdsFocus();
 	stopped = undefined;
 	stage = "plan";
-	const plus = await readFeature(fetch, "aiReading");
-	if (mine !== attempt) return;
-	if (plus === null) return stop("offline", "begin", held);
-	if (plus === false) {
-		stage = "teaser";
-		return;
+	// Catch me up stays Plus only: check its feature first so free and signed-out readers see
+	// the Plus teaser without asking for usage. Quiz me works on free Accounts, so check usage
+	// directly and show the signed-out view on 401.
+	if (!quiz) {
+		const allowed = await readFeature(fetch, "aiCatchUp");
+		if (mine !== attempt) return;
+		if (allowed === null) return stop("offline", "begin", held);
+		if (allowed === false) {
+			stage = "teaser";
+			return;
+		}
 	}
-	const read = await readAiUsage(fetch, signal);
+	const read = await readAiUsage(fetch, signal, kind);
 	if (mine !== attempt) return;
 	if (!read.ok) {
-		if (read.error !== "cancelled") await stop(read.error, "begin", held);
+		if (read.error === "cancelled") return;
+		if (quiz && read.error === "signed_out") {
+			stage = "teaser";
+			return;
+		}
+		await stop(read.error, "begin", held);
 		return;
 	}
 	usage = read.value;
@@ -112,7 +125,7 @@ async function begin() {
 
 async function refreshUsage() {
 	const mine = attempt;
-	const read = await readAiUsage(fetch);
+	const read = await readAiUsage(fetch, undefined, kind);
 	if (mine === attempt && read.ok) usage = read.value;
 }
 
@@ -126,7 +139,7 @@ async function recount(before: AiUsage | undefined, mine: number) {
 	for (let tries = 1; tries <= RECOUNTS; tries++) {
 		await new Promise((resolve) => setTimeout(resolve, RECOUNT_MS));
 		if (mine !== attempt) return;
-		const read = await readAiUsage(fetch);
+		const read = await readAiUsage(fetch, undefined, kind);
 		if (mine !== attempt) return;
 		if (!read.ok) continue;
 		if (!before || read.value.used <= before.used || tries === RECOUNTS) {
@@ -198,7 +211,9 @@ onDestroy(() => {
 	attempt++;
 	controller?.abort();
 });
+const daily = $derived(usage?.period === "day");
 const date = $derived(usage ? resetDate(usage.resetsAt) : undefined);
+const time = $derived(usage ? resetTime(usage.resetsAt) : undefined);
 const TEXTS: Record<LineId, () => string> = {
 	offline: () =>
 		m.quiz_line_offline({ item: quiz ? m.quiz_item() : m.catch_up_item() }),
@@ -220,15 +235,22 @@ const TEXTS: Record<LineId, () => string> = {
 		m.quiz_line_language({
 			feature: quiz ? m.check_quiz_name() : m.catch_up_name(),
 		}),
-	limit: () =>
-		date
+	limit: () => {
+		const cap = usage?.limit ?? 0;
+		if (daily) {
+			return time
+				? m.quiz_line_limit_day({ limit: cap, time })
+				: m.quiz_line_limit_day_undated({ limit: cap });
+		}
+		return date
 			? (quiz ? m.quiz_line_limit : m.catch_up_line_limit)({
-					limit: usage?.limit ?? 0,
+					limit: cap,
 					date,
 				})
 			: (quiz ? m.quiz_line_limit_undated : m.catch_up_line_limit_undated)({
-					limit: usage?.limit ?? 0,
-				}),
+					limit: cap,
+				});
+	},
 	in_flight: () =>
 		m.quiz_line_in_flight({ item: quiz ? m.quiz_item() : m.catch_up_item() }),
 	rate_limited: () =>
@@ -236,9 +258,11 @@ const TEXTS: Record<LineId, () => string> = {
 			items: quiz ? m.quiz_items() : m.catch_up_items(),
 		}),
 	paused: () =>
-		m.quiz_line_paused({
-			feature: quiz ? m.check_quiz_name() : m.catch_up_name(),
-		}),
+		daily
+			? m.quiz_line_paused_free()
+			: m.quiz_line_paused({
+					feature: quiz ? m.check_quiz_name() : m.catch_up_name(),
+				}),
 	failed: () =>
 		m.quiz_line_failed({ item: quiz ? m.quiz_item() : m.catch_up_item() }),
 	timeout: m.quiz_line_timeout,
@@ -250,21 +274,35 @@ const TEXTS: Record<LineId, () => string> = {
 	{#if stage === "plan"}
 		<p role="status" class="label text-ink-2" data-testid="{kind}-checking">{m.quiz_checking()}</p>
 	{:else if stage === "teaser"}
-		<div class="free" data-testid="{kind}-free">
-			<p class="tag caption">{m.quiz_plus_tag()}</p>
-			<p class="lead">{quiz ? m.quiz_lead() : m.catch_up_lead()}</p>
-			{#if quiz}<p class="label">{m.quiz_free_ways()}</p>{/if}
-			{#if surface === "twa"}
-				<p class="label">{m.plus_web_only()}</p>
-			{:else}
-				<a class="text-button" href={localizeHref("/plus")}>{m.support_plus_link()}</a>
-			{/if}
-		</div>
+		{#if quiz}
+			<div class="free" data-testid="quiz-signed-out">
+				<p class="lead">{m.quiz_lead()}</p>
+				<p class="label">{m.quiz_signed_out_account({ freeQuizzes: figures.freeQuizzes })}</p>
+				<p class="caption text-ink-2">{m.quiz_free_ways()}</p>
+				<a class="text-button" href={localizeHref("/account/sign-in")}>{m.account_sign_in_name()}</a>
+			</div>
+		{:else}
+			<div class="free" data-testid="{kind}-free">
+				<p class="tag caption">{m.quiz_plus_tag()}</p>
+				<p class="lead">{m.catch_up_lead()}</p>
+				{#if surface === "twa"}
+					<p class="label">{m.plus_web_only()}</p>
+				{:else}
+					<a class="text-button" href={localizeHref("/plus")}>{m.support_plus_link()}</a>
+				{/if}
+			</div>
+		{/if}
 	{:else if stage === "stopped" && stopped}
 		<div class="stopped" data-testid="{kind}-stopped">
 			<p role="status" class="lead" tabindex="-1" bind:this={stoppedLine}>{TEXTS[stopped.line.id]()}</p>
 			{#if stopped.line.link === "account"}
 				<a class="text-button" href={localizeHref("/account")}>{m.quiz_account_link()}</a>
+			{:else if stopped.line.id === "limit" && daily}
+				{#if surface === "twa"}
+					<p class="label">{m.plus_web_only()}</p>
+				{:else}
+					<a class="text-button" href={localizeHref("/plus")}>{m.support_plus_link()}</a>
+				{/if}
 			{/if}
 			<AiUsageLine {kind} {usage} dated={false}/>
 			{#if stopped.line.retry}

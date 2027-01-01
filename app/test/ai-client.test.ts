@@ -11,14 +11,23 @@ import {
 	makeReminder,
 	readAiUsage,
 	resetDate,
+	resetTime,
 	usageBlocks,
 } from "../src/lib/ai/client.ts";
 import { ERROR_LINES, lineFor } from "../src/lib/ai/error-lines.ts";
 
 const usage: AiUsage = {
 	used: 14,
-	limit: 60,
+	limit: 300,
+	period: "month",
 	resetsAt: 1_767_225_600_000,
+	state: "on",
+};
+const dailyUsage: AiUsage = {
+	used: 1,
+	limit: 3,
+	period: "day",
+	resetsAt: Date.UTC(2026, 11, 10, 0, 0, 0),
 	state: "on",
 };
 const question = (n: number) => ({
@@ -211,8 +220,8 @@ describe("making a reminder", () => {
 	});
 });
 
-describe("reading this month's usage", () => {
-	it("reads the counter and the state", async () => {
+describe("reading usage", () => {
+	it("reads the counter, period and state, and passes kind when asked", async () => {
 		const calls: Call[] = [];
 		expect(await readAiUsage(fetcher(200, usage, calls))).toEqual({
 			ok: true,
@@ -221,6 +230,15 @@ describe("reading this month's usage", () => {
 		expect(calls[0]?.url).toBe("/api/ai/usage");
 		expect(calls[0]?.init?.method ?? "GET").toBe("GET");
 		expect(calls[0]?.init?.body).toBeUndefined();
+
+		const kindCalls: Call[] = [];
+		expect(
+			await readAiUsage(fetcher(200, dailyUsage, kindCalls), undefined, "quiz"),
+		).toEqual({
+			ok: true,
+			value: dailyUsage,
+		});
+		expect(kindCalls[0]?.url).toBe("/api/ai/usage?kind=quiz");
 	});
 
 	it("reads a missing reset date as no date", async () => {
@@ -247,13 +265,26 @@ describe("reading this month's usage", () => {
 		expect(
 			await readAiUsage(fetcher(200, { ...usage, state: "maybe" })),
 		).toEqual({ ok: false, error: "unknown" });
+		expect(
+			await readAiUsage(fetcher(200, { ...usage, period: "week" })),
+		).toEqual({ ok: false, error: "unknown" });
 	});
 });
 
-describe("the reset date", () => {
-	it("names the day, in UTC like Voice Hours", () => {
+describe("the reset date and local reset time", () => {
+	it("names the monthly day, in UTC like Voice Hours", () => {
 		expect(resetDate(Date.UTC(2027, 0, 1))).toBe("1 Jan");
 		expect(resetDate(Date.UTC(2026, 11, 31, 23, 59))).toBe("31 Dec");
+	});
+
+	it("formats 00:00 UTC in the reader's own time zone", () => {
+		const midnightUtc = Date.UTC(2026, 11, 10, 0, 0, 0);
+		expect(resetTime(midnightUtc, "en-GB", "UTC")).toBe("00:00");
+		expect(resetTime(midnightUtc, "en-GB", "America/New_York")).toBe("19:00");
+		expect(resetTime(midnightUtc, "en-GB", "Europe/Paris")).toBe("01:00");
+		expect(resetTime(midnightUtc, "en-GB", "Asia/Kolkata")).toBe("05:30");
+		expect(resetTime(null)).toBeUndefined();
+		expect(resetTime(Number.NaN)).toBeUndefined();
 	});
 
 	it("is nothing without a date", () => {
@@ -264,17 +295,25 @@ describe("the reset date", () => {
 
 describe("what the counter shows", () => {
 	it("is open while some are left", () => {
-		expect(usageBlocks({ ...usage, used: 59 })).toBe("open");
+		expect(usageBlocks({ ...usage, used: 299 })).toBe("open");
+		expect(usageBlocks({ ...dailyUsage, used: 2 })).toBe("open");
 	});
 
 	it("is spent when every action is used, or more", () => {
-		expect(usageBlocks({ ...usage, used: 60 })).toBe("limit");
-		expect(usageBlocks({ ...usage, used: 61 })).toBe("limit");
+		expect(usageBlocks({ ...usage, used: 300 })).toBe("limit");
+		expect(usageBlocks({ ...usage, used: 301 })).toBe("limit");
+		expect(usageBlocks({ ...dailyUsage, used: 3 })).toBe("limit");
+		expect(usageBlocks({ ...dailyUsage, used: 5 })).toBe("limit");
 	});
 
 	it("is off or paused whatever the counter says", () => {
 		expect(usageBlocks({ ...usage, state: "off" })).toBe("off");
-		expect(usageBlocks({ ...usage, state: "paused", used: 60 })).toBe("paused");
+		expect(usageBlocks({ ...usage, state: "paused", used: 300 })).toBe(
+			"paused",
+		);
+		expect(usageBlocks({ ...dailyUsage, state: "paused", used: 0 })).toBe(
+			"paused",
+		);
 	});
 
 	it("is not on this plan when the limit is nothing", () => {

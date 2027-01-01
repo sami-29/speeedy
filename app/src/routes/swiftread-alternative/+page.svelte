@@ -1,5 +1,6 @@
 <script lang="ts">
 import { onMount } from "svelte";
+import { showQuiz } from "#lib/ai/features.svelte.ts";
 import { plusFigures } from "#lib/legal/figures.ts";
 import { PLUS_ON_SALE } from "#lib/legal/status.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -80,6 +81,9 @@ const rows = $derived([
 			<li>{m.swiftread_free_modes()}</li>
 			<li>{m.swiftread_free_formats()}</li>
 			<li>{m.swiftread_free_practice()}</li>
+			{#if showQuiz()}
+				<li>{m.swiftread_free_quiz({ freeQuizzes: figures.freeQuizzes })}</li>
+			{/if}
 			<li>{m.swiftread_free_local()}</li>
 			<li>
 				{m.swiftread_free_open()}
@@ -91,7 +95,9 @@ const rows = $derived([
 			<a class="underline" href={localizeHref("/terms")}>{m.swiftread_free_terms_link()}</a>
 		</p>
 		<p>
-			{m.swiftread_free_plus()}
+			{showQuiz()
+				? m.swiftread_free_plus_quiz({ quizzes: figures.quizzes })
+				: m.swiftread_free_plus()}
 			<a class="underline" href={localizeHref("/plus")}>{m.swiftread_free_plus_link()}</a>
 		</p>
 	</SearchSection>

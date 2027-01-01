@@ -122,7 +122,7 @@ const playRows = edition.playRows.map((id) => ({
 
 {#if shows("ai")}
 	<LegalSection id="ai" title={m.privacy_ai_title()}>
-		<p>{m.privacy_ai_text()}</p>
+		<p>{m.privacy_ai_text(figures)}</p>
 	</LegalSection>
 {/if}
 

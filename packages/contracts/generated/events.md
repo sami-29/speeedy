@@ -321,13 +321,14 @@ Sent by: the server. Schema version 1.
 
 ## `ai_action`
 
-An AI action (Quiz me, or a Catch me up reminder) handled by the Worker. Carries only which kind it was and its outcome, never the text sent, the answer, the model's output or the Account.
+An AI action (Quiz me, or a Catch me up reminder) handled by the Worker. Carries only which kind it was, which plan the Account is on and its outcome, never the text sent, the answer, the model's output or the Account.
 
 Sent by: the server. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
 | `kind` | one of `quiz`, `reminder` | yes |
+| `plan` | one of `free`, `plus` | yes |
 | `outcome` | one of `ok`, `disabled`, `bad_request`, `quota_exceeded`, `too_many_in_flight`, `rate_limited`, `budget_paused`, `bad_answer`, `timeout`, `upstream_error`, `cancelled` | yes |
 
 ## `$exception`

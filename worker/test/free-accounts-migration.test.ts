@@ -52,12 +52,20 @@ describe("production migration order 0015+0016 -> 0014+0017 (ticket 158)", () =>
 	it("applies 0014 then 0017 on top of live 0015+0016, keeps every existing Account safe, and keeps live 2.0 Worker queries working", async () => {
 		const allNames = env.TEST_MIGRATIONS.map((m) => m.name);
 		const liveNames = allNames.filter(
-			(n) => !n.startsWith("0014_") && !n.startsWith("0017_"),
+			(n) =>
+				!n.startsWith("0014_") &&
+				!n.startsWith("0017_") &&
+				!n.startsWith("0018_"),
 		);
 		const laterNames = allNames.filter(
-			(n) => n.startsWith("0014_") || n.startsWith("0017_"),
+			(n) =>
+				n.startsWith("0014_") || n.startsWith("0017_") || n.startsWith("0018_"),
 		);
-		expect(laterNames).toEqual(["0014_ai.sql", "0017_free_accounts.sql"]);
+		expect(laterNames).toEqual([
+			"0014_ai.sql",
+			"0017_free_accounts.sql",
+			"0018_ai_free_budget.sql",
+		]);
 
 		// 1. Live D1 schema (0001..0013, 0015, 0016).
 		await runMigrations(liveNames);

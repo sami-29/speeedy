@@ -54,6 +54,8 @@ function memoryStore(): KeyValueStore & { data: Map<string, string> } {
 beforeEach(async () => {
 	await env.FLAGS_KV.delete(KEY);
 	await env.FLAGS_KV.put("ai", "on");
+	await env.FLAGS_KV.put("ai_quiz", "on");
+	await env.FLAGS_KV.put("ai_reminder", "on");
 });
 
 describe("GET /api/flags", () => {
@@ -66,7 +68,7 @@ describe("GET /api/flags", () => {
 		expect(await response.json()).toEqual({ version: 1, flags: {} });
 	});
 
-	it("withholds both AI flags when the Worker switch or key is missing", async () => {
+	it("withholds AI flags when the master switch, the feature's own switch, or the key is off", async () => {
 		const enabled = { percent: 100, variant: "on" };
 		const config = {
 			version: 1,
@@ -74,6 +76,29 @@ describe("GET /api/flags", () => {
 		};
 		await env.FLAGS_KV.put(KEY, JSON.stringify(config));
 		expect(await (await get()).json()).toEqual(config);
+
+		// Turning off Catch me up's own server switch leaves Quiz me on.
+		await env.FLAGS_KV.put("ai_reminder", "off");
+		expect(await (await get()).json()).toEqual({
+			version: 1,
+			flags: { quiz_me: enabled },
+		});
+		await env.FLAGS_KV.delete("ai_reminder");
+		expect(await (await get()).json()).toEqual({
+			version: 1,
+			flags: { quiz_me: enabled },
+		});
+
+		// Turning off Quiz me's own server switch leaves Catch me up on.
+		await env.FLAGS_KV.put("ai_reminder", "on");
+		await env.FLAGS_KV.put("ai_quiz", "off");
+		expect(await (await get()).json()).toEqual({
+			version: 1,
+			flags: { catch_up: enabled },
+		});
+
+		// Missing key or master `ai` switch off withholds both.
+		await env.FLAGS_KV.put("ai_quiz", "on");
 		const missingKey = await call(
 			new Request("https://speeedy.app/api/flags"),
 			env,

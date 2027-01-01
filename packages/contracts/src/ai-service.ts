@@ -41,13 +41,13 @@ export const AI_ERRORS = {
 	text_too_long: 413,
 	/** A language not in AI_LANGUAGES. */
 	language_unsupported: 422,
-	/** This month's AI actions are used up; more arrive at `resetsAt`. */
+	/** This period's AI actions are used up; more arrive at `resetsAt`. */
 	ai_limit_reached: 429,
 	/** Two requests from this Account are already running. */
 	too_many_in_flight: 429,
-	/** Ten requests in five minutes. */
+	/** Too many requests in a short time (per-Account burst or per-address rate limit). */
 	rate_limited: 429,
-	/** Speeedy's monthly AI budget is spent: AI is paused for everyone until next month. */
+	/** Speeedy's monthly AI budget (or its free half) is spent until next month. */
 	ai_budget_paused: 503,
 	/** The AI service failed, or its answer failed the rules twice. */
 	ai_failed: 502,
@@ -65,12 +65,18 @@ export const isAiErrorCode = (value: unknown): value is AiErrorCode =>
  */
 export type AiState = "on" | "off" | "paused";
 
+/** Whether an Account's AI allowance resets each UTC day (free) or each month (Plus). */
+export const AI_PERIODS = ["day", "month"] as const;
+export type AiPeriod = (typeof AI_PERIODS)[number];
+
 /** `GET /api/ai/usage`, and the `usage` of every answer that made something. */
 export type AiUsage = {
-	/** Actions used this month, the ones running now included. */
+	/** Actions used in the current period, the ones running now included. */
 	used: number;
 	limit: number;
-	/** When the month's actions come back (epoch ms), or null when no date is known. */
+	/** Whether the limit is per UTC day or per month. */
+	period: AiPeriod;
+	/** When the period's actions come back (epoch ms), or null when no date is known. */
 	resetsAt: number | null;
 	state: AiState;
 };

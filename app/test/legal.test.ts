@@ -142,7 +142,7 @@ describe("the privacy policy follows the ticket 56 draft, amended by ticket 43",
 
 	it("opens with the short version, word for word", () => {
 		expect(text("privacy_short")).toBe(
-			"Speeedy reads your documents on your device. Nothing you read leaves it unless you turn on a Plus feature that needs our servers, and we ask first. No ad trackers, no sale of your data, no account to read.",
+			"Speeedy reads your documents on your device. Nothing you read leaves it unless you turn on a feature that needs our servers, and we ask first. No ad trackers, no sale of your data, no account to read.",
 		);
 	});
 
@@ -412,7 +412,8 @@ describe("the terms follow the ticket 56 draft", () => {
 			launch: "$40",
 			launchEnds: "16 January 2027, 23:59 UTC",
 			hours: "20",
-			quizzes: "60",
+			quizzes: "300",
+			freeQuizzes: "3",
 			sync: "1 GB",
 		});
 		const plus = joined("terms_plus");
@@ -423,6 +424,7 @@ describe("the terms follow the ticket 56 draft", () => {
 			"launchEnds",
 			"hours",
 			"quizzes",
+			"freeQuizzes",
 		]) {
 			expect(plus).toContain(`{${placeholder}}`);
 		}
@@ -439,9 +441,41 @@ describe("the terms follow the ticket 56 draft", () => {
 		expect(plusFigures().launchEnds).toMatch(/UTC$/);
 	});
 
-	it("says the AI limit, and that AI can be wrong (ticket 119)", () => {
+	it("says the free and Plus AI limits, the Free Pledge sentence for Quiz me, and that AI can be wrong (tickets 119, 159)", () => {
+		expect(text("terms_pledge_ai")).toMatch(/stays free/);
+		expect(text("terms_pledge_ai")).toMatch(/\{freeQuizzes\}/);
+		expect(text("terms_pledge_ai")).toMatch(/may change/);
+		expect(text("terms_pledge_ai")).toMatch(/pause until next month/);
+		expect(text("terms_plus_ai")).toMatch(/\{freeQuizzes\}/);
 		expect(text("terms_plus_ai")).toMatch(/\{quizzes\} uses a month/);
+		expect(text("terms_plus_ai")).toMatch(/no daily limit/);
+		expect(text("terms_plus_ai")).toMatch(/pause until next month/);
 		expect(text("terms_plus_ai")).toMatch(/AI can be wrong/);
+		expect(text("terms_plus_ai")).not.toMatch(/Catch me up/i);
+	});
+
+	it("keeps /plus, the Terms, Privacy Policy, Android Data safety and /swiftread-alternative aligned on free AI uses (ticket 159)", () => {
+		expect(text("privacy_ai_text")).toMatch(/\{freeQuizzes\}/);
+		expect(text("privacy_ai_text")).toMatch(/\{quizzes\}/);
+		expect(text("privacy_ai_text")).toMatch(/pause until next month/);
+		expect(text("privacy_ai_text")).toMatch(/IP address/);
+		expect(text("privacy_play_email_declared")).toMatch(/free Account/i);
+		expect(text("privacy_play_content_declared")).toMatch(/free Account/i);
+		expect(text("plus_free_quiz")).toMatch(/\{freeQuizzes\}/);
+		expect(text("plus_free_quiz")).toMatch(/pause until next month/);
+		expect(text("plus_quiz_text")).toMatch(/\{freeQuizzes\}/);
+		expect(text("plus_quiz_text")).toMatch(/\{quizzes\}/);
+		expect(text("plus_quiz_text")).toMatch(/no daily limit/);
+		expect(text("plus_quiz_text")).toMatch(/pause until next month/);
+		for (const key of [
+			"plus_quiz_text",
+			"plus_quiz_short",
+			"plus_free_quiz",
+			"swiftread_free_quiz",
+			"swiftread_free_plus_quiz",
+		]) {
+			expect(text(key), key).not.toMatch(/Catch me up/i);
+		}
 	});
 
 	it("keeps the 14-day refund, 18+ for Plus, Delaware law and the controller", () => {

@@ -31,6 +31,7 @@ import {
 } from "./flags.ts";
 import { LISTEN_LANGUAGES } from "./listen.ts";
 import { NEWSLETTER_PAGES, NEWSLETTER_TOPICS } from "./newsletter.ts";
+import { PLAN_IDS } from "./plans.ts";
 import {
 	APP_VERSION_MAX,
 	choiceValues,
@@ -364,9 +365,10 @@ const DECLARED_EVENTS = {
 		kind: "product",
 		schemaVersion: 1,
 		description:
-			"An AI action (Quiz me, or a Catch me up reminder) handled by the Worker. Carries only which kind it was and its outcome, never the text sent, the answer, the model's output or the Account.",
+			"An AI action (Quiz me, or a Catch me up reminder) handled by the Worker. Carries only which kind it was, which plan the Account is on and its outcome, never the text sent, the answer, the model's output or the Account.",
 		props: {
 			kind: { kind: "enum", values: AI_KINDS },
+			plan: { kind: "enum", values: PLAN_IDS },
 			outcome: { kind: "enum", values: AI_OUTCOMES },
 		},
 	},

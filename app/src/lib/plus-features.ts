@@ -23,8 +23,14 @@ export function plusFeatures(figures: ReturnType<typeof plusFigures>) {
 			id: "quiz",
 			figure: figures.quizzes,
 			title: m.quiz_beta(),
-			text: m.plus_quiz_text({ quizzes: figures.quizzes }),
-			short: m.plus_quiz_short({ quizzes: figures.quizzes }),
+			text: m.plus_quiz_text({
+				quizzes: figures.quizzes,
+				freeQuizzes: figures.freeQuizzes,
+			}),
+			short: m.plus_quiz_short({
+				quizzes: figures.quizzes,
+				freeQuizzes: figures.freeQuizzes,
+			}),
 		},
 		{
 			id: "themes",
@@ -43,7 +49,7 @@ export function plusFeatures(figures: ReturnType<typeof plusFigures>) {
 	].filter((row) => row.id !== "quiz" || showQuiz());
 }
 
-export function freeFeatures() {
+export function freeFeatures(figures: ReturnType<typeof plusFigures>) {
 	return [
 		m.plus_free_modes(),
 		m.plus_free_listen(),
@@ -52,6 +58,9 @@ export function freeFeatures() {
 		m.plus_free_pacing(),
 		m.plus_free_themes(),
 		m.plus_free_check(),
+		...(showQuiz()
+			? [m.plus_free_quiz({ freeQuizzes: figures.freeQuizzes })]
+			: []),
 		m.plus_free_library(),
 		m.plus_free_stats(),
 		m.plus_free_course(),

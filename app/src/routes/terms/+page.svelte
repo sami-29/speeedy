@@ -41,6 +41,7 @@ const email = m.legal_contact_email();
 <!-- The Free Pledge and the consent rule are sections of their own, not part of #changes. -->
 <LegalSection id="free-pledge" title={m.terms_pledge_title()}>
 	<p class="lead">{m.terms_pledge_text()}</p>
+	<p>{m.terms_pledge_ai({ freeQuizzes: figures.freeQuizzes })}</p>
 	<p>{m.terms_pledge_outside()}</p>
 </LegalSection>
 
