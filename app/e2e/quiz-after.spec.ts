@@ -257,22 +257,22 @@ test.describe("Quiz me, after the quiz", () => {
 		const { world } = await standIn(page);
 		await openQuiz(page);
 		const usage = page.getByTestId("quiz-usage");
-		await expect(usage).toHaveText(/^14 of 60 used/);
+		await expect(usage).toHaveText(/^286 of 300 left/);
 		const release = holdQuiz(world);
 		await inPanel(page, "Make a quiz").click();
 		// The Worker has reserved the action while it works.
 		world.usage = usageOf(15);
 		await inPanel(page, "Cancel").click();
-		await expect(usage).toHaveText(/^14 of 60 used/);
+		await expect(usage).toHaveText(/^286 of 300 left/);
 
 		// The Worker gives it back a little after the cancel: until then a read says 15.
 		await page.clock.fastForward(1_100);
-		await expect(usage).toHaveText(/^14 of 60 used/);
+		await expect(usage).toHaveText(/^286 of 300 left/);
 		await page.clock.fastForward(1_100);
-		await expect(usage).toHaveText(/^14 of 60 used/);
+		await expect(usage).toHaveText(/^286 of 300 left/);
 		world.usage = usageOf(14);
 		await page.clock.fastForward(1_100);
-		await expect(usage).toHaveText(/^14 of 60 used/);
+		await expect(usage).toHaveText(/^286 of 300 left/);
 		release();
 	});
 
@@ -287,22 +287,25 @@ test.describe("Quiz me, after the quiz", () => {
 		await inPanel(page, "Make a quiz").click();
 		world.usage = usageOf(15);
 		await inPanel(page, "Cancel").click();
-		await expect(usage).toHaveText(/^14 of 60 used/);
+		await expect(usage).toHaveText(/^286 of 300 left/);
 		for (let i = 0; i < 4; i++) {
 			await page.clock.fastForward(1_100);
-			await expect(usage).toHaveText(/^14 of 60 used/);
+			await expect(usage).toHaveText(/^286 of 300 left/);
 		}
 		await page.clock.fastForward(1_100);
-		await expect(usage).toHaveText(/^15 of 60 used/);
+		await expect(usage).toHaveText(/^285 of 300 left/);
 	});
 
-	test("says on the free reader's view that Quiz me uses AI", async ({
+	test("says on the signed-out reader's view that Quiz me uses AI", async ({
 		page,
 	}) => {
-		const { seen } = await standIn(page, { plan: "free" });
+		const { seen } = await standIn(page, {
+			plan: "free",
+			usage: "signed_out",
+		});
 		await openQuiz(page);
-		const free = page.getByTestId("quiz-free");
-		await expect(free).toContainText("written by an AI service");
+		const signedOut = page.getByTestId("quiz-signed-out");
+		await expect(signedOut).toContainText("written by an AI service");
 		expect(seen.quiz).toHaveLength(0);
 	});
 });

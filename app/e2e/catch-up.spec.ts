@@ -339,7 +339,7 @@ test("after 48 hours, asks once by keyboard, stops exactly at the saved place an
 		},
 	]);
 	expect(JSON.stringify(posts)).not.toMatch(/p8s0|p9s0/);
-	await expect(page.getByTestId("reminder-usage")).toContainText("15 of 60");
+	await expect(page.getByTestId("reminder-usage")).toContainText("285 of 300");
 	await expect
 		.poll(() => storedQuizzes(page))
 		.toMatchObject([{ kind: "reminder", data: reminder }]);
@@ -399,7 +399,7 @@ test("Cancel and Play abort pending requests and discard late answers", async ({
 	await expect.poll(() => posts.length).toBe(1);
 	await button(page, "Cancel").click();
 	await expect.poll(aborted).toBe(1);
-	await expect(page.getByTestId("reminder-usage")).toContainText("14 of 60");
+	await expect(page.getByTestId("reminder-usage")).toContainText("286 of 300");
 	await button(page, "Make a reminder").click();
 	await expect.poll(() => posts.length).toBe(2);
 	await button(page, "Play").click();
@@ -414,9 +414,9 @@ test("shares the monthly limit and never sends when it is reached", async ({
 	page,
 }) => {
 	const { world, posts } = await returning(page);
-	world.usage = usageOf(60);
+	world.usage = usageOf(300);
 	await link(page).click();
-	await expect(panel(page)).toContainText("That's all 60 for this month");
+	await expect(panel(page)).toContainText("That's all 300 for this month");
 	// The quiz's other ways to check yourself mean nothing here.
 	await expect(panel(page)).not.toContainText("Fill in blanks");
 	expect(posts).toHaveLength(0);

@@ -9,6 +9,7 @@ import {
 	check,
 	choice,
 	consented,
+	dailyUsageOf,
 	FRENCH,
 	holdQuiz,
 	inPanel,
@@ -78,7 +79,7 @@ test.describe("Quiz me", () => {
 		await expect(notice).toContainText("isn't stored");
 		await expect(notice).toContainText("It isn't stored or used for training");
 		await expect(page.getByTestId("quiz-usage")).toHaveText(
-			"14 of 60 used this month. More arrive on 1 Jan.",
+			"286 of 300 left this month. Resets on 1 Jan.",
 		);
 		await expect(
 			panel(page).getByText(AI_ACCURACY, { exact: true }),
@@ -116,7 +117,7 @@ test.describe("Quiz me", () => {
 		).toBeFocused();
 		await expect(page.getByTestId("quiz-score")).toHaveText("3 of 5 right");
 		await expect(page.getByTestId("quiz-usage")).toHaveText(
-			"15 of 60 used this month. More arrive on 1 Jan.",
+			"285 of 300 left this month. Resets on 1 Jan.",
 		);
 		const results = page.getByTestId("quiz-result");
 		await expect(results).toHaveCount(5);
@@ -247,40 +248,95 @@ test.describe("Quiz me", () => {
 		expect(seen.quiz).toHaveLength(1);
 	});
 
-	test("shows a free reader the Plus label, what it does and one link, and sends nothing", async ({
+	test("shows a signed-out reader what Quiz me is and one link to sign in, and sends nothing", async ({
 		page,
 	}) => {
-		const { seen } = await standIn(page, { plan: "free" });
+		const { seen } = await standIn(page, {
+			plan: "free",
+			usage: "signed_out",
+		});
 		await openQuiz(page);
-		const free = page.getByTestId("quiz-free");
-		await expect(free).toBeVisible();
-		await expect(free).toContainText("Plus");
-		await expect(free).toContainText("Five questions on what you just read");
-		await expect(free).toContainText(
-			"Type it, Fill in blanks and Just think are free.",
+		const signedOut = page.getByTestId("quiz-signed-out");
+		await expect(signedOut).toBeVisible();
+		await expect(signedOut).toContainText(
+			"Five questions on what you just read",
 		);
-		const links = free.getByRole("link");
+		await expect(signedOut).toContainText("3 free quizzes a day");
+		await expect(signedOut).toContainText("pause until next month");
+		await expect(signedOut).toContainText(
+			"Type it, Fill in blanks and Just think are free, with no Account.",
+		);
+		const links = signedOut.getByRole("link");
 		await expect(links).toHaveCount(1);
-		await expect(links).toHaveAttribute("href", /\/plus$/);
+		await expect(links).toHaveAttribute("href", /\/account\/sign-in$/);
 		await expect(page.getByTestId("quiz-notice")).toHaveCount(0);
-		expect(seen.usage).toBe(0);
 		expect(seen.quiz).toHaveLength(0);
 		// The free ways are right there.
 		await choice(page, "Just think").click();
-		await expect(panel(page).getByTestId("quiz-free")).toHaveCount(0);
+		await expect(panel(page).getByTestId("quiz-signed-out")).toHaveCount(0);
 	});
 
-	test("in the Android app a free reader gets the line about where Plus is sold, and no link", async ({
+	test("shows a free reader uses left and the daily reset time in their own time zone, and at the limit one link to /plus", async ({
+		browser,
+	}) => {
+		const context = await browser.newContext({
+			locale: "en-GB",
+			timezoneId: "America/New_York",
+		});
+		const page = await context.newPage();
+		try {
+			const { world, seen } = await standIn(page, {
+				plan: "free",
+				usage: dailyUsageOf(1),
+			});
+			await consented(page);
+			await openQuiz(page);
+			// 00:00 UTC in America/New_York (EST, UTC-5) is 19:00.
+			await expect(page.getByTestId("quiz-usage")).toHaveText(
+				"2 of 3 left today. Resets at 19:00.",
+			);
+			await expect(inPanel(page, "Make a quiz")).toBeVisible();
+
+			// At the daily limit: plain message, local reset time, and one link to /plus.
+			world.usage = dailyUsageOf(3);
+			await again(page);
+			const stopped = page.getByTestId("quiz-stopped");
+			await expect(stopped).toContainText(
+				"That's all 3 free quizzes for today. More arrive at 19:00. Type it, Fill in blanks and Just think still work.",
+			);
+			await expect(page.getByTestId("quiz-usage")).toHaveText(
+				"0 of 3 left today",
+			);
+			const links = stopped.getByRole("link");
+			await expect(links).toHaveCount(1);
+			await expect(links).toHaveAttribute("href", /\/plus$/);
+			expect(seen.quiz).toHaveLength(0);
+
+			// Free budget paused: plain message, no sales push, sends nothing.
+			world.usage = dailyUsageOf(1, "paused");
+			await again(page);
+			await expect(stopped).toContainText(
+				"Free quizzes are paused until next month, because this month's free AI budget is spent. Nothing was counted against you.",
+			);
+			await expect(stopped.getByRole("link")).toHaveCount(0);
+			expect(seen.quiz).toHaveLength(0);
+		} finally {
+			await context.close();
+		}
+	});
+
+	test("in the Android app at the free daily limit shows where Plus is sold, and no link", async ({
 		page,
 	}) => {
 		await page.addInitScript(() => sessionStorage.setItem("speeedy:twa", "1"));
-		await standIn(page, { plan: "free" });
+		await standIn(page, { plan: "free", usage: dailyUsageOf(3) });
 		await openQuiz(page);
-		const free = page.getByTestId("quiz-free");
-		await expect(free).toContainText(
+		const stopped = page.getByTestId("quiz-stopped");
+		await expect(stopped).toContainText("That's all 3 free quizzes for today.");
+		await expect(stopped).toContainText(
 			"Plus is sold on the web, at speeedy.app.",
 		);
-		await expect(free.getByRole("link")).toHaveCount(0);
+		await expect(stopped.getByRole("link")).toHaveCount(0);
 	});
 
 	test("is not offered for text in another language", async ({ page }) => {
@@ -296,15 +352,15 @@ test.describe("Quiz me", () => {
 	test("says when the month's quizzes are used up and that the other ways work, without sending", async ({
 		page,
 	}) => {
-		const { world, seen } = await standIn(page, { usage: usageOf(60) });
+		const { world, seen } = await standIn(page, { usage: usageOf(300) });
 		await consented(page);
 		await openQuiz(page);
 		const stopped = page.getByTestId("quiz-stopped");
 		await expect(stopped).toContainText(
-			"That's all 60 for this month. More arrive on 1 Jan. Type it, Fill in blanks and Just think still work.",
+			"That's all 300 for this month. More arrive on 1 Jan. Type it, Fill in blanks and Just think still work.",
 		);
 		await expect(page.getByTestId("quiz-usage")).toHaveText(
-			"60 of 60 used this month",
+			"0 of 300 left this month",
 		);
 		await expect(stopped.getByRole("link")).toHaveCount(0);
 		expect(seen.quiz).toHaveLength(0);
@@ -312,16 +368,16 @@ test.describe("Quiz me", () => {
 		await expect(panel(page).getByRole("textbox")).toBeVisible();
 
 		// The limit reached while asking: the Worker refuses, and the date comes from the usage.
-		world.usage = usageOf(59);
+		world.usage = usageOf(299);
 		world.quiz = () => {
-			world.usage = usageOf(60);
+			world.usage = usageOf(300);
 			return [429, { error: "ai_limit_reached" }];
 		};
 		await choice(page, "Quiz me").click();
 		await inPanel(page, "Make a quiz").click();
 		await expect(stopped).toContainText("More arrive on 1 Jan.");
 		await expect(page.getByTestId("quiz-usage")).toHaveText(
-			"60 of 60 used this month",
+			"0 of 300 left this month",
 		);
 		expect(seen.quiz).toHaveLength(1);
 	});
@@ -445,7 +501,7 @@ test.describe("Quiz me", () => {
 	test("offline: one line and Try again, never a sale, and reading goes on", async ({
 		page,
 	}) => {
-		const { world, seen } = await standIn(page, { plan: "down" });
+		const { world, seen } = await standIn(page, { usage: "down" });
 		await openQuiz(page);
 		const line = page.getByTestId("quiz-stopped");
 		await expect(line).toContainText(
@@ -455,15 +511,10 @@ test.describe("Quiz me", () => {
 		await expect(line.getByRole("link")).toHaveCount(0);
 		await choice(page, "Just think").click();
 		await choice(page, "Quiz me").click();
-		world.plan = "plus";
+		world.usage = usageOf(14);
 		await line.getByRole("button", { name: "Try again" }).click();
 		await expect(page.getByTestId("quiz-notice")).toBeVisible();
 		expect(seen.quiz).toHaveLength(0);
-
-		// The usage route failing is just as plain.
-		world.usage = "down";
-		await again(page);
-		await expect(line).toContainText("You're offline.");
 	});
 
 	test("cancelling and closing stop the request, and a late answer never appears", async ({
@@ -610,21 +661,20 @@ test.describe("Quiz me", () => {
 
 const stopped = (page: Page) => page.getByTestId("quiz-stopped");
 
-/** Every screen of Quiz me, with `step` run on each: free, limit, notice, making, question, results. */
+/** Every screen of Quiz me, with `step` run on each: signed out, free limit, notice, making, question, results. */
 async function walk(
 	page: Page,
 	world: World,
 	step: (name: string) => Promise<void>,
 ) {
-	world.plan = "free";
+	world.usage = "signed_out";
 	await again(page);
-	await expect(page.getByTestId("quiz-free")).toBeVisible();
-	await step("free reader");
-	world.plan = "plus";
-	world.usage = usageOf(60);
+	await expect(page.getByTestId("quiz-signed-out")).toBeVisible();
+	await step("signed-out reader");
+	world.usage = dailyUsageOf(3);
 	await again(page);
 	await expect(stopped(page)).toBeVisible();
-	await step("limit reached");
+	await step("free daily limit");
 	world.usage = usageOf(14);
 	await again(page);
 	await expect(page.getByTestId("quiz-notice")).toBeVisible();

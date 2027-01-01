@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { planSnapshot } from "@speeedy/contracts";
 import { fakeApi } from "./fake-api.ts";
 import { openHydrated } from "./hydrated.ts";
+import { aiFlagsOn } from "./quiz-world.ts";
 
 // Ticket 99: sign in by emailed code, tick 18+, go to Polar's checkout, come back with Plus.
 // The Worker does not run under `vite preview`, so each test answers `/api/*` itself, and a
@@ -411,5 +412,21 @@ test.describe("/plus, with Plus on sale", () => {
 			page.locator('main a[href^="/account/sign-in"]'),
 		).toBeVisible();
 		await expect(page.getByText("Checkout opens soon")).toHaveCount(0);
+	});
+
+	test("lists Quiz me's free daily and Plus monthly limits when its flag is on, and keeps Catch me up out (ticket 159)", async ({
+		page,
+	}) => {
+		await aiFlagsOn(page);
+		await openHydrated(page, "/plus");
+		await expect(page.locator("#quiz")).toContainText("300");
+		await expect(page.locator("#quiz")).toContainText("no daily limit");
+		await expect(page.locator("#quiz")).toContainText("3 a day");
+		await expect(page.locator("#quiz")).toContainText("pause until next month");
+		await expect(page.locator("#free")).toContainText(
+			"3 free AI quizzes a day",
+		);
+		await expect(page.locator("#free")).toContainText("pause until next month");
+		await expect(page.locator("main")).not.toContainText(/Catch me up/i);
 	});
 });

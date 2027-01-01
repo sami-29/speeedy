@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { openHydrated } from "./hydrated.ts";
+import { aiFlagsOn } from "./quiz-world.ts";
 
 const TEXT =
 	`one two three four five six seven eight nine ten eleven twelve ${"more ".repeat(60)}`.trim();
@@ -284,6 +285,20 @@ test.describe("/swiftread-alternative content", () => {
 		await page.goto("/swiftread-alternative?ref=twa");
 		await expect(page.getByRole("table")).toBeVisible();
 		await expect(paid).toHaveCount(0);
+	});
+
+	test("shows Quiz me's free and Plus limits when its flag is on, and keeps Catch me up out (ticket 159)", async ({
+		page,
+	}) => {
+		await aiFlagsOn(page);
+		await openHydrated(page, "/swiftread-alternative");
+		const main = page.locator("main");
+		await expect(main).toContainText("3 free AI quizzes a day");
+		await expect(main).toContainText("pause until next month");
+		await expect(main).toContainText(
+			"300 AI quizzes a month with no daily limit",
+		);
+		await expect(main).not.toContainText(/Catch me up/i);
 	});
 });
 

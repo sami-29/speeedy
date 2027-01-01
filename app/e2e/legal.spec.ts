@@ -153,7 +153,7 @@ test.describe("/privacy", () => {
 	test("starts with the short version, word for word", async ({ request }) => {
 		const body = bodyText(await (await request.get("/privacy")).text());
 		expect(body).toContain(
-			"Speeedy reads your documents on your device. Nothing you read leaves it unless you turn on a Plus feature that needs our servers, and we ask first. No ad trackers, no sale of your data, no account to read.",
+			"Speeedy reads your documents on your device. Nothing you read leaves it unless you turn on a feature that needs our servers, and we ask first. No ad trackers, no sale of your data, no account to read.",
 		);
 	});
 
@@ -321,6 +321,10 @@ test.describe("/terms", () => {
 		await expect(pledge).toContainText(
 			"outside the clause that lets these Terms change",
 		);
+		await expect(pledge).toContainText("Quiz me stays free");
+		await expect(pledge).toContainText("3 quizzes a day");
+		await expect(pledge).toContainText("may change");
+		await expect(pledge).toContainText("pause until next month");
 	});
 
 	test("lists Plus pricing, Polar MoR, and 14-day refund rules from plan data", async ({
@@ -336,6 +340,7 @@ test.describe("/terms", () => {
 		await expect(plus).toContainText(
 			`${dollars(prices.monthly.usdCents)} a month`,
 		);
+		await expect(plus).toContainText("300 uses a month with no daily limit");
 		await expect(plus).toContainText(/Polar Software, Inc\./);
 		await expect(plus).toContainText(/14 days/);
 	});
