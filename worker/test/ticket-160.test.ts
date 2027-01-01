@@ -209,6 +209,7 @@ describe("ticket 160: Doubleword only for Quiz me", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				revision: 0,
 			}),
 		});
 		expect(grant.status).toBe(200);
@@ -228,7 +229,7 @@ describe("ticket 160: Doubleword only for Quiz me", () => {
 });
 
 describe("ticket 160: 18+ age check on Account creation and AI", () => {
-	it("requires adult: true to create a new Account and stores the date of the first yes", async () => {
+	it("requires adult: true to create a new Account without using up the code, stores the first yes, and rejects reuse after success", async () => {
 		const email = "new-age@example.com";
 		const code1 = await requestCode(email);
 		const refused = await verifySignIn(email, code1);
@@ -240,8 +241,8 @@ describe("ticket 160: 18+ age check on Account creation and AI", () => {
 				.first(),
 		).toBeNull();
 
-		const code2 = await requestCode(email);
-		const created = await verifySignIn(email, code2, true);
+		// The same code still works once 18+ is ticked.
+		const created = await verifySignIn(email, code1, true);
 		expect(created.status).toBe(200);
 		const row1 = await env.DB.prepare(
 			"SELECT id, adult_at FROM auth_accounts WHERE email = ?1",
@@ -250,17 +251,67 @@ describe("ticket 160: 18+ age check on Account creation and AI", () => {
 			.first<{ id: string; adult_at: number | null }>();
 		expect(row1?.adult_at).toBe(NOW);
 
-		// A later sign-in keeps the date of the FIRST yes.
+		// A right code cannot be reused after success.
+		const reuseAdult = await verifySignIn(email, code1, true);
+		expect(reuseAdult.status).toBe(400);
+		expect(await reuseAdult.json()).toEqual({ error: "wrong_code" });
+		const reusePlain = await verifySignIn(email, code1);
+		expect(reusePlain.status).toBe(400);
+		expect(await reusePlain.json()).toEqual({ error: "wrong_code" });
+
+		// A later sign-in keeps the date of the FIRST yes, works without the tick, and consumes the code.
 		vi.spyOn(clock, "now").mockReturnValue(NOW + 10 * 86_400_000);
-		const code3 = await requestCode(email);
-		const again = await verifySignIn(email, code3, true);
+		const code2 = await requestCode(email);
+		const again = await verifySignIn(email, code2);
 		expect(again.status).toBe(200);
+		const reuseExisting = await verifySignIn(email, code2);
+		expect(reuseExisting.status).toBe(400);
+		expect(await reuseExisting.json()).toEqual({ error: "wrong_code" });
 		const row2 = await env.DB.prepare(
 			"SELECT adult_at FROM auth_accounts WHERE email = ?1",
 		)
 			.bind(email)
 			.first<{ adult_at: number | null }>();
 		expect(row2?.adult_at).toBe(NOW);
+	});
+
+	it("keeps the 5-try limit and 10-minute expiry strict across adult_required", async () => {
+		// 5 wrong guesses kill the code even if the 6th guess is right.
+		const killedEmail = "killed-tries@example.com";
+		const killedCode = await requestCode(killedEmail);
+		const wrong = killedCode === "000000" ? "111111" : "000000";
+		for (let i = 0; i < 5; i++) {
+			const res = await verifySignIn(killedEmail, wrong);
+			expect(res.status).toBe(400);
+			expect(await res.json()).toEqual({ error: "wrong_code" });
+		}
+		const afterLimit = await verifySignIn(killedEmail, killedCode);
+		expect(afterLimit.status).toBe(400);
+		expect(await afterLimit.json()).toEqual({ error: "wrong_code" });
+
+		// 4 wrong guesses followed by the right code still lets 18+ confirmation finish.
+		const fifthEmail = "fifth-try@example.com";
+		const fifthCode = await requestCode(fifthEmail);
+		const wrongFifth = fifthCode === "000000" ? "111111" : "000000";
+		for (let i = 0; i < 4; i++) {
+			expect((await verifySignIn(fifthEmail, wrongFifth)).status).toBe(400);
+		}
+		const needsAdult = await verifySignIn(fifthEmail, fifthCode);
+		expect(needsAdult.status).toBe(400);
+		expect(await needsAdult.json()).toEqual({ error: "adult_required" });
+		const finished = await verifySignIn(fifthEmail, fifthCode, true);
+		expect(finished.status).toBe(200);
+
+		// Getting adult_required does not extend the 10-minute expiry.
+		const expiryEmail = "expiry-adult@example.com";
+		const expiryCode = await requestCode(expiryEmail);
+		const first = await verifySignIn(expiryEmail, expiryCode);
+		expect(first.status).toBe(400);
+		expect(await first.json()).toEqual({ error: "adult_required" });
+		vi.spyOn(clock, "now").mockReturnValue(NOW + 10 * 60 * 1000 + 1);
+		const expired = await verifySignIn(expiryEmail, expiryCode, true);
+		expect(expired.status).toBe(400);
+		expect(await expired.json()).toEqual({ error: "wrong_code" });
 	});
 
 	it("does not reveal whether an email already has an Account during send-code or wrong-code verify", async () => {
@@ -335,6 +386,7 @@ describe("ticket 160: 18+ age check on Account creation and AI", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				revision: 1,
 			}),
 		});
 		expect(grantNoAdult.status).toBe(403);
@@ -349,6 +401,7 @@ describe("ticket 160: 18+ age check on Account creation and AI", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				revision: 1,
 				adult: true,
 			}),
 		});
@@ -379,6 +432,7 @@ describe("ticket 160: 18+ age check on Account creation and AI", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				revision: 0,
 			}),
 		});
 		const exp = await call("/api/account/export", { cookie });
@@ -429,16 +483,22 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 		cookie: string,
 		state: "granted" | "withdrawn",
 		DB = env.DB,
+		revision = 0,
 	) {
 		return call(AI_PERMISSION_PATH, {
 			method: "POST",
 			cookie,
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({
-				kind: "quiz",
-				state,
-				noticeVersion: AI_NOTICE_VERSION.quiz,
-			}),
+			body: JSON.stringify(
+				state === "granted"
+					? {
+							kind: "quiz",
+							state,
+							noticeVersion: AI_NOTICE_VERSION.quiz,
+							revision,
+						}
+					: { kind: "quiz", state },
+			),
 			bindings: { DB },
 		});
 	}
@@ -470,27 +530,117 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 
 	it("keeps a withdrawal when an earlier duplicate grant finishes late", async () => {
 		const { cookie } = await makeAccount("duplicate@example.test");
-		expect((await permission(cookie, "granted")).status).toBe(200);
+		const first = await permission(cookie, "granted", env.DB, 0);
+		expect(first.status).toBe(200);
+		expect(await first.json()).toMatchObject({ revision: 1 });
 		const withdrawal = duringBatch(cookie, "before");
-		await permission(cookie, "granted", withdrawal.DB);
+		const late = await permission(cookie, "granted", withdrawal.DB, 1);
 		expect(withdrawal.status()).toBe(200);
+		expect(late.status).toBe(409);
+		expect(await late.json()).toEqual({ error: "ai_permission_stale" });
 		const usage = await call("/api/ai/usage?kind=quiz", { cookie });
-		expect(await usage.json()).toMatchObject({ permission: false });
+		expect(await usage.json()).toMatchObject({
+			permission: false,
+			permissionRevision: 2,
+		});
+		// Re-granting with the fresh revision succeeds.
+		const regrant = await permission(cookie, "granted", env.DB, 2);
+		expect(regrant.status).toBe(200);
+		expect(await regrant.json()).toMatchObject({ revision: 3 });
+	});
+
+	it("rejects a stale first grant when no row existed yet and a withdrawal or another tab got there first", async () => {
+		const { cookie } = await makeAccount("first-race@example.test");
+		const before = await call("/api/ai/usage?kind=quiz", { cookie });
+		expect(await before.json()).toMatchObject({
+			permission: false,
+			permissionRevision: 0,
+		});
+		// Another tab hides AI (withdrawing all kinds) before any row exists.
+		const hide = await call(AI_PERMISSION_PATH, {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ kind: "all", state: "withdrawn" }),
+		});
+		expect(hide.status).toBe(200);
+		// Tab A's in-flight first grant (revision 0) is rejected atomically.
+		const lateFirst = await permission(cookie, "granted", env.DB, 0);
+		expect(lateFirst.status).toBe(409);
+		expect(await lateFirst.json()).toEqual({ error: "ai_permission_stale" });
+		const after = await call("/api/ai/usage?kind=quiz", { cookie });
+		expect(await after.json()).toMatchObject({
+			permission: false,
+			permissionRevision: 1,
+		});
+
+		// Stale first grant with adult: true on a legacy Account leaves adult_at unset too.
+		const legacyEmail = "legacy-stale@example.test";
+		const legacyId = await seedLegacyAccount(legacyEmail, { plus: true });
+		const code = await requestCode(legacyEmail);
+		const signed = await verifySignIn(legacyEmail, code);
+		const legacyCookie = signed.headers.get("set-cookie")?.split(";")[0] ?? "";
+		expect((await permission(legacyCookie, "withdrawn")).status).toBe(200);
+		const staleAdult = await call(AI_PERMISSION_PATH, {
+			method: "POST",
+			cookie: legacyCookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				kind: "quiz",
+				state: "granted",
+				noticeVersion: AI_NOTICE_VERSION.quiz,
+				revision: 0,
+				adult: true,
+			}),
+		});
+		expect(staleAdult.status).toBe(409);
+		expect(
+			await env.DB.prepare("SELECT adult_at FROM auth_accounts WHERE id = ?1")
+				.bind(legacyId)
+				.first("adult_at"),
+		).toBeNull();
+
+		// Missing or invalid revision on grant is a 400 bad_request.
+		const missingRev = await call(AI_PERMISSION_PATH, {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				kind: "quiz",
+				state: "granted",
+				noticeVersion: AI_NOTICE_VERSION.quiz,
+			}),
+		});
+		expect(missingRev.status).toBe(400);
 	});
 
 	it.each([1, 2])(
 		"does not send attempt %i if Settings confirms withdrawal while the budget write is returning",
 		async (stopAt) => {
-			const { cookie } = await makeAccount(`budget-${stopAt}@example.test`);
-			expect((await permission(cookie, "granted")).status).toBe(200);
+			const { cookie, accountId } = await makeAccount(
+				`budget-${stopAt}@example.test`,
+			);
+			expect((await permission(cookie, "granted", env.DB, 0)).status).toBe(200);
 			if (stopAt === 2) {
 				network.use(
 					http.post(CHAT, async ({ request }) => {
 						chats.push({ body: (await request.json()) as Chat["body"] });
-						return HttpResponse.json({ choices: [] });
+						return HttpResponse.json({
+							choices: [],
+							usage: { cost: 0.0001 },
+						});
 					}),
 				);
 			}
+			const beforeBudget = (await env.DB.prepare(
+				"SELECT used_microdollars, free_used_microdollars FROM ai_global_budget WHERE month = '2027-01'",
+			).first<{
+				used_microdollars: number;
+				free_used_microdollars: number;
+			}>()) ?? {
+				used_microdollars: 0,
+				free_used_microdollars: 0,
+			};
 			// The budget has been reserved, but the caller has not yet resumed.
 			const withdrawal = duringBatch(cookie, "after", stopAt);
 			const result = await call("/api/ai/quiz", {
@@ -504,6 +654,27 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 			expect(chats.length).toBe(stopAt - 1);
 			expect(result.status).toBe(403);
 			expect(await result.json()).toEqual({ error: "ai_consent_required" });
+
+			// Unused budget estimate was released and the use was given back once.
+			const budget = await env.DB.prepare(
+				"SELECT used_microdollars, free_used_microdollars FROM ai_global_budget WHERE month = '2027-01'",
+			).first<{ used_microdollars: number; free_used_microdollars: number }>();
+			const expectedCost = stopAt === 1 ? 0 : 100;
+			expect(budget).toEqual({
+				used_microdollars: beforeBudget.used_microdollars + expectedCost,
+				free_used_microdollars:
+					beforeBudget.free_used_microdollars + expectedCost,
+			});
+			const afterUsage = await call("/api/ai/usage?kind=quiz", { cookie });
+			expect(await afterUsage.json()).toMatchObject({ used: 0 });
+			const actions = await env.DB.prepare(
+				"SELECT state FROM ai_actions WHERE account_id = ?1",
+			)
+				.bind(accountId)
+				.all<{ state: string }>();
+			expect(actions.results).toEqual(
+				stopAt === 1 ? [] : [{ state: "refunded" }],
+			);
 		},
 	);
 
@@ -531,6 +702,7 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				revision: 0,
 			}),
 		});
 		expect(granted.status).toBe(200);
@@ -632,6 +804,7 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				revision: 0,
 			}),
 		});
 		let attempts = 0;

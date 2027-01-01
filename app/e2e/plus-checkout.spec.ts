@@ -47,13 +47,8 @@ const atPage = (pathname: string) => (url: URL) =>
 const sendButton = (page: Page) =>
 	page.getByRole("button", { name: "Send code" });
 
-async function sendCodeTo(
-	page: Page,
-	email = EMAIL,
-	{ tickAdult = true }: { tickAdult?: boolean } = {},
-) {
+async function sendCodeTo(page: Page, email = EMAIL) {
 	await page.getByLabel("Email address").fill(email);
-	if (tickAdult) await page.getByLabel("I am 18 or older").check();
 	await sendButton(page).click();
 }
 
@@ -62,7 +57,7 @@ test.describe("signing in (ticket 99)", () => {
 		await fakeTurnstile(page);
 	});
 
-	test("sends the code with the challenge's token, then signs in and returns to checkout", async ({
+	test("signs in an existing Account without asking 18+ again, and returns to checkout", async ({
 		page,
 	}) => {
 		const sent = await fakeApi(page, "/api/auth/code", [200, { ok: true }]);
@@ -77,10 +72,8 @@ test.describe("signing in (ticket 99)", () => {
 		await expect(main(page)).toContainText(/free Account/i);
 		await expect(main(page)).toContainText(/free daily AI uses/i);
 		await expect(main(page)).toContainText(/Reading never needs one/i);
-		// Ticket 160: 18+ starts unticked and is required before requesting a code on /account/sign-in.
-		const adult = page.getByLabel("I am 18 or older");
-		await expect(adult).not.toBeChecked();
-		await expect(sendButton(page)).toBeDisabled();
+		// Returning readers are never asked for the 18+ tick before or after the code.
+		await expect(page.getByLabel("I am 18 or older")).toHaveCount(0);
 		await sendCodeTo(page);
 		await expect(main(page).getByRole("status")).toContainText(
 			`We sent a code to ${EMAIL}`,
@@ -90,16 +83,55 @@ test.describe("signing in (ticket 99)", () => {
 		await page.getByRole("button", { name: "Sign in", exact: true }).click();
 		await expect(page).toHaveURL(atPage("/account/checkout"));
 		expect(verified).toEqual([
-			{ email: EMAIL, code: "123456", surface: "web", adult: true },
+			{ email: EMAIL, code: "123456", surface: "web" },
+		]);
+	});
+
+	test("asks 18+ only after a right code with no Account yet, then sends the same code again", async ({
+		page,
+	}) => {
+		await fakeApi(page, "/api/auth/code", [200, { ok: true }]);
+		const verified = await fakeApi(
+			page,
+			"/api/auth/verify",
+			[400, { error: "adult_required" }],
+			[200, { ok: true }],
+		);
+		await openHydrated(page, "/account/sign-in?next=/account/checkout");
+		await expect(page.getByLabel("I am 18 or older")).toHaveCount(0);
+		await sendCodeTo(page);
+		await page.getByLabel("6-digit code").fill("654321");
+		await page.getByRole("button", { name: "Sign in", exact: true }).click();
+
+		const adult = page.getByLabel("I am 18 or older");
+		const makeAccount = page.getByRole("button", {
+			name: "Make my Account",
+			exact: true,
+		});
+		await expect(adult).toBeVisible();
+		await expect(adult).not.toBeChecked();
+		await expect(adult).toBeFocused();
+		await expect(makeAccount).toBeDisabled();
+		await adult.check();
+		await expect(makeAccount).toBeEnabled();
+		await makeAccount.click();
+		await expect(page).toHaveURL(atPage("/account/checkout"));
+		expect(verified).toEqual([
+			{ email: EMAIL, code: "654321", surface: "web" },
+			{ email: EMAIL, code: "654321", surface: "web", adult: true },
 		]);
 	});
 
 	for (const width of [320, 390]) {
-		test(`both sign-in steps fit at 200% text on a ${width}px phone (ticket 140)`, async ({
+		test(`all sign-in steps fit at 200% text on a ${width}px phone (ticket 140)`, async ({
 			page,
 		}) => {
 			await page.setViewportSize({ width, height: 844 });
 			await fakeApi(page, "/api/auth/code", [200, { ok: true }]);
+			await fakeApi(page, "/api/auth/verify", [
+				400,
+				{ error: "adult_required" },
+			]);
 			await openHydrated(page, "/account/sign-in");
 			await page.evaluate(async () => {
 				document.documentElement.style.fontSize = "200%";
@@ -107,13 +139,14 @@ test.describe("signing in (ticket 99)", () => {
 			});
 			const pageWidth = () =>
 				page.evaluate(() => document.documentElement.scrollWidth);
-			await expect(sendButton(page)).toBeDisabled();
-			await page.getByLabel("I am 18 or older").check();
 			await expect(sendButton(page)).toBeEnabled();
 			expect.soft(await pageWidth(), "email").toBe(width);
-			await sendCodeTo(page, EMAIL, { tickAdult: false });
+			await sendCodeTo(page);
 			await page.getByLabel("6-digit code").fill("123456");
-			expect(await pageWidth(), "code").toBe(width);
+			expect.soft(await pageWidth(), "code").toBe(width);
+			await page.getByRole("button", { name: "Sign in", exact: true }).click();
+			await expect(page.getByLabel("I am 18 or older")).toBeVisible();
+			expect(await pageWidth(), "adult").toBe(width);
 		});
 	}
 
@@ -211,10 +244,6 @@ test.describe("signing in (ticket 99)", () => {
 		const code = page.getByLabel("6-digit code");
 		await email.focus();
 		await page.keyboard.type(EMAIL);
-		await expect(sendButton(page)).toBeDisabled();
-		await page.keyboard.press("Tab");
-		await expect(page.getByLabel("I am 18 or older")).toBeFocused();
-		await page.keyboard.press("Space");
 		await expect(sendButton(page)).toBeEnabled();
 		await page.keyboard.press("Tab");
 		await expect(sendButton(page)).toBeFocused();
@@ -297,7 +326,7 @@ test.describe("signing in (ticket 99)", () => {
 		await fakeApi(page, "/api/auth/code", [200, { ok: true }]);
 		await openHydrated(page, "/account/delete");
 		await expect(page.getByLabel("I am 18 or older")).toHaveCount(0);
-		await sendCodeTo(page, EMAIL, { tickAdult: false });
+		await sendCodeTo(page, EMAIL);
 		await expect(page.getByLabel("6-digit code")).toBeFocused();
 		await expect(main(page).getByRole("status")).toContainText(
 			`We sent a code to ${EMAIL}`,

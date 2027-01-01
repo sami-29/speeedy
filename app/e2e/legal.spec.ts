@@ -281,7 +281,9 @@ test.describe("/privacy", () => {
 		await expect(keep).toContainText(
 			"Account that never had Plus and never used AI",
 		);
-		await expect(keep).toContainText("7 days, then deleted");
+		await expect(keep).toContainText(
+			"7 days, then deleted once any open checkout clears",
+		);
 		await expect(keep).toContainText(
 			"Free Account (after using AI, or after Plus or a Plus trial ends)",
 		);

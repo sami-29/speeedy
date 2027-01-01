@@ -752,6 +752,7 @@ describe("POST /api/ai/quiz: a quiz", () => {
 			state: "on",
 			adult: true,
 			permission: true,
+			permissionRevision: 1,
 		});
 
 		expect(chats).toHaveLength(1);
@@ -803,6 +804,7 @@ describe("POST /api/ai/quiz: a quiz", () => {
 			state: "on",
 			adult: true,
 			permission: true,
+			permissionRevision: 1,
 		});
 		expect(aiEvents().at(-1)).toEqual({
 			kind: "quiz",
@@ -1310,6 +1312,7 @@ describe("GET /api/ai/usage", () => {
 			state: "on",
 			adult: true,
 			permission: true,
+			permissionRevision: 1,
 		});
 	});
 
@@ -1529,6 +1532,7 @@ describe("free Accounts: daily limits, midnight reset, concurrency and refunds (
 			state: "on",
 			adult: true,
 			permission: true,
+			permissionRevision: 1,
 		});
 
 		// At 00:00:00.000 UTC exactly: fresh day, 3 uses available.
@@ -1541,6 +1545,7 @@ describe("free Accounts: daily limits, midnight reset, concurrency and refunds (
 			state: "on",
 			adult: true,
 			permission: true,
+			permissionRevision: 1,
 		});
 		const nextDay = await quiz(cookie);
 		expect(nextDay.status).toBe(200);
@@ -1984,6 +1989,7 @@ describe("plan changes mid-day and mid-month (ticket 159)", () => {
 			state: "on",
 			adult: true,
 			permission: true,
+			permissionRevision: 1,
 		});
 		const fourth = await quiz(cookie);
 		expect(fourth.status).toBe(200);
@@ -2015,6 +2021,7 @@ describe("plan changes mid-day and mid-month (ticket 159)", () => {
 			state: "on",
 			adult: true,
 			permission: true,
+			permissionRevision: 1,
 		});
 		for (let i = 0; i < 3; i++) expect((await quiz(cookie)).status).toBe(200);
 		expect((await quiz(cookie)).status).toBe(429);
@@ -2047,6 +2054,7 @@ describe("plan changes mid-day and mid-month (ticket 159)", () => {
 			state: "on",
 			adult: true,
 			permission: true,
+			permissionRevision: 1,
 		});
 		// One left today, then refused until 00:00 UTC.
 		expect((await quiz(cookie)).status).toBe(200);

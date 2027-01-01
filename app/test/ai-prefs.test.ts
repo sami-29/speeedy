@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
 	AI_HIDDEN_KEY,
+	AI_WITHDRAW_PENDING_KEY,
 	aiPermissionChanged,
 	loadAiHidden,
+	loadAiWithdrawPending,
 	onAiPermissionChange,
 	quizOffered,
 	saveAiHidden,
+	saveAiWithdrawPending,
 } from "../src/lib/ai/prefs.ts";
 import { memoryStorage } from "./fake-audio.ts";
 
@@ -34,6 +37,17 @@ describe("Hide AI features", () => {
 		saveAiHidden(storage, true);
 		expect([...storage.data.keys()]).toEqual([AI_HIDDEN_KEY]);
 		expect(storage.data.has("speeedy.ai.consent")).toBe(false);
+	});
+
+	it("persists a pending withdrawal across reloads until cleared", () => {
+		const storage = memoryStorage();
+		expect(loadAiWithdrawPending(storage)).toBe(false);
+		expect(loadAiWithdrawPending(undefined)).toBe(false);
+		saveAiWithdrawPending(storage, true);
+		expect(loadAiWithdrawPending(storage)).toBe(true);
+		expect(storage.data.get(AI_WITHDRAW_PENDING_KEY)).toBe("true");
+		saveAiWithdrawPending(storage, false);
+		expect(loadAiWithdrawPending(storage)).toBe(false);
 	});
 });
 

@@ -59,6 +59,8 @@ export const AI_ERRORS = {
 	adult_required: 403,
 	/** The Account has not granted current permission for this AI feature. */
 	ai_consent_required: 403,
+	/** Permission changed elsewhere since the notice was loaded; reload and ask again. */
+	ai_permission_stale: 409,
 	/** The owner switched AI off, or the Worker has no key for the AI service. */
 	ai_unavailable: 503,
 	/** Not a passage and a language. */
@@ -111,6 +113,8 @@ export type AiUsage = {
 	adult: boolean;
 	/** Whether this Account has granted permission for the current notice version. */
 	permission: boolean;
+	/** Monotonic revision of this feature's permission row (0 when no row exists yet). */
+	permissionRevision: number;
 };
 
 export type ReminderAnswer = {

@@ -12,6 +12,7 @@ export type LineId =
 	| "plus_required"
 	| "adult_required"
 	| "consent_required"
+	| "permission_stale"
 	| "unavailable"
 	| "request_refused"
 	| "too_long"
@@ -43,6 +44,7 @@ export const ERROR_LINES: Record<AiErrorCode | "offline" | "unknown", Line> = {
 	plus_required: { id: "plus_required", retry: false, link: "account" },
 	adult_required: { id: "adult_required", retry: false },
 	ai_consent_required: { id: "consent_required", retry: false },
+	ai_permission_stale: { id: "permission_stale", retry: false },
 	ai_unavailable: { id: "unavailable", retry: false },
 	text_too_long: { id: "too_long", retry: false },
 	language_unsupported: { id: "language", retry: false },

@@ -338,7 +338,9 @@ describe("the tables have a message behind every cell", () => {
 		expect(text("privacy_keep_unpaid_data")).toMatch(
 			/never had Plus and never used AI/,
 		);
-		expect(text("privacy_keep_unpaid_kept")).toMatch(/7 days/);
+		expect(text("privacy_keep_unpaid_kept")).toMatch(
+			/7 days, then deleted once any open checkout clears/,
+		);
 		expect(text("privacy_keep_free_kept")).toMatch(/12 months/);
 		expect(text("privacy_keep_ended_data")).toMatch(/Plus trial/);
 		expect(text("privacy_keep_ended_kept")).toMatch(/30 days/);
@@ -473,6 +475,9 @@ describe("the terms follow the ticket 56 draft", () => {
 		expect(privacyAi).toMatch(/outside Europe/i);
 		expect(privacyAi).toMatch(/small sample of prompts/i);
 		expect(privacyAi).toMatch(/categories anonymously/i);
+		expect(privacyAi).toMatch(
+			/first scored try at a quiz, when your reading speed is known/i,
+		);
 	});
 
 	it("keeps /plus, the Terms, Privacy Policy, Android Data safety and /swiftread-alternative aligned on free AI uses (ticket 159)", () => {
@@ -512,6 +517,7 @@ describe("the terms follow the ticket 56 draft", () => {
 	it("says the free app has no age limit because it collects nothing about you", () => {
 		expect(joined("terms_accounts")).toMatch(/no age limit/);
 		expect(joined("terms_accounts")).toMatch(/12 months/);
+		expect(joined("terms_accounts")).toMatch(/once any open checkout clears/);
 		expect(joined("terms_accounts")).toMatch(/Account stays as a free/);
 	});
 

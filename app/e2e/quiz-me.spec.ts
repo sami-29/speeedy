@@ -113,6 +113,7 @@ test.describe("Quiz me", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				revision: 0,
 			},
 		]);
 		release();
@@ -254,7 +255,12 @@ test.describe("Quiz me", () => {
 			await page.evaluate(() => localStorage.getItem("speeedy.ai.consent")),
 		).toBeNull();
 		expect(seen.permissions).toEqual([
-			{ kind: "quiz", state: "granted", noticeVersion: AI_NOTICE_VERSION.quiz },
+			{
+				kind: "quiz",
+				state: "granted",
+				noticeVersion: AI_NOTICE_VERSION.quiz,
+				revision: 0,
+			},
 		]);
 
 		// A second time on the same Account: no notice.
@@ -344,6 +350,7 @@ test.describe("Quiz me", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				revision: 0,
 				adult: true,
 			},
 		]);
@@ -376,10 +383,13 @@ test.describe("Quiz me", () => {
 			const drawer = await settings(tabB);
 			const withdraw = drawer.getByTestId("ai-withdraw-quiz");
 			await expect(withdraw).toHaveText("Stop sending text for Quiz me");
-			await withdraw.click();
-			await expect(drawer.getByTestId("ai-withdraw-status")).toHaveText(
+			await withdraw.focus();
+			await tabB.keyboard.press("Enter");
+			const status = drawer.getByTestId("ai-withdraw-status");
+			await expect(status).toHaveText(
 				"Permission withdrawn. Quiz me will ask before sending text again.",
 			);
+			await expect(status).toBeFocused();
 			await expect(withdraw).toHaveCount(0);
 			expect(b.seen.permissions).toEqual([
 				{ kind: "quiz", state: "withdrawn" },
@@ -391,6 +401,104 @@ test.describe("Quiz me", () => {
 		} finally {
 			await context.close();
 		}
+	});
+
+	test("reloads state and asks again when a stale grant is rejected across two tabs", async ({
+		browser,
+	}) => {
+		const context = await browser.newContext();
+		const tabA = await context.newPage();
+		const tabB = await context.newPage();
+		try {
+			const shared = {
+				permissions: { quiz: false, reminder: false },
+				permissionRevisions: { quiz: 0, reminder: 0 },
+			};
+			const a = await standIn(tabA, shared);
+			const b = await standIn(tabB, shared);
+			a.world.permissions = shared.permissions;
+			b.world.permissions = shared.permissions;
+			a.world.permissionRevisions = shared.permissionRevisions;
+			b.world.permissionRevisions = shared.permissionRevisions;
+
+			await openQuiz(tabA);
+			await expect(tabA.getByTestId("quiz-notice")).toBeVisible();
+
+			// Another device/tab grants and withdraws before Tab A sends its revision-0 grant.
+			shared.permissions.quiz = false;
+			shared.permissionRevisions.quiz = 2;
+
+			await inPanel(tabA, "Send it and make the quiz").click();
+			await expect(tabA.getByTestId("quiz-notice")).toBeVisible();
+			await expect(
+				tabA.getByTestId("quiz-notice").getByRole("alert"),
+			).toHaveText(
+				"Your AI permission changed elsewhere. Check the notice and try again.",
+			);
+			expect(a.seen.quiz).toHaveLength(0);
+			expect(a.seen.permissions[0]).toMatchObject({ revision: 0 });
+
+			// Asking again now sends the reloaded revision (2) and succeeds.
+			await inPanel(tabA, "Send it and make the quiz").click();
+			await expect(tabA.getByTestId("quiz-question")).toHaveCount(5);
+			expect(a.seen.permissions[1]).toMatchObject({ revision: 2 });
+			expect(a.seen.quiz).toHaveLength(1);
+			// Tab B's standIn stayed unused (kept open to confirm no stray send).
+			expect(b.seen.quiz).toHaveLength(0);
+		} finally {
+			await context.close();
+		}
+	});
+
+	test("Hide AI hides controls immediately, reports a failed withdrawal, and keeps retry after reload", async ({
+		page,
+	}) => {
+		const { world, seen } = await standIn(page, PERMITTED);
+		await open(page);
+		world.permissionDown = true;
+
+		const drawer = await settings(page);
+		await drawer
+			.getByRole("checkbox", { name: "Hide AI features", exact: true })
+			.check();
+		// AI hides at once on this device.
+		expect(
+			await page.evaluate(() => localStorage.getItem("speeedy.ai.hidden")),
+		).toBe("true");
+		// Withdrawal failed: one short line and a retry button stay available.
+		await expect(drawer.getByTestId("ai-withdraw-problem")).toHaveText(
+			"AI is hidden on this device, but permission couldn't be withdrawn. Try again.",
+		);
+		const retry = drawer.getByTestId("ai-withdraw-quiz");
+		await expect(retry).toHaveText("Try withdrawing permission again");
+
+		// Reload while still offline: error and retry survive reload.
+		await page.reload();
+		await expect(button(page, "Play")).toBeVisible();
+		const reloadedDrawer = await settings(page);
+		await expect(reloadedDrawer.getByTestId("ai-withdraw-problem")).toHaveText(
+			"AI is hidden on this device, but permission couldn't be withdrawn. Try again.",
+		);
+		const retryAfterReload = reloadedDrawer.getByTestId("ai-withdraw-quiz");
+		await expect(retryAfterReload).toBeVisible();
+
+		// Back online: retrying succeeds, clears the error, and moves focus to confirmation.
+		world.permissionDown = false;
+		await retryAfterReload.focus();
+		await page.keyboard.press("Enter");
+		const status = reloadedDrawer.getByTestId("ai-withdraw-status");
+		await expect(status).toHaveText(
+			"Permission withdrawn. Quiz me will ask before sending text again.",
+		);
+		await expect(status).toBeFocused();
+		await expect(reloadedDrawer.getByTestId("ai-withdraw-problem")).toHaveCount(
+			0,
+		);
+		await expect(retryAfterReload).toHaveCount(0);
+		expect(seen.permissions.at(-1)).toEqual({
+			kind: "all",
+			state: "withdrawn",
+		});
 	});
 
 	test("shows a signed-out reader what Quiz me is and one link to sign in, and sends nothing", async ({

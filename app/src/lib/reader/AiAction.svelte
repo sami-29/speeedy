@@ -88,12 +88,11 @@ async function stop(failure: Failure, again: "begin" | "make", held: boolean) {
 	await moveFocus(held, () => retryButton ?? stoppedLine);
 }
 
-async function begin() {
+async function begin(held = holdsFocus()) {
 	const mine = ++attempt;
 	controller?.abort();
 	controller = new AbortController();
 	const { signal } = controller;
-	const held = holdsFocus();
 	stopped = undefined;
 	grantProblem = "";
 	adultTick = false;
@@ -183,7 +182,11 @@ async function make(held = holdsFocus()) {
 			result.error === "ai_consent_required" ||
 			result.error === "adult_required"
 		) {
-			if (usage) {
+			const fresh = await readAiUsage(fetch, undefined, kind);
+			if (mine !== attempt) return;
+			if (fresh.ok) {
+				usage = fresh.value;
+			} else if (usage) {
 				usage = {
 					...usage,
 					...(result.error === "adult_required"
@@ -222,14 +225,17 @@ async function cancel() {
 }
 
 async function allow() {
-	if (granting || (needsAdult && !adultTick)) return;
+	if (granting || !usage || (needsAdult && !adultTick)) return;
 	const mine = attempt;
 	const held = holdsFocus();
 	granting = true;
 	grantProblem = "";
 	const res = await grantAiPermission(
 		kind,
-		needsAdult ? { adult: true } : {},
+		{
+			revision: usage.permissionRevision,
+			...(needsAdult ? { adult: true } : {}),
+		},
 		fetch,
 	);
 	granting = false;
@@ -240,10 +246,23 @@ async function allow() {
 			else await stop("signed_out", "begin", held);
 			return;
 		}
+		if (res.error === "ai_permission_stale") {
+			const reloading = begin(held);
+			const after = attempt;
+			await reloading;
+			if (after === attempt && stage === "ready" && asked)
+				grantProblem = TEXTS.permission_stale();
+			return;
+		}
 		grantProblem = TEXTS[lineFor(res.error).id]();
 		return;
 	}
-	if (usage) usage = { ...usage, adult: true, permission: true };
+	usage = {
+		...usage,
+		adult: true,
+		permission: true,
+		permissionRevision: res.value,
+	};
 	adultTick = false;
 	withdrawnNote = false;
 	void make(held);
@@ -296,6 +315,7 @@ const TEXTS: Record<LineId, () => string> = {
 		}),
 	adult_required: m.quiz_line_adult_required,
 	consent_required: m.quiz_line_consent_required,
+	permission_stale: m.quiz_line_permission_stale,
 	unavailable: () =>
 		m.quiz_line_unavailable({
 			feature: quiz ? m.check_quiz_name() : m.catch_up_name(),

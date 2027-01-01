@@ -68,12 +68,23 @@ const count = (value: unknown): value is number =>
 
 function readUsage(body: unknown): AiUsage | undefined {
 	if (!isRecord(body)) return undefined;
-	const { used, limit, period, resetsAt, state, adult, permission } = body;
+	const {
+		used,
+		limit,
+		period,
+		resetsAt,
+		state,
+		adult,
+		permission,
+		permissionRevision,
+	} = body;
 	if (!count(used) || !count(limit)) return undefined;
 	if (!AI_PERIODS.includes(period as AiPeriod)) return undefined;
 	if (resetsAt !== null && !count(resetsAt)) return undefined;
 	if (!STATES.includes(state as AiState)) return undefined;
 	if (typeof adult !== "boolean" || typeof permission !== "boolean")
+		return undefined;
+	if (!count(permissionRevision) || !Number.isSafeInteger(permissionRevision))
 		return undefined;
 	return {
 		used,
@@ -83,6 +94,7 @@ function readUsage(body: unknown): AiUsage | undefined {
 		state: state as AiState,
 		adult,
 		permission,
+		permissionRevision,
 	};
 }
 
@@ -182,21 +194,23 @@ export function readAiUsage(
 /** Records per-Account, per-feature permission on the server (and optionally 18+ confirmation). */
 export async function grantAiPermission(
 	kind: AiKind,
-	options: { adult?: boolean } = {},
+	options: { revision: number; adult?: boolean },
 	fetcher: typeof fetch = fetch,
 	signal?: AbortSignal,
-): Promise<Outcome<true>> {
+): Promise<Outcome<number>> {
 	const payload = options.adult
 		? {
 				kind,
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION[kind],
+				revision: options.revision,
 				adult: true,
 			}
 		: {
 				kind,
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION[kind],
+				revision: options.revision,
 			};
 	const result = await ask(
 		fetcher,
@@ -208,7 +222,12 @@ export async function grantAiPermission(
 			credentials: "same-origin",
 			signal,
 		},
-		(body) => (isRecord(body) && body.ok === true ? true : undefined),
+		(body) => {
+			if (!isRecord(body) || body.ok !== true) return undefined;
+			return count(body.revision) && Number.isSafeInteger(body.revision)
+				? body.revision
+				: options.revision + 1;
+		},
 	);
 	if (result.ok) aiPermissionChanged();
 	return result;

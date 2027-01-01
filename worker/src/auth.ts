@@ -657,10 +657,11 @@ async function verify(request: Request, env: Env): Promise<Response> {
 	)
 		return json(400, { error: "invalid_request" });
 	const now = clock.now();
-	if (!(await claimCode(env, await keyed(env, email), code, now)))
-		return json(400, { error: "wrong_code" });
+	const rowKey = await keyed(env, email);
 	const token = newToken();
 	if (adult === true) {
+		if (!(await claimCode(env, rowKey, code, now)))
+			return json(400, { error: "wrong_code" });
 		// One batch is one transaction: the sweep cannot delete the Account between the two.
 		// Keeps the date of the first 18+ confirmation if the Account already had one.
 		await env.DB.batch([
@@ -675,17 +676,64 @@ async function verify(request: Request, env: Env): Promise<Response> {
 		]);
 		return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
 	}
-	// Existing Accounts may still sign in without ticking 18+ again (e.g. on /account/delete
-	// or from an older tab); creating a new Account requires `adult: true`.
-	const inserted = await env.DB.prepare(
-		`INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface)
-		 SELECT ?1, id, ?3, ?3, ?4 FROM auth_accounts WHERE email = ?2
-		 RETURNING id`,
-	)
-		.bind(await sessionId(token), email, now, surface)
-		.first<{ id: string }>();
-	if (!inserted) return json(400, { error: "adult_required" });
-	return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
+	// Ordinary sign-in sends no 18+ tick. Existing Accounts sign in and consume the code;
+	// a right code for an email with no Account yet answers `adult_required` without using
+	// up the code so the reader can confirm 18+ and send the same code again. Wrong guesses
+	// always count against the 5-try limit and never reveal whether an Account exists.
+	const codeHash = await keyed(env, code);
+	const [sessionInsert, codeCheck] = await env.DB.batch([
+		env.DB.prepare(
+			`INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface)
+			 SELECT ?1, a.id, ?3, ?3, ?4
+			 FROM auth_accounts a
+			 WHERE a.email = ?2
+			   AND EXISTS (
+			     SELECT 1 FROM auth_codes c
+			     WHERE c.email_key = ?5
+			       AND c.code_hash = ?6
+			       AND c.expires_at > ?3
+			       AND c.tries < ?7
+			   )
+			 RETURNING id`,
+		).bind(
+			await sessionId(token),
+			email,
+			now,
+			surface,
+			rowKey,
+			codeHash,
+			TRIES_PER_CODE,
+		),
+		env.DB.prepare(
+			`UPDATE auth_codes SET
+			   tries = CASE
+			     WHEN code_hash = ?2 AND NOT EXISTS (SELECT 1 FROM auth_accounts WHERE email = ?5)
+			       THEN tries
+			     ELSE tries + 1
+			   END,
+			   last_try_matched = (code_hash = ?2),
+			   code_hash = CASE
+			     WHEN (code_hash = ?2 AND EXISTS (SELECT 1 FROM auth_accounts WHERE email = ?5))
+			       OR (code_hash != ?2 AND tries + 1 >= ?4)
+			       THEN NULL
+			     ELSE code_hash
+			   END,
+			   expires_at = CASE
+			     WHEN (code_hash = ?2 AND EXISTS (SELECT 1 FROM auth_accounts WHERE email = ?5))
+			       OR (code_hash != ?2 AND tries + 1 >= ?4)
+			       THEN NULL
+			     ELSE expires_at
+			   END
+			 WHERE email_key = ?1 AND code_hash IS NOT NULL AND expires_at > ?3 AND tries < ?4
+			 RETURNING last_try_matched`,
+		).bind(rowKey, codeHash, now, TRIES_PER_CODE, email),
+	]);
+	if ((sessionInsert?.results?.length ?? 0) === 1)
+		return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
+	const matched =
+		(codeCheck?.results?.[0] as { last_try_matched?: number } | undefined)
+			?.last_try_matched === 1;
+	return json(400, { error: matched ? "adult_required" : "wrong_code" });
 }
 
 const newToken = () => base64url(crypto.getRandomValues(new Uint8Array(32)));

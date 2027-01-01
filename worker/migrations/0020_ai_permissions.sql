@@ -8,5 +8,6 @@ CREATE TABLE ai_permissions (
 	state TEXT NOT NULL CHECK (state IN ('granted', 'withdrawn')),
 	notice_version TEXT NOT NULL,
 	changed_at INTEGER NOT NULL,
+	revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
 	PRIMARY KEY (account_id, kind)
 );

@@ -330,9 +330,13 @@ async function readAgeAndPermission(
 	env: AiEnv,
 	accountId: string,
 	kind: AiKind,
-): Promise<{ adult: boolean; permission: boolean }> {
+): Promise<{
+	adult: boolean;
+	permission: boolean;
+	permissionRevision: number;
+}> {
 	const row = await env.DB.prepare(
-		`SELECT a.adult_at, p.state, p.notice_version
+		`SELECT a.adult_at, p.state, p.notice_version, p.revision
 		 FROM auth_accounts a
 		 LEFT JOIN ai_permissions p ON p.account_id = a.id AND p.kind = ?2
 		 WHERE a.id = ?1`,
@@ -342,12 +346,14 @@ async function readAgeAndPermission(
 			adult_at: number | null;
 			state: string | null;
 			notice_version: string | null;
+			revision: number | null;
 		}>();
 	return {
 		adult: row !== null && row.adult_at !== null,
 		permission:
 			row?.state === "granted" &&
 			row.notice_version === AI_NOTICE_VERSION[kind],
+		permissionRevision: row?.revision ?? 0,
 	};
 }
 
@@ -402,6 +408,7 @@ async function usageFor(
 		state,
 		adult: gate.adult,
 		permission: gate.permission,
+		permissionRevision: gate.permissionRevision,
 	};
 }
 
@@ -494,6 +501,29 @@ async function reserveBudget(
 	return (reserved?.meta.changes ?? 0) === 1;
 }
 
+/** Adjusts this month's budget (and free share when `shared`) by `delta`, floored at zero. */
+async function adjustBudget(
+	env: AiEnv,
+	month: string,
+	delta: number,
+	shared: boolean,
+): Promise<void> {
+	if (delta === 0) return;
+	await (shared
+		? env.DB.prepare(
+				`UPDATE ai_global_budget
+				 SET used_microdollars = MAX(0, used_microdollars + ?2),
+				     free_used_microdollars = MAX(0, free_used_microdollars + ?2)
+				 WHERE month = ?1`,
+			)
+		: env.DB.prepare(
+				"UPDATE ai_global_budget SET used_microdollars = MAX(0, used_microdollars + ?2) WHERE month = ?1",
+			)
+	)
+		.bind(month, delta)
+		.run();
+}
+
 /** Replaces an estimate with what the call really cost. */
 async function settleBudget(
 	env: AiEnv,
@@ -503,20 +533,7 @@ async function settleBudget(
 	shared: boolean,
 	now: number,
 ): Promise<void> {
-	if (delta !== 0)
-		await (shared
-			? env.DB.prepare(
-					`UPDATE ai_global_budget
-					 SET used_microdollars = MAX(0, used_microdollars + ?2),
-					     free_used_microdollars = MAX(0, free_used_microdollars + ?2)
-					 WHERE month = ?1`,
-				)
-			: env.DB.prepare(
-					"UPDATE ai_global_budget SET used_microdollars = MAX(0, used_microdollars + ?2) WHERE month = ?1",
-				)
-		)
-			.bind(month, delta)
-			.run();
+	await adjustBudget(env, month, delta, shared);
 	await notifyBudget(env, month, cap, now);
 }
 
@@ -859,6 +876,8 @@ async function runTask<Answer>(
 	const estimate = estimateOf(encoded, task.request.max_tokens, prices);
 	const started = Date.now();
 	let sent = false;
+	let heldBudget: { month: string; estimate: number; shared: boolean } | null =
+		null;
 	try {
 		for (let attempt = 1; attempt <= 2; attempt++) {
 			if (attempt > 1) {
@@ -866,15 +885,6 @@ async function runTask<Answer>(
 					await action.giveBack(sent);
 					capture("disabled");
 					return refuse("ai_unavailable");
-				}
-				const retryRefusal = await checkAgeAndPermission(
-					env,
-					accountId,
-					task.kind,
-				);
-				if (retryRefusal) {
-					await action.giveBack(sent);
-					return refuse(retryRefusal);
 				}
 			}
 			const left = aiTiming.totalMs - (Date.now() - started);
@@ -895,6 +905,21 @@ async function runTask<Answer>(
 				capture("budget_paused");
 				return refuse("ai_budget_paused");
 			}
+			heldBudget = { month, estimate, shared: shareCap !== null };
+			// The last awaited check before each provider call, so a withdrawal confirmed
+			// while the budget was reserved stops the send and releases the unused estimate.
+			const sendRefusal = await checkAgeAndPermission(
+				env,
+				accountId,
+				task.kind,
+			);
+			if (sendRefusal) {
+				heldBudget = null;
+				await adjustBudget(env, month, -estimate, shareCap !== null);
+				await action.giveBack(sent);
+				return refuse(sendRefusal);
+			}
+			heldBudget = null;
 			sent = true;
 			const tried = await callModel(
 				env,
@@ -966,6 +991,13 @@ async function runTask<Answer>(
 		capture("bad_answer");
 		return refuse("ai_failed");
 	} finally {
+		if (heldBudget)
+			await adjustBudget(
+				env,
+				heldBudget.month,
+				-heldBudget.estimate,
+				heldBudget.shared,
+			).catch(() => {});
 		if (!action.settled) await action.giveBack(sent).catch(() => {});
 	}
 }
@@ -1099,6 +1131,7 @@ async function setPermission(request: Request, env: AiEnv): Promise<Response> {
 				kind?: unknown;
 				state?: unknown;
 				noticeVersion?: unknown;
+				revision?: unknown;
 				adult?: unknown;
 		  }
 		| undefined;
@@ -1106,13 +1139,21 @@ async function setPermission(request: Request, env: AiEnv): Promise<Response> {
 	const now = clock.now();
 	const accountId = signedIn.account.id;
 	if (state === "withdrawn") {
+		// A withdrawal always wins and needs no revision; it raises the revision (or creates
+		// a row at revision 1) so any in-flight grant for an earlier revision is rejected.
+		const withdrawSql = `INSERT INTO ai_permissions (account_id, kind, state, notice_version, changed_at, revision)
+			 VALUES (?1, ?2, 'withdrawn', '', ?3, 1)
+			 ON CONFLICT (account_id, kind) DO UPDATE SET
+			   state = 'withdrawn',
+			   changed_at = excluded.changed_at,
+			   revision = ai_permissions.revision + 1`;
 		const rawKind = body?.kind;
 		if (rawKind === undefined || rawKind === "all") {
-			await env.DB.prepare(
-				"UPDATE ai_permissions SET state = 'withdrawn', changed_at = ?2 WHERE account_id = ?1 AND state = 'granted'",
-			)
-				.bind(accountId, now)
-				.run();
+			await env.DB.batch(
+				AI_KINDS.map((each) =>
+					env.DB.prepare(withdrawSql).bind(accountId, each, now),
+				),
+			);
 			return json(
 				200,
 				{ ok: true, state: "withdrawn", changedAt: now },
@@ -1121,25 +1162,33 @@ async function setPermission(request: Request, env: AiEnv): Promise<Response> {
 		}
 		const kind = AI_KINDS.find((each) => each === rawKind);
 		if (!kind) return refuse("bad_request");
-		await env.DB.prepare(
-			"UPDATE ai_permissions SET state = 'withdrawn', changed_at = ?3 WHERE account_id = ?1 AND kind = ?2 AND state = 'granted'",
-		)
+		const updated = await env.DB.prepare(`${withdrawSql} RETURNING revision`)
 			.bind(accountId, kind, now)
-			.run();
+			.first<{ revision: number }>();
 		return json(
 			200,
-			{ ok: true, kind, state: "withdrawn", changedAt: now },
+			{
+				ok: true,
+				kind,
+				state: "withdrawn",
+				changedAt: now,
+				revision: updated?.revision ?? 1,
+			},
 			{ "set-cookie": signedIn.cookie },
 		);
 	}
 	if (state !== "granted") return refuse("bad_request");
 	const kind = AI_KINDS.find((each) => each === body?.kind);
 	const noticeVersion = body?.noticeVersion;
+	const revision = body?.revision;
 	const adult = body?.adult;
 	if (
 		!kind ||
 		typeof noticeVersion !== "string" ||
 		noticeVersion !== AI_NOTICE_VERSION[kind] ||
+		typeof revision !== "number" ||
+		!Number.isSafeInteger(revision) ||
+		revision < 0 ||
 		(adult !== undefined && typeof adult !== "boolean")
 	)
 		return refuse("bad_request");
@@ -1154,22 +1203,37 @@ async function setPermission(request: Request, env: AiEnv): Promise<Response> {
 	const statements: D1PreparedStatement[] = [];
 	if (adult === true) {
 		statements.push(
-			env.DB.prepare(
-				"UPDATE auth_accounts SET adult_at = ?2 WHERE id = ?1 AND adult_at IS NULL",
-			).bind(accountId, now),
+			revision === 0
+				? env.DB.prepare(
+						`UPDATE auth_accounts SET adult_at = ?2
+						 WHERE id = ?1 AND adult_at IS NULL
+						   AND NOT EXISTS (SELECT 1 FROM ai_permissions WHERE account_id = ?1 AND kind = ?3)`,
+					).bind(accountId, now, kind)
+				: env.DB.prepare(
+						`UPDATE auth_accounts SET adult_at = ?2
+						 WHERE id = ?1 AND adult_at IS NULL
+						   AND EXISTS (SELECT 1 FROM ai_permissions WHERE account_id = ?1 AND kind = ?3 AND revision = ?4)`,
+					).bind(accountId, now, kind, revision),
 		);
 	}
 	statements.push(
-		env.DB.prepare(
-			`INSERT INTO ai_permissions (account_id, kind, state, notice_version, changed_at)
-			 VALUES (?1, ?2, 'granted', ?3, ?4)
-			 ON CONFLICT (account_id, kind) DO UPDATE SET
-			   state = 'granted',
-			   notice_version = excluded.notice_version,
-			   changed_at = excluded.changed_at`,
-		).bind(accountId, kind, noticeVersion, now),
+		revision === 0
+			? env.DB.prepare(
+					`INSERT OR IGNORE INTO ai_permissions (account_id, kind, state, notice_version, changed_at, revision)
+					 VALUES (?1, ?2, 'granted', ?3, ?4, 1)`,
+				).bind(accountId, kind, noticeVersion, now)
+			: env.DB.prepare(
+					`UPDATE ai_permissions
+					 SET state = 'granted',
+					     notice_version = ?3,
+					     changed_at = ?4,
+					     revision = revision + 1
+					 WHERE account_id = ?1 AND kind = ?2 AND revision = ?5`,
+				).bind(accountId, kind, noticeVersion, now, revision),
 	);
-	await env.DB.batch(statements);
+	const results = await env.DB.batch(statements);
+	if ((results.at(-1)?.meta.changes ?? 0) !== 1)
+		return refuse("ai_permission_stale");
 	return json(
 		200,
 		{
@@ -1178,6 +1242,7 @@ async function setPermission(request: Request, env: AiEnv): Promise<Response> {
 			state: "granted",
 			noticeVersion,
 			changedAt: now,
+			revision: revision + 1,
 			adult: true,
 		},
 		{ "set-cookie": signedIn.cookie },

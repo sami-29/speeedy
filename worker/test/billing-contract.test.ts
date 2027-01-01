@@ -1420,6 +1420,7 @@ describe("forced switch from Polar to Stripe (ticket 49)", () => {
 		);
 		const state = await stripe.provider().readState("acc_converting");
 		expect(state.status).toBe("active");
+		expect(state.paying).toBe(true);
 	});
 
 	it("reads both active and trialing Stripe subscriptions so an active non-Plus one cannot hide a trialing Plus one", async () => {
@@ -1478,7 +1479,7 @@ describe("forced switch from Polar to Stripe (ticket 49)", () => {
 		);
 		const provider = stripe.provider();
 		const mixed = await provider.readState("acc_mixed");
-		expect(statusQueries).toEqual(["active", "trialing"]);
+		expect(statusQueries).toEqual(["trialing", "active"]);
 		expect(mixed).toEqual({
 			plan: "plus",
 			status: "active",

@@ -30,6 +30,7 @@ const usage: AiUsage = {
 	state: "on",
 	adult: true,
 	permission: true,
+	permissionRevision: 1,
 };
 const dailyUsage: AiUsage = {
 	used: 1,
@@ -39,6 +40,7 @@ const dailyUsage: AiUsage = {
 	state: "on",
 	adult: true,
 	permission: true,
+	permissionRevision: 1,
 };
 const quizProvenance: AiProvenance = {
 	schema: AI_PROVENANCE_SCHEMA,
@@ -307,25 +309,38 @@ describe("reading usage", () => {
 		expect(
 			await readAiUsage(fetcher(200, { ...usage, period: "week" })),
 		).toEqual({ ok: false, error: "unknown" });
+		expect(
+			await readAiUsage(fetcher(200, { ...usage, permissionRevision: -1 })),
+		).toEqual({ ok: false, error: "unknown" });
 	});
 });
 
 describe("granting and withdrawing AI permission on the server (ticket 160)", () => {
-	it("sends kind, state, current notice version and optional adult tick when granting", async () => {
+	it("sends kind, state, current notice version, revision and optional adult tick when granting", async () => {
 		const calls: Call[] = [];
 		const result = await grantAiPermission(
 			"quiz",
-			{ adult: true },
-			fetcher(200, { ok: true }, calls),
+			{ revision: 0, adult: true },
+			fetcher(200, { ok: true, revision: 1 }, calls),
 		);
-		expect(result).toEqual({ ok: true, value: true });
+		expect(result).toEqual({ ok: true, value: 1 });
 		expect(calls[0]?.url).toBe(AI_PERMISSION_PATH);
 		expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
 			kind: "quiz",
 			state: "granted",
 			noticeVersion: AI_NOTICE_VERSION.quiz,
+			revision: 0,
 			adult: true,
 		});
+	});
+
+	it("returns ai_permission_stale when the server rejects a stale revision", async () => {
+		const result = await grantAiPermission(
+			"quiz",
+			{ revision: 1 },
+			fetcher(409, { error: "ai_permission_stale" }),
+		);
+		expect(result).toEqual({ ok: false, error: "ai_permission_stale" });
 	});
 
 	it("withdraws permission for one kind or all kinds", async () => {

@@ -285,11 +285,12 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 	async function subscriptionsOfCustomer(
 		customerId: string,
 	): Promise<StripeSubscription[] | null> {
-		// Stripe lists active and trialing subscriptions separately. Read both so an
-		// active non-Plus subscription cannot hide a trialing Plus one.
+		// Stripe lists active and trialing subscriptions separately. Read trialing first,
+		// then active, so a trial converting between reads cannot vanish, and prefer the
+		// active copy when the same subscription appears in both.
 		const all: StripeSubscription[] = [];
-		const seen = new Set<string>();
-		for (const status of ["active", "trialing"]) {
+		const byId = new Map<string, number>();
+		for (const status of ["trialing", "active"]) {
 			const subs = await ok<{ data?: unknown; has_more?: boolean }>(
 				await api(
 					"GET",
@@ -300,8 +301,12 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 			if (!Array.isArray(subs?.data) || subs.has_more) return null;
 			for (const sub of subs.data as StripeSubscription[]) {
 				if (isRecord(sub) && typeof sub.id === "string" && sub.id) {
-					if (seen.has(sub.id)) continue;
-					seen.add(sub.id);
+					const existing = byId.get(sub.id);
+					if (existing !== undefined) {
+						all[existing] = sub;
+						continue;
+					}
+					byId.set(sub.id, all.length);
 				}
 				all.push(sub);
 			}
@@ -354,7 +359,10 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 						? { kind: "subscription", id: sub.id }
 						: { kind: "unreadable" },
 			);
-		const plus = listed.find((sub) => plusItemOf(sub) !== null);
+		const plus =
+			listed.find(
+				(sub) => plusItemOf(sub) !== null && sub.status !== "trialing",
+			) ?? listed.find((sub) => plusItemOf(sub) !== null);
 		if (!plus) return ended(unplaced);
 		const item = plusItemOf(plus);
 		return {

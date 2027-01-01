@@ -46,7 +46,12 @@ export const usageOf = (
 	{
 		adult = true,
 		permission = false,
-	}: { adult?: boolean; permission?: boolean } = {},
+		permissionRevision = permission ? 1 : 0,
+	}: {
+		adult?: boolean;
+		permission?: boolean;
+		permissionRevision?: number;
+	} = {},
 ): AiUsage => ({
 	used,
 	limit,
@@ -55,6 +60,7 @@ export const usageOf = (
 	state,
 	adult,
 	permission,
+	permissionRevision,
 });
 export const dailyUsageOf = (
 	used: number,
@@ -63,7 +69,12 @@ export const dailyUsageOf = (
 	{
 		adult = true,
 		permission = false,
-	}: { adult?: boolean; permission?: boolean } = {},
+		permissionRevision = permission ? 1 : 0,
+	}: {
+		adult?: boolean;
+		permission?: boolean;
+		permissionRevision?: number;
+	} = {},
 ): AiUsage => ({
 	used,
 	limit,
@@ -72,6 +83,7 @@ export const dailyUsageOf = (
 	state,
 	adult,
 	permission,
+	permissionRevision,
 });
 
 export const quizProvenance = (
@@ -105,6 +117,7 @@ export type PermissionCall = {
 	kind?: AiKind | "all";
 	state: "granted" | "withdrawn";
 	noticeVersion?: string;
+	revision?: number;
 	adult?: boolean;
 };
 export type World = {
@@ -112,6 +125,10 @@ export type World = {
 	usage: AiUsage | "signed_out" | "down";
 	/** Per-kind permission state held by the fake Worker. */
 	permissions: Record<AiKind, boolean>;
+	/** Monotonic revision per kind held by the fake Worker. */
+	permissionRevisions: Record<AiKind, number>;
+	/** Whether `/api/ai/permission` itself should fail (e.g. offline/500). */
+	permissionDown?: boolean;
 	/** Whether the fake Worker's signed-in Account has confirmed 18+. */
 	adult: boolean;
 	quiz: (body: Body, call: number) => [number, unknown];
@@ -150,7 +167,12 @@ export function quizFrom(
 			return question;
 		}),
 		provenance: quizProvenance(),
-		usage: { ...usage, adult: true, permission: true },
+		usage: {
+			...usage,
+			adult: true,
+			permission: true,
+			permissionRevision: Math.max(1, usage.permissionRevision),
+		},
 	};
 }
 
@@ -197,14 +219,19 @@ export async function standIn(
 		initialUsage && typeof initialUsage === "object"
 			? initialUsage.adult
 			: true;
+	const startPermissions = {
+		...(start.permissions ?? { quiz: startPerm, reminder: startPerm }),
+	};
 	const world: World = {
 		plan: "plus",
 		usage: usageOf(14),
 		adult: startAdult,
 		quiz: (body) => [200, quizFrom(body.passage, usageOf(15))],
 		...start,
-		permissions: {
-			...(start.permissions ?? { quiz: startPerm, reminder: startPerm }),
+		permissions: startPermissions,
+		permissionRevisions: start.permissionRevisions ?? {
+			quiz: startPermissions.quiz ? 1 : 0,
+			reminder: startPermissions.reminder ? 1 : 0,
 		},
 	};
 	const seen = {
@@ -244,11 +271,12 @@ export async function standIn(
 				...world.usage,
 				adult: world.adult,
 				permission: world.permissions[kind] ?? false,
+				permissionRevision: world.permissionRevisions[kind] ?? 0,
 			}),
 		});
 	});
 	await page.route("**/api/ai/permission", async (route) => {
-		if (world.usage === "down") return route.abort();
+		if (world.usage === "down" || world.permissionDown) return route.abort();
 		if (world.usage === "signed_out")
 			return route.fulfill({
 				status: 401,
@@ -261,8 +289,11 @@ export async function standIn(
 			if (!body.kind || body.kind === "all") {
 				world.permissions.quiz = false;
 				world.permissions.reminder = false;
+				world.permissionRevisions.quiz += 1;
+				world.permissionRevisions.reminder += 1;
 			} else {
 				world.permissions[body.kind] = false;
+				world.permissionRevisions[body.kind] += 1;
 			}
 			return route.fulfill({
 				status: 200,
@@ -277,11 +308,32 @@ export async function standIn(
 				contentType: "application/json",
 				body: JSON.stringify({ error: "adult_required" }),
 			});
-		if (body.kind && body.kind !== "all") world.permissions[body.kind] = true;
+		if (body.kind && body.kind !== "all") {
+			const current = world.permissionRevisions[body.kind] ?? 0;
+			if (body.revision !== current) {
+				return route.fulfill({
+					status: 409,
+					contentType: "application/json",
+					body: JSON.stringify({ error: "ai_permission_stale" }),
+				});
+			}
+			world.permissions[body.kind] = true;
+			world.permissionRevisions[body.kind] = current + 1;
+			return route.fulfill({
+				status: 200,
+				contentType: "application/json",
+				body: JSON.stringify({
+					ok: true,
+					state: "granted",
+					revision: current + 1,
+					adult: true,
+				}),
+			});
+		}
 		return route.fulfill({
-			status: 200,
+			status: 400,
 			contentType: "application/json",
-			body: JSON.stringify({ ok: true, state: "granted", adult: true }),
+			body: JSON.stringify({ error: "bad_request" }),
 		});
 	});
 	await page.route("**/api/ai/quiz", async (route) => {
