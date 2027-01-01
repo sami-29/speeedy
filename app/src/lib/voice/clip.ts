@@ -173,12 +173,13 @@ export function createRenderer(options: {
 }): Render {
 	const { generate, cache, voice } = options;
 	return async (sentence, speed, signal) => {
+		const save = cache.saver();
 		const key = clipKey(sentence, voice, speed);
 		const kept = await cache.get(key);
 		if (kept) return { ...kept, ms: 0, cached: true };
 		const clip = await make(generate, sentence, speed, signal);
 		if (clip.samples.length > 0) {
-			await cache.put(key, {
+			await save(key, {
 				samples: clip.samples,
 				sampleRate: clip.sampleRate,
 				words: clip.words,

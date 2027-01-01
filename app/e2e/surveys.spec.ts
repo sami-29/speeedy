@@ -230,7 +230,7 @@ test.describe("micro-surveys", () => {
 		await page.waitForTimeout(600);
 		await page.getByRole("button", { name: "Pause" }).click();
 		await expect(survey(page)).toHaveCount(0);
-		await page.getByRole("button", { name: "New text" }).click();
+		await page.getByRole("button", { name: "New text", exact: true }).click();
 		await expect(survey(page)).toContainText("What are you mainly reading?");
 	});
 
@@ -273,7 +273,7 @@ test.describe("micro-surveys", () => {
 			await page.getByRole("button", { name: "Start", exact: true }).click();
 			await expect(page.getByTestId("word")).toHaveText(/\S/);
 			await page.screenshot({ path: `${dir}/reader-paused-${width}.png` });
-			await page.getByRole("button", { name: "New text" }).click();
+			await page.getByRole("button", { name: "New text", exact: true }).click();
 		}
 	});
 });

@@ -55,7 +55,7 @@ export const FLASH_MAX_AROUND_PX = 83.248;
  */
 export const SMART_SPEED_FASTEST = 1.3;
 
-/** How long a word takes to fade in, in ms. `RsvpView.svelte` sets the animation to it. */
+/** How long a word takes to fade in, in ms. `WordStage.svelte` sets the animation to it. */
 export const FADE_MS = 80;
 
 /** The settings that decide how short a Frame can be. */
@@ -110,7 +110,7 @@ const clamp = (low: number, value: number, high: number) =>
 	Math.min(Math.max(value, low), high);
 
 /**
- * A single word's size as the stage's CSS draws it (`RsvpView.svelte`):
+ * A single word's size as the stage's CSS draws it (`WordStage.svelte`):
  * `clamp(2.25rem, 1rem + 5.5vw, 5.5rem)`, times its face's scale and the text size.
  */
 export const wordPx = (at: {

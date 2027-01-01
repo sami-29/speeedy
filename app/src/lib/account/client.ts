@@ -3,9 +3,11 @@ import {
 	type Surface,
 	snapshotHasFeature,
 } from "@speeedy/contracts";
+import { signedInChanged } from "./signed-in.ts";
 
 // The app's side of sign-in and billing. Every call goes to the same-origin Worker as JSON,
-// which its same-site guard requires, and carries the session cookie (`same-origin`).
+// which its same-site guard requires, and carries the session cookie (`same-origin`). A call
+// that changes who this browser is signed in as says so (`signedInChanged`), to every tab.
 
 async function post(
 	path: string,
@@ -75,7 +77,10 @@ export async function verifyCode(
 		fetcher,
 	);
 	if (!response) return "failed";
-	if (response.status === 200) return "signed_in";
+	if (response.status === 200) {
+		signedInChanged();
+		return "signed_in";
+	}
 	if (response.status === 429) return "rate_limited";
 	if (response.status === 400)
 		return (await errorOf(response)) === "wrong_code"
@@ -246,7 +251,9 @@ export async function signOut(
 		id === undefined ? {} : { id },
 		fetcher,
 	);
-	return response?.status === 200 ? "done" : "failed";
+	if (response?.status !== 200) return "failed";
+	if (id === undefined) signedInChanged();
+	return "done";
 }
 
 /** Ends every Sign-in of the Account, this browser's too. Device data stays. */
@@ -254,7 +261,9 @@ export async function signOutEverywhere(
 	fetcher: typeof fetch = fetch,
 ): Promise<SignOutResult> {
 	const response = await post("/api/auth/sign-out-everywhere", {}, fetcher);
-	return response?.status === 200 ? "done" : "failed";
+	if (response?.status !== 200) return "failed";
+	signedInChanged();
+	return "done";
 }
 
 export type EmailCodeResult =
@@ -349,6 +358,7 @@ export async function deleteAccount(
 	);
 	switch (response?.status) {
 		case 200:
+			signedInChanged();
 			return "deleted";
 		case 401:
 			return "signed_out";
@@ -377,6 +387,7 @@ export async function undoEmailChange(
 	const response = await post("/api/auth/email-revert", { token }, fetcher);
 	switch (response?.status) {
 		case 200:
+			signedInChanged();
 			return "undone";
 		case 400:
 			return "invalid_link";

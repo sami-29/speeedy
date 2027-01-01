@@ -73,7 +73,13 @@ export type Place = { position: Position; progress: number };
 export type KeptHere = { id: string; reason: "full" | "too-big" };
 
 /** A document whose Position this pass moved: read further (or back) on another device. */
-export type PositionMove = { id: string; from: Place; to: Place };
+export type PositionMove = {
+	id: string;
+	from: Place;
+	to: Place;
+	/** When the other device saved `to`, in ms since the epoch. */
+	at: number;
+};
 
 export type SyncOutcome =
 	| {
@@ -561,6 +567,7 @@ export function positionMoves(
 			id: after.id,
 			from: { position: before.position, progress: before.progress },
 			to: { position: after.position, progress: after.progress },
+			at: after.positionChangedAt,
 		});
 	}
 	return moves;

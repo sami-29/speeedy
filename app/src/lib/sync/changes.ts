@@ -13,6 +13,8 @@ const WRITES = {
 	setLanguageOverride: "rename",
 	setDeviceOnly: "rename",
 	savePosition: "position",
+	// A text's own speed is part of its record, as its title is.
+	setTextSpeed: "rename",
 	setSetting: "settings",
 	// Sync's own, but a rename that settles a clash of theme names must go up (ticket 98).
 	reviseSetting: "settings",

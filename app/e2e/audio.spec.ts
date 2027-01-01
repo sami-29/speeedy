@@ -798,7 +798,7 @@ test.describe("sound", () => {
 		await startPasted(page);
 		await turnOn(page, "Pink noise");
 		await expect.poll(async () => (await stub(page)).fade).toBe(1);
-		await page.getByRole("button", { name: "New text" }).click();
+		await page.getByRole("button", { name: "New text", exact: true }).click();
 		await expect.poll(async () => (await stub(page)).fade).toBe(0);
 	});
 

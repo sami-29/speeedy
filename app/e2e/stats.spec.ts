@@ -227,7 +227,7 @@ test.describe("reading", () => {
 		await expect(page.getByTestId("word")).not.toHaveText("word1", {
 			timeout: 4000,
 		});
-		await page.getByRole("button", { name: "New text" }).click();
+		await page.getByRole("button", { name: "New text", exact: true }).click();
 		// The Session is written after the click; /stats must not load before it lands.
 		await expect.poll(async () => (await storedSessions(page)).length).toBe(1);
 		await page.goto("/stats");

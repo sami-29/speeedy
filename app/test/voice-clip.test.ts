@@ -42,6 +42,30 @@ function fakeGenerate(maxWords = Number.POSITIVE_INFINITY) {
 }
 
 describe("A sentence's audio", () => {
+	it("is not kept when it was asked before the saved audio was cleared", async () => {
+		const { generate } = fakeGenerate();
+		let finish = () => {};
+		const made = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		const cache = memoryAudioCache();
+		const render = createRenderer({
+			generate: async (sentence, speed) => {
+				await made;
+				return generate(sentence, speed);
+			},
+			cache,
+			voice: "af_msa",
+		});
+		const clip = render("One two.", 1);
+		await cache.clear();
+		// A new Listen opens a text while the old one's sentence is still being made.
+		(await cache.opening())();
+		finish();
+		expect((await clip).samples.length).toBeGreaterThan(0);
+		expect(await cache.size()).toBe(0);
+	});
+
 	it("places each timed word at its own character in the sentence (golden)", async () => {
 		const { generate } = fakeGenerate();
 		const render = createRenderer({

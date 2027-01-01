@@ -42,6 +42,8 @@ export type ReaderSettings = DisplaySettings &
 		rewindStep: number;
 		/** Count 3, 2, 1 before RSVP starts. */
 		countdown: boolean;
+		/** After a pause of 30 seconds or more, start again at the beginning of the sentence. */
+		backToSentence: boolean;
 		/** What a paused RSVP shows: the word, its sentence, or the running text (the default). */
 		pauseView: PauseView;
 		/** The progress bar under the reading surface. */
@@ -71,6 +73,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
 	rampLength: 30,
 	rewindStep: 5,
 	countdown: false,
+	backToSentence: true,
 	pauseView: "fulltext",
 	showProgress: true,
 	showKeytips: true,

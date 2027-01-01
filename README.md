@@ -13,7 +13,7 @@ Paste text or open a file and read it with RSVP (Rapid Serial Visual Presentatio
 ## What it does
 
 ### Reading Modes
-- **RSVP**: one word (or a few) at a time in a fixed spot, from 100 to 1600 WPM, with sentence, paragraph and comma pauses and an optional speed ramp.
+- **RSVP**: one word (or a few) at a time in a fixed spot, from 50 to 1600 WPM, with sentence, paragraph and comma pauses and an optional speed ramp.
 - **Pacer**: a highlight moves through the running text.
 - **Ticker**: one line of text scrolls sideways at your speed.
 - **Listen**: the text is read aloud and each word is highlighted as it is spoken. The built-in voice runs on your device after a one-time download; the browser's own voices are the fallback.

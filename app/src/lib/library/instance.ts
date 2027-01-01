@@ -4,6 +4,7 @@ import { deviceStorage } from "../device-storage.ts";
 import { libraryChanged, watchWrites } from "../sync/changes.ts";
 import { recoverPendingPosition } from "./pending-position.ts";
 import { createLibraryStore, type LibraryStore } from "./store.ts";
+import { recoverPendingSpeeds } from "./text-speed-saver.ts";
 
 let instance: LibraryStore | undefined;
 
@@ -32,13 +33,16 @@ export function library(): LibraryStore {
 let recovered: Promise<void> | undefined;
 
 /**
- * Settles once a Position the last page left pending (a refresh or a closed tab right after
- * a pause) is back in the Library. Once per page: this page writes its own Positions through
- * the saver. Await it before reading a Position.
+ * Settles once a Position and Text Speeds the last page left pending (a refresh or a closed
+ * tab right after a pause or a speed change) are back in the Library. Once per page: this page
+ * writes its own through the savers. Await it before reading a Position or a Text Speed.
  */
 export function recoverPositions(): Promise<void> {
-	recovered ??= recoverPendingPosition(deviceStorage(), library()).catch(
-		() => undefined,
-	);
+	recovered ??= Promise.all([
+		recoverPendingPosition(deviceStorage(), library()),
+		recoverPendingSpeeds(deviceStorage(), library()),
+	])
+		.then(() => undefined)
+		.catch(() => undefined);
 	return recovered;
 }

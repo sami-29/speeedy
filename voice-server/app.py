@@ -41,6 +41,12 @@ app = modal.App("speeedy-voice")
 
 
 # cpu and memory are the settings the cost estimate was measured with.
+# `timeout` is one sentence's time: the Worker stops waiting after 20 s (MODAL_TIMEOUT_MS in
+# worker/src/voice.ts), so anything longer is paid for and thrown away. A container's start
+# (image, model load and warm-up, about 5 s when measured) has its own `startup_timeout`, so a
+# cold start is never cut off; without it Modal applies `timeout` to startup as well.
+# `max_containers` caps what a flood can spend: 10 containers cost about $1.50 an hour and,
+# at a real-time factor of about 0.4, serve about 25 readers listening at once.
 @app.cls(
     image=image,
     cpu=4,
@@ -48,7 +54,9 @@ app = modal.App("speeedy-voice")
     region="eu",
     routing_region="eu-west",
     scaledown_window=120,
-    timeout=120,
+    timeout=20,
+    startup_timeout=120,
+    max_containers=10,
 )
 class VoiceServer:
     @modal.enter()

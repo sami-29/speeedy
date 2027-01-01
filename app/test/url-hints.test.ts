@@ -39,7 +39,8 @@ describe("URL reader hints", () => {
 	});
 
 	it("clamps wpm to the reader's bounds and rounds it", () => {
-		expect(parseUrlHints("?wpm=50").settings.wpm).toBe(100);
+		expect(parseUrlHints("?wpm=50").settings.wpm).toBe(50);
+		expect(parseUrlHints("?wpm=49").settings.wpm).toBe(50);
 		expect(parseUrlHints("?wpm=9999").settings.wpm).toBe(1600);
 		expect(parseUrlHints("?wpm=220.6").settings.wpm).toBe(221);
 	});
@@ -130,7 +131,9 @@ describe("Visit-only (nosave) URL hints", () => {
 		let state = beginVisit(saved, parseUrlHints("?wpm=220&steady=1"));
 		state = editVisit(state, { wpm: 350 });
 
-		expect(state.saved).toEqual({ ...saved, wpm: 350 });
+		// The speed is the text's own (its Text Speed), not the saved Usual Speed.
+		expect(state.saved).toEqual(saved);
+		expect(state.text).toBe(350);
 		expect(state.active).toMatchObject({
 			wpm: 350,
 			punctuationPauses: false,
@@ -138,11 +141,7 @@ describe("Visit-only (nosave) URL hints", () => {
 		expect(state.overridden).toEqual(["punctuationPauses"]);
 
 		state = editVisit(state, { punctuationPauses: true });
-		expect(state.saved).toEqual({
-			...saved,
-			wpm: 350,
-			punctuationPauses: true,
-		});
+		expect(state.saved).toEqual({ ...saved, punctuationPauses: true });
 		expect(state.overridden).toEqual([]);
 	});
 

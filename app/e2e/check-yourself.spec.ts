@@ -4,6 +4,7 @@ import { openHydrated } from "./hydrated.ts";
 import { settled } from "./motion.ts";
 import { storedSessions } from "./sessions.ts";
 import { settings } from "./settings-panel.ts";
+import { stubSpeech } from "./speech-stub.ts";
 import { type Family, saveTheme } from "./theme.ts";
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -166,7 +167,7 @@ test.describe("Check yourself", () => {
 			await page.getByRole("button", { name: "Jump", exact: true }).click();
 			await expect(button(page, "Undo jump")).toBeVisible();
 			await readFor(page, "02:00");
-			const names = ["Go to", "Undo jump", "Play", "Send feedback"];
+			const names = ["Go to", "Undo jump", "Play", "Settings"];
 			const boxes = async () => {
 				const found = [];
 				for (const name of names) {
@@ -222,7 +223,15 @@ test.describe("Check yourself", () => {
 		await expect(check(page)).toBeFocused();
 	});
 
-	async function playFromHeadset(page: Page, draft = "", blanks = false) {
+	async function playFromHeadset(
+		page: Page,
+		draft = "",
+		blanks = false,
+		away = "",
+	) {
+		// Headless Chromium's own voice fails at once where the machine has no speech service,
+		// and Listen then pauses itself: a voice that speaks keeps Listen playing.
+		await stubSpeech(page);
 		// Keep the handler Listen gives the device, to press play as a headset would.
 		await page.addInitScript(() => {
 			const set = navigator.mediaSession.setActionHandler.bind(
@@ -244,6 +253,7 @@ test.describe("Check yourself", () => {
 		await button(page, "Listen").click();
 		await page.waitForFunction(() => "pressPlay" in window);
 		await expect(panel(page)).toBeVisible();
+		if (away) await page.clock.fastForward(away);
 
 		await page.evaluate(() =>
 			(window as unknown as { pressPlay: () => void }).pressPlay(),
@@ -299,6 +309,20 @@ test.describe("Check yourself", () => {
 		await page.keyboard.press("Escape");
 		await expect(check(page)).toBeFocused();
 		await expect(button(page, "Play")).toBeVisible();
+	});
+
+	test("a headset start the draft refused leaves the pause as it was", async ({
+		page,
+	}) => {
+		// Away for a minute, then a headset Play while the draft holds the reader.
+		await playFromHeadset(page, "Still writing", false, "01:00");
+		const before = await placeWord(page);
+		await page.keyboard.press("Escape");
+		await expect(check(page)).toBeFocused();
+		// Play then goes back, as after any long pause.
+		await button(page, "Play").click();
+		await button(page, "Pause").click();
+		expect(await placeWord(page)).toBeLessThan(before);
 	});
 
 	test("closes when a headset's play key starts Listen behind it", async ({

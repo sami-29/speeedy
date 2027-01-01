@@ -110,6 +110,12 @@ export const SERVER_VOICE_IDS = [
 
 export type ServerVoiceId = (typeof SERVER_VOICE_IDS)[number];
 
+/**
+ * How many Server Voice requests an Account may have in flight at once. The Worker holds one
+ * place per request and refuses the next with `too_many_in_flight`; the app waits for a place.
+ */
+export const MAX_VOICE_IN_FLIGHT = 2;
+
 export function isServerVoiceId(value: unknown): value is ServerVoiceId {
 	return (
 		typeof value === "string" &&

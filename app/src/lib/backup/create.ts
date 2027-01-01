@@ -6,6 +6,7 @@ import {
 	type JsonValue,
 } from "@speeedy/contracts";
 import { localDate } from "@speeedy/engine";
+import { textSpeedFields } from "@speeedy/sync";
 import { ownedBy } from "../library/owner.ts";
 import type {
 	DocumentMeta,
@@ -42,6 +43,8 @@ function exportedDocument(
 		position: { block: meta.position.block, offset: meta.position.offset },
 		progress: meta.progress,
 		positionChangedAt: meta.positionChangedAt,
+		// Both, or neither while the text follows the Usual Speed and never had its own.
+		...textSpeedFields(meta.wpm, meta.wpmChangedAt),
 		createdAt: meta.createdAt,
 		lastReadAt: meta.lastReadAt,
 		deviceOnly: meta.deviceOnly,

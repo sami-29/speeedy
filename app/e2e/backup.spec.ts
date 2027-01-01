@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { CANARY } from "@speeedy/contracts";
+import { BACKUP_VERSION, CANARY } from "@speeedy/contracts";
 import { asTable } from "./library-view.ts";
 import { settled } from "./motion.ts";
 
@@ -61,7 +61,7 @@ test.describe("backup file", () => {
 			sessions: unknown[];
 		};
 		expect(file.format).toBe("speeedy-backup");
-		expect(file.version).toBe(1);
+		expect(file.version).toBe(BACKUP_VERSION);
 		expect(file.documents.map((each) => each.title)).toContain(
 			"Backed up notes",
 		);
@@ -91,6 +91,35 @@ test.describe("backup file", () => {
 		// and it opens in the reader, at its place
 		await other.getByRole("button", { name: "Read Carried over" }).click();
 		await expect(other.getByTestId("word")).toHaveText(/\S/);
+		await other.context().close();
+	});
+
+	test("carries a text's own speed to a fresh browser profile (ticket 143)", async ({
+		page,
+		browser,
+	}) => {
+		await paste(page, `At its own pace\n\n${TEXT}`);
+		const slider = page.getByRole("slider", { name: "Reading speed" });
+		await slider.focus();
+		for (let i = 0; i < 5; i++) await slider.press("ArrowUp");
+		await expect(page.getByTestId("wpm")).toHaveText("300 WPM");
+		// Leaving the text writes its speed to the Library.
+		await page.getByRole("button", { name: "New text", exact: true }).click();
+		await expect(page).toHaveURL(/\/library/);
+		const { path } = await download(page);
+		const file = JSON.parse(readFileSync(path, "utf8")) as {
+			documents: { title: string; wpm?: number }[];
+		};
+		expect(
+			file.documents.find((each) => each.title === "At its own pace")?.wpm,
+		).toBe(300);
+
+		const other = await freshProfile(browser);
+		await other.goto("/library");
+		await other.getByTestId("backup-file").setInputFiles(path);
+		await expect(status(other)).toContainText("Restored");
+		await other.getByRole("button", { name: "Read At its own pace" }).click();
+		await expect(other.getByTestId("wpm")).toHaveText("300 WPM");
 		await other.context().close();
 	});
 

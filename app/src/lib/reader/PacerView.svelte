@@ -19,15 +19,22 @@ type Extras = {
 	/** Controls that belong to the mode, shown under the text. */
 	below?: Snippet;
 	/**
+	 * Shown in the text's place while `textHidden`: Listen's One-word view. The text stays
+	 * drawn and followed underneath, so changing view never starts it over.
+	 */
+	stage?: Snippet;
+	textHidden?: boolean;
+	/**
 	 * Only show the text and follow the Cursor: never play or pause the Engine. RSVP's
 	 * paused full text, which another view owns the Engine for.
 	 */
 	still?: boolean;
 	/**
-	 * A tap on a word takes the reader there (the reader shell reads `data-seekable`). A view
-	 * that plays the Engine itself takes taps whenever it is paused.
+	 * A tap on a word takes the reader there, or to the start of its sentence (the reader
+	 * shell reads `data-seekable`). A view that plays the Engine itself takes taps on a word
+	 * whenever it is paused.
 	 */
-	seekable?: boolean;
+	seekable?: "word" | "sentence";
 };
 
 let {
@@ -40,7 +47,9 @@ let {
 	testid = "pacer",
 	below,
 	still = false,
-	seekable = false,
+	seekable,
+	stage,
+	textHidden = false,
 }: ModeProps & Extras = $props();
 
 // The face, size and spacing the reader picked, as custom properties for the styles below.
@@ -152,14 +161,18 @@ $effect(() => {
 </script>
 
 <div class="page-column pacer" data-page class:with-controls={below !== undefined}>
+	{#if stage && textHidden}
+		{@render stage()}
+	{/if}
 	<!-- The pane scrolls, so the keyboard has to reach it (axe: scrollable-region-focusable). -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<section
 		class="pane"
+		hidden={textHidden}
 		data-testid={testid}
 		data-surface
 		aria-label={label ?? m.reader_pacer_label()}
-		data-seekable={seekable || (!still && idle) ? "" : undefined}
+		data-seekable={seekable ?? (!still && idle ? "word" : undefined)}
 		tabindex="0"
 		bind:this={pane}
 	>
@@ -232,6 +245,12 @@ $effect(() => {
 	:global(:root[data-reader]) .with-controls {
 		padding-top: 0;
 		row-gap: 0;
+	}
+
+	/* Listen's One-word view: the word's stage gives way as the text does, so the switch
+	   back to the full text stays on screen at 200% text. */
+	:global(:root[data-reader]) .with-controls > :global(.stage) {
+		min-height: min(7rem, 45%);
 	}
 
 	:global(:root[data-reader]) .with-controls .pane {

@@ -618,3 +618,83 @@ describe("prototype pollution", () => {
 		}
 	});
 });
+
+describe("a text's own speed (ticket 143)", () => {
+	const read = (documents: unknown[], version: number = BACKUP_VERSION) =>
+		validateBackup(file({ version, documents }));
+
+	it("is the reason this version is 2: an older reader refuses fields it does not know", () => {
+		expect(BACKUP_VERSION).toBe(2);
+	});
+
+	it("reads back with the time it changed, set or cleared", () => {
+		const result = read([
+			doc({ wpm: 450, wpmChangedAt: 5_000 }),
+			doc({
+				id: "doc-2",
+				contentHash: HASH_2,
+				wpm: null,
+				wpmChangedAt: 6_000,
+			}),
+		]);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.backup.documents[0]).toMatchObject({
+			wpm: 450,
+			wpmChangedAt: 5_000,
+		});
+		expect(result.backup.documents[1]).toMatchObject({
+			wpm: null,
+			wpmChangedAt: 6_000,
+		});
+	});
+
+	it("is left out for a text whose speed never changed", () => {
+		const result = read([doc()]);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(Object.keys(result.backup.documents[0] ?? {})).not.toContain("wpm");
+		expect(Object.keys(result.backup.documents[0] ?? {})).not.toContain(
+			"wpmChangedAt",
+		);
+	});
+
+	it("leaves a file of version 1 reading as before, and refuses a speed in one", () => {
+		expect(read([doc()], 1).ok).toBe(true);
+		expect(
+			failure(
+				file({
+					version: 1,
+					documents: [doc({ wpm: 450, wpmChangedAt: 5_000 })],
+				}),
+			),
+		).toBe("damaged");
+	});
+
+	it("refuses one field without the other, or either out of range", () => {
+		const cases: Record<string, unknown>[] = [
+			{ wpm: 450 },
+			{ wpm: null },
+			{ wpmChangedAt: 5_000 },
+			{ wpm: 49, wpmChangedAt: 5_000 },
+			{ wpm: 1601, wpmChangedAt: 5_000 },
+			{ wpm: 300.5, wpmChangedAt: 5_000 },
+			{ wpm: "450", wpmChangedAt: 5_000 },
+			{ wpm: 450, wpmChangedAt: 0 },
+			{ wpm: 450, wpmChangedAt: -1 },
+			{ wpm: 450, wpmChangedAt: 8.65e15 },
+			{ wpm: 450, wpmChangedAt: "5000" },
+		];
+		for (const overrides of cases)
+			expect(
+				failure(file({ documents: [doc(overrides)] })),
+				JSON.stringify(overrides),
+			).toBe("damaged");
+	});
+
+	it("leaves the next version to a newer app", () => {
+		expect(failure(file({ version: BACKUP_VERSION + 1 }))).toBe(
+			"newer-version",
+		);
+	});
+});

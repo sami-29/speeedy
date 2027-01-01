@@ -51,6 +51,7 @@ for (const mode of ["RSVP", "Pacer", "Ticker", "Listen"]) {
 			"Focus when I press Play",
 			"Offer Check yourself",
 			"Remove citations",
+			"Back to the sentence",
 			"Show what else the maker of Speeedy is working on",
 		);
 		await number("Text size", " %");
@@ -59,7 +60,7 @@ for (const mode of ["RSVP", "Pacer", "Ticker", "Listen"]) {
 			await visible(
 				panel,
 				"button",
-				"Study 100 to 199",
+				"Study 50 to 199",
 				"Read 200 to 349",
 				"Skim 350 and up",
 				"Steady (no pauses)",
@@ -305,10 +306,11 @@ for (const theme of ["speeedy", "cozy", "editorial"] as const) {
 	});
 }
 
-test("a phone held sideways keeps the Reading Modes in Settings", async ({
+test("where the settings cover the Reading Modes, they hold them", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 844, height: 320 });
+	// A sideways phone with its keyboard up, as while naming a Preset.
+	await page.setViewportSize({ width: 844, height: 170 });
 	await read(page);
 	await page.getByRole("button", { name: "Settings", exact: true }).click();
 	const sheet = page.getByTestId("settings-panel");

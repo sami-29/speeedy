@@ -12,7 +12,7 @@ import {
 	FONT_NAMES,
 	type FontFamily,
 } from "#lib/reader/display/settings.ts";
-import type { ModeId } from "#lib/reader/modes.ts";
+import { type ModeId, voiceSwitch } from "#lib/reader/modes.ts";
 import {
 	BUILTIN_PRESETS,
 	type Preset,
@@ -53,6 +53,7 @@ export type CommandAction =
 	| { kind: "toggle-word-tick" }
 	| { kind: "wpm"; wpm: number }
 	| { kind: "mode"; modeId: ModeId }
+	| { kind: "voice-switch" }
 	| { kind: "chapter"; index: number }
 	| { kind: "font"; family: FontFamily }
 	| { kind: "jump-percent"; percent: number };
@@ -149,10 +150,26 @@ const route = (path: string, label: string): CommandItem => ({
 	action: { kind: "route", path },
 });
 
+/** Set WPM: the open text's speed, or the Usual Speed when no text is open. */
+const setWpm = (wpm: number): CommandItem => ({
+	id: "set-wpm",
+	label: m.command_set_wpm(),
+	aliases: ["speed", "words per minute", "set speed"],
+	input: {
+		kind: "wpm",
+		label: m.command_set_wpm(),
+		initial: String(wpm),
+		unit: m.reader_wpm_unit(),
+		placeholder: m.command_wpm_placeholder(),
+	},
+});
+
 /** The command roster for the app shell: global commands, plus reader commands when a text is open. */
 export function buildCommands(ctx: CommandCatalogContext): CommandItem[] {
 	const commands: CommandItem[] = [];
 
+	// With no text open, Set WPM sets the Usual Speed. Listen has no reading speed to set.
+	if (!ctx.reader) commands.push(setWpm(ctx.settings.wpm));
 	if (ctx.reader) {
 		const reader = ctx.reader;
 		if (reader.usesWpm) {
@@ -177,6 +194,20 @@ export function buildCommands(ctx: CommandCatalogContext): CommandItem[] {
 				action: { kind: "mode", modeId: mode.id },
 			});
 		}
+		// The Voice button's action, in the button's words. It has no key of its own.
+		const voice = voiceSwitch(reader.modes, reader.modeId);
+		if (voice) {
+			commands.push({
+				id: "voice-switch",
+				label:
+					voice.to === "listen" ? m.reader_voice() : m.reader_back_to_rsvp(),
+				aliases:
+					voice.to === "listen"
+						? ["voice", "listen", "read aloud", "one word", "speak"]
+						: ["rsvp", "silent", "back", "voice off"],
+				action: { kind: "voice-switch" },
+			});
+		}
 		reader.chapters.forEach((chapter, index) => {
 			commands.push({
 				id: `chapter-${index}`,
@@ -185,20 +216,7 @@ export function buildCommands(ctx: CommandCatalogContext): CommandItem[] {
 				action: { kind: "chapter", index },
 			});
 		});
-		if (reader.usesWpm) {
-			commands.push({
-				id: "set-wpm",
-				label: m.command_set_wpm(),
-				aliases: ["speed", "words per minute", "set speed"],
-				input: {
-					kind: "wpm",
-					label: m.command_set_wpm(),
-					initial: String(ctx.settings.wpm),
-					unit: m.reader_wpm_unit(),
-					placeholder: m.command_wpm_placeholder(),
-				},
-			});
-		}
+		if (reader.usesWpm) commands.push(setWpm(ctx.settings.wpm));
 		commands.push({
 			id: "jump-percent",
 			label: m.command_jump_percent(),

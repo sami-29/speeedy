@@ -208,6 +208,13 @@ const all = $derived<Row[]>([
 	},
 	{
 		kind: "switch",
+		id: "backToSentence",
+		label: m.reader_back_to_sentence(),
+		note: m.reader_back_to_sentence_note(),
+		checked: settings.backToSentence,
+	},
+	{
+		kind: "switch",
 		id: "pomodoro",
 		label: m.pomodoro_on(),
 		note: m.pomodoro_on_note(),

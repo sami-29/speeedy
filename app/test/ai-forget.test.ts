@@ -293,6 +293,7 @@ describe("the Library, as it forgets saved quizzes", () => {
 			await keep(local.contentHash);
 			const server = await accountAsHere();
 			const result = await removeSyncedLibrary({
+				clearVoiceAudio: async () => {},
 				store: library,
 				fetcher: pulling(server),
 				account: ME,
@@ -311,6 +312,7 @@ describe("the Library, as it forgets saved quizzes", () => {
 			}) as unknown as typeof fetch;
 			expect(
 				await removeSyncedLibrary({
+					clearVoiceAudio: async () => {},
 					store: library,
 					fetcher: offline,
 					account: ME,
@@ -328,6 +330,7 @@ describe("the Library, as it forgets saved quizzes", () => {
 			await add("synced");
 			const server = await accountAsHere();
 			const result = await removeSyncedLibrary({
+				clearVoiceAudio: async () => {},
 				store: library,
 				fetcher: pulling(server),
 				account: ME,

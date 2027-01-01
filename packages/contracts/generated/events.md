@@ -214,13 +214,14 @@ Sent by: the app. Schema version 1.
 
 ## `listen_start`
 
-A reader started Listen on a text. Carries the text's language as one of a fixed list (`other` for the rest) and nothing else: no voice, no title, no text.
+A reader started Listen on a text. Carries the text's language as one of a fixed list (`other` for the rest) and which view was on the page at the first Play, the full text or one word (left out by an older open app). Nothing else: no voice, no title, no text.
 
 Sent by: the app. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
 | `document_language` | one of `en`, `es`, `fr`, `de`, `it`, `pt`, `nl`, `sv`, `da`, `no`, `fi`, `pl`, `cs`, `sk`, `sl`, `hr`, `sr`, `ru`, `uk`, `bg`, `tr`, `el`, `hu`, `ro`, `ar`, `he`, `hi`, `ja`, `ko`, `zh`, `other` | yes |
+| `view` | one of `fulltext`, `word` | no |
 | `exp_quiz_me` | one of `off`, `on` | no |
 | `exp_catch_up` | one of `off`, `on` | no |
 
@@ -316,7 +317,7 @@ Sent by: the server. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
-| `outcome` | one of `ok`, `warm`, `budget_paused`, `quota_exceeded`, `too_many_in_flight`, `rate_limited`, `timeout`, `upstream_error`, `bad_request` | yes |
+| `outcome` | one of `ok`, `warm`, `budget_paused`, `quota_exceeded`, `too_many_in_flight`, `too_many_timeouts`, `account_changed`, `rate_limited`, `timeout`, `upstream_error`, `bad_request` | yes |
 
 ## `ai_action`
 

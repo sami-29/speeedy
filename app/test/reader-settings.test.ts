@@ -1,3 +1,4 @@
+import { resolveSettings } from "@speeedy/engine";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_DISPLAY_SETTINGS } from "../src/lib/reader/display/settings.ts";
 import {
@@ -18,7 +19,7 @@ const settings = (change: Partial<ReaderSettings> = {}): ReaderSettings => ({
 });
 
 describe("reader settings", () => {
-	it("default to 250 WPM, one word, pauses on, smart speed and ramp off; the running text while paused; progress bar, citations and Pomodoro as in 1.x", () => {
+	it("default to 250 WPM, one word, pauses on, smart speed and ramp off; the running text while paused; back to the sentence after a pause; progress bar, citations and Pomodoro as in 1.x", () => {
 		expect(DEFAULT_READER_SETTINGS).toEqual({
 			...DEFAULT_DISPLAY_SETTINGS,
 			wpm: 250,
@@ -34,6 +35,7 @@ describe("reader settings", () => {
 			rampLength: 30,
 			rewindStep: 5,
 			countdown: false,
+			backToSentence: true,
 			pauseView: "fulltext",
 			showProgress: true,
 			showKeytips: true,
@@ -171,14 +173,17 @@ describe("reader settings", () => {
 	});
 
 	it("keep the ramp's end within what the Engine takes, whatever the target", () => {
-		const low = settings({ speedRamp: true, wpm: 1600, rampTarget: 100 });
-		expect(enginePatch({ rampTarget: 100 }, low)).toMatchObject({
-			rampEnd: 0.0625,
-		});
-		const high = settings({ speedRamp: true, wpm: 100, rampTarget: 1600 });
-		expect(enginePatch({ rampTarget: 1600 }, high)).toMatchObject({
-			rampEnd: 16,
-		});
+		const { min, max } = RAMP_TARGET_RANGE;
+		for (const [wpm, rampTarget] of [
+			[max, min],
+			[min, max],
+		] as const) {
+			const patch = enginePatch(
+				{ rampTarget },
+				settings({ speedRamp: true, wpm, rampTarget }),
+			);
+			expect(resolveSettings(patch).rampEnd * wpm).toBe(rampTarget);
+		}
 	});
 
 	it("send only what changed", () => {

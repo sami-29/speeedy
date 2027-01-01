@@ -32,6 +32,7 @@ const message = $derived.by(() => {
 			.filter(({ id }) => promotionDismissed(id))
 			.map(({ id }) => id),
 		promotions: projects,
+		day: Math.floor(Date.now() / 86_400_000),
 	});
 });
 

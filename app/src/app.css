@@ -820,6 +820,20 @@ header,
 	min-height: 0;
 }
 
+/* Text set large for the screen (200% on a phone): the word and the controls cannot both fit
+   under the bars. The stage scrolls instead, so the controls never slide over the word or
+   Listen's own controls. ReaderShell stacks the transport at the same width. */
+@container reader (width < 19.5rem) {
+	:root[data-reader] main > [data-stage] {
+		overflow-y: auto;
+	}
+
+	:root[data-reader] main > [data-stage] > [data-reading-area] {
+		flex: 1 0 auto;
+		min-height: 12rem;
+	}
+}
+
 /* Keep the bars in layout so the words stay put. Hidden controls leave the tab order
    and accessibility tree. */
 :root[data-focus="on"] :is(header, footer, [data-chrome]) {

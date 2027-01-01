@@ -57,10 +57,19 @@ const documentCopy = fc
 		block: fc.integer({ min: 0, max: 3 }),
 		offset: fc.integer({ min: 0, max: 2 }),
 		positionChangedAt: time,
+		/** A Text Speed, or none (never set, or from an app older than Text Speeds). */
+		speed: fc.option(
+			fc.record({
+				wpm: fc.constantFrom(null, 300, 450),
+				wpmChangedAt: fc.integer({ min: 1, max: 5 }),
+			}),
+			{ nil: undefined },
+		),
 	})
-	.map(({ block, offset, ...fields }) =>
+	.map(({ block, offset, speed, ...fields }) =>
 		serverDoc("a", {
 			...fields,
+			...speed,
 			position: { block, offset },
 			progress: block / 4,
 		}),

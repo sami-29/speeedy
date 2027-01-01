@@ -119,7 +119,7 @@ test.describe("WPM slider", () => {
 	}) => {
 		await start(page);
 		const control = slider(page);
-		await expect(control).toHaveAttribute("aria-valuemin", "100");
+		await expect(control).toHaveAttribute("aria-valuemin", "50");
 		await expect(control).toHaveAttribute("aria-valuemax", "1600");
 		await expect(control).toHaveAttribute("aria-valuenow", "250");
 		await expect(control).toHaveAttribute(
@@ -150,7 +150,7 @@ test.describe("WPM slider", () => {
 		await expect(control).toHaveAttribute("aria-valuenow", "1600");
 		await expect(control).toHaveAttribute("aria-valuetext", /skim/i);
 		await page.keyboard.press("Home");
-		await expect(control).toHaveAttribute("aria-valuenow", "100");
+		await expect(control).toHaveAttribute("aria-valuenow", "50");
 		await expect(control).toHaveAttribute("aria-valuetext", /study/i);
 	});
 
@@ -683,7 +683,11 @@ for (const viewport of [
 				.click();
 			// The phone sheet covers the controls; close it first.
 			await page.keyboard.press("Escape");
-			await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+			// The keys work in a small window too, where the bar has no button for them.
+			await page.keyboard.press("?");
+			await expect(
+				page.getByRole("list", { name: "Keyboard shortcuts" }),
+			).toBeVisible();
 			await check(page);
 		});
 
@@ -913,7 +917,7 @@ test.describe("Sessions", () => {
 		await start(page);
 		await page.waitForTimeout(2500);
 		// Leaving the reader ends the recording, which saves the Session.
-		await page.getByRole("button", { name: "New text" }).click();
+		await page.getByRole("button", { name: "New text", exact: true }).click();
 		await expect
 			.poll(async () => (await stored(page)).sessionDocs.length, {
 				timeout: 10_000,

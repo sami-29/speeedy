@@ -5,6 +5,7 @@ import { eraseAccountProviders } from "./billing";
 import { ENDED_PLUS_GRACE_MS, PERIOD_GRACE_MS } from "./billing/entitlement";
 import { ProviderError } from "./billing/provider";
 import { sendMail } from "./mail";
+import { clearExpiredVoicePlaces } from "./voice";
 
 export const DAILY_CRON = "0 3 * * *";
 
@@ -332,6 +333,7 @@ export async function runDailyLifecycle(
 		() => clearStaleSyncAnnouncements(env, now, hooks.clearStaleAnnouncements),
 		() => sendForcedSwitchEmails(env, now),
 		() => pruneAiActions(env, now),
+		() => clearExpiredVoicePlaces(env, now),
 	];
 	let firstError: unknown;
 	for (const run of jobs) {

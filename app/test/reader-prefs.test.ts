@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	loadReaderSettings,
 	READER_PREFS_KEY,
+	saveChangedReaderSettings,
 	saveReaderSettings,
 } from "../src/lib/reader/prefs.ts";
 import { DEFAULT_READER_SETTINGS } from "../src/lib/reader/settings.ts";
@@ -31,6 +32,7 @@ describe("reader settings on this device", () => {
 			rampLength: 90,
 			rewindStep: 12,
 			countdown: true,
+			backToSentence: false,
 			pauseView: "context" as const,
 			showProgress: false,
 			showKeytips: false,
@@ -146,6 +148,22 @@ describe("reader settings on this device", () => {
 	it("stay on this device and are never synced", () => {
 		expect(SYNCED_SETTINGS).not.toContain(READER_PREFS_KEY);
 	});
+
+	it("go back to the sentence after a pause unless the reader turned it off", () => {
+		expect(DEFAULT_READER_SETTINGS.backToSentence).toBe(true);
+		expect(SYNCED_SETTINGS).not.toContain("backToSentence");
+		const storage = memory();
+		storage.data.set(
+			READER_PREFS_KEY,
+			JSON.stringify({ backToSentence: "no" }),
+		);
+		expect(loadReaderSettings(storage).backToSentence).toBe(true);
+		storage.data.set(
+			READER_PREFS_KEY,
+			JSON.stringify({ backToSentence: false }),
+		);
+		expect(loadReaderSettings(storage).backToSentence).toBe(false);
+	});
 });
 
 describe("the Pomodoro settings on this device", () => {
@@ -183,5 +201,31 @@ describe("the Pomodoro settings on this device", () => {
 			pomodoroLongBreakMinutes: 12,
 			pomodoroRounds: 8,
 		});
+	});
+});
+
+describe("two tabs that each change a different setting", () => {
+	it("keep both, whichever writes last", () => {
+		const storage = memory();
+		saveReaderSettings(storage, { ...DEFAULT_READER_SETTINGS, wpm: 250 });
+		// Both tabs opened with the same settings.
+		const tabA = loadReaderSettings(storage);
+		const tabB = loadReaderSettings(storage);
+		// Tab B makes 400 its Usual Speed; tab A then changes the words per flash.
+		saveChangedReaderSettings(storage, tabB, { ...tabB, wpm: 400 });
+		saveChangedReaderSettings(storage, tabA, { ...tabA, chunkSize: 3 });
+		expect(loadReaderSettings(storage)).toMatchObject({
+			wpm: 400,
+			chunkSize: 3,
+		});
+	});
+
+	it("writes nothing when nothing it keeps changed, as for a text's own speed", () => {
+		const storage = memory();
+		saveReaderSettings(storage, { ...DEFAULT_READER_SETTINGS, wpm: 250 });
+		const tabA = loadReaderSettings(storage);
+		saveChangedReaderSettings(storage, tabA, { ...tabA, wpm: 400 });
+		saveChangedReaderSettings(storage, tabA, { ...tabA });
+		expect(loadReaderSettings(storage).wpm).toBe(400);
 	});
 });

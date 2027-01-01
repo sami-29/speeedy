@@ -14,12 +14,15 @@ import {
 	hashDocument,
 	isPosition,
 	isSessionLanguage,
+	isTextSpeed,
 	normalizeLanguageTag,
 	type Position,
+	speedTimeAt,
 	validateDocument,
 } from "@speeedy/contracts";
 import type { SessionRecord } from "@speeedy/engine";
 import {
+	believedHere,
 	canonicalJson,
 	capTitle,
 	type LocalWrite,
@@ -28,8 +31,14 @@ import {
 	type SyncDocument,
 	type SyncSession,
 	syncFields,
+	textSpeedFields,
 } from "@speeedy/sync";
-import { type DBSchema, type IDBPDatabase, openDB } from "idb";
+import {
+	type DBSchema,
+	type IDBPDatabase,
+	type IDBPTransaction,
+	openDB,
+} from "idb";
 import { ownedBy } from "./owner.ts";
 
 /** Bump with a new `upgrade` step whenever a table changes shape. */
@@ -68,6 +77,13 @@ export type DocumentMeta = {
 	/** The reader's own choice, which wins over `language`. */
 	languageOverride: string | null;
 	languageOverrideChangedAt: number;
+	/**
+	 * The text's own speed (Text Speed), in words per minute. Not set, or null, means it follows
+	 * the reader's Usual Speed. A record kept before Text Speeds has neither field.
+	 */
+	wpm?: number | null;
+	/** When `wpm` last changed. 0 or not set: never. */
+	wpmChangedAt?: number;
 	/**
 	 * SHA-256 of the text and its structure (each block's kind, heading level and list
 	 * depth), used to deduplicate here and to merge same-text documents across devices.
@@ -324,6 +340,31 @@ const settingEntry = (entry: SettingEntry): SettingEntry => ({
 });
 /** Where Sync re-keyed a document to, so a save under its old ID still lands (`moved:<old>`). */
 const movedKey = (id: string) => `moved:${id}`;
+
+/**
+ * The document the reader opened as `given`: Sync may have re-keyed that text since, and
+ * another text may have taken the old ID. Follows the re-keys to the text with `contentHash`.
+ */
+async function openedAs(
+	tx: IDBPTransaction<LibrarySchema, ("documents" | "meta")[], "readwrite">,
+	given: string,
+	contentHash: string | undefined,
+): Promise<DocumentMeta | undefined> {
+	const documents = tx.objectStore("documents");
+	let at = given;
+	for (let hop = 0; hop < 8; hop++) {
+		const held = await documents.get(at);
+		if (
+			isMeta(held) &&
+			(contentHash === undefined || held.contentHash === contentHash)
+		)
+			return held;
+		const moved = await tx.objectStore("meta").get(movedKey(at));
+		if (typeof moved?.value !== "string") return undefined;
+		at = moved.value;
+	}
+	return undefined;
+}
 const LANGUAGE_TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -371,6 +412,19 @@ export type LibraryStore = {
 		 */
 		options?: { readAt?: number },
 	): Promise<void>;
+	/**
+	 * Set the text's own speed, or `null` to have it follow the Usual Speed again. Like
+	 * `savePosition`, it follows a re-key to the text it was opened as. `changedAt`: when the
+	 * reader made the change; it is stamped later than the time held, whatever that is.
+	 * `recovered`: a change kept from a page that went away first, stamped `changedAt`, which a
+	 * later change already held wins over.
+	 */
+	setTextSpeed(
+		id: string,
+		wpm: number | null,
+		contentHash?: string,
+		options?: { changedAt?: number; recovered?: boolean },
+	): Promise<DocumentMeta>;
 	setDeviceOnly(id: string, deviceOnly: boolean): Promise<DocumentMeta>;
 	/**
 	 * Take a Position Sync brought from another device, with that device's read time, when it
@@ -382,9 +436,10 @@ export type LibraryStore = {
 	): Promise<boolean>;
 	/**
 	 * Deletes it everywhere it synced to. One whose text is gone (`textGone`) leaves this
-	 * device only, and is listed again when the account holds it.
+	 * device only, and is listed again when the account holds it. With `contentHash`, only
+	 * while `id` holds that text: one Sync has put another text under is not found.
 	 */
-	deleteDocument(id: string): Promise<RemovedDocument>;
+	deleteDocument(id: string, contentHash?: string): Promise<RemovedDocument>;
 	/**
 	 * Undo a delete. False when the same text has been added again since. Listed again by Sync
 	 * under its own ID, it gets its text back there.
@@ -394,7 +449,12 @@ export type LibraryStore = {
 
 	/** The document `/reader` resumes, or null. */
 	currentId(): Promise<string | null>;
-	setCurrent(id: string | null): Promise<void>;
+	/**
+	 * With `contentHash`, like `savePosition`, it follows a re-key to the text opened as `id`,
+	 * and leaves no current text when the Library no longer holds it. Returns the ID made
+	 * current.
+	 */
+	setCurrent(id: string | null, contentHash?: string): Promise<string | null>;
 
 	/**
 	 * Sets a setting as of now, for the Account signed in. `unowned`: for nobody, so the next Sync
@@ -514,6 +574,11 @@ export function effectiveLanguage(
 	return meta.languageOverride ?? meta.language;
 }
 
+/** The text's own speed, or null while it follows the Usual Speed. */
+export function textSpeed(meta: Pick<DocumentMeta, "wpm">): number | null {
+	return meta.wpm ?? null;
+}
+
 /**
  * The one primary language a document counts as for Two languages (`en` for `en-GB`), the
  * reader's choice first, or null for `und`. Its Sessions record it when they are saved and
@@ -542,6 +607,9 @@ function isMeta(value: unknown): value is DocumentMeta {
 		(value.languageOverride === null ||
 			typeof value.languageOverride === "string") &&
 		isNumber(value.languageOverrideChangedAt) &&
+		// Kept before Text Speeds: neither field, and the text follows the Usual Speed.
+		(value.wpm === undefined || value.wpm === null || isTextSpeed(value.wpm)) &&
+		(value.wpmChangedAt === undefined || isNumber(value.wpmChangedAt)) &&
 		typeof value.contentHash === "string" &&
 		(value.source === "own" ||
 			value.source === "demo" ||
@@ -634,6 +702,7 @@ function fromAccount(record: SyncDocument, createdAt: number): DocumentMeta {
 		position: record.position,
 		positionChangedAt: record.positionChangedAt,
 		progress: record.progress,
+		...textSpeedFields(record.wpm, record.wpmChangedAt),
 		createdAt,
 		lastReadAt: record.positionChangedAt > 0 ? record.positionChangedAt : null,
 		deviceOnly: false,
@@ -880,23 +949,7 @@ export function createLibraryStore(
 			const db = await database();
 			const tx = db.transaction(["documents", "meta"], "readwrite");
 			const documents = tx.objectStore("documents");
-			// The reader saves under the ID it opened: Sync may have re-keyed that text since, and
-			// another text may have taken the old ID. Follow the re-keys to the text it opened.
-			let meta: DocumentMeta | undefined;
-			let at = given;
-			for (let hop = 0; hop < 8; hop++) {
-				const held = await documents.get(at);
-				if (
-					isMeta(held) &&
-					(contentHash === undefined || held.contentHash === contentHash)
-				) {
-					meta = held;
-					break;
-				}
-				const moved = await tx.objectStore("meta").get(movedKey(at));
-				if (typeof moved?.value !== "string") break;
-				at = moved.value;
-			}
+			const meta = await openedAs(tx, given, contentHash);
 			if (meta === undefined) {
 				tx.abort();
 				await tx.done.catch(() => undefined);
@@ -918,6 +971,45 @@ export function createLibraryStore(
 				lastReadAt: readAt,
 			});
 			await tx.done;
+		},
+
+		async setTextSpeed(given, wpm, contentHash, options) {
+			if (wpm !== null && !isTextSpeed(wpm)) {
+				throw new LibraryError("invalid-argument", "Not a reading speed.");
+			}
+			const kept = options?.changedAt;
+			const db = await database();
+			const tx = db.transaction(["documents", "meta"], "readwrite");
+			const meta = await openedAs(tx, given, contentHash);
+			if (meta === undefined) {
+				tx.abort();
+				await tx.done.catch(() => undefined);
+				throw new LibraryError("not-found", "No such document.");
+			}
+			// The same speed at a later time would beat a real change made elsewhere, and a change
+			// recovered from a page that went away loses to a later one the Library already holds.
+			// So does an edit another tab wrote after a later one there: a stored time later than
+			// this edit's, and not in the future, wins.
+			const held = meta.wpmChangedAt ?? 0;
+			const recovered = options?.recovered === true && kept !== undefined;
+			const later =
+				kept !== undefined &&
+				(recovered ? held >= kept : held > kept && held <= now());
+			if (textSpeed(meta) === wpm || later) {
+				await tx.done;
+				return meta;
+			}
+			// A change the reader makes here is always later than the last one, whatever the clocks
+			// say: a time from a device whose clock runs ahead would otherwise win over every change
+			// made here until this clock caught up. It is a whole millisecond no later than the
+			// last Date, so a clock with a fraction, or a time at the limit, never stops Sync.
+			const at = recovered
+				? kept
+				: speedTimeAt(Math.max(kept ?? now(), held + 1));
+			const next: DocumentMeta = { ...meta, wpm, wpmChangedAt: at };
+			await tx.objectStore("documents").put(next);
+			await tx.done;
+			return next;
 		},
 
 		async setDeviceOnly(id, deviceOnly) {
@@ -987,14 +1079,17 @@ export function createLibraryStore(
 			return taken;
 		},
 
-		async deleteDocument(id) {
+		async deleteDocument(id, contentHash) {
 			const db = await database();
 			const tx = db.transaction(
 				["documents", "contents", "sessions", "tombstones", "meta"],
 				"readwrite",
 			);
 			const meta = await tx.objectStore("documents").get(id);
-			if (!isMeta(meta)) {
+			if (
+				!isMeta(meta) ||
+				(contentHash !== undefined && meta.contentHash !== contentHash)
+			) {
 				tx.abort();
 				await tx.done.catch(() => undefined);
 				throw new LibraryError("not-found", "No such document.");
@@ -1067,7 +1162,9 @@ export function createLibraryStore(
 					? twin
 					: removed.meta),
 				...(isMeta(twin)
-					? mergeDocument(syncFields(twin), syncFields(removed.meta))
+					? {
+							...mergeDocument(syncFields(twin), syncFields(removed.meta)),
+						}
 					: {}),
 				revivedAt: Math.max(now(), removed.deletedAt + 1),
 			});
@@ -1092,10 +1189,17 @@ export function createLibraryStore(
 				: null;
 		},
 
-		async setCurrent(id) {
+		async setCurrent(given, contentHash) {
 			const db = await database();
-			if (id === null) await db.delete("meta", CURRENT_KEY);
-			else await db.put("meta", { key: CURRENT_KEY, value: id });
+			const tx = db.transaction(["documents", "meta"], "readwrite");
+			const id =
+				given === null || contentHash === undefined
+					? given
+					: ((await openedAs(tx, given, contentHash))?.id ?? null);
+			if (id === null) await tx.objectStore("meta").delete(CURRENT_KEY);
+			else await tx.objectStore("meta").put({ key: CURRENT_KEY, value: id });
+			await tx.done;
+			return id;
 		},
 
 		async setSetting(key, value, options) {
@@ -1388,9 +1492,19 @@ export function createLibraryStore(
 					case "update-document": {
 						const held = await documents.get(write.document.id);
 						if (!isMeta(held)) break;
-						const theirs = write.document;
+						// The pass merged from what the Library held when it read it. A change the
+						// reader made since is later, so merging with what is held now keeps it. A copy
+						// that replaces this one is not merged: the reader kept theirs out of the account.
+						const theirs =
+							!write.replace && held.contentHash === write.document.contentHash
+								? mergeDocument(
+										believedHere(syncFields(held), now()),
+										write.document,
+									)
+								: write.document;
+						const { wpm: _wpm, wpmChangedAt: _wpmAt, ...rest } = held;
 						await documents.put({
-							...held,
+							...rest,
 							title: theirs.title,
 							titleChangedAt: theirs.titleChangedAt,
 							languageOverride: theirs.languageOverride,
@@ -1398,6 +1512,8 @@ export function createLibraryStore(
 							position: theirs.position,
 							progress: theirs.progress,
 							positionChangedAt: theirs.positionChangedAt,
+							// The merged speed: none when neither copy ever had one.
+							...textSpeedFields(theirs.wpm, theirs.wpmChangedAt),
 							lastReadAt:
 								theirs.positionChangedAt > 0
 									? Math.max(held.lastReadAt ?? 0, theirs.positionChangedAt)

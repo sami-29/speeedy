@@ -39,13 +39,6 @@ export function plusFeatures(figures: ReturnType<typeof plusFigures>) {
 			text: m.plus_course_text(),
 			short: m.plus_course_short(),
 		},
-		{
-			id: "priority",
-			figure: m.plus_priority_figure(),
-			title: m.plus_priority_title(),
-			text: m.plus_priority_text(),
-			short: m.plus_priority_short(),
-		},
 	];
 }
 

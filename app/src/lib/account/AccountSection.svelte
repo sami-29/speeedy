@@ -285,12 +285,46 @@ const SURFACE_NAMES: Record<Surface, () => string> = {
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
-function signedOut(removal: Removal = { removed: false, extra: "" }) {
+/** The last clear after a sign-out failed, so voice audio may still be saved on this device. */
+let audioLeft = $state(false);
+let noteLine = $state<HTMLParagraphElement>();
+
+/** Clears the saved voice audio. True once it is gone; until then the reader can try again. */
+async function clearAudio(): Promise<boolean> {
+	audioLeft = !(await import("#lib/voice/audio-cache.ts")
+		.then(({ voiceCache }) => voiceCache.clear())
+		.then(
+			() => true,
+			() => false,
+		));
+	return !audioLeft;
+}
+
+async function clearAudioAgain() {
+	busy = true;
+	const cleared = await clearAudio();
+	busy = false;
+	if (!cleared) return;
+	note = m.account_audio_removed();
+	await tick();
+	noteLine?.focus();
+}
+
+function signedOut(
+	removal: Removal = { removed: false, extra: "", audio: false },
+) {
 	account = { kind: "signed_out" };
+	// The audio was cleared before the session ended. Clear it again now it has: a Listen in
+	// another tab could have saved a sentence while the sign-out was on its way (security L1).
+	// Only then is it said to be removed, so a reader who leaves on that word leaves no audio.
 	const lead = removal.removed
 		? m.account_signed_out_removed()
 		: m.account_signed_out();
-	note = removal.extra ? `${lead} ${removal.extra}` : lead;
+	const say = () => {
+		note = removal.extra ? `${lead} ${removal.extra}` : lead;
+	};
+	if (removal.audio) void clearAudio().then(say);
+	else say();
 	sync = null;
 	// Signed out here on purpose: no "You were signed out on this device" line follows.
 	forgetSyncStatus();
@@ -306,19 +340,26 @@ function signedOut(removal: Removal = { removed: false, extra: "" }) {
  * With the box ticked, before the session ends: a last pass, then this Account's synced
  * Library leaves this device, except what the account has not got yet. Says what stayed.
  */
-type Removal = { removed: boolean; extra: string };
+type Removal = {
+	removed: boolean;
+	extra: string;
+	/** The saved voice audio was cleared. */
+	audio: boolean;
+};
+type RemoveProblem = "unreachable" | "audio_stuck";
 
-async function removeSyncedHere(): Promise<Removal | "unreachable"> {
+async function removeSyncedHere(): Promise<Removal | RemoveProblem> {
 	if (!removeLibrary || syncAccount === undefined || sync !== "on" || paused)
-		return { removed: false, extra: "" };
+		return { removed: false, extra: "", audio: false };
 	const forAccount = syncAccount;
 	const removed = await import("#lib/sync/instance.ts")
 		.then((sync) => sync.removeLibraryHere(forAccount))
 		.catch(() => "unreachable" as const);
-	if (removed === "unreachable") return removed;
+	if (removed === "unreachable" || removed === "audio_stuck") return removed;
 	return {
 		removed: removed.removed > 0,
 		extra: removed.unsynced > 0 ? m.account_sign_out_kept_unsynced() : "",
+		audio: true,
 	};
 }
 
@@ -328,6 +369,8 @@ type SignOut = () => ReturnType<typeof signOut>;
  * first: signed out, they could not try again on what may be a shared device.
  */
 let waitingSignOut = $state.raw<SignOut | null>(null);
+/** Why the Library could not be removed. */
+let removeProblem = $state<RemoveProblem>("unreachable");
 let retryButton = $state<HTMLButtonElement>();
 
 /** Ends this device's session with `request`. `anyway`: the synced Library may stay here. */
@@ -336,10 +379,18 @@ async function leave(request: SignOut, anyway = false) {
 	problem = "";
 	waitingSignOut = null;
 	const removal = anyway
-		? { removed: false, extra: m.account_sign_out_remove_unreachable() }
+		? {
+				removed: false,
+				extra:
+					removeProblem === "audio_stuck"
+						? m.account_sign_out_remove_audio_stuck()
+						: m.account_sign_out_remove_unreachable(),
+				audio: false,
+			}
 		: await removeSyncedHere();
-	if (removal === "unreachable") {
+	if (removal === "unreachable" || removal === "audio_stuck") {
 		busy = false;
+		removeProblem = removal;
 		waitingSignOut = request;
 		await tick();
 		retryButton?.focus();
@@ -437,9 +488,18 @@ async function manageBilling() {
 
 <div aria-live="polite">
 	{#if note}
-		<p class="note" role="status">{note}</p>
+		<p class="note" role="status" tabindex="-1" bind:this={noteLine}>{note}</p>
 	{/if}
 </div>
+
+{#if audioLeft}
+	<div class="choice" data-testid="account-audio-left">
+		<p class="problem" role="alert">{m.account_audio_left()}</p>
+		<button type="button" class="button-primary" aria-disabled={busy} onclick={() => { if (!busy) void clearAudioAgain(); }}
+			>{m.account_try_again()}</button
+		>
+	</div>
+{/if}
 
 {#if account?.kind === "signed_in"}
 	<section class="account" aria-labelledby="account-heading">
@@ -482,7 +542,11 @@ async function manageBilling() {
 				{#if waitingSignOut && removeLibrary}
 					{@const request = waitingSignOut}
 					<div class="choice" data-testid="account-remove-failed">
-						<p class="problem" role="alert">{m.account_sign_out_remove_failed()}</p>
+						<p class="problem" role="alert">
+							{removeProblem === "audio_stuck"
+								? m.account_sign_out_audio_stuck()
+								: m.account_sign_out_remove_failed()}
+						</p>
 						<div class="flex flex-wrap items-center gap-s-2">
 							<button
 								type="button"

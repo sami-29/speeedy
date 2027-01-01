@@ -204,6 +204,37 @@ describe("Download my data: GET /api/account/export (ticket 50)", () => {
 		});
 	});
 
+	it("includes the Server Voice places the Account holds (ticket 121)", async () => {
+		const { cookie, accountId } = await signIn("places-export@example.com");
+		await env.DB.prepare(
+			"INSERT INTO voice_places (id, account_id, expires_at) VALUES ('exported-place', ?1, 1765000030000)",
+		)
+			.bind(accountId)
+			.run();
+		const res = await call("/api/account/export", { cookie });
+		const raw = JSON.parse(await res.text()) as {
+			account: { voicePlaces: unknown };
+		};
+		expect(raw.account.voicePlaces).toEqual([{ expiresAt: 1_765_000_030_000 }]);
+	});
+
+	it("includes the Account's timed-out Server Voice requests (security M1)", async () => {
+		const { cookie, accountId } = await signIn("timeouts-export@example.com");
+		await env.DB.prepare(
+			"INSERT INTO voice_timeouts (account_id, window_start, seconds) VALUES (?1, 1765000000000, 42)",
+		)
+			.bind(accountId)
+			.run();
+		const res = await call("/api/account/export", { cookie });
+		const raw = JSON.parse(await res.text()) as {
+			account: { voiceTimeouts: unknown };
+		};
+		expect(raw.account.voiceTimeouts).toEqual({
+			since: 1_765_000_000_000,
+			seconds: 42,
+		});
+	});
+
 	it("streams D1 rows page by page and pipes raw R2 document bytes directly", async () => {
 		const docJson = JSON.stringify({
 			version: 1,
@@ -349,6 +380,13 @@ describe("Account deletion: POST /api/account/delete (ticket 50)", () => {
 				`INSERT INTO sync_settings (account_id, key, value_json, changed_at, seq)
 				 VALUES (?1, 'customTheme:t1', '{"deleted":true}', ?2, 1)`,
 			).bind(accountId, clock.now()),
+			// Voice Hours used, and a Server Voice place still held (ticket 121).
+			env.DB.prepare(
+				"INSERT INTO voice_usage (account_id, period_key, used_seconds) VALUES (?1, 'cal:2026-12', 5)",
+			).bind(accountId),
+			env.DB.prepare(
+				"INSERT INTO voice_places (id, account_id, expires_at) VALUES ('deleted-place', ?1, ?2)",
+			).bind(accountId, clock.now() + 30_000),
 		]);
 
 		const erasedAtPolar: string[] = [];
@@ -394,6 +432,13 @@ describe("Account deletion: POST /api/account/delete (ticket 50)", () => {
 				.bind(accountId)
 				.first(),
 		).toBeNull();
+		for (const table of ["voice_usage", "voice_places"]) {
+			expect(
+				await env.DB.prepare(`SELECT 1 FROM ${table} WHERE account_id = ?1`)
+					.bind(accountId)
+					.first(),
+			).toBeNull();
+		}
 
 		// Other device is signed out on next contact.
 		expect(

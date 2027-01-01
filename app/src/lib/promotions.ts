@@ -15,6 +15,8 @@ interface SupportState {
 	tipDismissed: boolean;
 	dismissed: readonly string[];
 	promotions: readonly HousePromotion[];
+	/** Whole days since any fixed date: the projects take turns, a day each. */
+	day: number;
 }
 
 export function chooseSupport(
@@ -24,7 +26,8 @@ export function chooseSupport(
 	if (state.plus && !state.optedIn) return null;
 	if (!state.plus && state.place === "session" && !state.tipDismissed)
 		return "tip";
-	return (
-		state.promotions.find(({ id }) => !state.dismissed.includes(id)) ?? null
+	const open = state.promotions.filter(
+		({ id }) => !state.dismissed.includes(id),
 	);
+	return open[state.day % open.length] ?? null;
 }

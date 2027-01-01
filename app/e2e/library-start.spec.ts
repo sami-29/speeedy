@@ -21,6 +21,7 @@ const SEARCH_PAGES = [
 	"/reading-speed-test",
 	"/text-to-speech-reader",
 	"/spreeder-alternative",
+	"/swiftread-alternative",
 ];
 
 // /reading-speed-test has no paste box: it holds the Benchmark, and nothing may move beside
@@ -93,7 +94,7 @@ test.describe("where reading starts", () => {
 		page,
 	}) => {
 		await keep(page, TEXT);
-		await page.getByRole("button", { name: "New text" }).click();
+		await page.getByRole("button", { name: "New text", exact: true }).click();
 		await expect(page).toHaveURL(/\/library$/);
 		await page.goto("/reader");
 		await expect(page).toHaveURL(/\/library$/);
@@ -435,7 +436,7 @@ test.describe("the front door", () => {
 		page,
 	}) => {
 		await keep(page, TITLED);
-		await page.getByRole("button", { name: "New text" }).click();
+		await page.getByRole("button", { name: "New text", exact: true }).click();
 		await page.goto("/");
 		await page.getByRole("link", { name: "Continue Heading words" }).click();
 		await expect(word(page)).toHaveText("Heading");

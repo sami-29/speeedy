@@ -1,6 +1,10 @@
 import "fake-indexeddb/auto";
-import { DOCUMENT_FORMAT_VERSION, type Document } from "@speeedy/contracts";
-import { describe, expect, it, vi } from "vitest";
+import {
+	DOCUMENT_FORMAT_VERSION,
+	type Document,
+	planSnapshot,
+} from "@speeedy/contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DocumentMeta } from "../src/lib/library/store.ts";
 import type { VoiceLike } from "../src/lib/reader/listen/voices.ts";
 import { loadReaderSettings } from "../src/lib/reader/prefs.ts";
@@ -9,6 +13,7 @@ import { editVisit } from "../src/lib/reader/visit-settings.ts";
 import { keepSpeed } from "../src/lib/training/course/keep-speed.ts";
 import {
 	canListen,
+	listenVoice,
 	type VoiceFacts,
 } from "../src/lib/training/course/listen-voice.ts";
 import { ownTexts } from "../src/lib/training/course/own-text.ts";
@@ -100,7 +105,7 @@ describe("Lesson 5's own texts", () => {
 
 describe("Lesson 5's speeds", () => {
 	const saved = { ...DEFAULT_READER_SETTINGS, wpm: 250 };
-	const visit = { saved, active: saved, overridden: [] };
+	const visit = { saved, active: saved, overridden: [], text: null };
 
 	it("never reach the saved settings or Sync during the visit", () => {
 		const skim = editVisit(visit, { wpm: 450 }, ["wpm"]);
@@ -118,7 +123,9 @@ describe("Lesson 5's speeds", () => {
 		expect(edit.saved.chunkSize).toBe(2);
 		expect(edit.saved.wpm).toBe(250);
 		expect(edit.sync).toEqual([["chunkSize", 2]]);
-		expect(editVisit(visit, { wpm: 450 }).saved.wpm).toBe(450);
+		// Outside a Lesson the speed is the text's own, and the Usual Speed stays.
+		expect(editVisit(visit, { wpm: 450 }).text).toBe(450);
+		expect(editVisit(visit, { wpm: 450 }).saved.wpm).toBe(250);
 	});
 
 	it("are saved and synced only when the reader keeps one", async () => {
@@ -214,5 +221,41 @@ describe("Lesson 6's voice", () => {
 		expect(
 			canListen({ ...none, language: "fr", chosen, serverVoices: true }),
 		).toBe(false);
+	});
+});
+
+describe("Whether Listen can speak a practice here", () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	/** Plus, a Server Voice chosen, `acc_a` agreed, and no Device Voice for English. */
+	function signedInAs(account: string) {
+		const kept: Record<string, string> = {
+			"speeedy.listen": JSON.stringify({
+				voices: { en: serverVoices[0]?.voiceURI },
+			}),
+			"speeedy.server-voices": JSON.stringify({ accounts: ["acc_a"] }),
+		};
+		vi.stubGlobal("window", {
+			localStorage: { getItem: (key: string) => kept[key] },
+		});
+		vi.stubGlobal("fetch", async (path: string) =>
+			Response.json(
+				path.includes("usage")
+					? {
+							usedSeconds: 0,
+							limitSeconds: 72_000,
+							periodKey: "cal:2026-12",
+							account,
+						}
+					: planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+			),
+		);
+	}
+
+	it("counts a Server Voice only for the Account that agreed to it", async () => {
+		signedInAs("acc_a");
+		expect(await listenVoice("en")).toBe(true);
+		signedInAs("acc_b");
+		expect(await listenVoice("en")).toBe(false);
 	});
 });

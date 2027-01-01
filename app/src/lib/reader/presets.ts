@@ -56,6 +56,7 @@ const SETTING_GROUPS = {
 	rampLength: "pacing",
 	rewindStep: "pacing",
 	countdown: "pacing",
+	backToSentence: "pacing",
 	pauseView: "display",
 	showProgress: "display",
 	showKeytips: "display",

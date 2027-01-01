@@ -1,6 +1,7 @@
 <script lang="ts">
 import { type Snippet, tick, untrack } from "svelte";
 import SoundSettings from "#lib/audio/SoundSettings.svelte";
+import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import Icon from "#lib/Icon.svelte";
 import PromotionSetting from "#lib/PromotionSetting.svelte";
 import { m } from "#lib/paraglide/messages.js";
@@ -35,7 +36,6 @@ import {
 import ReadingSettings from "./ReadingSettings.svelte";
 import SpeedZones from "./SpeedZones.svelte";
 import {
-	DEFAULT_READER_SETTINGS,
 	PAUSE_VIEWS,
 	type PauseView,
 	type ReaderSettings,
@@ -63,6 +63,10 @@ let {
 	onaihidden,
 	snapshot,
 	onapply,
+	onreset,
+	offersUsual = false,
+	onusual,
+	onfeedback,
 }: {
 	open: boolean;
 	settings: ReaderSettings;
@@ -89,6 +93,13 @@ let {
 	/** Everything a preset keeps, as it is now. */
 	snapshot: () => PresetSnapshot;
 	onapply: (preset: PresetSource) => void;
+	/** "Reset all settings": every setting to its default, the Usual Speed with them. */
+	onreset: () => void;
+	/** The open text's speed is not the Usual Speed: offer to make it so. */
+	offersUsual?: boolean;
+	onusual?: () => void;
+	/** Feedback is opening: the reader stops the words first. */
+	onfeedback?: () => void;
 } = $props();
 
 // Which AI features are on, read each time the panel opens: a flag that arrives while it is
@@ -162,7 +173,7 @@ function closeResetDialog() {
 }
 
 function confirmResetAll() {
-	onchange({ ...DEFAULT_READER_SETTINGS });
+	onreset();
 	onfocusonplay(false);
 	oncheckoffered(true);
 	status = m.reader_reset_done();
@@ -221,6 +232,7 @@ const PACING_IDS: readonly string[] = [
 	"rampLength",
 	"rewindStep",
 	"countdown",
+	"backToSentence",
 ];
 const usesPauses = $derived(used.includes("punctuationPauses"));
 const pacing = $derived(used.filter((id) => PACING_IDS.includes(id)));
@@ -409,6 +421,20 @@ function remove(preset: Preset) {
 		{#snippet pacingRows()}
 			{#if usesWpm}
 				<SpeedZones wpm={settings.wpm} onpick={onwpm} />
+				{#if offersUsual}
+					<button
+						type="button"
+						class="text-button usual-speed justify-self-start"
+						data-testid="use-for-new-texts"
+						onclick={async (event) => {
+							// The button goes once the speeds agree: focus moves to the Speed Zones.
+							const rows = event.currentTarget.parentElement;
+							onusual?.();
+							await tick();
+							rows?.querySelector<HTMLElement>("button")?.focus();
+						}}>{m.reader_use_for_new_texts()}</button
+					>
+				{/if}
 			{/if}
 			{#if usesPauses}
 				<div class="steady">
@@ -668,6 +694,8 @@ function remove(preset: Preset) {
 		<a class="classic label underline" href="/classic/" data-sveltekit-reload>{m.reader_classic_link()}</a>
 	{/snippet}
 	{@render group("classic", m.reader_group_classic(), classicRows)}
+	<!-- On a phone this is the reader's way to feedback: the bottom bar keeps to reading. -->
+	<div class="feedback"><FeedbackButton onopen={onfeedback} /></div>
 	<p role="status" class="sr-only">{status}</p>
 </aside>
 
@@ -695,6 +723,17 @@ function remove(preset: Preset) {
 </dialog>
 
 <style>
+	.feedback {
+		display: none;
+	}
+
+	@media (max-width: 860px), (max-width: 999px) and (max-height: 480px) {
+		.feedback {
+			display: block;
+			margin-block-start: var(--spacing-s-2);
+		}
+	}
+
 	/* A sheet over the foot of the screen on a phone; a sidebar down the right from 861px,
 	   with the page moved over to make room. A phone on its side has no room to move over. Either way it is fixed, so opening it never
 	   makes the page scroll, and the reading surface stays in view to show each change. */
