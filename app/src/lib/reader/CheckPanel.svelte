@@ -71,7 +71,7 @@ const names = {
 	type: m.check_type_name,
 	blanks: m.check_blanks_name,
 	think: m.check_think_name,
-	quiz: m.check_quiz_name,
+	quiz: m.quiz_beta,
 };
 let preferred = $state(loadCheckWay(deviceStorage()));
 // Quiz me is chosen for this visit only: it is never the way a panel opens in, so a reader

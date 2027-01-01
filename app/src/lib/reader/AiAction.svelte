@@ -293,7 +293,6 @@ const TEXTS: Record<LineId, () => string> = {
 		<p role="status" class="caption text-ink-2" data-testid="{kind}-note">
 			{#if declined && !consent}{quiz ? m.quiz_declined() : m.catch_up_declined()}{:else if cancelled}{m.quiz_cancelled()}{/if}
 		</p>
-		<p class="caption text-ink-2">{quiz ? m.quiz_can_be_wrong() : m.catch_up_can_be_wrong()}</p>
 	{:else if stage === "making"}
 		<p role="status" class="lead" data-testid="{kind}-making">{quiz ? m.quiz_making() : m.catch_up_making()}</p>
 		<div class="actions">

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Quiz me and Catch me up are marked Beta. Both remind you to double-check important details.
 - The reader is calmer on a phone. The site menu, mute, the keyboard shortcuts, Study / Read / Skim and feedback no longer take room there: "New text" leads to the Library, and the rest is in the settings. Every skip button stays, Play sits in the middle of them, and the chapter buttons appear only in a text that has chapters.
 - The small card about my other projects now takes turns between two of them. It still stays out of reading, and Plus still turns it off.
 - The line under the home page headline now says you can listen along and that Speeedy keeps your place. Speeedy also counts, anonymously, whether Listen started on the full text or on one word at a time.

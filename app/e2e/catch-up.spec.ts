@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { fakeApi } from "./fake-api.ts";
 import { settled } from "./motion.ts";
 import {
+	AI_ACCURACY,
 	type Body,
 	button,
 	consented,
@@ -302,12 +303,15 @@ test("after 48 hours, asks once by keyboard, stops exactly at the saved place an
 }) => {
 	const { world, seen, posts } = await returning(page);
 	await expect(button(page, "Play")).toBeFocused();
+	await expect(link(page)).toHaveAccessibleName("Catch me up Beta");
 	await link(page).focus();
 	await page.keyboard.press("Enter");
 	const notice = panel(page).getByRole("region", {
 		name: "Before anything is sent",
 	});
 	await expect(notice).toContainText("6,000 words before your place");
+	await expect(notice).toContainText("through OpenRouter");
+	await expect(panel(page)).toHaveAccessibleName("Catch me up Beta");
 	await expect(panel(page).getByRole("heading", { level: 2 })).toBeFocused();
 	await page.keyboard.press("Tab");
 	await expect(button(page, "Close")).toBeFocused();
@@ -455,6 +459,10 @@ for (const family of ["speeedy", "cozy", "editorial", "custom"] as const) {
 					await settled(page);
 					const target = name === "link" ? link(page) : panel(page);
 					await expect(target).toBeVisible();
+					if (name !== "link")
+						await expect(
+							target.getByText(AI_ACCURACY, { exact: true }),
+						).toBeVisible();
 					expect(
 						await target.evaluate((el) => el.scrollWidth - el.clientWidth),
 						name,

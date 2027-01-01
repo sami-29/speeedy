@@ -66,10 +66,11 @@ async function made(answer: ReminderAnswer, held: boolean) {
 <section class="catch-up" aria-labelledby="catch-up-title" data-testid="catch-up-panel">
 	<div class="column">
 		<div class="head">
-			<h2 class="headline" id="catch-up-title" tabindex="-1" bind:this={heading}>{m.catch_up_title()}</h2>
+			<h2 class="headline" id="catch-up-title" tabindex="-1" bind:this={heading}>{m.catch_up_beta()}</h2>
 			<button type="button" class="segment border-2 border-ink" onclick={onclose}>{m.check_close()}</button>
 		</div>
 		<div class="rule-heavy" aria-hidden="true"></div>
+		<p class="caption text-ink-2">{m.ai_accuracy()}</p>
 		{#if reminder}
 			<h3 class="label text-ink-2" tabindex="-1" bind:this={scope}>{m.catch_up_scope()}</h3>
 			<p class="reminder" lang={language} dir="auto" data-testid="reminder-text">{reminder}</p>
@@ -78,7 +79,6 @@ async function made(answer: ReminderAnswer, held: boolean) {
 			{:else}
 				<p class="caption text-ink-2" data-testid="reminder-saved">{m.catch_up_saved()}</p>
 			{/if}
-			<p class="caption text-ink-2">{m.catch_up_can_be_wrong()}</p>
 		{:else if loaded}
 			{#if passage}
 				<AiAction kind="reminder" {request} onmade={made}/>

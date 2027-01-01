@@ -18,7 +18,7 @@ import { visitContext } from "#lib/visit.ts";
 import { goto } from "$app/navigation";
 
 const figures = plusFigures();
-const rows = plusFeatures(figures);
+const rows = $derived(plusFeatures(figures));
 const free = freeFeatures();
 let offer = $state(plusOffer("web", PLUS_ON_SALE));
 

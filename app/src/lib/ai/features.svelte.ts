@@ -1,4 +1,6 @@
+import { deviceStorage } from "#lib/device-storage.ts";
 import { appFlags } from "#lib/telemetry.ts";
+import { loadAiHidden } from "./prefs.ts";
 
 /**
  * Whether Quiz me and Catch me up are switched on, by the `quiz_me` and `catch_up` flags.
@@ -7,6 +9,11 @@ import { appFlags } from "#lib/telemetry.ts";
  * when it opens, so a feature can only appear the next time that view opens.
  */
 export const aiFeatures = $state({ quiz: false, catchUp: false });
+
+/** Outside the reader, respect the same device preference when a page opens. */
+export function showQuiz(): boolean {
+	return aiFeatures.quiz && !loadAiHidden(deviceStorage());
+}
 
 let asked = false;
 

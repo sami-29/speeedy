@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { settled } from "./motion.ts";
 import {
+	AI_ACCURACY,
 	again,
 	answerAll,
 	button,
@@ -80,7 +81,7 @@ test.describe("Quiz me", () => {
 			"14 of 60 used this month. More arrive on 1 Jan.",
 		);
 		await expect(
-			panel(page).getByText("AI can be wrong.", { exact: false }),
+			panel(page).getByText(AI_ACCURACY, { exact: true }),
 		).toBeVisible();
 		// Choosing Quiz me never moves the keyboard.
 		await expect(choice(page, "Quiz me")).toBeFocused();
@@ -132,7 +133,7 @@ test.describe("Quiz me", () => {
 			"The answer: Along the old road",
 		);
 		await expect(
-			panel(page).getByText("AI can be wrong.", { exact: false }).first(),
+			panel(page).getByText(AI_ACCURACY, { exact: true }),
 		).toBeVisible();
 
 		// The proving sentence is found in the document, and the jump can be undone.
@@ -653,6 +654,14 @@ for (const family of families) {
 			await openQuiz(page);
 			await walk(page, world, async (name) => {
 				await settled(page);
+				await expect(
+					panel(page).getByText(AI_ACCURACY, { exact: true }),
+					name,
+				).toBeVisible();
+				await expect(choice(page, "Quiz me")).toHaveAttribute(
+					"aria-pressed",
+					"true",
+				);
 				expect(
 					await panel(page).evaluate((el) => el.scrollWidth - el.clientWidth),
 					name,
@@ -696,6 +705,14 @@ for (const family of families) {
 			await openQuiz(page);
 			await walk(page, world, async (name) => {
 				await settled(page);
+				await expect(
+					panel(page).getByText(AI_ACCURACY, { exact: true }),
+					name,
+				).toBeVisible();
+				await expect(choice(page, "Quiz me")).toHaveAttribute(
+					"aria-pressed",
+					"true",
+				);
 				expect(
 					(await new AxeBuilder({ page }).withTags(TAGS).analyze()).violations,
 					name,

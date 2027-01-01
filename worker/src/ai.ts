@@ -185,7 +185,7 @@ function costOf(usage: unknown, prices: Prices, estimate: number): number {
 /** The answer for a refusal or failure: its code only, never a message, text or cause. */
 const refuse = (code: AiErrorCode) => json(AI_ERRORS[code], { error: code });
 
-async function switchedOn(env: AiEnv): Promise<boolean> {
+export async function aiSwitchedOn(env: AiEnv): Promise<boolean> {
 	if (!env.OPENROUTER_API_KEY) return false;
 	try {
 		const value = await env.FLAGS_KV.get(SWITCH_KEY);
@@ -196,7 +196,7 @@ async function switchedOn(env: AiEnv): Promise<boolean> {
 }
 
 async function stateOf(env: AiEnv, now: number): Promise<AiState> {
-	if (!(await switchedOn(env))) return "off";
+	if (!(await aiSwitchedOn(env))) return "off";
 	const row = await env.DB.prepare(
 		"SELECT used_microdollars FROM ai_global_budget WHERE month = ?1",
 	)
@@ -637,7 +637,7 @@ async function generate(
 	const entitlement = await entitlementOf(env, signedIn.account.id, now);
 	const account = entitlement ? { entitlement } : null;
 	if (!hasFeature(account, "aiReading")) return refuse("plus_required");
-	if (!(await switchedOn(env))) {
+	if (!(await aiSwitchedOn(env))) {
 		capture("disabled");
 		return refuse("ai_unavailable");
 	}

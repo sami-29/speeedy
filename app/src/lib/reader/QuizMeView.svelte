@@ -415,9 +415,10 @@ const REASONS: Record<
 {/snippet}
 
 <div class="quiz" bind:this={root} data-testid="quiz-me">
+	<p class="caption text-ink-2">{m.ai_accuracy()}</p>
 	{#if stage === "start"}
- <AiAction kind="quiz" {request} onmade={made} bind:making/>
- {#if !making}{@render savedQuizzes()}{/if}
+		<AiAction kind="quiz" {request} onmade={made} bind:making/>
+		{#if !making}{@render savedQuizzes()}{/if}
 	{:else if stage === "quiz" && questions.length > 0}
 		<h3 class="title" tabindex="-1" bind:this={quizHeading}>{m.quiz_title()}</h3>
 		<p role="status" class="caption text-ink-2">{m.quiz_ready({ count: questions.length })}</p>
@@ -433,7 +434,6 @@ const REASONS: Record<
 				onsubmit={score}
 			/>
 		</div>
-		<p class="caption text-ink-2">{m.quiz_can_be_wrong()}</p>
 	{:else if stage === "results" && questions.length > 0}
 		<h3 class="title" tabindex="-1" bind:this={resultsHeading}>{m.quiz_results_title()}</h3>
 		{#if mode === "review" && current}
@@ -515,7 +515,6 @@ const REASONS: Record<
 				</li>
 			{/each}
 		</ol>
-		<p class="caption text-ink-2">{m.quiz_can_be_wrong()}</p>
 		<div class="actions">
 			{#if !finished}
 				<button type="button" class="button-primary" onclick={() => leave(oncontinue)}>{m.check_keep_reading()}</button>

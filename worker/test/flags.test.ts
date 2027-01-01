@@ -13,16 +13,20 @@ import {
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import worker from "../src";
+import type { AiEnv } from "../src/ai";
 import { network } from "./network";
 
 const FLAG = "quiz_me";
 const KEY = "config";
 
-async function call(request: Request): Promise<Response> {
+async function call(
+	request: Request,
+	bindings: AiEnv = { ...env, OPENROUTER_API_KEY: "test" },
+): Promise<Response> {
 	const ctx = createExecutionContext();
 	const response = await worker.fetch(
 		request as Request<unknown, IncomingRequestCfProperties>,
-		env,
+		bindings,
 		ctx,
 	);
 	await waitOnExecutionContext(ctx);
@@ -49,6 +53,7 @@ function memoryStore(): KeyValueStore & { data: Map<string, string> } {
 
 beforeEach(async () => {
 	await env.FLAGS_KV.delete(KEY);
+	await env.FLAGS_KV.put("ai", "on");
 });
 
 describe("GET /api/flags", () => {
@@ -59,6 +64,25 @@ describe("GET /api/flags", () => {
 		expect(response.headers.get("cache-control")).toBe("no-store");
 		expect(response.headers.get("set-cookie")).toBeNull();
 		expect(await response.json()).toEqual({ version: 1, flags: {} });
+	});
+
+	it("withholds both AI flags when the Worker switch or key is missing", async () => {
+		const enabled = { percent: 100, variant: "on" };
+		const config = {
+			version: 1,
+			flags: { quiz_me: enabled, catch_up: enabled },
+		};
+		await env.FLAGS_KV.put(KEY, JSON.stringify(config));
+		expect(await (await get()).json()).toEqual(config);
+		const missingKey = await call(
+			new Request("https://speeedy.app/api/flags"),
+			env,
+		);
+		expect(await missingKey.json()).toEqual({ version: 1, flags: {} });
+		await env.FLAGS_KV.put("ai", "off");
+		expect(await (await get()).json()).toEqual({ version: 1, flags: {} });
+		await env.FLAGS_KV.delete("ai");
+		expect(await (await get()).json()).toEqual({ version: 1, flags: {} });
 	});
 
 	it("serves what the owner put in KV, with no deploy", async () => {

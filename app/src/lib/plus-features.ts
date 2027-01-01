@@ -1,3 +1,4 @@
+import { showQuiz } from "#lib/ai/features.svelte.ts";
 import type { plusFigures } from "#lib/legal/figures.ts";
 import { m } from "#lib/paraglide/messages.js";
 
@@ -21,7 +22,7 @@ export function plusFeatures(figures: ReturnType<typeof plusFigures>) {
 		{
 			id: "quiz",
 			figure: figures.quizzes,
-			title: m.plus_quiz_title(),
+			title: m.quiz_beta(),
 			text: m.plus_quiz_text({ quizzes: figures.quizzes }),
 			short: m.plus_quiz_short({ quizzes: figures.quizzes }),
 		},
@@ -39,7 +40,7 @@ export function plusFeatures(figures: ReturnType<typeof plusFigures>) {
 			text: m.plus_course_text(),
 			short: m.plus_course_short(),
 		},
-	];
+	].filter((row) => row.id !== "quiz" || showQuiz());
 }
 
 export function freeFeatures() {

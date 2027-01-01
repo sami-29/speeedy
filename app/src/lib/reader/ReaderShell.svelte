@@ -1490,7 +1490,7 @@ function onPaste(event: ClipboardEvent) {
 		     the same way (with Undo jump beside it, say) whether the button is there or not. -->
 		{#if reminderLanguage && contentHash && !running}
 			<button type="button" class="text-button check-open" data-testid="catch-up-open"
-				bind:this={reminderButton} onclick={openReminder}>{m.catch_up_name()}</button>
+				bind:this={reminderButton} onclick={openReminder}>{m.catch_up_beta()}</button>
 		{:else if checkOffered && !practice}
 			{#if offer && !(offer.kind === "finish" && finish)}
 				{@render checkButtonView()}

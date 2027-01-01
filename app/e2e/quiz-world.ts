@@ -5,6 +5,8 @@ import { openHydrated } from "./hydrated.ts";
 // The stand-in for the Worker's AI routes and the helpers every Quiz me journey uses. Nothing
 // here reaches a real service.
 
+export const AI_ACCURACY =
+	"AI isn't always accurate. Double-check anything important.";
 export const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 /** `The traveller p4s2 ...` is the 3rd sentence of the 5th paragraph, 15 words each. */
@@ -198,7 +200,8 @@ export const check = (page: Page) => page.getByTestId("check-open");
 export const panel = (page: Page) => page.getByTestId("check-panel");
 export const inPanel = (page: Page, name: string) =>
 	panel(page).getByRole("button", { name, exact: true });
-export const choice = (page: Page, name: string) => inPanel(page, name);
+export const choice = (page: Page, name: string) =>
+	inPanel(page, name === "Quiz me" ? "Quiz me Beta" : name);
 
 export async function open(page: Page, text = TRAVEL) {
 	await page.clock.install();

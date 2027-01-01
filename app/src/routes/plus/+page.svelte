@@ -24,7 +24,7 @@ onMount(() => {
 	return watchLaunchOffer(markLaunchOffer);
 });
 
-const rows = plusFeatures(figures);
+const rows = $derived(plusFeatures(figures));
 const free = freeFeatures();
 </script>
 
