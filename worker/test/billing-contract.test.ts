@@ -1386,6 +1386,42 @@ describe("forced switch from Polar to Stripe (ticket 49)", () => {
 		});
 	});
 
+	it("keeps Plus when a Stripe trial converts between subscription reads", async () => {
+		stripe.seedCustomer("acc_converting", {
+			email: "converting@example.test",
+			subscriptions: [],
+		});
+		let reads = 0;
+		network.use(
+			http.get(`${STRIPE}/subscriptions`, ({ request }) => {
+				const filter = new URL(request.url).searchParams.get("status");
+				const status = reads++ === 0 ? "trialing" : "active";
+				const subscription = {
+					id: "sub_converting",
+					status,
+					cancel_at_period_end: false,
+					items: {
+						data: [
+							{
+								price: { id: stripe.plusProductId },
+								current_period_start: Math.floor(NOW / 1000),
+								current_period_end: Math.floor(PERIOD_END / 1000),
+							},
+						],
+					},
+				};
+				return HttpResponse.json({
+					data:
+						!filter || filter === "all" || filter === status
+							? [subscription]
+							: [],
+				});
+			}),
+		);
+		const state = await stripe.provider().readState("acc_converting");
+		expect(state.status).toBe("active");
+	});
+
 	it("reads both active and trialing Stripe subscriptions so an active non-Plus one cannot hide a trialing Plus one", async () => {
 		stripe.setup();
 		stripe.seedCustomer("acc_mixed", {

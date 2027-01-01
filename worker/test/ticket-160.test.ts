@@ -425,6 +425,88 @@ describe("ticket 160: 18+ age check on Account creation and AI", () => {
 });
 
 describe("ticket 160: per-Account, per-feature server AI permission", () => {
+	function permission(
+		cookie: string,
+		state: "granted" | "withdrawn",
+		DB = env.DB,
+	) {
+		return call(AI_PERMISSION_PATH, {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				kind: "quiz",
+				state,
+				noticeVersion: AI_NOTICE_VERSION.quiz,
+			}),
+			bindings: { DB },
+		});
+	}
+
+	// Let a second tab finish its withdrawal while the first is waiting on D1.
+	function duringBatch(cookie: string, when: "before" | "after", nth = 1) {
+		let withdrawn: number | undefined;
+		async function withdraw() {
+			vi.mocked(clock.now).mockReturnValue(NOW + 1000);
+			withdrawn = (await permission(cookie, "withdrawn")).status;
+		}
+		const DB = new Proxy(env.DB, {
+			get(target, name) {
+				if (name === "batch") {
+					return async (statements: D1PreparedStatement[]) => {
+						const pause = --nth === 0;
+						if (pause && when === "before") await withdraw();
+						const result = await target.batch(statements);
+						if (pause && when === "after") await withdraw();
+						return result;
+					};
+				}
+				const value = Reflect.get(target, name);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		return { DB, status: () => withdrawn };
+	}
+
+	it("keeps a withdrawal when an earlier duplicate grant finishes late", async () => {
+		const { cookie } = await makeAccount("duplicate@example.test");
+		expect((await permission(cookie, "granted")).status).toBe(200);
+		const withdrawal = duringBatch(cookie, "before");
+		await permission(cookie, "granted", withdrawal.DB);
+		expect(withdrawal.status()).toBe(200);
+		const usage = await call("/api/ai/usage?kind=quiz", { cookie });
+		expect(await usage.json()).toMatchObject({ permission: false });
+	});
+
+	it.each([1, 2])(
+		"does not send attempt %i if Settings confirms withdrawal while the budget write is returning",
+		async (stopAt) => {
+			const { cookie } = await makeAccount(`budget-${stopAt}@example.test`);
+			expect((await permission(cookie, "granted")).status).toBe(200);
+			if (stopAt === 2) {
+				network.use(
+					http.post(CHAT, async ({ request }) => {
+						chats.push({ body: (await request.json()) as Chat["body"] });
+						return HttpResponse.json({ choices: [] });
+					}),
+				);
+			}
+			// The budget has been reserved, but the caller has not yet resumed.
+			const withdrawal = duringBatch(cookie, "after", stopAt);
+			const result = await call("/api/ai/quiz", {
+				method: "POST",
+				cookie,
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ passage: PASSAGE, language: "en" }),
+				bindings: { DB: withdrawal.DB },
+			});
+			expect(withdrawal.status()).toBe(200);
+			expect(chats.length).toBe(stopAt - 1);
+			expect(result.status).toBe(403);
+			expect(await result.json()).toEqual({ error: "ai_consent_required" });
+		},
+	);
+
 	it("refuses AI without valid permission, isolates Accounts and features, and stops sends after withdrawal", async () => {
 		const accountA = await makeAccount("perm-a@example.com", { plus: true });
 		const accountB = await makeAccount("perm-b@example.com", { plus: true });
