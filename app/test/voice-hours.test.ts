@@ -10,7 +10,12 @@ it.each([
 	"uses the Worker's billing period %s and warns at 18 of 20 hours",
 	async (periodKey, usedSeconds, reset, warn, left) => {
 		const hours = await readVoiceHours(async () =>
-			Response.json({ periodKey, usedSeconds, limitSeconds: 72000 }),
+			Response.json({
+				periodKey,
+				usedSeconds,
+				limitSeconds: 72000,
+				account: "acc_1",
+			}),
 		);
 		expect(hours).toEqual({
 			used: usedSeconds / 3600,
@@ -18,6 +23,7 @@ it.each([
 			reset,
 			warn,
 			left,
+			account: "acc_1",
 		});
 	},
 );
@@ -57,4 +63,15 @@ it("does not show a Voice Hours meter for free accounts or an unreadable period"
 			await readVoiceHours(async () => Response.json(usage)),
 		).toBeUndefined();
 	}
+});
+
+it("leaves the Account out when an older Worker does not name it", async () => {
+	const hours = await readVoiceHours(async () =>
+		Response.json({
+			periodKey: "cal:2026-12",
+			usedSeconds: 0,
+			limitSeconds: 72000,
+		}),
+	);
+	expect(hours?.account).toBeUndefined();
 });

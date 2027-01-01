@@ -1,5 +1,5 @@
 import { planSnapshot } from "@speeedy/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	ACCOUNT_EXPORT_PATH,
 	confirmEmailChange,
@@ -16,6 +16,7 @@ import {
 	verifyCode,
 	waitForPlus,
 } from "../src/lib/account/client.ts";
+import { onSignedInChange } from "../src/lib/account/signed-in.ts";
 import {
 	isDummySiteKey,
 	TURNSTILE_SITE_KEY,
@@ -367,5 +368,39 @@ describe("deleting the Account and downloading data (ticket 50)", () => {
 		expect(await outcome(401)).toBe("signed_out");
 		expect(await outcome(429)).toBe("rate_limited");
 		expect(await outcome(502)).toBe("failed");
+	});
+});
+
+describe("telling the page who is signed in (ticket 120)", () => {
+	const ok: [number, unknown] = [200, { ok: true }];
+
+	async function changes(call: (fetcher: typeof fetch) => Promise<unknown>) {
+		const heard = vi.fn();
+		const stop = onSignedInChange(heard);
+		try {
+			await call(fakeWorker(ok).fetcher);
+			await call(fakeWorker([500, {}]).fetcher);
+			return heard.mock.calls.length;
+		} finally {
+			stop();
+		}
+	}
+
+	it("says so once for each call that changes this browser's session", async () => {
+		expect(
+			await changes((fetcher) =>
+				verifyCode("r@example.com", "123456", "web", fetcher),
+			),
+		).toBe(1);
+		expect(await changes((fetcher) => signOut(undefined, fetcher))).toBe(1);
+		expect(await changes(signOutEverywhere)).toBe(1);
+		expect(await changes(deleteAccount)).toBe(1);
+		expect(await changes((fetcher) => undoEmailChange("t0ken", fetcher))).toBe(
+			1,
+		);
+	});
+
+	it("says nothing when another device's Sign-in ends", async () => {
+		expect(await changes((fetcher) => signOut("other", fetcher))).toBe(0);
 	});
 });

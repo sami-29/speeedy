@@ -419,6 +419,7 @@ test("Server Voices ask once, continue on this device and return with word timin
 				usedSeconds: 64800,
 				limitSeconds: 72000,
 				periodKey: "sub:1796256000000",
+				account: "acc_a",
 			},
 		}),
 	);
@@ -506,6 +507,7 @@ test("with no browser voice, a saved Server Voice plays once Plus is known", asy
 				usedSeconds: 0,
 				limitSeconds: 72000,
 				periodKey: "sub:1796256000000",
+				account: "acc_a",
 			},
 		}),
 	);
@@ -537,6 +539,296 @@ test("with no browser voice, a saved Server Voice plays once Plus is known", asy
 	expect(requests[0]).toMatch(/^The quick/);
 });
 
+// Security L2 and L3: a sign-in change in another tab stops Listen, and the next Account's text
+// waits for its own consent.
+test("a sign-in change stops Listen, and the next Account is asked before its text is sent", async ({
+	page,
+}) => {
+	await stubSpeech(page, { msPerWord: 300 });
+	await page.addInitScript(() => {
+		localStorage.setItem("speeedy.server-voices", "true");
+		localStorage.setItem(
+			"speeedy.listen",
+			JSON.stringify({ rate: 1, voices: { en: "speeedy:server/af_heart" } }),
+		);
+	});
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({
+			json: planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+		}),
+	);
+	let signedIn = "acc_a";
+	await page.route("**/api/voice/usage", (route) =>
+		route.fulfill({
+			json: {
+				usedSeconds: signedIn === "acc_b" ? 36_000 : 0,
+				limitSeconds: 72000,
+				periodKey: "sub:1796256000000",
+				account: signedIn,
+			},
+		}),
+	);
+	await page.route("**/api/voice/warm", (route) =>
+		route.fulfill({ status: 204 }),
+	);
+	const asked: { text: string; account?: string }[] = [];
+	await page.route("**/api/voice/speak", (route) => {
+		const body = route.request().postDataJSON() as {
+			text: string;
+			account?: string;
+		};
+		asked.push(body);
+		const timings = [...body.text.matchAll(/\S+/g)].map((match, index) => [
+			match.index,
+			index * 0.3,
+			(index + 1) * 0.3,
+		]);
+		return route.fulfill({
+			path: "static/sample-audio/welcome.af_heart.m4a",
+			contentType: "audio/mp4",
+			headers: { "x-word-timings": JSON.stringify(timings) },
+		});
+	});
+	await openListen(page, ENGLISH);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect.poll(() => asked.length, { timeout: 8000 }).toBeGreaterThan(0);
+	expect(asked[0]?.account).toBe("acc_a");
+	await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+	// The consent given before it had an Account is now acc_a's.
+	expect(
+		await page.evaluate(() => localStorage.getItem("speeedy.server-voices")),
+	).toBe(JSON.stringify({ accounts: ["acc_a"] }));
+
+	signedIn = "acc_b";
+	await page.evaluate(() =>
+		new BroadcastChannel("speeedy.signed-in").postMessage("changed"),
+	);
+	await expect(
+		page.getByRole("button", { name: "Play", exact: true }),
+	).toBeVisible();
+	// Its plan and Voice Hours are on the page before anything plays, so a Server Voice could be.
+	await voiceButton(page).click();
+	await expect(page.getByText(/^10\.0 of 20 h used/)).toBeVisible();
+	const before = asked.length;
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+	// acc_b never agreed: a Device Voice reads on to the end, and nothing more goes to the
+	// voice server.
+	await expect
+		.poll(async () => (await spoken(page)).length, { timeout: 15_000 })
+		.toBeGreaterThan(1);
+	expect(asked).toHaveLength(before);
+});
+
+test("consent from before it had an Account sends no text until the page knows the Account", async ({
+	page,
+}) => {
+	await stubSpeech(page, { msPerWord: 300 });
+	await page.addInitScript(() => {
+		localStorage.setItem("speeedy.server-voices", "true");
+		localStorage.setItem(
+			"speeedy.listen",
+			JSON.stringify({ rate: 1, voices: { en: "speeedy:server/af_heart" } }),
+		);
+	});
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({
+			json: planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+		}),
+	);
+	let answer = () => {};
+	const held = new Promise<void>((resolve) => {
+		answer = resolve;
+	});
+	let waiting = false;
+	await page.route("**/api/voice/usage", async (route) => {
+		waiting = true;
+		await held;
+		await route.fulfill({
+			json: {
+				usedSeconds: 0,
+				limitSeconds: 72_000,
+				periodKey: "sub:1796256000000",
+				account: "acc_a",
+			},
+		});
+	});
+	await page.route("**/api/voice/warm", (route) =>
+		route.fulfill({ status: 204 }),
+	);
+	const asked: { account?: string }[] = [];
+	await page.route("**/api/voice/speak", (route) => {
+		asked.push(route.request().postDataJSON());
+		return route.fulfill({ status: 503, json: { error: "busy" } });
+	});
+	await openListen(page, ENGLISH);
+	// The plan is in, so only the Account is missing.
+	await expect.poll(() => waiting).toBe(true);
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+	expect(asked).toEqual([]);
+	answer();
+	await expect.poll(() => asked.length, { timeout: 15_000 }).toBeGreaterThan(0);
+	expect(asked.every(({ account }) => account === "acc_a")).toBe(true);
+});
+
+test("an answer given before the page knows the Account waits for it, and is never the next Account's", async ({
+	page,
+}) => {
+	await stubSpeech(page, { msPerWord: 300 });
+	const kept = JSON.stringify({ accounts: ["acc_old"] });
+	await page.addInitScript((stored) => {
+		localStorage.setItem("speeedy.server-voices", stored);
+	}, kept);
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({
+			json: planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+		}),
+	);
+	let signedIn = "acc_a";
+	let answer = () => {};
+	const held = new Promise<void>((resolve) => {
+		answer = resolve;
+	});
+	await page.route("**/api/voice/usage", async (route) => {
+		const account = signedIn;
+		await held;
+		await route
+			.fulfill({
+				json: {
+					usedSeconds: 36_000,
+					limitSeconds: 72_000,
+					periodKey: "sub:1796256000000",
+					account,
+				},
+			})
+			.catch(() => undefined);
+	});
+	await page.route("**/api/voice/warm", (route) =>
+		route.fulfill({ status: 204 }),
+	);
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("speeedy.server-voices"));
+	await openListen(page, ENGLISH);
+	await voiceButton(page).click();
+	const voice = page.getByLabel("Voice", { exact: true });
+	const agree = page.getByRole("button", { name: "Use Server Voices" });
+	await voice.selectOption("speeedy:server/af_heart");
+	await agree.click();
+	await expect(agree).toHaveCount(0);
+	expect(await stored()).toBe(kept);
+
+	// acc_b signs in before acc_a's Voice Hours are read.
+	signedIn = "acc_b";
+	await page.evaluate(() =>
+		new BroadcastChannel("speeedy.signed-in").postMessage("changed"),
+	);
+	answer();
+	await expect(page.getByText(/^10\.0 of 20 h used/)).toBeVisible();
+	expect(await stored()).toBe(kept);
+	await voice.selectOption("speeedy:server/af_heart");
+	await agree.click();
+	await expect
+		.poll(stored)
+		.toBe(JSON.stringify({ accounts: ["acc_old", "acc_b"] }));
+	await expect(voice).toHaveValue("speeedy:server/af_heart");
+});
+
+/** Plus, with Voice Hours reads the test answers itself, in any order. */
+async function heldVoiceHours(page: Page) {
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({
+			json: planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+		}),
+	);
+	await page.route("**/api/voice/warm", (route) =>
+		route.fulfill({ status: 204 }),
+	);
+	const reads: ((account: string) => Promise<void>)[] = [];
+	await page.route("**/api/voice/usage", (route) => {
+		reads.push((account) =>
+			route.fulfill({
+				json: {
+					usedSeconds: 36_000,
+					limitSeconds: 72_000,
+					periodKey: "sub:1796256000000",
+					account,
+				},
+			}),
+		);
+	});
+	return reads;
+}
+
+test("a decline stays when an earlier yes was still waiting for Voice Hours", async ({
+	page,
+}) => {
+	await stubSpeech(page);
+	const reads = await heldVoiceHours(page);
+	await openListen(page, ENGLISH);
+	await voiceButton(page).click();
+	await expect.poll(() => reads.length).toBe(1);
+	const voice = page.getByLabel("Voice", { exact: true });
+	await voice.selectOption("speeedy:server/af_heart");
+	await page.getByRole("button", { name: "Use Server Voices" }).click();
+	await expect.poll(() => reads.length).toBe(2);
+	await voice.selectOption("speeedy:server/bf_lily");
+	await page.getByRole("button", { name: "Not now" }).click();
+	await expect.poll(() => reads.length).toBe(3);
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("speeedy.server-voices"));
+	const declined = JSON.stringify({ accounts: [], declined: true });
+	await reads[2]?.("acc_a");
+	await expect.poll(stored).toBe(declined);
+	const late = page.waitForResponse("**/api/voice/usage");
+	await reads[1]?.("acc_a");
+	await (await late).finished();
+	await page.waitForTimeout(300);
+	expect(await stored()).toBe(declined);
+});
+
+test("consent the browser could not save again is not the next Account's", async ({
+	page,
+}) => {
+	await stubSpeech(page, { msPerWord: 300 });
+	await page.addInitScript(() => {
+		localStorage.setItem("speeedy.server-voices", "true");
+		localStorage.setItem(
+			"speeedy.listen",
+			JSON.stringify({ rate: 1, voices: { en: "speeedy:server/af_heart" } }),
+		);
+		// The store is full from here on for the consent.
+		const real = Storage.prototype.setItem;
+		Storage.prototype.setItem = function (key, value) {
+			if (key === "speeedy.server-voices")
+				throw new DOMException("full", "QuotaExceededError");
+			real.call(this, key, value);
+		};
+	});
+	const reads = await heldVoiceHours(page);
+	const asked: string[] = [];
+	await page.route("**/api/voice/speak", (route) => {
+		asked.push(route.request().postDataJSON().account);
+		return route.fulfill({ status: 503, json: { error: "busy" } });
+	});
+	await openListen(page, ENGLISH);
+	await voiceButton(page).click();
+	await expect.poll(() => reads.length).toBe(1);
+	await reads[0]?.("acc_a");
+	const meter = page.getByText(/^10\.0 of 20 h used/);
+	await expect(meter).toBeVisible();
+	await page.evaluate(() =>
+		new BroadcastChannel("speeedy.signed-in").postMessage("changed"),
+	);
+	await expect(meter).toHaveCount(0);
+	await expect.poll(() => reads.length).toBe(2);
+	await reads[1]?.("acc_b");
+	await expect(meter).toBeVisible();
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+	expect(asked).toEqual([]);
+});
+
 test("A reader given extra Voice Hours sees their real limit, running low and used up", async ({
 	page,
 }) => {
@@ -557,6 +849,7 @@ test("A reader given extra Voice Hours sees their real limit, running low and us
 				usedSeconds: 27.2 * 3600,
 				limitSeconds: 30 * 3600,
 				periodKey: "sub:1796256000000",
+				account: "acc_a",
 			},
 		}),
 	);

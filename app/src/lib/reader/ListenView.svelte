@@ -12,17 +12,15 @@ import {
 	type SpeechClock,
 } from "@speeedy/engine";
 import { onDestroy, onMount, untrack } from "svelte";
+import { onSignedInChange } from "#lib/account/signed-in.ts";
 import { audio } from "#lib/audio/instance.ts";
 import { gainFor } from "#lib/audio/system.ts";
 import { library } from "#lib/library/instance.ts";
 import { languageName } from "#lib/library/languages.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { trackEvent } from "#lib/telemetry.ts";
-import {
-	canUseOnDeviceVoice,
-	onDeviceVoice,
-	voiceCache,
-} from "#lib/voice/instance.ts";
+import { voiceCache } from "#lib/voice/audio-cache.ts";
+import { canUseOnDeviceVoice, onDeviceVoice } from "#lib/voice/instance.ts";
 import {
 	createKokoroSpeaker,
 	type FallbackReason,
@@ -44,6 +42,11 @@ import {
 	createServerSpeaker,
 	type VoiceStatus,
 } from "#lib/voice/server-speaker.ts";
+import {
+	answered,
+	consentFor,
+	noticeHidden,
+} from "#lib/voice/server-voice-consent.ts";
 import { serverVoice, serverVoices } from "#lib/voice/server-voices.ts";
 import { readVoiceHours, type VoiceHours } from "#lib/voice/voice-hours.ts";
 import { deviceStorage, readJson, writeJson } from "../device-storage.ts";
@@ -200,18 +203,40 @@ const sampleVoices = sample
 let sampleChoice = $state<string | null>(sampleVoices[0]?.voiceURI ?? null);
 const consentKey = "speeedy.server-voices";
 const code = $derived(baseLanguage(language));
-let consent = $state(readJson(storage, consentKey));
+let consent = $state<unknown>(readJson(storage, consentKey));
 let pending = $state<string>();
 let plus = $state(false);
+/** Who is signed in, once the Voice Hours read says. Sentences and consent go with it. */
+let account = $state<string>();
 /** The plan's Voice Hours limit, extra hours included: the "used up" note names it. */
 let planHours = $state(0);
 let hours = $state.raw<VoiceHours>();
 let voiceStatus = $state<VoiceStatus>(null);
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
+/** Counts sign-in changes, so a read that began before one is dropped. */
+let signIns = 0;
+
+/**
+ * What this device keeps now. This page's own copy where storage is blocked, or where it still
+ * holds the plain `true` this page has tied to an Account since: that write failed.
+ */
+function keptConsent(): unknown {
+	const kept = readJson(storage, consentKey) ?? consent;
+	return kept === true ? consent : kept;
+}
+
 async function refreshHours() {
+	const before = signIns;
 	const current = await readVoiceHours();
-	if (current) hours = current;
+	if (!current || before !== signIns) return;
+	hours = current;
+	account = current.account;
+	// An answer given before consent was tied to an Account is tied to this one. Read again:
+	// another tab may have tied it to the Account signed in before.
+	const kept = keptConsent();
+	consent = consentFor(kept, account).stored;
+	if (consent !== kept) writeJson(storage, consentKey, consent);
 }
 
 // A burst of short sentences needs one meter update, after outstanding reservations settle.
@@ -224,24 +249,43 @@ function scheduleRefresh() {
 }
 
 onMount(() => {
+	// Saved audio follows the last clear from this text on. A Listen open when the synced
+	// Library was removed saves nothing more of it (security L1).
+	void voiceCache.startSaving();
 	if (sample || code !== "en") return;
-	let live = true;
-	void readPlan((path) => fetch(path)).then((plan) => {
-		if (!live || !snapshotHasFeature(plan, "serverVoices")) return;
-		plus = true;
-		planHours = snapshotLimit(plan, "voiceHoursPerMonth");
-		void refreshHours();
+	let asked = 0;
+	const readServerPlan = () => {
+		const mine = ++asked;
+		void readPlan((path) => fetch(path)).then((plan) => {
+			if (mine !== asked || !snapshotHasFeature(plan, "serverVoices")) return;
+			plus = true;
+			planHours = snapshotLimit(plan, "voiceHoursPerMonth");
+			void refreshHours();
+		});
+	};
+	readServerPlan();
+	// Signed in or out here or in another tab: Server Voices follow the Account signed in now.
+	// Listen stops, so the next Account's Voice Hours pay only for what its reader plays, and
+	// its own consent is read before its text goes anywhere (security L2).
+	const stopListening = onSignedInChange(() => {
+		signIns++;
+		engine.pause();
+		plus = false;
+		hours = undefined;
+		account = undefined;
+		pending = undefined;
+		readServerPlan();
 	});
 	return () => {
-		live = false;
+		asked++;
+		stopListening();
 		clearTimeout(refreshTimer);
 	};
 });
 
+const agreed = $derived(consentFor(consent, account).agreed);
 const selectedServer = $derived(
-	plus && consent === true && code === "en"
-		? serverVoice(prefs.voices.en)
-		: undefined,
+	plus && agreed && code === "en" ? serverVoice(prefs.voices.en) : undefined,
 );
 const canSpeak = $derived(
 	Boolean(speech || sampleVoices.length || selectedServer),
@@ -471,6 +515,7 @@ function speakerFor(
 							cache: voiceCache,
 							voice: remote.id,
 							onUsageChange: scheduleRefresh,
+							account: () => untrack(() => account),
 						}),
 					}),
 				};
@@ -685,7 +730,7 @@ function chooseVoice(uri: string | undefined) {
 	pending = undefined;
 	if (serverVoice(uri)) {
 		if (!plus || code !== "en") return;
-		if (consent !== true) {
+		if (!agreed) {
 			pending = uri;
 			return;
 		}
@@ -711,12 +756,31 @@ function keepPrefs(next: ListenPrefs) {
 		.catch(() => undefined);
 }
 
-function answerConsent(allow: boolean) {
+/** Counts the answers, so one that waited for the Account gives way to a later one. */
+let answers = 0;
+
+/**
+ * The answer is the Account's, so it is kept only once this page knows whose it is. Until then
+ * a Device Voice reads.
+ */
+async function answerConsent(allow: boolean) {
+	const mine = ++answers;
 	const uri = pending;
 	pending = undefined;
-	consent = allow;
-	writeJson(storage, consentKey, allow);
-	if (allow) chooseVoice(uri);
+	const before = signIns;
+	const asked = voiceChoices;
+	if (account === undefined) await refreshHours();
+	// Signed in or out meanwhile: the next Account is asked for itself. Answered again
+	// meanwhile: the later answer is the one that counts.
+	if (gone || before !== signIns || mine !== answers) return;
+	if (account === undefined) {
+		// Voice Hours could not be read. The question stays for another try.
+		if (allow && asked === voiceChoices) pending = uri;
+		return;
+	}
+	consent = answered(keptConsent(), account, allow);
+	writeJson(storage, consentKey, consent);
+	if (allow && asked === voiceChoices) chooseVoice(uri);
 }
 
 /** The reader agreed to the download: fetch the voice, then read with it. */
@@ -771,7 +835,7 @@ function changeRate(direction: 1 | -1) {
 			{hours}
 			{serverNote}
 			{pending}
-			showNotice={consent !== false}
+			showNotice={!noticeHidden(consent)}
 			onconsent={answerConsent}
 			selected={choice.voice}
 			rate={prefs.rate}

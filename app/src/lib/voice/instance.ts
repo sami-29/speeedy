@@ -1,10 +1,9 @@
 import { KOKORO_CACHE } from "@speeedy/kokoro";
-import { createAudioCache } from "./audio-cache.ts";
+import { voiceCache } from "./audio-cache.ts";
 import KokoroWorker from "./kokoro.worker.ts?worker";
 import { createOnDeviceVoice, type OnDeviceVoice } from "./on-device.ts";
 
 let instance: OnDeviceVoice | undefined;
-export const voiceCache = createAudioCache();
 
 /**
  * Whether this browser can keep and run the on-device voice: a worker, Cache Storage for

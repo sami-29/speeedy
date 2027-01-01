@@ -6,6 +6,8 @@ export type VoiceHours = {
 	warn: boolean;
 	/** Hours left this month, rounded down to a half hour. */
 	left: number;
+	/** The Account they are for. Left out by a Worker older than this field. */
+	account?: string;
 };
 
 const HALF_HOUR = 1800;
@@ -24,7 +26,8 @@ export async function readVoiceHours(
 	try {
 		const response = await fetcher("/api/voice/usage");
 		if (!response.ok) return;
-		const { usedSeconds, limitSeconds, periodKey } = await response.json();
+		const { usedSeconds, limitSeconds, periodKey, account } =
+			await response.json();
 		if (
 			!Number.isFinite(limitSeconds) ||
 			limitSeconds <= 0 ||
@@ -46,6 +49,7 @@ export async function readVoiceHours(
 			warn: usedSeconds >= limitSeconds * WARN_AT && usedSeconds < limitSeconds,
 			left:
 				Math.max(0, Math.floor((limitSeconds - usedSeconds) / HALF_HOUR)) / 2,
+			...(typeof account === "string" && account ? { account } : {}),
 		};
 	} catch {
 		return undefined;

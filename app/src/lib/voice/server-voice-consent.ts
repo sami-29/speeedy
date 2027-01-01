@@ -1,0 +1,56 @@
+// The reader's answer to "send this text to Speeedy's voice server?", kept on this device under
+// `speeedy.server-voices`. It belongs to the Account that gave it (security L2): on a shared
+// device the next Account is asked again. Before it was tied to an Account it was a plain
+// `true` or `false`. A `true` still counts, and is tied to the first Account it is read under,
+// so a reader who agreed and is signed in is not asked again.
+
+/** What is kept: the Accounts that agreed, and whether anyone here declined. */
+export type StoredConsent = { accounts: string[]; declined?: true };
+
+function accountsOf(stored: unknown): string[] | undefined {
+	if (typeof stored !== "object" || stored === null) return undefined;
+	const { accounts } = stored as { accounts?: unknown };
+	return Array.isArray(accounts) &&
+		accounts.every((each) => typeof each === "string")
+		? accounts
+		: undefined;
+}
+
+/**
+ * Whether `account` agreed, and what to keep from now on. `account` undefined: this page does
+ * not know who is signed in yet, so no answer counts.
+ */
+export function consentFor(
+	stored: unknown,
+	account: string | undefined,
+): { agreed: boolean; stored: unknown } {
+	if (account === undefined) return { agreed: false, stored };
+	if (stored === true) return { agreed: true, stored: { accounts: [account] } };
+	return { agreed: accountsOf(stored)?.includes(account) ?? false, stored };
+}
+
+/** What to keep once `account` answers. The other Accounts' answers stay. */
+export function answered(
+	stored: unknown,
+	account: string,
+	allow: boolean,
+): StoredConsent {
+	const others = (accountsOf(stored) ?? []).filter((each) => each !== account);
+	const declined = allow
+		? (stored as { declined?: true } | undefined)?.declined
+		: true;
+	const next: StoredConsent = {
+		accounts: allow ? [...others, account] : others,
+	};
+	if (declined) next.declined = true;
+	return next;
+}
+
+/** Someone here said no: Listen stops showing the notice on its own. */
+export function noticeHidden(stored: unknown): boolean {
+	return (
+		stored === false ||
+		(accountsOf(stored) !== undefined &&
+			(stored as { declined?: true }).declined === true)
+	);
+}

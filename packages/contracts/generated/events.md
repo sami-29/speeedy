@@ -273,7 +273,7 @@ Sent by: the server. Schema version 1.
 
 | Property | Value | Required |
 | --- | --- | --- |
-| `outcome` | one of `ok`, `warm`, `budget_paused`, `quota_exceeded`, `too_many_in_flight`, `rate_limited`, `timeout`, `upstream_error`, `bad_request` | yes |
+| `outcome` | one of `ok`, `warm`, `budget_paused`, `quota_exceeded`, `too_many_in_flight`, `too_many_timeouts`, `account_changed`, `rate_limited`, `timeout`, `upstream_error`, `bad_request` | yes |
 
 ## `$exception`
 

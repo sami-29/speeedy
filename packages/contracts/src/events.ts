@@ -327,6 +327,8 @@ const DECLARED_EVENTS = {
 					"budget_paused",
 					"quota_exceeded",
 					"too_many_in_flight",
+					"too_many_timeouts",
+					"account_changed",
 					"rate_limited",
 					"timeout",
 					"upstream_error",

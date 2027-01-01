@@ -8,7 +8,9 @@ import {
 } from "#lib/reader/listen/voices.ts";
 import { canUseOnDeviceVoice, onDeviceVoice } from "#lib/voice/instance.ts";
 import { KOKORO_VOICE } from "#lib/voice/kokoro-speaker.ts";
+import { consentFor } from "#lib/voice/server-voice-consent.ts";
 import { serverVoice } from "#lib/voice/server-voices.ts";
+import { readVoiceHours } from "#lib/voice/voice-hours.ts";
 
 /** What Listen would choose a voice from. */
 export type VoiceFacts = {
@@ -63,6 +65,12 @@ function browserVoices(): Promise<readonly VoiceLike[]> {
 	});
 }
 
+/** The Account signed in now has agreed to Server Voices: Listen asks each one for itself. */
+async function hasAgreed(storage: ReturnType<typeof deviceStorage>) {
+	const account = (await readVoiceHours())?.account;
+	return consentFor(readJson(storage, "speeedy.server-voices"), account).agreed;
+}
+
 /**
  * Whether Listen can really speak `language` here. It reads and never writes: no consent
  * notice is raised, nothing is downloaded and no voice is chosen.
@@ -75,8 +83,8 @@ export async function listenVoice(language: string): Promise<boolean> {
 	const serverVoices =
 		code === "en" &&
 		serverVoice(picked) !== undefined &&
-		readJson(storage, "speeedy.server-voices") === true &&
-		(await readFeature(fetch, "serverVoices")) === true;
+		(await readFeature(fetch, "serverVoices")) === true &&
+		(await hasAgreed(storage));
 	let downloaded = false;
 	if (code === "en" && picked === KOKORO_VOICE.voiceURI) {
 		downloaded =

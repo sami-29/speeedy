@@ -127,7 +127,9 @@ test("with a voice that reports only sentences, the word holds at the sentence's
 		.poll(
 			async () => {
 				if (await pane(page).isVisible()) return true;
-				const text = (await stageWord(page).textContent()) ?? "";
+				// Read without waiting: the word goes once the full text takes over, which can
+				// happen between the two checks, and textContent would wait for it to come back.
+				const [text = ""] = await stageWord(page).allTextContents();
 				if (text && seen.at(-1) !== text) seen.push(text);
 				return false;
 			},
