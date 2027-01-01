@@ -122,6 +122,8 @@ export async function sweepAuth(env: Env, now: number): Promise<void> {
 			     AND unixepoch(last_sign_in_at / 1000, 'unixepoch', '+1 year', 'floor') * 1000
 			       + last_sign_in_at % 1000 <= ?3)
 			 )
+			 AND NOT EXISTS (SELECT 1 FROM ai_actions ai
+			   WHERE ai.account_id = auth_accounts.id AND ai.state = 'pending' AND ai.lease_until > ?3)
 			 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
 			   WHERE b.account_id = auth_accounts.id AND (b.first_active_at IS NOT NULL OR b.status = 'active'))
 			 AND NOT EXISTS (SELECT 1 FROM billing_customers c

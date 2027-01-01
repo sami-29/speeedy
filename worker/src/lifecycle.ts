@@ -1,7 +1,7 @@
 import { type AccountEnv, accountR2Prefix, purgeR2Prefix } from "./account";
 import { pruneAiActions } from "./ai";
 import { sweepAuth } from "./auth";
-import { eraseAccountProviders } from "./billing";
+import { eraseEndedProviders } from "./billing";
 import { ENDED_PLUS_GRACE_MS, PERIOD_GRACE_MS } from "./billing/entitlement";
 import { ProviderError } from "./billing/provider";
 import { sendMail } from "./mail";
@@ -70,7 +70,7 @@ export async function processEndedPlus(
 		     OR (b.final_notified_at IS NULL AND COALESCE(b.ended_at, b.as_of) <= ?2)
 		     OR (b.ended_notified_at IS NULL AND COALESCE(b.ended_at, b.as_of) > ?2)
 		   )
-		 ORDER BY COALESCE(b.ended_at, b.as_of) ASC
+		 ORDER BY COALESCE(b.next_check_at, 0), COALESCE(b.ended_at, b.as_of)
 		 LIMIT ?3`,
 	)
 		.bind(deleteCutoff, finalCutoff, BATCH_LIMIT)
@@ -99,16 +99,18 @@ export async function processEndedPlus(
 	for (const row of results) {
 		const elapsed = now - row.ended_at;
 		if (elapsed >= ENDED_PLUS_GRACE_MS) {
-			// Re-verify immediately before erasing at the provider in case a resubscribe or checkout landed.
-			const ready = await env.DB.prepare(
-				`SELECT 1 FROM auth_accounts WHERE id = ?1 AND ${stillDeletable}`,
+			// Move a held or failing Account behind those we haven't tried.
+			await env.DB.prepare(
+				"UPDATE billing_entitlements SET next_check_at = ?2 WHERE account_id = ?1 AND status = 'ended'",
 			)
-				.bind(row.id, deleteCutoff, checkoutCutoff)
-				.first();
-			if (!ready) continue;
-
+				.bind(row.id, now)
+				.run();
+			const ready = env.DB.prepare(
+				`SELECT 1 FROM auth_accounts WHERE id = ?1 AND ${stillDeletable}`,
+			).bind(row.id, deleteCutoff, checkoutCutoff);
+			if (!(await ready.first())) continue;
 			try {
-				await eraseAccountProviders(env, row.id);
+				if (!(await eraseEndedProviders(env, row.id, now, ready))) continue;
 			} catch (error) {
 				if (error instanceof ProviderError) continue;
 				throw error;

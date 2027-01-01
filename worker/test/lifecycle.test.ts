@@ -78,6 +78,11 @@ async function seedAccount(
 
 beforeEach(async () => {
 	mail = [];
+	network.use(
+		http.get(`${POLAR}/customers/external/:id/state`, () =>
+			HttpResponse.json({ active_subscriptions: [] }),
+		),
+	);
 	await env.DB.batch([
 		env.DB.prepare("DELETE FROM auth_accounts"),
 		env.DB.prepare("DELETE FROM pending_r2_erasures"),
@@ -332,6 +337,84 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 			settings: !!(await rowFor("sync_settings", id)),
 			document: bucket.store.has(key),
 		}).toEqual({ erased: false, settings: true, document: true });
+	});
+
+	it("checks both providers before erasing either and retries unreadable or unplaced customers", async () => {
+		const now = BASE_NOW + 30 * DAY_MS;
+		for (const id of [
+			"both",
+			"unplaced",
+			"unreadable",
+			"down",
+			"checkout",
+			"ready",
+		])
+			await endedAccount(id);
+		await recordCheckout(env, "both", "stripe", BASE_NOW);
+		const erased: string[] = [];
+		network.use(
+			http.get("https://stripe.test/v1/customers/search", () =>
+				HttpResponse.json({ data: [{ id: "cus" }] }),
+			),
+			http.get("https://stripe.test/v1/subscriptions", () =>
+				HttpResponse.json({
+					data: [
+						{
+							id: "renewed",
+							status: "active",
+							items: {
+								data: [
+									{ price: { id: PLANS.plus.prices.stripe.annual.productId } },
+								],
+							},
+						},
+					],
+				}),
+			),
+			http.get(`${POLAR}/customers/external/:id/state`, async ({ params }) => {
+				if (params.id === "unplaced")
+					return HttpResponse.json({
+						active_subscriptions: [{ id: "unknown" }],
+					});
+				if (params.id === "unreadable") return HttpResponse.json({});
+				if (params.id === "down")
+					return new HttpResponse(null, { status: 503 });
+				if (params.id === "checkout")
+					await recordCheckout(env, "checkout", "polar", now);
+				return HttpResponse.json({ active_subscriptions: [] });
+			}),
+			http.delete(`${POLAR}/customers/external/:id`, ({ params }) => {
+				erased.push(String(params.id));
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		await runDailyLifecycle(env, now);
+		expect(erased).toEqual(["ready"]);
+		expect(
+			await env.DB.prepare(
+				"SELECT provider, status FROM billing_entitlements WHERE account_id = 'both'",
+			).first(),
+		).toEqual({ provider: "stripe", status: "active" });
+		expect(
+			(
+				await env.DB.prepare(
+					"SELECT kind, ref FROM billing_alerts ORDER BY ref",
+				).all()
+			).results,
+		).toEqual([
+			{ kind: "unreadable", ref: "down" },
+			{ kind: "unplaced", ref: "unknown" },
+			{ kind: "unreadable", ref: "unreadable" },
+		]);
+		for (const id of ["both", "unplaced", "unreadable", "down", "checkout"])
+			expect(await rowFor("sync_settings", id)).not.toBeNull();
+		network.use(
+			http.get(`${POLAR}/customers/external/:id/state`, () =>
+				HttpResponse.json({ active_subscriptions: [] }),
+			),
+		);
+		await runDailyLifecycle(env, now + DAY_MS);
+		expect(erased.sort()).toEqual(["down", "ready", "unplaced", "unreadable"]);
 	});
 
 	it("clears the Sync copy after a Plus trial ends even when AI use keeps the Account", async () => {

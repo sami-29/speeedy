@@ -30,8 +30,8 @@ import {
 	THINKING_TOKENS,
 } from "@speeedy/contracts";
 import { clock, requireSession } from "./auth";
-import { entitlementOf } from "./billing/entitlement";
-import { accountPeriodKey, periodResetsAt } from "./billing/monthly-period";
+import { entitlementOf, entitlementSnapshot } from "./billing/entitlement";
+import { monthlyPeriodKey, periodResetsAt } from "./billing/monthly-period";
 import { readCapped } from "./body";
 import { sendMail } from "./mail";
 import { json, notFound } from "./respond";
@@ -283,12 +283,11 @@ type UsageWindow =
 			resetsAt: number | null;
 	  };
 
-async function windowFor(
-	env: AiEnv,
-	accountId: string,
+function windowFor(
+	periodEnd: number | null,
 	account: EntitlementAccount,
 	now: number,
-): Promise<UsageWindow> {
+): UsageWindow {
 	const daily = limit(account, "aiActionsPerDay");
 	if (daily > 0) {
 		const start = Math.floor(now / DAY_MS) * DAY_MS;
@@ -302,7 +301,7 @@ async function windowFor(
 			resetsAt: end,
 		};
 	}
-	const key = await accountPeriodKey(env, accountId, now);
+	const key = monthlyPeriodKey(periodEnd, now);
 	return {
 		period: "month",
 		limit: limit(account, "aiActionsPerMonth"),
@@ -317,11 +316,14 @@ const COUNTS = `(state = 'used' OR (state = 'pending' AND lease_until > ?3))`;
 async function usageFor(
 	env: AiEnv,
 	accountId: string,
-	account: EntitlementAccount,
-	now: number,
 	kind?: AiKind,
 ): Promise<AiUsage> {
-	const win = await windowFor(env, accountId, account, now);
+	const { entitlement, periodEnd, now } = await entitlementSnapshot(
+		env,
+		accountId,
+	);
+	const account = entitlement ? { entitlement } : null;
+	const win = windowFor(periodEnd, account, now);
 	const row =
 		win.period === "day"
 			? await env.DB.prepare(
@@ -577,13 +579,15 @@ function heldAction(env: AiEnv, id: string) {
 			return settled;
 		},
 		async use() {
-			if (settled) return;
-			settled = true;
-			await env.DB.prepare(
-				"UPDATE ai_actions SET state = 'used' WHERE id = ?1 AND state = 'pending'",
+			if (settled) return false;
+			const used = await env.DB.prepare(
+				"UPDATE ai_actions SET state = 'used' WHERE id = ?1 AND state = 'pending' AND lease_until > ?2",
 			)
-				.bind(id)
+				.bind(id, clock.now())
 				.run();
+			// The first use also fires the Account retention trigger.
+			settled = used.meta.changes > 0;
+			return settled;
 		},
 		/**
 		 * Gives the action and its slot back. Once something was sent the row stays, as
@@ -681,16 +685,23 @@ async function runTask<Answer>(
 	env: AiEnv,
 	events: ServerEvents,
 	signedIn: Signed,
-	account: EntitlementAccount,
-	now: number,
 	reader: AbortSignal,
 	task: Task<Answer>,
 ): Promise<Response> {
+	// Admission may have waited on the limiter or the request body. No further
+	// reads between this snapshot and taking a slot.
+	const accountId = signedIn.account.id;
+	const { entitlement, periodEnd, now } = await entitlementSnapshot(
+		env,
+		accountId,
+	);
+	const account = entitlement ? { entitlement } : null;
+	if (!hasFeature(account, AI_FEATURE[task.kind]))
+		return refuse("plus_required");
 	const plan = planSnapshot(account).plan;
 	const capture = (outcome: AiOutcome) =>
 		events.capture("ai_action", { kind: task.kind, plan, outcome });
-	const accountId = signedIn.account.id;
-	const win = await windowFor(env, accountId, account, now);
+	const win = windowFor(periodEnd, account, now);
 	const reserved = await reserveAction(env, accountId, win, task.kind, now);
 	if ("refused" in reserved) {
 		capture(reserved.outcome);
@@ -763,8 +774,11 @@ async function runTask<Answer>(
 			if (answer !== null) {
 				// Read first: a failure here gives the action back. The count already holds this
 				// action, as its lease is running. Success is reported last.
-				const usage = await usageFor(env, accountId, account, now, task.kind);
-				await action.use();
+				const usage = await usageFor(env, accountId, task.kind);
+				if (!(await action.use())) {
+					capture("timeout");
+					return refuse("ai_timeout");
+				}
 				const response = json(
 					200,
 					{ ...answer, usage },
@@ -882,7 +896,7 @@ async function generate(
 		...task.request,
 		provider: { ...task.request.provider, only: AI_HOSTS },
 	};
-	return runTask(env, events, signedIn, account, now, request.signal, task);
+	return runTask(env, events, signedIn, request.signal, task);
 }
 
 /** `GET /api/ai/usage`: the current period's AI actions, the limit, when it resets, and AI's state. */
@@ -893,19 +907,9 @@ async function usage(request: Request, env: AiEnv): Promise<Response> {
 	const kind =
 		rawKind === null ? undefined : AI_KINDS.find((each) => each === rawKind);
 	if (rawKind !== null && !kind) return refuse("bad_request");
-	const now = clock.now();
-	const entitlement = await entitlementOf(env, signedIn.account.id, now);
-	return json(
-		200,
-		await usageFor(
-			env,
-			signedIn.account.id,
-			entitlement ? { entitlement } : null,
-			now,
-			kind,
-		),
-		{ "set-cookie": signedIn.cookie },
-	);
+	return json(200, await usageFor(env, signedIn.account.id, kind), {
+		"set-cookie": signedIn.cookie,
+	});
 }
 
 /** Clears every Account's AI usage rows older than 90 days. Run by the daily job. */

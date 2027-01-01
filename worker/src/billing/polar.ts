@@ -160,10 +160,10 @@ export function polarProvider(env: Env): BillingProvider {
 			"customer state",
 		);
 		return {
-			listed: Array.isArray(state.active_subscriptions)
+			listed: Array.isArray(state?.active_subscriptions)
 				? (state.active_subscriptions as StateSubscription[])
 				: null,
-			email: typeof state.email === "string" ? state.email : null,
+			email: typeof state?.email === "string" ? state.email : null,
 		};
 	}
 

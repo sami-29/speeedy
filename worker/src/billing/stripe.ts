@@ -146,7 +146,7 @@ function accountIdFromObject(obj: Record<string, unknown>): string | null {
 }
 
 function itemsOf(sub: StripeSubscription): StripeSubscriptionItem[] {
-	if (!isRecord(sub.items) || !Array.isArray(sub.items.data)) return [];
+	if (!isRecord(sub?.items) || !Array.isArray(sub.items.data)) return [];
 	return sub.items.data.filter(isRecord) as StripeSubscriptionItem[];
 }
 
@@ -238,7 +238,7 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 			await api("GET", `/customers/search?query=${encodeURIComponent(query)}`),
 			"customer search",
 		);
-		if (!Array.isArray(res.data))
+		if (!Array.isArray(res?.data))
 			throw new ProviderError("stripe customer search: invalid data");
 		return res.data
 			.map(toCustomer)
@@ -289,7 +289,7 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 			),
 			"subscriptions",
 		);
-		return Array.isArray(subs.data)
+		return Array.isArray(subs?.data)
 			? (subs.data as StripeSubscription[])
 			: null;
 	}

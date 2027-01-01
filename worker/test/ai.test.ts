@@ -1661,6 +1661,31 @@ describe("reservations across time and plan changes (tickets 158 and 159)", () =
 		expect(await usage(cookie)).toMatchObject({ used: 3 });
 	});
 
+	it.each(["expired", "deleted"])(
+		"withholds a successful answer when its reservation is %s",
+		async (reason) => {
+			const { cookie, accountId } = await signIn("lease@example.test", false);
+			reply = async (chat) => {
+				if (reason === "deleted")
+					await env.DB.prepare("DELETE FROM ai_actions WHERE account_id = ?1")
+						.bind(accountId)
+						.run();
+				else {
+					const expiry = await env.DB.prepare(
+						"SELECT lease_until FROM ai_actions WHERE account_id = ?1",
+					)
+						.bind(accountId)
+						.first<number>("lease_until");
+					vi.mocked(clock.now).mockReturnValue(Number(expiry));
+				}
+				return good(chat);
+			};
+			expect((await quiz(cookie)).ok).toBe(false);
+			expect(await states(accountId)).not.toContain("used");
+			expect(aiEvents().some((event) => event.outcome === "ok")).toBe(false);
+		},
+	);
+
 	it("releases a crashed free reservation at the lease boundary, with one winner for the last use", async () => {
 		const { cookie, accountId } = await signIn(
 			"expired-hold@example.test",
