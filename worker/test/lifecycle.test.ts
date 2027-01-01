@@ -419,6 +419,61 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 		expect(erased.sort()).toEqual(["down", "ready", "unplaced", "unreadable"]);
 	});
 
+	it("keeps a Stripe trial or an incomplete customer search even when Polar is clear", async () => {
+		const now = BASE_NOW + 30 * DAY_MS;
+		for (const id of ["stripe_trial", "incomplete"]) {
+			await endedAccount(id);
+			await recordCheckout(env, id, "stripe", BASE_NOW);
+		}
+		const erased: string[] = [];
+		network.use(
+			http.get("https://stripe.test/v1/customers/search", ({ request }) =>
+				HttpResponse.json(
+					new URL(request.url).searchParams.get("query")?.includes("incomplete")
+						? { data: [], has_more: true }
+						: { data: [{ id: "cus_trial" }] },
+				),
+			),
+			http.get("https://stripe.test/v1/subscriptions", ({ request }) =>
+				HttpResponse.json({
+					data:
+						new URL(request.url).searchParams.get("status") === "trialing"
+							? [
+									{
+										id: "trial",
+										status: "trialing",
+										items: {
+											data: [
+												{
+													price: {
+														id: PLANS.plus.prices.stripe.monthly.productId,
+													},
+												},
+											],
+										},
+									},
+								]
+							: [],
+				}),
+			),
+			http.delete(`${POLAR}/customers/external/:id`, ({ params }) => {
+				erased.push(String(params.id));
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		await runDailyLifecycle(
+			{ ...env, EMAIL: fakeEmail } as unknown as AccountEnv,
+			now,
+		);
+		expect(erased).toEqual([]);
+		expect(
+			await env.DB.prepare(
+				"SELECT status FROM billing_entitlements WHERE account_id = 'stripe_trial'",
+			).first("status"),
+		).toBe("active");
+		expect(await rowFor("billing_alerts", "incomplete")).not.toBeNull();
+	});
+
 	it("clears the Sync copy after a Plus trial ends even when AI use keeps the Account", async () => {
 		const id = "ended_trial";
 		const key = await endedAccount(id);

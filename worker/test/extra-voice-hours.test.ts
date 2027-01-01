@@ -224,6 +224,9 @@ describe("extra Voice Hours for one Account (ticket 102)", () => {
 			.bind(reader.accountId, NOW)
 			.run();
 		network.use(
+			http.get("https://polar.test/v1/customers/external/:id/state", () =>
+				HttpResponse.json({ active_subscriptions: [] }),
+			),
 			http.delete(
 				"https://polar.test/v1/customers/external/:id",
 				() => new HttpResponse(null, { status: 204 }),
