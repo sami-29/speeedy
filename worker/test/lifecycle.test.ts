@@ -1,9 +1,14 @@
-import { createScheduledController } from "cloudflare:test";
+import {
+	createExecutionContext,
+	createScheduledController,
+	waitOnExecutionContext,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
 import { type AccountEnv, accountR2Prefix } from "../src/account";
+import { clock } from "../src/auth";
 import {
 	applyBillingEvent,
 	hasPaid,
@@ -14,7 +19,7 @@ import {
 	runDailyLifecycle,
 	STALE_ANNOUNCEMENT_MS,
 } from "../src/lifecycle";
-import { documentR2Key } from "../src/sync";
+import { documentR2Key, SYNC_PROTOCOL_CURRENT } from "../src/sync";
 import { network } from "./network";
 
 const POLAR = "https://polar.test/v1";
@@ -238,15 +243,21 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 
 	it("keeps the Account and server copy when the reader resubscribes within 30 days", async () => {
 		const id = "acc_resub";
-		await seedAccount(id, "resub@example.com", BASE_NOW - 60 * DAY_MS);
-		await env.DB.prepare(
-			`INSERT INTO billing_entitlements (account_id, plan, status, provider, first_active_at, as_of, ended_at)
-			 VALUES (?1, 'plus', 'ended', 'polar', ?2, ?3, ?3)`,
-		)
-			.bind(id, BASE_NOW - 60 * DAY_MS, BASE_NOW)
-			.run();
+		const key = await endedAccount(id);
+		const bucket = makeFakeBucket({ [key]: '{"text":"keep me"}' });
+		const erasedAtPolar: string[] = [];
+		network.use(
+			http.delete(`${POLAR}/customers/external/:id`, ({ params }) => {
+				erasedAtPolar.push(String(params.id));
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
 
-		const testEnv = { ...env, EMAIL: fakeEmail } as unknown as AccountEnv;
+		const testEnv = {
+			...env,
+			EMAIL: fakeEmail,
+			SYNC_BUCKET: bucket,
+		} as unknown as AccountEnv;
 		await runDailyLifecycle(testEnv, BASE_NOW);
 		expect(mail).toHaveLength(1);
 
@@ -263,18 +274,215 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 				subscriptionId: "sub_new",
 				paying: true,
 				unplaced: [],
-				customerEmail: "resub@example.com",
+				customerEmail: `${id}@example.com`,
 			},
 		});
 
-		// Day 35: Account is still alive and untouched.
+		// Day 35: Account, entitlement, Sync data and R2 object are all intact.
 		await runDailyLifecycle(testEnv, BASE_NOW + 35 * DAY_MS);
+		expect(erasedAtPolar).toEqual([]);
 		expect(
 			await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
 				.bind(id)
 				.first(),
 		).not.toBeNull();
+		expect(await rowFor("sync_settings", id)).not.toBeNull();
+		expect(await rowFor("billing_entitlements", id)).not.toBeNull();
+		expect(bucket.store.has(key)).toBe(true);
 		expect(mail).toHaveLength(1);
+	});
+
+	it("holds the 30-day deletion while a fresh checkout is open, then clears only Plus data once the hold expires", async () => {
+		const id = "acc_checkout_hold";
+		const key = await endedAccount(id);
+		const bucket = makeFakeBucket({ [key]: '{"text":"hold me"}' });
+		const erasedAtPolar: string[] = [];
+		network.use(
+			http.delete(`${POLAR}/customers/external/:id`, ({ params }) => {
+				erasedAtPolar.push(String(params.id));
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		const testEnv = {
+			...env,
+			EMAIL: fakeEmail,
+			SYNC_BUCKET: bucket,
+		} as unknown as AccountEnv;
+
+		// Day 29: reader opens a new checkout, which holds deletion for 7 days.
+		await recordCheckout(env, id, "polar", BASE_NOW + 29 * DAY_MS);
+		await runDailyLifecycle(testEnv, BASE_NOW + 30 * DAY_MS);
+		expect(erasedAtPolar).toEqual([]);
+		expect(await rowFor("sync_settings", id)).not.toBeNull();
+		expect(await rowFor("billing_entitlements", id)).not.toBeNull();
+		expect(bucket.store.has(key)).toBe(true);
+
+		// Day 36 (7 days after checkout opened without paying): Plus data goes, Account stays.
+		await runDailyLifecycle(testEnv, BASE_NOW + 36 * DAY_MS);
+		expect(erasedAtPolar).toEqual([id]);
+		expect(
+			await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(id)
+				.first(),
+		).not.toBeNull();
+		expect(await rowFor("auth_sessions", id)).not.toBeNull();
+		expect(await rowFor("sync_settings", id)).toBeNull();
+		expect(await rowFor("billing_entitlements", id)).toBeNull();
+		expect(bucket.store.has(key)).toBe(false);
+	});
+
+	it("strips all Plus features from the surviving free Account after Day 30 while keeping its Sign-in and export working (security gate)", async () => {
+		const id = "acc_former_plus";
+		const token = "former-plus-session-token";
+		const hashBuf = await crypto.subtle.digest(
+			"SHA-256",
+			new TextEncoder().encode(token),
+		);
+		const sessionId = [...new Uint8Array(hashBuf)]
+			.map((b) => b.toString(16).padStart(2, "0"))
+			.join("");
+		const key = await endedAccount(id);
+		await env.DB.prepare(
+			"UPDATE auth_sessions SET id = ?2 WHERE account_id = ?1",
+		)
+			.bind(id, sessionId)
+			.run();
+		network.use(
+			http.delete(
+				`${POLAR}/customers/external/:id`,
+				() => new HttpResponse(null, { status: 204 }),
+			),
+		);
+		const bucket = makeFakeBucket({ [key]: '{"text":"gone"}' });
+		const day30 = BASE_NOW + 30 * DAY_MS;
+		await runDailyLifecycle(
+			{
+				...env,
+				EMAIL: fakeEmail,
+				SYNC_BUCKET: bucket,
+			} as unknown as AccountEnv,
+			day30,
+		);
+
+		vi.spyOn(clock, "now").mockReturnValue(day30 + 1000);
+		const cookie = `__Host-speeedy_session=${token}`;
+		const fetchAsReader = async (
+			path: string,
+			method = "GET",
+			body?: unknown,
+			extraHeaders: Record<string, string> = {},
+		) => {
+			const headers: Record<string, string> = {
+				cookie,
+				"cf-connecting-ip": "198.51.100.77",
+				...extraHeaders,
+			};
+			if (method !== "GET") {
+				headers.origin = "https://speeedy.app";
+				headers["sec-fetch-site"] = "same-origin";
+				headers["content-type"] = "application/json";
+			}
+			const ctx = createExecutionContext();
+			const res = await worker.fetch(
+				new Request(`https://speeedy.app${path}`, {
+					method,
+					headers,
+					body: body === undefined ? undefined : JSON.stringify(body),
+				}) as Parameters<typeof worker.fetch>[0],
+				{ ...env, EMAIL: fakeEmail, SYNC_BUCKET: bucket } as unknown as Env,
+				ctx,
+			);
+			await waitOnExecutionContext(ctx);
+			return res;
+		};
+
+		// Sign-in still works and Download my data works.
+		expect((await fetchAsReader("/api/auth/sign-ins")).status).toBe(200);
+		expect((await fetchAsReader("/api/account/export")).status).toBe(200);
+
+		// Plan is free with zero Voice Hours and Sync/Server Voices off.
+		const planRes = await fetchAsReader("/api/plan");
+		expect(planRes.status).toBe(200);
+		const plan = (await planRes.json()) as {
+			plan: string;
+			features: Record<string, boolean>;
+			limits: { voiceHoursPerMonth: number };
+		};
+		expect(plan.plan).toBe("free");
+		expect(plan.features.sync).toBe(false);
+		expect(plan.features.serverVoices).toBe(false);
+		expect(plan.limits.voiceHoursPerMonth).toBe(0);
+
+		// Paid routes refuse the former Plus reader.
+		expect(
+			(
+				await fetchAsReader("/api/voice/speak", "POST", {
+					text: "Hello.",
+					voice: "af_heart",
+				})
+			).status,
+		).toBe(403);
+		expect(
+			(
+				await fetchAsReader("/api/sync/pull", "GET", undefined, {
+					"x-sync-protocol": String(SYNC_PROTOCOL_CURRENT),
+				})
+			).status,
+		).toBe(403);
+		expect(
+			(await fetchAsReader("/api/billing/portal", "POST", {})).status,
+		).toBe(404);
+	});
+
+	it("scopes pending R2 erasure to the old Sync generation so a retry never wipes a later resubscription", async () => {
+		const id = "acc_r2_gen";
+		const oldKey = await endedAccount(id);
+		const newKey = documentR2Key(id, "resubbed", "doc");
+		network.use(
+			http.delete(
+				`${POLAR}/customers/external/:id`,
+				() => new HttpResponse(null, { status: 204 }),
+			),
+		);
+		let failDelete = true;
+		const store = new Map<string, string>([
+			[oldKey, '{"text":"old"}'],
+			[newKey, '{"text":"new"}'],
+		]);
+		const bucket = {
+			store,
+			async list(opts: { prefix?: string; cursor?: string; limit?: number }) {
+				const prefix = opts.prefix ?? "";
+				const keys = [...store.keys()]
+					.filter((k) => k.startsWith(prefix))
+					.sort();
+				return {
+					objects: keys.map((key) => ({ key })),
+					truncated: false,
+					cursor: undefined,
+				};
+			},
+			async delete(keys: string | string[]) {
+				if (failDelete) throw new Error("r2 down");
+				for (const k of Array.isArray(keys) ? keys : [keys]) store.delete(k);
+			},
+		};
+		const testEnv = {
+			...env,
+			EMAIL: fakeEmail,
+			SYNC_BUCKET: bucket,
+		} as unknown as AccountEnv;
+
+		// Day 30: R2 fails, leaving the old generation queued in pending_r2_erasures.
+		await runDailyLifecycle(testEnv, BASE_NOW + 30 * DAY_MS);
+		expect(store.has(oldKey)).toBe(true);
+		expect(store.has(newKey)).toBe(true);
+
+		// Day 31: R2 recovers; retry deletes ONLY the old generation, never the new one.
+		failDelete = false;
+		await runDailyLifecycle(testEnv, BASE_NOW + 31 * DAY_MS);
+		expect(store.has(oldKey)).toBe(false);
+		expect(store.has(newKey)).toBe(true);
 	});
 
 	it("finishes leftover R2 prefixes from pending_r2_erasures and clears stale sync announcements", async () => {

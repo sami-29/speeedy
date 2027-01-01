@@ -486,6 +486,103 @@ describe("Account deletion: POST /api/account/delete (ticket 50)", () => {
 		).not.toBeNull();
 	});
 
+	it("exports and deletes a free Account completely, AI rows included, without touching other Accounts (ticket 158)", async () => {
+		const free1 = await signIn("free-ai@example.com");
+		const free2 = await signIn("free-ai@example.com");
+		const other = await signIn("other-free@example.com");
+		const now = clock.now();
+
+		await env.DB.batch([
+			env.DB.prepare(
+				`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
+				 VALUES ('ai_free_1', ?1, 'quiz', 'cal:2026-12', 'used', ?2, ?3),
+				        ('ai_free_2', ?1, 'quiz', 'cal:2026-12', 'refunded', ?4, ?3),
+				        ('ai_other_1', ?5, 'quiz', 'cal:2026-12', 'used', ?2, ?3)`,
+			).bind(free1.accountId, now, now + 60_000, now + 1, other.accountId),
+			env.DB.prepare(
+				`INSERT INTO auth_email_reverts (id, account_id, old_email, created_at, expires_at)
+				 VALUES ('rev_free', ?1, 'old-free@example.com', ?2, ?3)`,
+			).bind(free1.accountId, now, now + 60_000),
+		]);
+
+		// Download my data works for a free Account and includes only its own AI rows.
+		const exported = await call("/api/account/export", {
+			cookie: free1.cookie,
+		});
+		expect(exported.status).toBe(200);
+		const text = await exported.text();
+		expect(parseBackup(text).ok).toBe(true);
+		const raw = JSON.parse(text) as {
+			account: {
+				id: string;
+				email: string;
+				entitlement: unknown;
+				aiActions: unknown[];
+				signIns: unknown[];
+			};
+		};
+		expect(raw.account.id).toBe(free1.accountId);
+		expect(raw.account.email).toBe("free-ai@example.com");
+		expect(raw.account.entitlement).toBeNull();
+		expect(raw.account.signIns).toHaveLength(2);
+		expect(raw.account.aiActions).toEqual([
+			{ kind: "quiz", state: "used", periodKey: "cal:2026-12", at: now },
+			{
+				kind: "quiz",
+				state: "refunded",
+				periodKey: "cal:2026-12",
+				at: now + 1,
+			},
+		]);
+
+		// Deleting a free Account needs no billing provider call and removes every row it owns.
+		const polarCalls: string[] = [];
+		network.use(
+			http.delete(`${POLAR}/customers/external/:id`, ({ params }) => {
+				polarCalls.push(String(params.id));
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		const deleted = await call("/api/account/delete", {
+			method: "POST",
+			cookie: free1.cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ confirm: true }),
+		});
+		expect(deleted.status).toBe(200);
+		expect(deleted.headers.get("set-cookie")).toContain("Max-Age=0");
+		expect(polarCalls).toEqual([]);
+
+		expect(
+			await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(free1.accountId)
+				.first(),
+		).toBeNull();
+		for (const table of ["auth_sessions", "ai_actions", "auth_email_reverts"]) {
+			expect(
+				await env.DB.prepare(`SELECT 1 FROM ${table} WHERE account_id = ?1`)
+					.bind(free1.accountId)
+					.first(),
+				table,
+			).toBeNull();
+		}
+		expect(
+			(await call("/api/auth/sign-ins", { cookie: free2.cookie })).status,
+		).toBe(401);
+
+		// Another free Account and its AI rows are untouched.
+		expect(
+			await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(other.accountId)
+				.first(),
+		).not.toBeNull();
+		expect(
+			await env.DB.prepare("SELECT 1 FROM ai_actions WHERE account_id = ?1")
+				.bind(other.accountId)
+				.first(),
+		).not.toBeNull();
+	});
+
 	it("fails closed with 502 and keeps the Account when provider eraseCustomer fails", async () => {
 		const { cookie, accountId } = await signIn("polar-down@example.com");
 		await env.DB.prepare(

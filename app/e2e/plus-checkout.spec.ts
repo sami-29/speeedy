@@ -68,6 +68,9 @@ test.describe("signing in (ticket 99)", () => {
 		await expect(page.getByRole("heading", { level: 1 })).toHaveText(
 			"Sign in.",
 		);
+		await expect(main(page)).toContainText(/free Account/i);
+		await expect(main(page)).toContainText(/free daily AI uses/i);
+		await expect(main(page)).toContainText(/Reading never needs one/i);
 		await sendCodeTo(page);
 		await expect(main(page).getByRole("status")).toContainText(
 			`We sent a code to ${EMAIL}`,

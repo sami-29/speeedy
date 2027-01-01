@@ -259,6 +259,25 @@ test.describe("/privacy", () => {
 		);
 	});
 
+	test("lists the retention periods for unused, free, and ended-Plus Accounts (ticket 158)", async ({
+		page,
+	}) => {
+		await page.goto("/privacy#keep");
+		const keep = page.locator("section#keep");
+		await expect(keep).toContainText("Account that never paid or used AI");
+		await expect(keep).toContainText("7 days, then deleted");
+		await expect(keep).toContainText(
+			"Free Account (after using AI, or after Plus ends)",
+		);
+		await expect(keep).toContainText(
+			"12 months after its last Sign-in was used",
+		);
+		await expect(keep).toContainText(
+			"Synced copy and Plus data after Plus ends",
+		);
+		await expect(keep).toContainText("Account stays as a free one");
+	});
+
 	test("links the terms", async ({ page }) => {
 		await page.goto("/privacy");
 		await expect(page.locator('main a[href="/terms"]').first()).toBeVisible();
@@ -328,6 +347,10 @@ test.describe("/terms", () => {
 		for (const id of ["accounts", "servers", "ending"]) {
 			await expect(page.locator(`section#${id}`), id).toHaveCount(1);
 		}
+		await expect(page.locator("section#accounts")).toContainText(/12 months/);
+		await expect(page.locator("section#accounts")).toContainText(
+			/Account stays as a free one/,
+		);
 		await expect(page.locator("section#law")).toContainText(/Delaware/);
 	});
 

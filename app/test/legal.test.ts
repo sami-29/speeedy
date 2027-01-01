@@ -333,8 +333,11 @@ describe("the tables have a message behind every cell", () => {
 	it("keeps the drafted retention periods", () => {
 		expect(text("privacy_keep_codes_kept")).toMatch(/10 minutes/);
 		expect(text("privacy_keep_sessions_kept")).toMatch(/1 year/);
+		expect(text("privacy_keep_unpaid_data")).toMatch(/never paid or used AI/);
 		expect(text("privacy_keep_unpaid_kept")).toMatch(/7 days/);
+		expect(text("privacy_keep_free_kept")).toMatch(/12 months/);
 		expect(text("privacy_keep_ended_kept")).toMatch(/30 days/);
+		expect(text("privacy_keep_ended_kept")).toMatch(/Account stays as a free/);
 	});
 
 	it("names what sign-in and checkout keep (ticket 99)", () => {
@@ -453,6 +456,8 @@ describe("the terms follow the ticket 56 draft", () => {
 
 	it("says the free app has no age limit because it collects nothing about you", () => {
 		expect(joined("terms_accounts")).toMatch(/no age limit/);
+		expect(joined("terms_accounts")).toMatch(/12 months/);
+		expect(joined("terms_accounts")).toMatch(/Account stays as a free/);
 	});
 
 	it("does not mention the Stripe Payment Link or a waitlist", () => {

@@ -660,6 +660,80 @@ describe("retention (ticket 46)", () => {
 		},
 	);
 
+	it("maps a leap-day last use (Feb 29) to Feb 28 the next year, and uses the latest Sign-in across devices rather than AI rows", async () => {
+		// 1. Feb 29 -> Feb 28 anniversary edge.
+		const leapDay = Date.UTC(2028, 1, 29, 9, 0, 0, 456);
+		clockAt(leapDay);
+		const leapCookie = await signInOn(fresh().email, "web");
+		const leapSession = await requireSession(requestWith(leapCookie));
+		if (!leapSession) throw new Error("sign-in failed");
+		await recordQuiz(leapSession.account.id, "used");
+		const leapExists = () =>
+			env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(leapSession.account.id)
+				.first();
+		const feb28NextYear = Date.UTC(2029, 1, 28, 9, 0, 0, 456);
+		await sweepAt(feb28NextYear - 1);
+		expect(await leapExists()).not.toBeNull();
+		await sweepAt(feb28NextYear);
+		expect(await leapExists()).toBeNull();
+
+		// 2. Two devices + AI row pruned at 90 days: 12 months count from the latest Sign-in,
+		//    never from the AI row or the earlier expired Sign-in.
+		const day0 = Date.UTC(2027, 0, 15, 10, 0, 0, 0);
+		clockAt(day0);
+		const { email } = fresh();
+		const device1 = await signInOn(email, "web");
+		const first = await requireSession(requestWith(device1));
+		if (!first) throw new Error("sign-in failed");
+		const id = first.account.id;
+		await recordQuiz(id, "used");
+
+		// Prune the AI row at day 91.
+		await runDailyLifecycle(env, day0 + 91 * DAY);
+		expect(
+			await env.DB.prepare("SELECT 1 FROM ai_actions WHERE account_id = ?1")
+				.bind(id)
+				.first(),
+		).toBeNull();
+
+		// Second device signs in at day 180; device 1 is never used again and expires at day 365.
+		const day180 = Date.UTC(2027, 6, 14, 10, 0, 0, 0);
+		clockAt(day180);
+		const device2 = await signInOn(email, "twa");
+		expect(await requireSession(requestWith(device2))).not.toBeNull();
+
+		// 12 months after day 0 (and after AI use): device 1 is gone, Account still stays.
+		await sweepAt(Date.UTC(2028, 0, 15, 10, 0, 0, 0));
+		expect(
+			await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(id)
+				.first(),
+		).not.toBeNull();
+		expect(
+			await env.DB.prepare(
+				"SELECT COUNT(*) AS n FROM auth_sessions WHERE account_id = ?1",
+			)
+				.bind(id)
+				.first("n"),
+		).toBe(1);
+
+		// 12 months after device 2's last use: Account finally expires.
+		const day180PlusYear = Date.UTC(2028, 6, 14, 10, 0, 0, 0);
+		await sweepAt(day180PlusYear - 1);
+		expect(
+			await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(id)
+				.first(),
+		).not.toBeNull();
+		await sweepAt(day180PlusYear);
+		expect(
+			await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(id)
+				.first(),
+		).toBeNull();
+	});
+
 	it("deletes an Account that never paid or used AI 7 days after it was made", async () => {
 		const { email, ip } = fresh();
 		clockAt(START);
@@ -1212,6 +1286,23 @@ describe("undoing an email change from the old address (issue 104)", () => {
 		const id = await accountIdOf(taker);
 		if (!id) throw new Error("sign-in failed");
 		await recordQuiz(id, "used");
+		expect((await post("email-revert", { token })).status).toBe(409);
+		expect(await accountIdOf(taker)).toBe(id);
+	});
+
+	it("leaves the Account on the old address alone if it previously had Plus cleared", async () => {
+		clockAt(START);
+		const { email: old } = fresh();
+		const { token } = await move(await signInOn(old, "web"));
+		clockAt(START + MINUTE);
+		const taker = await signInOn(old, "web");
+		const id = await accountIdOf(taker);
+		if (!id) throw new Error("sign-in failed");
+		await env.DB.prepare(
+			"UPDATE auth_accounts SET plus_cleared_at = ?2 WHERE id = ?1",
+		)
+			.bind(id, START + MINUTE)
+			.run();
 		expect((await post("email-revert", { token })).status).toBe(409);
 		expect(await accountIdOf(taker)).toBe(id);
 	});

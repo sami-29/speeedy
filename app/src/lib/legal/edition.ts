@@ -24,11 +24,12 @@ const PLUS_ONLY_PROCESSORS = new Set([
 	"google",
 ]);
 /**
- * Data that exists only once Plus is on sale. Sign-in's codes, sessions and limits, an
- * email change's undo link, and the Account that never paid, exist from launch.
+ * Data that exists only once Plus or free AI uses are live. Sign-in's codes, sessions and
+ * limits, an email change's undo link, and an unused Account exist from launch.
  */
 const PLUS_ONLY_RETENTION = new Set<RetentionRow>([
 	"adult",
+	"free",
 	"ended",
 	"deleted",
 	"payments",

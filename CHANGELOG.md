@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Free Accounts that have used AI now stay until 12 months after their last Sign-in was used (or until you delete them), instead of going after 7 days. Unused Accounts still go after 7 days. When Plus ends, your synced copy and billing profile still go after 30 days, while your free Account and Sign-ins stay.
 - Quiz me and Catch me up are marked Beta. Both remind you to double-check important details.
 - The reader is calmer on a phone. The site menu, mute, the keyboard shortcuts, Study / Read / Skim and feedback no longer take room there: "New text" leads to the Library, and the rest is in the settings. Every skip button stays, Play sits in the middle of them, and the chapter buttons appear only in a text that has chapters.
 - The small card about my other projects now takes turns between two of them. It still stays out of reading, and Plus still turns it off.
