@@ -374,15 +374,29 @@ test("after 48 hours, asks once by keyboard, stops exactly at the saved place an
 	await expect(link(page)).toHaveCount(0);
 });
 
-test("rewinding closes the reminder and a new request uses the earlier place", async ({
+test("reader keys do not act behind Catch me up, and rewinding after closing uses the earlier place", async ({
 	page,
 }) => {
 	const { posts } = await returning(page, 2, TRAVEL, { permitted: true });
 	await link(page).click();
 	await button(page, "Make a reminder").click();
 	await expect(text(page)).toBeVisible();
+	// Reader shortcuts stay inactive behind Catch me up, as for Check yourself.
+	await page.keyboard.press("Space");
+	await page.keyboard.press("f");
 	await page.keyboard.press("Shift+ArrowLeft");
+	await page.keyboard.press("ArrowLeft");
+	await expect(panel(page)).toBeVisible();
+	await expect(text(page)).toBeVisible();
+	// Escape closes settings first if opened over the panel, then closes Catch me up.
+	const menu = await settings(page);
+	await page.keyboard.press("Escape");
+	await expect(menu).toBeHidden();
+	await expect(panel(page)).toBeVisible();
+	await page.keyboard.press("Escape");
 	await expect(panel(page)).toHaveCount(0);
+	// Once closed, rewinding moves back and a new request uses the earlier place.
+	await page.keyboard.press("Shift+ArrowLeft");
 	await link(page).click();
 	await expect(text(page)).toHaveCount(0);
 	await button(page, "Make a reminder").click();

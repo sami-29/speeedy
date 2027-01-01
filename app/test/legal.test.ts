@@ -471,6 +471,8 @@ describe("the terms follow the ticket 56 draft", () => {
 		expect(privacyAi).not.toMatch(/none of them keeps/i);
 		expect(privacyAi).toMatch(/flagged material/i);
 		expect(privacyAi).toMatch(/outside Europe/i);
+		expect(privacyAi).toMatch(/small sample of prompts/i);
+		expect(privacyAi).toMatch(/categories anonymously/i);
 	});
 
 	it("keeps /plus, the Terms, Privacy Policy, Android Data safety and /swiftread-alternative aligned on free AI uses (ticket 159)", () => {

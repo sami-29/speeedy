@@ -446,6 +446,24 @@ test.describe("Check yourself", () => {
 		expect(leaks).toEqual([]);
 	});
 
+	test("does not exclude Quiz me's label from blanks when Quiz me is not shown", async ({
+		page,
+	}) => {
+		const text = `It was Quiz there. It was Beta there. It was 17 there.\n\n${"the ".repeat(3000)}`;
+		await open(page, text);
+		await readFor(page, "03:10");
+		await check(page).click();
+		await button(page, "Fill in blanks").click();
+		const fields = panel(page).getByRole("textbox");
+		await expect(fields).toHaveCount(3);
+		await expect(fields.nth(0)).toHaveAccessibleDescription(
+			"It was blank there. Nothing you write here is saved.",
+		);
+		await expect(panel(page).locator(".prompts")).not.toContainText(
+			/Quiz|Beta|17/,
+		);
+	});
+
 	test("leaves out blanks on plain text without changing the saved choice", async ({
 		page,
 	}) => {

@@ -285,8 +285,10 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 	async function subscriptionsOfCustomer(
 		customerId: string,
 	): Promise<StripeSubscription[] | null> {
-		// Stripe lists trials separately. An empty active list alone cannot
-		// establish that deleting this customer is safe.
+		// Stripe lists active and trialing subscriptions separately. Read both so an
+		// active non-Plus subscription cannot hide a trialing Plus one.
+		const all: StripeSubscription[] = [];
+		const seen = new Set<string>();
 		for (const status of ["active", "trialing"]) {
 			const subs = await ok<{ data?: unknown; has_more?: boolean }>(
 				await api(
@@ -296,9 +298,15 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 				"subscriptions",
 			);
 			if (!Array.isArray(subs?.data) || subs.has_more) return null;
-			if (subs.data.length) return subs.data as StripeSubscription[];
+			for (const sub of subs.data as StripeSubscription[]) {
+				if (isRecord(sub) && typeof sub.id === "string" && sub.id) {
+					if (seen.has(sub.id)) continue;
+					seen.add(sub.id);
+				}
+				all.push(sub);
+			}
 		}
-		return [];
+		return all;
 	}
 
 	/**

@@ -473,6 +473,9 @@ function setFocusOnPlay(on: boolean) {
 // the chrome steps out, and comes back for a moment after any key or touch, and under the
 // pointer or the keyboard's focus (app.css). Pausing brings it all back.
 const running = $derived(playing || count !== null);
+const reminderOpen = $derived(
+	Boolean(reminderAt && reminderLanguage && contentHash && !running),
+);
 const quiet = $derived(running && !awake);
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
 const WAKE_MS = 2500;
@@ -1073,14 +1076,15 @@ function onKeydown(event: KeyboardEvent) {
 		)
 			return;
 	}
-	// Check yourself takes the whole reader: its own keys, and no shortcut of the reader's.
-	if (checking) {
+	// Check yourself and Catch me up take the whole reader: their own keys, and no shortcut of the reader's.
+	if (checking || reminderOpen) {
 		if (event.key === "Escape") {
 			event.preventDefault();
 			// What opened over the panel closes first, so a draft outlives it.
 			if (settingsOpen) closeSettings();
 			else if (helpOpen) helpOpen = false;
-			else void closeCheck();
+			else if (checking) void closeCheck();
+			else void closeReminder();
 		}
 		return;
 	}
@@ -1096,11 +1100,6 @@ function onKeydown(event: KeyboardEvent) {
 	}
 	if (event.key === "Escape" && helpOpen) {
 		helpOpen = false;
-		return;
-	}
-	if (event.key === "Escape" && reminderAt) {
-		event.preventDefault();
-		void closeReminder();
 		return;
 	}
 	const target = event.target instanceof HTMLElement ? event.target : undefined;
@@ -1174,7 +1173,7 @@ const pauseView = $derived(
  * own paste, and Check yourself and a Lesson's practice keep their text.
  */
 function onPaste(event: ClipboardEvent) {
-	if (!onpastetext || practice || checking || reminderAt) return;
+	if (!onpastetext || practice || checking || reminderOpen) return;
 	const text = pastedText(event);
 	if (text === null) return;
 	event.preventDefault();
@@ -1317,7 +1316,7 @@ function onPaste(event: ClipboardEvent) {
 		class="keytips caption text-ink-2"
 		data-chrome
 		data-testid="reader-keytips"
-		data-held={running || checking || reminderAt ? "" : undefined}
+		data-held={running || checking || reminderOpen ? "" : undefined}
 	>
 		{m.reader_keytips()}
 	</p>
@@ -1342,7 +1341,7 @@ function onPaste(event: ClipboardEvent) {
 <div class="stage" data-stage>
 <!-- Space and K play and pause from the keyboard; this is the same for a tap. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="reading" data-reading-area inert={checking !== undefined || !!reminderAt} onclick={onReadingTap}>
+<div class="reading" data-reading-area inert={checking !== undefined || reminderOpen} onclick={onReadingTap}>
 	{#if mode}
 		{#await mode.view() then view}
 			<view.default
@@ -1377,7 +1376,7 @@ function onPaste(event: ClipboardEvent) {
 	{/if}
 </div>
 
-<section class="controls px-gutter" class:lesson={practice !== undefined} data-testid="controls" data-chrome inert={checking !== undefined || !!reminderAt}>
+<section class="controls px-gutter" class:lesson={practice !== undefined} data-testid="controls" data-chrome inert={checking !== undefined || reminderOpen}>
 	<div class="speed">
 		{#if usesWpm}
 			<WpmSlider wpm={settings.wpm} onchange={setWpm} />
@@ -1514,7 +1513,7 @@ function onPaste(event: ClipboardEvent) {
 	</div>
 </section>
 
-{#if reminderAt && reminderLanguage && contentHash && !running}
+{#if reminderOpen && reminderAt && reminderLanguage && contentHash}
 	<CatchUpPanel {doc} {chapters} {contentHash} language={reminderLanguage} at={reminderAt} onclose={closeReminder} onplay={playFromReminder}/>
 {:else if checking}
 	<CheckPanel

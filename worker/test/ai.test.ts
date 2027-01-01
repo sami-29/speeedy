@@ -2308,3 +2308,354 @@ describe("short per-address limit on AI requests (ticket 159)", () => {
 		}
 	});
 });
+
+describe("atomic admission reservation and lease clock (review fixes 1-2)", () => {
+	/**
+	 * Wraps `env.DB` so `onBefore` runs once, right before the first `INSERT INTO ai_actions`
+	 * executes — the exact gap between the entitlement read and taking the slot.
+	 */
+	function beforeReserve(onBefore: () => Promise<void> | void) {
+		const real = env.DB;
+		let fired = false;
+		return new Proxy(real, {
+			get(target, name) {
+				if (name === "prepare") {
+					return (sql: string) => {
+						const stmt = target.prepare(sql);
+						if (!sql.trimStart().startsWith("INSERT INTO ai_actions"))
+							return stmt;
+						return new Proxy(stmt, {
+							get(stmtTarget, stmtProp) {
+								if (stmtProp === "bind") {
+									return (...args: unknown[]) => {
+										const bound = stmtTarget.bind(...args);
+										return new Proxy(bound, {
+											get(boundTarget, boundProp) {
+												if (boundProp === "run") {
+													return async () => {
+														if (!fired) {
+															fired = true;
+															await onBefore();
+														}
+														return boundTarget.run();
+													};
+												}
+												const v = Reflect.get(boundTarget, boundProp);
+												return typeof v === "function"
+													? v.bind(boundTarget)
+													: v;
+											},
+										});
+									};
+								}
+								const v = Reflect.get(stmtTarget, stmtProp);
+								return typeof v === "function" ? v.bind(stmtTarget) : v;
+							},
+						});
+					};
+				}
+				const value = Reflect.get(target, name);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+	}
+
+	function callKind(
+		kind: "quiz" | "reminder",
+		cookie: string,
+		extra: Parameters<typeof call>[1] = {},
+	) {
+		if (kind === "reminder") {
+			reply = () =>
+				completion(
+					JSON.stringify({
+						reminder: "The keeper climbed the stairs at dusk.",
+					}),
+				);
+		}
+		return call(`/api/ai/${kind}`, {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ passage: PASSAGE, language: "en" }),
+			...extra,
+		});
+	}
+
+	async function refundPlus(accountId: string) {
+		await applyBillingEvent(env, "polar", {
+			kind: "refunded",
+			accountId,
+			asOf: NOW,
+			state: {
+				plan: "plus",
+				status: "ended",
+				periodEnd: null,
+				cancelAtPeriodEnd: false,
+				subscriptionId: null,
+				paying: false,
+				unplaced: [],
+				customerEmail: null,
+			},
+		});
+	}
+
+	async function grantPlus(accountId: string, periodEnd = PERIOD_END) {
+		await env.DB.prepare(
+			`INSERT INTO billing_entitlements (account_id, plan, status, provider, period_end, first_active_at, as_of)
+			 VALUES (?1, 'plus', 'active', 'polar', ?2, ?3, ?3)
+			 ON CONFLICT (account_id) DO UPDATE SET
+			   plan = excluded.plan, status = excluded.status, period_end = excluded.period_end,
+			   as_of = excluded.as_of, ended_at = NULL`,
+		)
+			.bind(accountId, periodEnd, NOW)
+			.run();
+	}
+
+	it.each([
+		{ kind: "quiz" as const, status: 429, error: "ai_limit_reached" },
+		{ kind: "reminder" as const, status: 403, error: "plus_required" },
+	])(
+		"enforces a refund landing right before $kind reservation without letting old Plus rights through",
+		async ({ kind, status, error }) => {
+			const { cookie, accountId } = await signIn(
+				`gap-refund-${kind}@example.test`,
+			);
+			await useActions(accountId, 3, NOW - FIVE_MINUTES);
+			const res = await callKind(kind, cookie, {
+				bindings: { DB: beforeReserve(() => refundPlus(accountId)) },
+			});
+			expect(res.status).toBe(status);
+			expect(await res.json()).toEqual({ error });
+			expect(chats).toHaveLength(0);
+			expect(await states(accountId)).toEqual([]);
+		},
+	);
+
+	it("settles a quiz under free limits and free budget when a refund lands right before reservation with daily room left", async () => {
+		const { cookie, accountId } = await signIn(
+			"gap-refund-free-room@example.test",
+		);
+		const res = await callKind("quiz", cookie, {
+			bindings: { DB: beforeReserve(() => refundPlus(accountId)) },
+		});
+		expect(res.status).toBe(200);
+		expect(chats).toHaveLength(1);
+		expect(await freeSpent()).toBe(400);
+		expect(await usage(cookie)).toMatchObject({
+			used: 1,
+			limit: 3,
+			period: "day",
+		});
+		expect(aiEvents()).toEqual([{ kind: "quiz", plan: "free", outcome: "ok" }]);
+	});
+
+	it.each(["quiz", "reminder"] as const)(
+		"refuses %s with ai_consent_required when permission is withdrawn right before reservation",
+		async (kind) => {
+			const { cookie, accountId } = await signIn(
+				`gap-withdraw-${kind}@example.test`,
+			);
+			const res = await callKind(kind, cookie, {
+				bindings: {
+					DB: beforeReserve(async () => {
+						await env.DB.prepare(
+							"UPDATE ai_permissions SET state = 'withdrawn', changed_at = ?2 WHERE account_id = ?1 AND kind = ?3",
+						)
+							.bind(accountId, NOW + 1, kind)
+							.run();
+					}),
+				},
+			});
+			expect(res.status).toBe(403);
+			expect(await res.json()).toEqual({ error: "ai_consent_required" });
+			expect(chats).toHaveLength(0);
+			expect(await states(accountId)).toEqual([]);
+		},
+	);
+
+	it("refuses with adult_required when age confirmation is absent at reservation", async () => {
+		const { cookie, accountId } = await signIn("gap-adult@example.test", false);
+		const res = await callKind("quiz", cookie, {
+			bindings: {
+				DB: beforeReserve(async () => {
+					await env.DB.prepare(
+						"UPDATE auth_accounts SET adult_at = NULL WHERE id = ?1",
+					)
+						.bind(accountId)
+						.run();
+				}),
+			},
+		});
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "adult_required" });
+		expect(chats).toHaveLength(0);
+		expect(await states(accountId)).toEqual([]);
+	});
+
+	it("honours an upgrade to Plus landing right before quiz reservation, lifting the daily cap and free budget", async () => {
+		const { cookie, accountId } = await signIn(
+			"gap-upgrade-quiz@example.test",
+			false,
+		);
+		await useActions(accountId, 3, NOW - FIVE_MINUTES, "day:2026-12-09");
+		const res = await callKind("quiz", cookie, {
+			bindings: { DB: beforeReserve(() => grantPlus(accountId)) },
+		});
+		expect(res.status).toBe(200);
+		expect(chats).toHaveLength(1);
+		expect(await freeSpent()).toBe(0);
+		expect(await spent()).toBe(400);
+		expect(await usage(cookie)).toMatchObject({
+			used: 1,
+			limit: 300,
+			period: "month",
+		});
+		expect(aiEvents()).toEqual([{ kind: "quiz", plan: "plus", outcome: "ok" }]);
+	});
+
+	it("honours a Plus upgrade landing during reminder admission (new period right before reservation)", async () => {
+		const { cookie, accountId } = await signIn(
+			"gap-upgrade-reminder@example.test",
+		);
+		await useActions(accountId, 300, NOW - 86_400_000, `sub:${PERIOD_END}`);
+		const renewedEnd = Date.UTC(2027, 0, 20, 12, 0, 0);
+		const res = await callKind("reminder", cookie, {
+			bindings: { DB: beforeReserve(() => grantPlus(accountId, renewedEnd)) },
+		});
+		expect(res.status).toBe(200);
+		expect(chats).toHaveLength(1);
+		expect(await usage(cookie, undefined, "reminder")).toMatchObject({
+			used: 1,
+			limit: 300,
+			period: "month",
+			resetsAt: Date.UTC(2026, 11, 20, 12, 0, 0),
+		});
+	});
+
+	it("honours a Free-to-Plus upgrade landing during reminder admission before entitlement check", async () => {
+		const { cookie, accountId } = await signIn(
+			"admit-upgrade-reminder@example.test",
+			false,
+		);
+		// Upgrade lands right before generate()'s entitlement check (e.g., while session lookup ran).
+		const real = env.DB;
+		let upgraded = false;
+		const dbWithUpgrade = new Proxy(real, {
+			get(target, name) {
+				if (name === "prepare") {
+					return (sql: string) => {
+						const stmt = target.prepare(sql);
+						if (!sql.includes("FROM billing_entitlements")) return stmt;
+						return new Proxy(stmt, {
+							get(stmtTarget, stmtProp) {
+								if (stmtProp === "bind") {
+									return (...args: unknown[]) => {
+										const bound = stmtTarget.bind(...args);
+										return new Proxy(bound, {
+											get(boundTarget, boundProp) {
+												if (boundProp === "first") {
+													return async () => {
+														if (!upgraded) {
+															upgraded = true;
+															await grantPlus(accountId);
+														}
+														return boundTarget.first();
+													};
+												}
+												const v = Reflect.get(boundTarget, boundProp);
+												return typeof v === "function"
+													? v.bind(boundTarget)
+													: v;
+											},
+										});
+									};
+								}
+								const v = Reflect.get(stmtTarget, stmtProp);
+								return typeof v === "function" ? v.bind(stmtTarget) : v;
+							},
+						});
+					};
+				}
+				const value = Reflect.get(target, name);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		const res = await callKind("reminder", cookie, {
+			bindings: { DB: dbWithUpgrade },
+		});
+		expect(res.status).toBe(200);
+		expect(chats).toHaveLength(1);
+	});
+
+	it("takes the reservation created_at and lease_until from the clock at the moment of reservation", async () => {
+		const { cookie, accountId } = await signIn("lease-clock@example.test");
+		const advanced = NOW + 15_000;
+		const real = env.DB;
+		let snapshots = 0;
+		let armed = false;
+		// Once runTask's entitlementSnapshot finishes its DB read, the next clock.now() is
+		// entitlementSnapshot's own read (NOW); any subsequent clock.now() (at reservation)
+		// returns `advanced`.
+		vi.mocked(clock.now).mockImplementation(() => {
+			if (!armed) return NOW;
+			armed = false;
+			vi.mocked(clock.now).mockReturnValue(advanced);
+			return NOW;
+		});
+		const dbTickAfterSnapshot = new Proxy(real, {
+			get(target, name) {
+				if (name === "prepare") {
+					return (sql: string) => {
+						const stmt = target.prepare(sql);
+						if (!sql.includes("FROM billing_entitlements e JOIN auth_accounts"))
+							return stmt;
+						return new Proxy(stmt, {
+							get(stmtTarget, stmtProp) {
+								if (stmtProp === "bind") {
+									return (...args: unknown[]) => {
+										const bound = stmtTarget.bind(...args);
+										return new Proxy(bound, {
+											get(boundTarget, boundProp) {
+												if (boundProp === "first") {
+													return async () => {
+														const row = await boundTarget.first();
+														snapshots += 1;
+														// 1st is generate()'s entitlementOf; 2nd is runTask()'s entitlementSnapshot.
+														if (snapshots === 2) armed = true;
+														return row;
+													};
+												}
+												const v = Reflect.get(boundTarget, boundProp);
+												return typeof v === "function"
+													? v.bind(boundTarget)
+													: v;
+											},
+										});
+									};
+								}
+								const v = Reflect.get(stmtTarget, stmtProp);
+								return typeof v === "function" ? v.bind(stmtTarget) : v;
+							},
+						});
+					};
+				}
+				const value = Reflect.get(target, name);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		const res = await callKind("quiz", cookie, {
+			bindings: { DB: dbTickAfterSnapshot },
+		});
+		expect(res.status).toBe(200);
+		const row = await env.DB.prepare(
+			"SELECT created_at, lease_until FROM ai_actions WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.first<{ created_at: number; lease_until: number }>();
+		expect(row).toEqual({
+			created_at: advanced,
+			lease_until: advanced + aiTiming.totalMs + 20_000,
+		});
+	});
+});

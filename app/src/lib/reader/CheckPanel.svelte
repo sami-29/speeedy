@@ -124,6 +124,10 @@ const amount = $derived(
 );
 const tag = $derived(language === "und" ? undefined : language);
 
+// Read once, as the panel opens: a flag that arrives later never adds a choice to the row.
+const quizOn = untrack(() => aiFeatures.quiz);
+const quizShown = $derived(quizOn && quizOffered(language, aiHidden));
+
 // Exclude answers printed on the panel itself, including the amount read.
 const blanks = $derived(
 	frequencies
@@ -135,7 +139,7 @@ const blanks = $derived(
 					m.check_title(),
 					m.check_close(),
 					...CHECK_WAYS.map((choice) => names[choice]()),
-					names.quiz(),
+					...(quizShown ? [names.quiz()] : []),
 					amount,
 					m.check_blanks_task(),
 					m.check_blank_gap(),
@@ -147,9 +151,6 @@ const blanks = $derived(
 			)
 		: [],
 );
-// Read once, as the panel opens: a flag that arrives later never adds a choice to the row.
-const quizOn = untrack(() => aiFeatures.quiz);
-const quizShown = $derived(quizOn && quizOffered(language, aiHidden));
 const ways = $derived([
 	...CHECK_WAYS.filter((choice) => choice !== "blanks" || blanks.length),
 	...(quizShown ? (["quiz"] as const) : []),

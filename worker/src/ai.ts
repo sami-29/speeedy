@@ -24,6 +24,8 @@ import {
 	isSessionLanguage,
 	limit,
 	OPENROUTER_EU_API,
+	PLAN_IDS,
+	type PlanId,
 	planSnapshot,
 	QUIZ_MAX_TOKENS,
 	type QuizAnswer,
@@ -34,7 +36,11 @@ import {
 	THINKING_TOKENS,
 } from "@speeedy/contracts";
 import { clock, requireSession } from "./auth";
-import { entitlementOf, entitlementSnapshot } from "./billing/entitlement";
+import {
+	entitlementOf,
+	entitlementSnapshot,
+	PERIOD_GRACE_MS,
+} from "./billing/entitlement";
 import { monthlyPeriodKey, periodResetsAt } from "./billing/monthly-period";
 import { readCapped, readJson } from "./body";
 import { sendMail } from "./mail";
@@ -94,6 +100,8 @@ const AI_FEATURE: Record<AiKind, Feature> = {
 	quiz: "aiReading",
 	reminder: "aiCatchUp",
 };
+const DEFAULT_PLAN = planSnapshot(null).plan;
+const PAID_PLANS = PLAN_IDS.filter((plan) => plan !== DEFAULT_PLAN);
 const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 const DEFAULT_BUDGET_USD = 20;
 const DEFAULT_PROMPT_USD_PER_MILLION = 0.18;
@@ -519,84 +527,135 @@ async function settleBudget(
  */
 const GIVEN_BACK = `(state = 'refunded' OR (state = 'pending' AND lease_until > ?3))`;
 
+type EntitlementSnapshot = Awaited<ReturnType<typeof entitlementSnapshot>>;
+
+type ReserveResult =
+	| { ok: true; id: string; account: EntitlementAccount; plan: PlanId }
+	| { ok: false; retry: EntitlementSnapshot }
+	| {
+			ok: false;
+			refused: AiErrorCode;
+			outcome?: AiOutcome;
+			resetsAt?: number | null;
+	  };
+
 /**
  * Takes one action, one of the Account's two slots, room in its burst limit and room in its
- * actions given back, in one statement: two requests at once cannot both take the last of
- * any of them.
+ * actions given back, while verifying the current plan rights, 18+ confirmation and
+ * current-notice permission in one atomic SQL statement. Takes `created_at` and `lease_until`
+ * from the clock at the moment of reservation so no `await` can open a gap.
  */
 async function reserveAction(
 	env: AiEnv,
 	accountId: string,
-	win: UsageWindow,
+	snapshot: EntitlementSnapshot,
 	kind: AiKind,
-	now: number,
-): Promise<{ id: string } | { refused: AiErrorCode; outcome: AiOutcome }> {
+): Promise<ReserveResult> {
+	const account: EntitlementAccount = snapshot.entitlement
+		? { entitlement: snapshot.entitlement }
+		: null;
+	const plan = planSnapshot(account).plan;
+	const now = clock.now();
+	const win = windowFor(snapshot.periodEnd, account, now);
 	const id = crypto.randomUUID();
-	const inserted =
+	const isPaid = plan !== DEFAULT_PLAN;
+	const inPeriod =
 		win.period === "day"
-			? await env.DB.prepare(
-					`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
-					 SELECT ?4, ?1, ?5, ?2, 'pending', ?3, ?6
-					 WHERE (SELECT COUNT(*) FROM ai_actions
-					        WHERE account_id = ?1 AND created_at >= ?11 AND created_at < ?12 AND ${COUNTS}) < ?7
-					   AND (SELECT COUNT(*) FROM ai_actions
-					        WHERE account_id = ?1 AND created_at >= ?11 AND created_at < ?12 AND ${GIVEN_BACK}) < ?7
-					   AND (SELECT COUNT(*) FROM ai_actions
-					        WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) < ?8
-					   AND (SELECT COUNT(*) FROM ai_actions
-					        WHERE account_id = ?1 AND created_at > ?3 - ?9) < ?10`,
-				)
-					.bind(
-						accountId,
-						win.key,
-						now,
-						id,
-						kind,
-						now + aiTiming.totalMs + LEASE_MARGIN_MS,
-						win.limit,
-						MAX_IN_FLIGHT,
-						BURST_WINDOW_MS,
-						BURST_MAX,
-						win.start,
-						win.end,
-					)
-					.run()
-			: await env.DB.prepare(
-					`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
-					 SELECT ?4, ?1, ?5, ?2, 'pending', ?3, ?6
-					 WHERE (SELECT COUNT(*) FROM ai_actions
-					        WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}) < ?7
-					   AND (SELECT COUNT(*) FROM ai_actions
-					        WHERE account_id = ?1 AND period_key = ?2 AND ${GIVEN_BACK}) < ?7
-					   AND (SELECT COUNT(*) FROM ai_actions
-					        WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) < ?8
-					   AND (SELECT COUNT(*) FROM ai_actions
-					        WHERE account_id = ?1 AND created_at > ?3 - ?9) < ?10`,
-				)
-					.bind(
-						accountId,
-						win.key,
-						now,
-						id,
-						kind,
-						now + aiTiming.totalMs + LEASE_MARGIN_MS,
-						win.limit,
-						MAX_IN_FLIGHT,
-						BURST_WINDOW_MS,
-						BURST_MAX,
-					)
-					.run();
-	if ((inserted.meta.changes ?? 0) === 1) return { id };
+			? "created_at >= ?13 AND created_at < ?14"
+			: "period_key = ?2";
+	const periodBindings = win.period === "day" ? [win.start, win.end] : [];
+	const nextParam = 13 + periodBindings.length;
+	const planSql = isPaid
+		? `EXISTS (
+		     SELECT 1 FROM billing_entitlements e
+		     WHERE e.account_id = ?1
+		       AND e.plan = ?${nextParam}
+		       AND e.status = 'active'
+		       AND e.period_end IS ?${nextParam + 1}
+		       AND (e.period_end IS NULL OR e.period_end + ?12 > ?3)
+		   )`
+		: PAID_PLANS.length > 0
+			? `NOT EXISTS (
+			     SELECT 1 FROM billing_entitlements e
+			     WHERE e.account_id = ?1
+			       AND e.status = 'active'
+			       AND e.plan IN (${PAID_PLANS.map((_, i) => `?${nextParam + i}`).join(", ")})
+			       AND (e.period_end IS NULL OR e.period_end + ?12 > ?3)
+			   )`
+			: "1 = 1";
+	const planBindings: (string | number | null)[] = isPaid
+		? [plan, snapshot.periodEnd]
+		: [...PAID_PLANS];
+	const inserted = await env.DB.prepare(
+		`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
+		 SELECT ?4, ?1, ?5, ?2, 'pending', ?3, ?6
+		 WHERE ${planSql}
+		   AND EXISTS (
+		     SELECT 1 FROM auth_accounts a
+		     WHERE a.id = ?1 AND a.adult_at IS NOT NULL
+		   )
+		   AND EXISTS (
+		     SELECT 1 FROM ai_permissions p
+		     WHERE p.account_id = ?1
+		       AND p.kind = ?5
+		       AND p.state = 'granted'
+		       AND p.notice_version = ?11
+		   )
+		   AND (SELECT COUNT(*) FROM ai_actions
+		        WHERE account_id = ?1 AND ${inPeriod} AND ${COUNTS}) < ?7
+		   AND (SELECT COUNT(*) FROM ai_actions
+		        WHERE account_id = ?1 AND ${inPeriod} AND ${GIVEN_BACK}) < ?7
+		   AND (SELECT COUNT(*) FROM ai_actions
+		        WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) < ?8
+		   AND (SELECT COUNT(*) FROM ai_actions
+		        WHERE account_id = ?1 AND created_at > ?3 - ?9) < ?10`,
+	)
+		.bind(
+			accountId,
+			win.key,
+			now,
+			id,
+			kind,
+			now + aiTiming.totalMs + LEASE_MARGIN_MS,
+			win.limit,
+			MAX_IN_FLIGHT,
+			BURST_WINDOW_MS,
+			BURST_MAX,
+			AI_NOTICE_VERSION[kind],
+			PERIOD_GRACE_MS,
+			...periodBindings,
+			...planBindings,
+		)
+		.run();
+	if ((inserted.meta.changes ?? 0) === 1)
+		return { ok: true, id, account, plan };
+
+	const after = await entitlementSnapshot(env, accountId);
+	const afterAccount: EntitlementAccount = after.entitlement
+		? { entitlement: after.entitlement }
+		: null;
+	if (!hasFeature(afterAccount, AI_FEATURE[kind]))
+		return { ok: false, refused: "plus_required" };
+	const afterPlan = planSnapshot(afterAccount).plan;
+	if (
+		afterPlan !== plan ||
+		(afterPlan !== DEFAULT_PLAN && after.periodEnd !== snapshot.periodEnd)
+	)
+		return { ok: false, retry: after };
+
+	const gateRefusal = await checkAgeAndPermission(env, accountId, kind);
+	if (gateRefusal) return { ok: false, refused: gateRefusal };
+
 	// Pending work can still succeed. Only actual refunds justify telling
 	// the reader to wait for the next period.
-	const inPeriod =
+	const diagPeriod =
 		win.period === "day"
 			? "created_at >= ?2 AND created_at < ?4"
 			: "period_key = ?2";
 	const counts = await env.DB.prepare(
-		`SELECT COUNT(*) FILTER (WHERE ${inPeriod} AND ${COUNTS}) AS used,
-		        COUNT(*) FILTER (WHERE ${inPeriod} AND state = 'refunded') AS refunded,
-		        COUNT(*) FILTER (WHERE ${inPeriod} AND ${GIVEN_BACK}) AS given_back,
+		`SELECT COUNT(*) FILTER (WHERE ${diagPeriod} AND ${COUNTS}) AS used,
+		        COUNT(*) FILTER (WHERE ${diagPeriod} AND state = 'refunded') AS refunded,
+		        COUNT(*) FILTER (WHERE ${diagPeriod} AND ${GIVEN_BACK}) AS given_back,
 		        COUNT(*) FILTER (WHERE state = 'pending' AND lease_until > ?3) AS running
 		 FROM ai_actions WHERE account_id = ?1`,
 	)
@@ -612,15 +671,28 @@ async function reserveAction(
 			running: number;
 		}>();
 	if ((counts?.used ?? 0) >= win.limit)
-		return { refused: "ai_limit_reached", outcome: "quota_exceeded" };
+		return {
+			ok: false,
+			refused: "ai_limit_reached",
+			outcome: "quota_exceeded",
+		};
 	if ((counts?.refunded ?? 0) >= win.limit)
-		return { refused: "ai_failure_limit", outcome: "quota_exceeded" };
+		return {
+			ok: false,
+			refused: "ai_failure_limit",
+			outcome: "quota_exceeded",
+			resetsAt: win.resetsAt,
+		};
 	if (
 		(counts?.given_back ?? 0) >= win.limit ||
 		(counts?.running ?? 0) >= MAX_IN_FLIGHT
 	)
-		return { refused: "too_many_in_flight", outcome: "too_many_in_flight" };
-	return { refused: "rate_limited", outcome: "rate_limited" };
+		return {
+			ok: false,
+			refused: "too_many_in_flight",
+			outcome: "too_many_in_flight",
+		};
+	return { ok: false, refused: "rate_limited", outcome: "rate_limited" };
 }
 
 /** An action that is settled once: used, or given back. */
@@ -740,32 +812,43 @@ async function runTask<Answer>(
 	reader: AbortSignal,
 	task: Task<Answer>,
 ): Promise<Response> {
-	// Admission may have waited on the limiter or the request body. No further
-	// reads between this snapshot and taking a slot.
+	// Admission may have waited on the limiter or the request body. Plan rights, age,
+	// permission and slot are verified together inside `reserveAction`'s single INSERT.
 	const accountId = signedIn.account.id;
-	const { entitlement, periodEnd, now } = await entitlementSnapshot(
-		env,
-		accountId,
-	);
-	const account = entitlement ? { entitlement } : null;
-	if (!hasFeature(account, AI_FEATURE[task.kind]))
-		return refuse("plus_required");
-	const gateRefusal = await checkAgeAndPermission(env, accountId, task.kind);
-	if (gateRefusal) return refuse(gateRefusal);
-	const plan = planSnapshot(account).plan;
+	let snapshot = await entitlementSnapshot(env, accountId);
+	let reserved: Extract<ReserveResult, { ok: true }> | null = null;
+	for (let tries = 0; tries < 3; tries++) {
+		const account: EntitlementAccount = snapshot.entitlement
+			? { entitlement: snapshot.entitlement }
+			: null;
+		if (!hasFeature(account, AI_FEATURE[task.kind]))
+			return refuse("plus_required");
+		const attempt = await reserveAction(env, accountId, snapshot, task.kind);
+		if (attempt.ok) {
+			reserved = attempt;
+			break;
+		}
+		if ("retry" in attempt) {
+			snapshot = attempt.retry;
+			continue;
+		}
+		if (attempt.outcome)
+			events.capture("ai_action", {
+				kind: task.kind,
+				plan: planSnapshot(account).plan,
+				outcome: attempt.outcome,
+			});
+		if (attempt.refused === "ai_failure_limit")
+			return json(AI_ERRORS[attempt.refused], {
+				error: attempt.refused,
+				resetsAt: attempt.resetsAt ?? null,
+			});
+		return refuse(attempt.refused);
+	}
+	if (!reserved) return refuse("rate_limited");
+	const { account, plan } = reserved;
 	const capture = (outcome: AiOutcome) =>
 		events.capture("ai_action", { kind: task.kind, plan, outcome });
-	const win = windowFor(periodEnd, account, now);
-	const reserved = await reserveAction(env, accountId, win, task.kind, now);
-	if ("refused" in reserved) {
-		capture(reserved.outcome);
-		if (reserved.refused === "ai_failure_limit")
-			return json(AI_ERRORS[reserved.refused], {
-				error: reserved.refused,
-				resetsAt: win.resetsAt,
-			});
-		return refuse(reserved.refused);
-	}
 
 	const action = heldAction(env, reserved.id);
 	const cap = budgetCap(env);
