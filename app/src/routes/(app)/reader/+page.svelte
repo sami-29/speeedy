@@ -71,6 +71,7 @@ import { startSurveys } from "#lib/surveys/instance.ts";
 import { libraryChanged } from "#lib/sync/changes.ts";
 import { onSync, takeMove } from "#lib/sync/events.ts";
 import { fetchDocument, pullSync } from "#lib/sync/instance.ts";
+import { type StartSaving, voiceCache } from "#lib/voice/audio-cache.ts";
 import { goto, replaceState } from "$app/navigation";
 import { navigating, page } from "$app/state";
 
@@ -173,6 +174,8 @@ let session = $state.raw<{
 	practice?: PracticeHandoff["practice"];
 	/** The language tag the text is read in, `und` when unknown. */
 	language: string;
+	/** Saves the voice's audio as this text's: see `voiceCache.opening`. */
+	saveAudio: StartSaving;
 }>();
 
 /** Reading starts from the Position the Library holds, unless that was the end. */
@@ -242,6 +245,7 @@ function show(
 	title: string | null,
 	source: DocumentSource,
 	language: string,
+	saveAudio: StartSaving,
 	place?:
 		| { id: string; contentHash: string; practice?: Practice }
 		| Pick<PracticeHandoff, "practice">,
@@ -282,11 +286,13 @@ function show(
 		void pullSync();
 	}
 	failed = false;
+	saveAudio();
 	const chapters = chapterList(document);
 	session = {
 		title,
 		source,
 		language,
+		saveAudio,
 		document,
 		chapters,
 		practice: place?.practice,
@@ -382,6 +388,7 @@ async function keepAndShow(
 	built: Built,
 	shared?: Shared,
 ): Promise<PastedPlace> {
+	const saveAudio = await voiceCache.opening();
 	try {
 		await recoverPositions();
 		const store = library();
@@ -413,6 +420,7 @@ async function keepAndShow(
 			meta.title,
 			meta.source,
 			effectiveLanguage(meta),
+			saveAudio,
 			kept,
 			startAt,
 			meta.positionChangedAt,
@@ -422,7 +430,14 @@ async function keepAndShow(
 		// The Library is out of reach (private window, storage blocked): read without keeping.
 		// A speed the reader sets lasts for this visit.
 		followText(null);
-		show(built, parsed.document, parsed.title, from, parsed.language);
+		show(
+			built,
+			parsed.document,
+			parsed.title,
+			from,
+			parsed.language,
+			saveAudio,
+		);
 		return null;
 	}
 }
@@ -434,6 +449,8 @@ type Earlier = Visit & {
 	title: string | null;
 	source: DocumentSource;
 	language: string;
+	/** It was opened before the paste, so a clear since then still ends its saving. */
+	saveAudio: StartSaving;
 	/** Where the reader was when the paste replaced it, and when. */
 	position: Position | undefined;
 	at: number;
@@ -524,6 +541,7 @@ async function openPasted(text: string) {
 		title: current.title,
 		source: current.source,
 		language: current.language,
+		saveAudio: current.saveAudio,
 		position: engine.position,
 		at: Date.now(),
 		visitWpm,
@@ -575,6 +593,7 @@ async function undoLastPaste() {
 		earlier.title,
 		earlier.source,
 		earlier.language,
+		earlier.saveAudio,
 		kept,
 		earlier.position,
 		earlier.at,
@@ -596,6 +615,9 @@ async function restore(practice?: Practice) {
 		const store = library();
 		const id = await store.currentId();
 		if (!id || session) return;
+		// Before the text is read: one read first could be removed, and the audio cleared, in
+		// another tab without this page noticing.
+		const saveAudio = await voiceCache.opening();
 		let loaded = await store.load(id);
 		const held = loaded ? null : await store.get(id);
 		if (!loaded && held?.awaitingText) {
@@ -627,6 +649,7 @@ async function restore(practice?: Practice) {
 			meta.title,
 			meta.source,
 			effectiveLanguage(meta),
+			saveAudio,
 			{ id, contentHash: meta.contentHash, practice },
 			startAt,
 			meta.positionChangedAt,
@@ -697,10 +720,16 @@ onMount(() => {
 		if (hints) urlHints = hints;
 		textWpm = null;
 		opening = true;
-		void loader.build(document, { language }, settings).then((built) => {
+		void Promise.all([
+			loader.build(document, { language }, settings),
+			voiceCache.opening(),
+		]).then(([built, saveAudio]) => {
 			opening = false;
 			if (gone) return;
-			if (built) show(built, document, title, source, language, { practice });
+			if (built)
+				show(built, document, title, source, language, saveAudio, {
+					practice,
+				});
 			else toLibrary(BUILD_FAILED);
 		});
 		return;

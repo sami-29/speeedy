@@ -31,7 +31,7 @@ const kinds: [string, (cap: number) => AudioCache][] = [
 
 /** A cache on a page where Listen has opened a text. */
 async function listening(cache: AudioCache) {
-	await cache.startSaving();
+	(await cache.opening())();
 	return cache;
 }
 
@@ -134,7 +134,7 @@ describe.each(handKinds)("Clearing the voice's audio (%s)", (_, make) => {
 	it("drops a sentence asked before the clear, however late its save lands", async () => {
 		const time = handClock();
 		const cache = make(time);
-		await cache.startSaving();
+		(await cache.opening())();
 		await cache.clear();
 		time.advance(24 * 60 * 60 * 1000);
 		await cache.saver()("late", clip(400));
@@ -142,10 +142,10 @@ describe.each(handKinds)("Clearing the voice's audio (%s)", (_, make) => {
 		expect(await cache.size()).toBe(0);
 	});
 
-	it("saves again once Listen opens a text after the clear", async () => {
+	it("saves again for a text opened after the clear", async () => {
 		const cache = make(handClock());
 		await cache.clear();
-		await cache.startSaving();
+		(await cache.opening())();
 		await cache.saver()("next", clip(400));
 		expect(await cache.get("next")).toBeDefined();
 		expect(await cache.size()).toBe(400);
@@ -155,7 +155,7 @@ describe.each(handKinds)("Clearing the voice's audio (%s)", (_, make) => {
 		const cache = make(handClock());
 		await cache.clear();
 		await cache.clear();
-		await cache.startSaving();
+		(await cache.opening())();
 		await cache.saver()("a", clip(400));
 		await cache.clear();
 		expect(await cache.size()).toBe(0);
@@ -172,7 +172,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const time = handClock();
 		const here = createAudioCache({ name, now: time.now });
 		const other = createAudioCache({ name, now: time.now });
-		await other.startSaving();
+		(await other.opening())();
 		await other.saver()("a", clip(400));
 		expect(await here.get("a")).toBeDefined();
 		await here.clear();
@@ -185,24 +185,24 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const time = handClock();
 		const here = createAudioCache({ name, now: time.now });
 		const other = createAudioCache({ name, now: time.now });
-		await other.startSaving();
+		(await other.opening())();
 		await other.saver()("a", clip(400));
 		await here.clear();
 		await other.saver()("late", clip(400));
 		expect(await here.get("late")).toBeUndefined();
 	});
 
-	it("keeps another tab's Listen from saving after the clear, until it opens a text again", async () => {
+	it("keeps another tab's Listen from saving after the clear, until it opens another text", async () => {
 		const name = fresh();
 		const here = createAudioCache({ name });
 		const other = createAudioCache({ name });
-		await other.startSaving();
+		(await other.opening())();
 		await here.clear();
 		// Still on the text the clear was for, read by a Device Voice now.
 		await other.saver()("one", clip(400));
 		await other.saver()("two", clip(400));
 		expect(await here.size()).toBe(0);
-		await other.startSaving();
+		(await other.opening())();
 		await other.saver()("three", clip(400));
 		expect(await here.get("three")).toBeDefined();
 	});
@@ -211,7 +211,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const name = fresh();
 		await createAudioCache({ name }).clear();
 		const later = createAudioCache({ name });
-		await later.startSaving();
+		(await later.opening())();
 		await later.saver()("a", clip(400));
 		expect(await later.size()).toBe(400);
 	});
@@ -224,7 +224,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 			now: time.now,
 		});
 		await cache.clear();
-		await cache.startSaving();
+		(await cache.opening())();
 		await cache.saver()("a", clip(600));
 		await cache.saver()("b", clip(600));
 		expect(await cache.size()).toBe(600);
@@ -238,7 +238,7 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		const cache = createAudioCache({ name, clearTimeoutMs: 1_000 });
 		await expect(cache.clear()).rejects.toBeDefined();
 		await deleteDB(name);
-		await cache.startSaving();
+		(await cache.opening())();
 		await cache.saver()("a", clip(400));
 		expect(await cache.size()).toBe(400);
 		await expect(cache.clear()).resolves.toBeUndefined();
@@ -282,21 +282,66 @@ describe("Clearing the voice's audio in IndexedDB", () => {
 		expect(await createAudioCache({ name }).get("a")).toBeDefined();
 	});
 
-	it("does not keep a sentence asked before it knew the last clear, when another tab clears meanwhile", async () => {
+	// Ticket 182: leaving Listen and coming back on the same text started saving again.
+	it("never saves again for a text opened before another tab's clear, and does for the next", async () => {
 		const name = fresh();
 		const other = createAudioCache({ name });
-		await other.startSaving();
 		const here = createAudioCache({ name });
-		// Another tab's clear lands before this page has read which clear it is under.
-		const asked = here.saver();
+		const first = await here.opening();
+		first();
+		await here.saver()("before", clip(400));
 		await other.clear();
-		const starting = here.startSaving();
-		const stillStarting = here.saver();
-		await starting;
-		await asked("one", clip(400));
-		await stillStarting("two", clip(400));
+		first();
+		await here.saver()("one", clip(400));
 		expect(await here.size()).toBe(0);
+		const second = await here.opening();
+		second();
+		await here.saver()("two", clip(400));
+		expect(await here.size()).toBe(400);
+		// A paste's Undo goes back to the text from before the clear.
+		first();
 		await here.saver()("three", clip(400));
+		expect(await here.size()).toBe(400);
+	});
+
+	it("saves nothing for a text shown after a clear that came while it was opening", async () => {
+		const name = fresh();
+		const other = createAudioCache({ name });
+		const here = createAudioCache({ name });
+		const begin = await here.opening();
+		await other.clear();
+		begin();
+		await here.saver()("a", clip(400));
+		expect(await here.size()).toBe(0);
+	});
+
+	it("saves nothing when this page clears while the last clear is still being read", async () => {
+		const here = createAudioCache({ name: fresh() });
+		const opening = here.opening();
+		const clearing = here.clear();
+		(await opening)();
+		await clearing;
+		await here.saver()("a", clip(400));
+		expect(await here.size()).toBe(0);
+	});
+
+	it("opens the text without saving when the database does not answer", async () => {
+		const here = createAudioCache({ name: fresh(), openingTimeoutMs: 20 });
+		vi.spyOn(indexedDB, "open").mockImplementation(
+			() => new IDBOpenDBRequest(),
+		);
+		(await here.opening())();
+		// Dropped at once: a save that went to the database would never come back.
+		await expect(here.saver()("a", clip(400))).resolves.toBeUndefined();
+	});
+
+	it("does not keep a sentence asked before any text was shown", async () => {
+		const here = createAudioCache({ name: fresh() });
+		const asked = here.saver();
+		(await here.opening())();
+		await asked("one", clip(400));
+		expect(await here.size()).toBe(0);
+		await here.saver()("two", clip(400));
 		expect(await here.size()).toBe(400);
 	});
 });

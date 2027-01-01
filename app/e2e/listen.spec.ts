@@ -539,6 +539,109 @@ test("with no browser voice, a saved Server Voice plays once Plus is known", asy
 	expect(requests[0]).toMatch(/^The quick/);
 });
 
+/** The saved voice audio, as another tab sees it: `clear` empties it as its sign-out does. */
+const voiceAudio = (tab: Page, clear = false) =>
+	tab.evaluate(
+		(clear) =>
+			new Promise<number>((resolve, reject) => {
+				const open = indexedDB.open("speeedy-voice-audio", 1);
+				open.onerror = () => reject(open.error);
+				open.onsuccess = () => {
+					const db = open.result;
+					const tx = db.transaction(["clips", "meta"], "readwrite");
+					const clips = tx.objectStore("clips");
+					const meta = tx.objectStore("meta");
+					if (clear) {
+						clips.clear();
+						meta.clear();
+						const generation = crypto.randomUUID();
+						meta.put({ key: "\u0000cleared", bytes: 0, used: 1, generation });
+					}
+					const count = clips.count();
+					tx.onerror = () => reject(tx.error);
+					tx.oncomplete = () => {
+						db.close();
+						resolve(count.result);
+					};
+				};
+			}),
+		clear,
+	);
+
+// Ticket 182: coming back to Listen on the same text used to start saving again.
+test("a text open when another tab clears the saved audio never saves again, and the next does", async ({
+	page,
+	context,
+}) => {
+	await stubSpeech(page, { missing: true });
+	await page.addInitScript(() => {
+		localStorage.setItem("speeedy.server-voices", "true");
+		localStorage.setItem(
+			"speeedy.listen",
+			JSON.stringify({ rate: 1, voices: { en: "speeedy:server/af_heart" } }),
+		);
+	});
+	await page.route("**/api/plan", (route) =>
+		route.fulfill({
+			json: planSnapshot({ entitlement: { plan: "plus", status: "active" } }),
+		}),
+	);
+	await page.route("**/api/voice/usage", (route) =>
+		route.fulfill({
+			json: {
+				usedSeconds: 0,
+				limitSeconds: 72000,
+				periodKey: "sub:1796256000000",
+				account: "acc_a",
+			},
+		}),
+	);
+	await page.route("**/api/voice/warm", (route) =>
+		route.fulfill({ status: 204 }),
+	);
+	let requests = 0;
+	await page.route("**/api/voice/speak", (route) => {
+		requests++;
+		const { text } = route.request().postDataJSON() as { text: string };
+		const timings = [...text.matchAll(/\S+/g)].map((match, index) => [
+			match.index,
+			index * 0.3,
+			(index + 1) * 0.3,
+		]);
+		return route.fulfill({
+			path: "static/sample-audio/welcome.af_heart.m4a",
+			contentType: "audio/mp4",
+			headers: { "x-word-timings": JSON.stringify(timings) },
+		});
+	});
+	const play = page.getByRole("button", { name: "Play", exact: true });
+	const otherTab = await context.newPage();
+	await otherTab.goto("/support");
+
+	await openListen(page, ENGLISH);
+	await play.click();
+	await expect.poll(() => voiceAudio(otherTab)).toBeGreaterThan(1);
+	await page.getByRole("button", { name: "Pause" }).click();
+	expect(await voiceAudio(otherTab, true)).toBe(0);
+
+	await modeButton(page, "RSVP").click();
+	await expect(pane(page)).toHaveCount(0);
+	await modeButton(page, "Listen").click();
+	await expect(pane(page)).toBeVisible();
+	const before = requests;
+	await play.click();
+	await expect.poll(() => requests).toBeGreaterThan(before);
+	// Long enough for the sentence to have been saved, which the first play did well within.
+	await page.waitForTimeout(1_500);
+	expect(await voiceAudio(otherTab)).toBe(0);
+
+	await page.getByRole("button", { name: "New text" }).click();
+	await expect(page).toHaveURL(/\/library$/);
+	await openListen(page, `${ENGLISH} This is another text.`);
+	await play.click();
+	await expect.poll(() => voiceAudio(otherTab)).toBeGreaterThan(0);
+});
+
 // Security L2 and L3: a sign-in change in another tab stops Listen, and the next Account's text
 // waits for its own consent.
 test("a sign-in change stops Listen, and the next Account is asked before its text is sent", async ({

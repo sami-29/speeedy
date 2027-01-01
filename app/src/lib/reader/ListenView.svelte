@@ -249,9 +249,6 @@ function scheduleRefresh() {
 }
 
 onMount(() => {
-	// Saved audio follows the last clear from this text on. A Listen open when the synced
-	// Library was removed saves nothing more of it (security L1).
-	void voiceCache.startSaving();
 	if (sample || code !== "en") return;
 	let asked = 0;
 	const readServerPlan = () => {
