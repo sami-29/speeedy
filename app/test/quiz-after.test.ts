@@ -134,12 +134,14 @@ describe("suggestSpeed", () => {
 	});
 
 	it("offers nothing when rounding leaves the speed unchanged", () => {
-		// 100 is the slowest speed there is.
-		expect(ask(0, 5, 100)).toBeUndefined();
+		expect(ask(0, 5, 50)).toBeUndefined();
+		expect(ask(5, 5, 50)).toBeUndefined();
 	});
 
 	it("never goes under the slowest speed", () => {
-		expect(ask(0, 5, 105)).toEqual({ wpm: 100, direction: "slower" }); // 94.5
+		expect(ask(0, 5, 51)).toEqual({ wpm: 50, direction: "slower" }); // 45.9
+		expect(ask(0, 5, 60)).toEqual({ wpm: 50, direction: "slower" }); // 54
+		expect(ask(0, 5, 105)).toEqual({ wpm: 90, direction: "slower" }); // 94.5
 		expect(ask(0, 5, 108)).toEqual({ wpm: 100, direction: "slower" }); // 97.2
 		expect(ask(0, 5, 110)).toEqual({ wpm: 100, direction: "slower" }); // 99
 	});
@@ -228,9 +230,9 @@ describe("quizResult", () => {
 describe("the suggested speed, at every speed", () => {
 	// Slower: 90% of the speed, to the nearest 10, a half going up. 90% of w is 9w/100 tens, and
 	// rounding half up is floor((9w + 50) / 100). Faster: 105% is 21w/200 tens: floor((21w + 100) / 200).
-	it("is 10% less, rounded half up to the step, from 100 to 1,600 words a minute", () => {
-		for (let wpm = 100; wpm <= 1600; wpm++) {
-			const want = Math.max(100, Math.floor((9 * wpm + 50) / 100) * 10);
+	it("is 10% less, rounded half up to the step, from 50 to 1,600 words a minute", () => {
+		for (let wpm = 50; wpm <= 1600; wpm++) {
+			const want = Math.max(50, Math.floor((9 * wpm + 50) / 100) * 10);
 			expect(
 				suggestSpeed({ right: 0, counted: 5, wpm, usesWpm: true })?.wpm,
 				`slower from ${wpm}`,
@@ -239,7 +241,7 @@ describe("the suggested speed, at every speed", () => {
 	});
 
 	it("is 5% more, rounded half up to the step, and never above 450", () => {
-		for (let wpm = 100; wpm <= 1600; wpm++) {
+		for (let wpm = 50; wpm <= 1600; wpm++) {
 			const rounded = Math.floor((21 * wpm + 100) / 200) * 10;
 			const want = wpm >= 450 ? undefined : Math.min(450, rounded);
 			const got = suggestSpeed({ right: 5, counted: 5, wpm, usesWpm: true });
