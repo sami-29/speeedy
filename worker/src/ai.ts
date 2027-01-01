@@ -406,6 +406,7 @@ async function usageFor(
 		period: win.period,
 		resetsAt: win.resetsAt,
 		state,
+		accountId,
 		adult: gate.adult,
 		permission: gate.permission,
 		permissionRevision: gate.permissionRevision,
@@ -906,16 +907,21 @@ async function runTask<Answer>(
 				return refuse("ai_budget_paused");
 			}
 			heldBudget = { month, estimate, shared: shareCap !== null };
-			// The last awaited check before each provider call, so a withdrawal confirmed
-			// while the budget was reserved stops the send and releases the unused estimate.
+			// Last awaited check before each provider call: stops a withdrawal confirmed
+			// before this read and releases the unused estimate (a withdrawal arriving
+			// after this read starts the call is accepted, with no lock).
 			const sendRefusal = await checkAgeAndPermission(
 				env,
 				accountId,
 				task.kind,
 			);
 			if (sendRefusal) {
-				heldBudget = null;
-				await adjustBudget(env, month, -estimate, shareCap !== null);
+				try {
+					await adjustBudget(env, month, -estimate, shareCap !== null);
+					heldBudget = null;
+				} catch {
+					// Leave `heldBudget` set so `finally` tries releasing once more.
+				}
 				await action.giveBack(sent);
 				return refuse(sendRefusal);
 			}
@@ -991,13 +997,16 @@ async function runTask<Answer>(
 		capture("bad_answer");
 		return refuse("ai_failed");
 	} finally {
-		if (heldBudget)
+		if (heldBudget) {
+			const releasing = heldBudget;
+			heldBudget = null;
 			await adjustBudget(
 				env,
-				heldBudget.month,
-				-heldBudget.estimate,
-				heldBudget.shared,
+				releasing.month,
+				-releasing.estimate,
+				releasing.shared,
 			).catch(() => {});
+		}
 		if (!action.settled) await action.giveBack(sent).catch(() => {});
 	}
 }
@@ -1131,6 +1140,7 @@ async function setPermission(request: Request, env: AiEnv): Promise<Response> {
 				kind?: unknown;
 				state?: unknown;
 				noticeVersion?: unknown;
+				accountId?: unknown;
 				revision?: unknown;
 				adult?: unknown;
 		  }
@@ -1180,18 +1190,23 @@ async function setPermission(request: Request, env: AiEnv): Promise<Response> {
 	if (state !== "granted") return refuse("bad_request");
 	const kind = AI_KINDS.find((each) => each === body?.kind);
 	const noticeVersion = body?.noticeVersion;
+	const targetAccountId = body?.accountId;
 	const revision = body?.revision;
 	const adult = body?.adult;
 	if (
 		!kind ||
 		typeof noticeVersion !== "string" ||
 		noticeVersion !== AI_NOTICE_VERSION[kind] ||
+		typeof targetAccountId !== "string" ||
+		targetAccountId.length === 0 ||
 		typeof revision !== "number" ||
 		!Number.isSafeInteger(revision) ||
 		revision < 0 ||
 		(adult !== undefined && typeof adult !== "boolean")
 	)
 		return refuse("bad_request");
+	// Reject a notice opened under a different Account before touching adult_at or ai_permissions.
+	if (targetAccountId !== accountId) return refuse("ai_permission_stale");
 	if (adult !== true) {
 		const row = await env.DB.prepare(
 			"SELECT adult_at FROM auth_accounts WHERE id = ?1",

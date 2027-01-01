@@ -74,6 +74,7 @@ function readUsage(body: unknown): AiUsage | undefined {
 		period,
 		resetsAt,
 		state,
+		accountId,
 		adult,
 		permission,
 		permissionRevision,
@@ -82,6 +83,7 @@ function readUsage(body: unknown): AiUsage | undefined {
 	if (!AI_PERIODS.includes(period as AiPeriod)) return undefined;
 	if (resetsAt !== null && !count(resetsAt)) return undefined;
 	if (!STATES.includes(state as AiState)) return undefined;
+	if (typeof accountId !== "string" || accountId.length === 0) return undefined;
 	if (typeof adult !== "boolean" || typeof permission !== "boolean")
 		return undefined;
 	if (!count(permissionRevision) || !Number.isSafeInteger(permissionRevision))
@@ -92,6 +94,7 @@ function readUsage(body: unknown): AiUsage | undefined {
 		period: period as AiPeriod,
 		resetsAt,
 		state: state as AiState,
+		accountId,
 		adult,
 		permission,
 		permissionRevision,
@@ -194,7 +197,7 @@ export function readAiUsage(
 /** Records per-Account, per-feature permission on the server (and optionally 18+ confirmation). */
 export async function grantAiPermission(
 	kind: AiKind,
-	options: { revision: number; adult?: boolean },
+	options: { accountId: string; revision: number; adult?: boolean },
 	fetcher: typeof fetch = fetch,
 	signal?: AbortSignal,
 ): Promise<Outcome<number>> {
@@ -203,6 +206,7 @@ export async function grantAiPermission(
 				kind,
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION[kind],
+				accountId: options.accountId,
 				revision: options.revision,
 				adult: true,
 			}
@@ -210,6 +214,7 @@ export async function grantAiPermission(
 				kind,
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION[kind],
+				accountId: options.accountId,
 				revision: options.revision,
 			};
 	const result = await ask(

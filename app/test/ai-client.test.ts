@@ -28,6 +28,7 @@ const usage: AiUsage = {
 	period: "month",
 	resetsAt: 1_767_225_600_000,
 	state: "on",
+	accountId: "acc-1",
 	adult: true,
 	permission: true,
 	permissionRevision: 1,
@@ -38,6 +39,7 @@ const dailyUsage: AiUsage = {
 	period: "day",
 	resetsAt: Date.UTC(2026, 11, 10, 0, 0, 0),
 	state: "on",
+	accountId: "acc-1",
 	adult: true,
 	permission: true,
 	permissionRevision: 1,
@@ -312,15 +314,18 @@ describe("reading usage", () => {
 		expect(
 			await readAiUsage(fetcher(200, { ...usage, permissionRevision: -1 })),
 		).toEqual({ ok: false, error: "unknown" });
+		expect(
+			await readAiUsage(fetcher(200, { ...usage, accountId: "" })),
+		).toEqual({ ok: false, error: "unknown" });
 	});
 });
 
 describe("granting and withdrawing AI permission on the server (ticket 160)", () => {
-	it("sends kind, state, current notice version, revision and optional adult tick when granting", async () => {
+	it("sends kind, state, current notice version, accountId, revision and optional adult tick when granting", async () => {
 		const calls: Call[] = [];
 		const result = await grantAiPermission(
 			"quiz",
-			{ revision: 0, adult: true },
+			{ accountId: "acc-1", revision: 0, adult: true },
 			fetcher(200, { ok: true, revision: 1 }, calls),
 		);
 		expect(result).toEqual({ ok: true, value: 1 });
@@ -329,15 +334,16 @@ describe("granting and withdrawing AI permission on the server (ticket 160)", ()
 			kind: "quiz",
 			state: "granted",
 			noticeVersion: AI_NOTICE_VERSION.quiz,
+			accountId: "acc-1",
 			revision: 0,
 			adult: true,
 		});
 	});
 
-	it("returns ai_permission_stale when the server rejects a stale revision", async () => {
+	it("returns ai_permission_stale when the server rejects a stale revision or mismatched Account", async () => {
 		const result = await grantAiPermission(
 			"quiz",
-			{ revision: 1 },
+			{ accountId: "acc-1", revision: 1 },
 			fetcher(409, { error: "ai_permission_stale" }),
 		);
 		expect(result).toEqual({ ok: false, error: "ai_permission_stale" });

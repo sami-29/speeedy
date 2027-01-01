@@ -184,6 +184,11 @@ async function make(held = holdsFocus()) {
 		) {
 			const fresh = await readAiUsage(fetch, undefined, kind);
 			if (mine !== attempt) return;
+			if (!fresh.ok && fresh.error === "signed_out") {
+				if (quiz) stage = "teaser";
+				else await stop("signed_out", "begin", heldNow);
+				return;
+			}
 			if (fresh.ok) {
 				usage = fresh.value;
 			} else if (usage) {
@@ -233,6 +238,7 @@ async function allow() {
 	const res = await grantAiPermission(
 		kind,
 		{
+			accountId: usage.accountId,
 			revision: usage.permissionRevision,
 			...(needsAdult ? { adult: true } : {}),
 		},

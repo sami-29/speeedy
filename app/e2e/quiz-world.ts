@@ -44,10 +44,12 @@ export const usageOf = (
 	state: AiState = "on",
 	limit = 300,
 	{
+		accountId = "acc-a",
 		adult = true,
 		permission = false,
 		permissionRevision = permission ? 1 : 0,
 	}: {
+		accountId?: string;
 		adult?: boolean;
 		permission?: boolean;
 		permissionRevision?: number;
@@ -58,6 +60,7 @@ export const usageOf = (
 	period: "month",
 	resetsAt: RESETS,
 	state,
+	accountId,
 	adult,
 	permission,
 	permissionRevision,
@@ -67,10 +70,12 @@ export const dailyUsageOf = (
 	state: AiState = "on",
 	limit = 3,
 	{
+		accountId = "acc-a",
 		adult = true,
 		permission = false,
 		permissionRevision = permission ? 1 : 0,
 	}: {
+		accountId?: string;
 		adult?: boolean;
 		permission?: boolean;
 		permissionRevision?: number;
@@ -81,6 +86,7 @@ export const dailyUsageOf = (
 	period: "day",
 	resetsAt: DAY_RESETS,
 	state,
+	accountId,
 	adult,
 	permission,
 	permissionRevision,
@@ -117,12 +123,15 @@ export type PermissionCall = {
 	kind?: AiKind | "all";
 	state: "granted" | "withdrawn";
 	noticeVersion?: string;
+	accountId?: string;
 	revision?: number;
 	adult?: boolean;
 };
 export type World = {
 	plan: "plus" | "free" | "down";
 	usage: AiUsage | "signed_out" | "down";
+	/** The Account currently signed in to the fake Worker. */
+	accountId: string;
 	/** Per-kind permission state held by the fake Worker. */
 	permissions: Record<AiKind, boolean>;
 	/** Monotonic revision per kind held by the fake Worker. */
@@ -219,12 +228,17 @@ export async function standIn(
 		initialUsage && typeof initialUsage === "object"
 			? initialUsage.adult
 			: true;
+	const startAccountId =
+		initialUsage && typeof initialUsage === "object"
+			? initialUsage.accountId
+			: "acc-a";
 	const startPermissions = {
 		...(start.permissions ?? { quiz: startPerm, reminder: startPerm }),
 	};
 	const world: World = {
 		plan: "plus",
 		usage: usageOf(14),
+		accountId: startAccountId,
 		adult: startAdult,
 		quiz: (body) => [200, quizFrom(body.passage, usageOf(15))],
 		...start,
@@ -269,6 +283,7 @@ export async function standIn(
 			contentType: "application/json",
 			body: JSON.stringify({
 				...world.usage,
+				accountId: world.accountId,
 				adult: world.adult,
 				permission: world.permissions[kind] ?? false,
 				permissionRevision: world.permissionRevisions[kind] ?? 0,
@@ -299,6 +314,13 @@ export async function standIn(
 				status: 200,
 				contentType: "application/json",
 				body: JSON.stringify({ ok: true, state: "withdrawn" }),
+			});
+		}
+		if (body.accountId !== world.accountId) {
+			return route.fulfill({
+				status: 409,
+				contentType: "application/json",
+				body: JSON.stringify({ error: "ai_permission_stale" }),
 			});
 		}
 		if (body.adult) world.adult = true;

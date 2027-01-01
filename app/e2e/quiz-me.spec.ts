@@ -113,6 +113,7 @@ test.describe("Quiz me", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId: "acc-a",
 				revision: 0,
 			},
 		]);
@@ -259,6 +260,7 @@ test.describe("Quiz me", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId: "acc-a",
 				revision: 0,
 			},
 		]);
@@ -350,6 +352,7 @@ test.describe("Quiz me", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId: "acc-a",
 				revision: 0,
 				adult: true,
 			},
@@ -441,13 +444,74 @@ test.describe("Quiz me", () => {
 			// Asking again now sends the reloaded revision (2) and succeeds.
 			await inPanel(tabA, "Send it and make the quiz").click();
 			await expect(tabA.getByTestId("quiz-question")).toHaveCount(5);
-			expect(a.seen.permissions[1]).toMatchObject({ revision: 2 });
+			expect(a.seen.permissions[1]).toMatchObject({
+				accountId: "acc-a",
+				revision: 2,
+			});
 			expect(a.seen.quiz).toHaveLength(1);
 			// Tab B's standIn stayed unused (kept open to confirm no stray send).
 			expect(b.seen.quiz).toHaveLength(0);
 		} finally {
 			await context.close();
 		}
+	});
+
+	test("refuses a notice opened under Account A after switching to Account B at the same revision, reloads for B, and blocks sends without B's permission", async ({
+		page,
+	}) => {
+		const { world, seen } = await standIn(page, {
+			accountId: "acc-a",
+			permissions: { quiz: false, reminder: false },
+			permissionRevisions: { quiz: 2, reminder: 0 },
+		});
+		await openQuiz(page);
+		await expect(page.getByTestId("quiz-notice")).toBeVisible();
+
+		// Another tab switches the browser session to Account B, which also sits at revision 2.
+		world.accountId = "acc-b";
+		world.permissions.quiz = false;
+		world.permissionRevisions.quiz = 2;
+
+		await inPanel(page, "Send it and make the quiz").click();
+		await expect(page.getByTestId("quiz-notice")).toBeVisible();
+		await expect(page.getByTestId("quiz-notice").getByRole("alert")).toHaveText(
+			"Your AI permission changed elsewhere. Check the notice and try again.",
+		);
+		expect(seen.quiz).toHaveLength(0);
+		expect(world.permissions.quiz).toBe(false);
+		expect(seen.permissions[0]).toMatchObject({
+			accountId: "acc-a",
+			revision: 2,
+		});
+
+		// Confirming on the reloaded notice now grants for Account B and makes the quiz.
+		await inPanel(page, "Send it and make the quiz").click();
+		await expect(page.getByTestId("quiz-question")).toHaveCount(5);
+		expect(seen.permissions[1]).toMatchObject({
+			accountId: "acc-b",
+			revision: 2,
+		});
+		expect(seen.quiz).toHaveLength(1);
+
+		// A panel opened when B is permitted still refuses to send if switched to unpermitted C.
+		await page.keyboard.press("Escape");
+		await check(page).click();
+		await choice(page, "Quiz me").click();
+		await expect(inPanel(page, "Make a quiz")).toBeVisible();
+		world.accountId = "acc-c";
+		world.permissions.quiz = false;
+		world.permissionRevisions.quiz = 0;
+
+		await inPanel(page, "Make a quiz").click();
+		await expect(page.getByTestId("quiz-notice")).toBeVisible();
+		expect(world.permissions.quiz).toBe(false);
+		// The reloaded notice is bound to Account C, so confirming now sends acc-c / rev 0.
+		await inPanel(page, "Send it and make the quiz").click();
+		await expect(page.getByTestId("quiz-question")).toHaveCount(5);
+		expect(seen.permissions.at(-1)).toMatchObject({
+			accountId: "acc-c",
+			revision: 0,
+		});
 	});
 
 	test("Hide AI hides controls immediately, reports a failed withdrawal, and keeps retry after reload", async ({

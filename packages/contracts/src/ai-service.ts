@@ -109,6 +109,8 @@ export type AiUsage = {
 	/** When the period's actions come back (epoch ms), or null when no date is known. */
 	resetsAt: number | null;
 	state: AiState;
+	/** The signed-in Account this usage and permission state belongs to. */
+	accountId: string;
 	/** Whether this Account has confirmed 18 or older. */
 	adult: boolean;
 	/** Whether this Account has granted permission for the current notice version. */

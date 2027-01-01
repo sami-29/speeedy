@@ -200,7 +200,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("ticket 160: Doubleword only for Quiz me", () => {
 	it("removes Inceptron from AI_HOSTS and routes Quiz me to Doubleword only", async () => {
 		expect(AI_HOSTS).toEqual(["doubleword"]);
-		const { cookie } = await makeAccount("host-only@example.com");
+		const { cookie, accountId } = await makeAccount("host-only@example.com");
 		const grant = await call(AI_PERMISSION_PATH, {
 			method: "POST",
 			cookie,
@@ -209,6 +209,7 @@ describe("ticket 160: Doubleword only for Quiz me", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId,
 				revision: 0,
 			}),
 		});
@@ -386,6 +387,7 @@ describe("ticket 160: 18+ age check on Account creation and AI", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId,
 				revision: 1,
 			}),
 		});
@@ -401,6 +403,7 @@ describe("ticket 160: 18+ age check on Account creation and AI", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId,
 				revision: 1,
 				adult: true,
 			}),
@@ -432,6 +435,7 @@ describe("ticket 160: 18+ age check on Account creation and AI", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId,
 				revision: 0,
 			}),
 		});
@@ -484,6 +488,7 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 		state: "granted" | "withdrawn",
 		DB = env.DB,
 		revision = 0,
+		accountId?: string,
 	) {
 		return call(AI_PERMISSION_PATH, {
 			method: "POST",
@@ -495,6 +500,7 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 							kind: "quiz",
 							state,
 							noticeVersion: AI_NOTICE_VERSION.quiz,
+							accountId,
 							revision,
 						}
 					: { kind: "quiz", state },
@@ -529,30 +535,38 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 	}
 
 	it("keeps a withdrawal when an earlier duplicate grant finishes late", async () => {
-		const { cookie } = await makeAccount("duplicate@example.test");
-		const first = await permission(cookie, "granted", env.DB, 0);
+		const { cookie, accountId } = await makeAccount("duplicate@example.test");
+		const first = await permission(cookie, "granted", env.DB, 0, accountId);
 		expect(first.status).toBe(200);
 		expect(await first.json()).toMatchObject({ revision: 1 });
 		const withdrawal = duringBatch(cookie, "before");
-		const late = await permission(cookie, "granted", withdrawal.DB, 1);
+		const late = await permission(
+			cookie,
+			"granted",
+			withdrawal.DB,
+			1,
+			accountId,
+		);
 		expect(withdrawal.status()).toBe(200);
 		expect(late.status).toBe(409);
 		expect(await late.json()).toEqual({ error: "ai_permission_stale" });
 		const usage = await call("/api/ai/usage?kind=quiz", { cookie });
 		expect(await usage.json()).toMatchObject({
+			accountId,
 			permission: false,
 			permissionRevision: 2,
 		});
 		// Re-granting with the fresh revision succeeds.
-		const regrant = await permission(cookie, "granted", env.DB, 2);
+		const regrant = await permission(cookie, "granted", env.DB, 2, accountId);
 		expect(regrant.status).toBe(200);
 		expect(await regrant.json()).toMatchObject({ revision: 3 });
 	});
 
 	it("rejects a stale first grant when no row existed yet and a withdrawal or another tab got there first", async () => {
-		const { cookie } = await makeAccount("first-race@example.test");
+		const { cookie, accountId } = await makeAccount("first-race@example.test");
 		const before = await call("/api/ai/usage?kind=quiz", { cookie });
 		expect(await before.json()).toMatchObject({
+			accountId,
 			permission: false,
 			permissionRevision: 0,
 		});
@@ -565,11 +579,12 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 		});
 		expect(hide.status).toBe(200);
 		// Tab A's in-flight first grant (revision 0) is rejected atomically.
-		const lateFirst = await permission(cookie, "granted", env.DB, 0);
+		const lateFirst = await permission(cookie, "granted", env.DB, 0, accountId);
 		expect(lateFirst.status).toBe(409);
 		expect(await lateFirst.json()).toEqual({ error: "ai_permission_stale" });
 		const after = await call("/api/ai/usage?kind=quiz", { cookie });
 		expect(await after.json()).toMatchObject({
+			accountId,
 			permission: false,
 			permissionRevision: 1,
 		});
@@ -589,6 +604,7 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId: legacyId,
 				revision: 0,
 				adult: true,
 			}),
@@ -600,7 +616,7 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 				.first("adult_at"),
 		).toBeNull();
 
-		// Missing or invalid revision on grant is a 400 bad_request.
+		// Missing or invalid revision or accountId on grant is a 400 bad_request.
 		const missingRev = await call(AI_PERMISSION_PATH, {
 			method: "POST",
 			cookie,
@@ -609,9 +625,125 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId,
 			}),
 		});
 		expect(missingRev.status).toBe(400);
+		const missingAccount = await call(AI_PERMISSION_PATH, {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				kind: "quiz",
+				state: "granted",
+				noticeVersion: AI_NOTICE_VERSION.quiz,
+				revision: 1,
+			}),
+		});
+		expect(missingAccount.status).toBe(400);
+	});
+
+	it("binds grants to the Account shown on the notice, refusing a switch to Account B at revision 0 or 2 before writing anything", async () => {
+		const accountA = await makeAccount("switch-a@example.test");
+		const accountB = await makeAccount("switch-b@example.test");
+		// Advance both A and B to revision 2 (granted -> withdrawn).
+		expect(
+			(
+				await permission(
+					accountA.cookie,
+					"granted",
+					env.DB,
+					0,
+					accountA.accountId,
+				)
+			).status,
+		).toBe(200);
+		expect((await permission(accountA.cookie, "withdrawn")).status).toBe(200);
+		expect(
+			(
+				await permission(
+					accountB.cookie,
+					"granted",
+					env.DB,
+					0,
+					accountB.accountId,
+				)
+			).status,
+		).toBe(200);
+		expect((await permission(accountB.cookie, "withdrawn")).status).toBe(200);
+
+		// A notice opened under A at revision 2 cannot grant permission to B even though B is also at revision 2.
+		const mismatchRev2 = await permission(
+			accountB.cookie,
+			"granted",
+			env.DB,
+			2,
+			accountA.accountId,
+		);
+		expect(mismatchRev2.status).toBe(409);
+		expect(await mismatchRev2.json()).toEqual({ error: "ai_permission_stale" });
+		const bUsage = await call("/api/ai/usage?kind=quiz", {
+			cookie: accountB.cookie,
+		});
+		expect(await bUsage.json()).toMatchObject({
+			accountId: accountB.accountId,
+			permission: false,
+			permissionRevision: 2,
+		});
+
+		// Same for a first grant at revision 0 on an unconfirmed legacy Account B: adult_at stays NULL too.
+		const legacyEmail = "switch-legacy-b@example.test";
+		const legacyId = await seedLegacyAccount(legacyEmail, { plus: true });
+		const code = await requestCode(legacyEmail);
+		const signed = await verifySignIn(legacyEmail, code);
+		const legacyCookie = signed.headers.get("set-cookie")?.split(";")[0] ?? "";
+		const mismatchRev0 = await call(AI_PERMISSION_PATH, {
+			method: "POST",
+			cookie: legacyCookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				kind: "quiz",
+				state: "granted",
+				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId: accountA.accountId,
+				revision: 0,
+				adult: true,
+			}),
+		});
+		expect(mismatchRev0.status).toBe(409);
+		expect(await mismatchRev0.json()).toEqual({ error: "ai_permission_stale" });
+		expect(
+			await env.DB.prepare("SELECT adult_at FROM auth_accounts WHERE id = ?1")
+				.bind(legacyId)
+				.first("adult_at"),
+		).toBeNull();
+		expect(
+			await env.DB.prepare("SELECT * FROM ai_permissions WHERE account_id = ?1")
+				.bind(legacyId)
+				.first(),
+		).toBeNull();
+
+		// A quiz request sent under B's session when only A granted permission is refused with 0 sends.
+		expect(
+			(
+				await permission(
+					accountA.cookie,
+					"granted",
+					env.DB,
+					2,
+					accountA.accountId,
+				)
+			).status,
+		).toBe(200);
+		const bQuiz = await call("/api/ai/quiz", {
+			method: "POST",
+			cookie: accountB.cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ passage: PASSAGE, language: "en" }),
+		});
+		expect(bQuiz.status).toBe(403);
+		expect(await bQuiz.json()).toEqual({ error: "ai_consent_required" });
+		expect(chats).toHaveLength(0);
 	});
 
 	it.each([1, 2])(
@@ -620,7 +752,17 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 			const { cookie, accountId } = await makeAccount(
 				`budget-${stopAt}@example.test`,
 			);
-			expect((await permission(cookie, "granted", env.DB, 0)).status).toBe(200);
+			expect(
+				(await permission(cookie, "granted", env.DB, 0, accountId)).status,
+			).toBe(200);
+			// Seed non-zero counters so a double release would drop below the baseline.
+			await env.DB.prepare(
+				`INSERT INTO ai_global_budget (month, used_microdollars, free_used_microdollars)
+				 VALUES ('2027-01', 10000, 10000)
+				 ON CONFLICT (month) DO UPDATE SET
+				   used_microdollars = used_microdollars + 10000,
+				   free_used_microdollars = free_used_microdollars + 10000`,
+			).run();
 			if (stopAt === 2) {
 				network.use(
 					http.post(CHAT, async ({ request }) => {
@@ -655,7 +797,7 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 			expect(result.status).toBe(403);
 			expect(await result.json()).toEqual({ error: "ai_consent_required" });
 
-			// Unused budget estimate was released and the use was given back once.
+			// Unused budget estimate was released exactly once and the use was given back once.
 			const budget = await env.DB.prepare(
 				"SELECT used_microdollars, free_used_microdollars FROM ai_global_budget WHERE month = '2027-01'",
 			).first<{ used_microdollars: number; free_used_microdollars: number }>();
@@ -677,6 +819,97 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 			);
 		},
 	);
+
+	it("retries releasing the unused budget estimate once in finally when the first release write fails, leaving both counters exact", async () => {
+		const { cookie, accountId } = await makeAccount(
+			"release-retry@example.test",
+		);
+		expect(
+			(await permission(cookie, "granted", env.DB, 0, accountId)).status,
+		).toBe(200);
+		// Seed non-zero counters so a double release would underflow below baseline.
+		await env.DB.prepare(
+			`INSERT INTO ai_global_budget (month, used_microdollars, free_used_microdollars)
+			 VALUES ('2027-01', 10000, 10000)
+			 ON CONFLICT (month) DO UPDATE SET
+			   used_microdollars = used_microdollars + 10000,
+			   free_used_microdollars = free_used_microdollars + 10000`,
+		).run();
+		const beforeBudget = await env.DB.prepare(
+			"SELECT used_microdollars, free_used_microdollars FROM ai_global_budget WHERE month = '2027-01'",
+		).first<{ used_microdollars: number; free_used_microdollars: number }>();
+		expect(beforeBudget).not.toBeNull();
+
+		const withdrawal = duringBatch(cookie, "after", 1);
+		let releaseWrites = 0;
+		const flakyDB = new Proxy(withdrawal.DB, {
+			get(target, name) {
+				if (name === "prepare") {
+					return (sql: string) => {
+						const stmt = target.prepare(sql);
+						if (
+							sql.includes("UPDATE ai_global_budget") &&
+							sql.includes("MAX(0,")
+						) {
+							return new Proxy(stmt, {
+								get(sTarget, sName) {
+									if (sName === "bind") {
+										return (...args: unknown[]) => {
+											const bound = sTarget.bind(...args);
+											return new Proxy(bound, {
+												get(bTarget, bName) {
+													if (bName === "run") {
+														return async () => {
+															releaseWrites += 1;
+															if (releaseWrites === 1) {
+																throw new Error("transient D1 write error");
+															}
+															return bTarget.run();
+														};
+													}
+													const v = Reflect.get(bTarget, bName);
+													return typeof v === "function" ? v.bind(bTarget) : v;
+												},
+											});
+										};
+									}
+									const v = Reflect.get(sTarget, sName);
+									return typeof v === "function" ? v.bind(sTarget) : v;
+								},
+							});
+						}
+						return stmt;
+					};
+				}
+				const value = Reflect.get(target, name);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+
+		const result = await call("/api/ai/quiz", {
+			method: "POST",
+			cookie,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ passage: PASSAGE, language: "en" }),
+			bindings: { DB: flakyDB },
+		});
+		expect(withdrawal.status()).toBe(200);
+		expect(chats).toHaveLength(0);
+		expect(result.status).toBe(403);
+		expect(await result.json()).toEqual({ error: "ai_consent_required" });
+		expect(releaseWrites).toBe(2);
+
+		const afterBudget = await env.DB.prepare(
+			"SELECT used_microdollars, free_used_microdollars FROM ai_global_budget WHERE month = '2027-01'",
+		).first<{ used_microdollars: number; free_used_microdollars: number }>();
+		expect(afterBudget).toEqual(beforeBudget);
+		const actions = await env.DB.prepare(
+			"SELECT state FROM ai_actions WHERE account_id = ?1",
+		)
+			.bind(accountId)
+			.all<{ state: string }>();
+		expect(actions.results).toEqual([]);
+	});
 
 	it("refuses AI without valid permission, isolates Accounts and features, and stops sends after withdrawal", async () => {
 		const accountA = await makeAccount("perm-a@example.com", { plus: true });
@@ -702,6 +935,7 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId: accountA.accountId,
 				revision: 0,
 			}),
 		});
@@ -804,6 +1038,7 @@ describe("ticket 160: per-Account, per-feature server AI permission", () => {
 				kind: "quiz",
 				state: "granted",
 				noticeVersion: AI_NOTICE_VERSION.quiz,
+				accountId: account.accountId,
 				revision: 0,
 			}),
 		});
