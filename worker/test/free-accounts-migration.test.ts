@@ -1,8 +1,9 @@
 // Verifies the real production migration order (ticket 158):
-// Live D1 already has 0001..0013, 0015 and 0016. 0014 and 0017 are applied later in one go
+// Live D1 already has 0001..0013, 0015 and 0016. 0014, 0017 and 0018 are applied later
 // while the live 2.0 Worker is still running. Existing Accounts (Plus or free, with or
 // without surviving Sign-ins) must never be deleted because a new column starts empty, and
 // the live Worker's SQL must keep working against the migrated schema.
+import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { sweepAuth } from "../src/auth";
@@ -13,7 +14,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 async function resetDb() {
 	const { results } = await env.DB.prepare(
 		`SELECT type, name FROM sqlite_master
-		 WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations'
+		 WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'
 		   AND type IN ('trigger', 'view', 'table')`,
 	).all<{ type: string; name: string }>();
 	// Drop triggers and views first, then child tables before parent tables (auth_accounts last).
@@ -34,44 +35,21 @@ async function resetDb() {
 	}
 }
 
-async function runMigrations(names: string[]) {
-	for (const name of names) {
-		const migration = env.TEST_MIGRATIONS.find((m) => m.name === name);
-		if (!migration) throw new Error(`missing migration ${name}`);
-		for (const query of migration.queries) {
-			await env.DB.prepare(query).run();
-		}
-	}
-}
-
 beforeEach(async () => {
 	await resetDb();
 });
 
-describe("production migration order 0015+0016 -> 0014+0017 (ticket 158)", () => {
-	it("applies 0014 then 0017 on top of live 0015+0016, keeps every existing Account safe, and keeps live 2.0 Worker queries working", async () => {
-		const allNames = env.TEST_MIGRATIONS.map((m) => m.name);
-		const liveNames = allNames.filter(
-			(n) =>
-				!n.startsWith("0014_") &&
-				!n.startsWith("0017_") &&
-				!n.startsWith("0018_"),
-		);
-		const laterNames = allNames.filter(
-			(n) =>
-				n.startsWith("0014_") || n.startsWith("0017_") || n.startsWith("0018_"),
-		);
-		expect(laterNames).toEqual([
-			"0014_ai.sql",
-			"0017_free_accounts.sql",
-			"0018_ai_free_budget.sql",
-		]);
-
+describe("production migration order (tickets 158 and 159)", () => {
+	it("applies 0014, 0017 and 0018 over live data and keeps the 2.0 Worker queries working", async () => {
 		// 1. Live D1 schema (0001..0013, 0015, 0016).
-		await runMigrations(liveNames);
+		const live = env.TEST_MIGRATIONS.filter(
+			({ name }) => name < "0017" && !name.startsWith("0014_"),
+		);
+		expect(live).toHaveLength(15);
+		await applyD1Migrations(env.DB, live);
 
 		const now = Date.now();
-		// Seed every kind of existing Account on the live database before 0014+0017 run.
+		// Include data in the two migrations already deployed after the gap.
 		await env.DB.batch([
 			// Active Plus with an active Sign-in used 10 days ago.
 			env.DB.prepare(
@@ -80,6 +58,17 @@ describe("production migration order 0015+0016 -> 0014+0017 (ticket 158)", () =>
 			env.DB.prepare(
 				"INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface) VALUES ('s_p1', 'plus_with_signin', ?1, ?2, 'web')",
 			).bind(now - 90 * DAY_MS, now - 10 * DAY_MS),
+			env.DB.prepare(
+				"INSERT INTO sync_accounts (account_id, generation) VALUES ('plus_with_signin', 'live')",
+			),
+			env.DB.prepare(
+				`INSERT INTO sync_documents
+				 (account_id, id, content_hash, language, title, status, announced_at, wpm, wpm_changed_at)
+				 VALUES ('plus_with_signin', 'doc', 'hash', 'en', 'Title', 'live', ?1, 285, ?1)`,
+			).bind(now),
+			env.DB.prepare(
+				"INSERT INTO voice_places (id, account_id, expires_at) VALUES ('voice', 'plus_with_signin', ?1)",
+			).bind(now + 30_000),
 			env.DB.prepare(
 				`INSERT INTO billing_entitlements (account_id, plan, status, provider, first_active_at, as_of)
 				 VALUES ('plus_with_signin', 'plus', 'active', 'polar', ?1, ?1)`,
@@ -125,8 +114,18 @@ describe("production migration order 0015+0016 -> 0014+0017 (ticket 158)", () =>
 			).bind(now - 3 * DAY_MS),
 		]);
 
-		// 2. Apply 0014 then 0017 in one go, as Wrangler does on remote D1.
-		await runMigrations(laterNames);
+		// 2. Hand the runner the full list. Its ledger must fill the gap without replaying 0015/16.
+		await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+		const applied = await env.DB.prepare(
+			"SELECT name FROM d1_migrations ORDER BY id",
+		).all<{ name: string }>();
+		expect(applied.results.map(({ name }) => name).slice(13, 18)).toEqual([
+			"0015_sync_document_text_speed.sql",
+			"0016_voice_places.sql",
+			"0014_ai.sql",
+			"0017_free_accounts.sql",
+			"0018_ai_free_budget.sql",
+		]);
 
 		// Every existing Account got a populated last_sign_in_at (from MAX(last_used_at) or migration time).
 		const rows = await env.DB.prepare(
@@ -154,6 +153,20 @@ describe("production migration order 0015+0016 -> 0014+0017 (ticket 158)", () =>
 		}
 
 		// 3. Simulate the live 2.0 Worker still running against the newly migrated schema.
+		expect(
+			await env.DB.prepare(
+				"SELECT expires_at FROM voice_places WHERE account_id = ?1 ORDER BY expires_at",
+			)
+				.bind("plus_with_signin")
+				.first("expires_at"),
+		).toBe(now + 30_000);
+		expect(
+			await env.DB.prepare(
+				"SELECT wpm, wpm_changed_at FROM sync_documents WHERE account_id = ?1 AND id = ?2",
+			)
+				.bind("plus_with_signin", "doc")
+				.first(),
+		).toEqual({ wpm: 285, wpm_changed_at: now });
 		const liveSignInAt = now + 5_000;
 		await env.DB.batch([
 			// Live 2.0 verify(): inserts without naming the new columns.
@@ -220,6 +233,9 @@ describe("production migration order 0015+0016 -> 0014+0017 (ticket 158)", () =>
 			} as unknown as Env,
 			now + 10_000,
 		);
+		expect(
+			(await env.DB.prepare("PRAGMA foreign_key_check").all()).results,
+		).toEqual([]);
 
 		const survivors = (
 			await env.DB.prepare("SELECT id FROM auth_accounts ORDER BY id").all<{

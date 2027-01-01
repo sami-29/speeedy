@@ -17,7 +17,8 @@ import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
 import { aiTiming } from "../src/ai";
-import { clock, requireSession } from "../src/auth";
+import { clock, requireSession, sweepAuth } from "../src/auth";
+import { applyBillingEvent } from "../src/billing/entitlement";
 import { DAILY_CRON } from "../src/lifecycle";
 import { network } from "./network";
 import { acceptAll, POSTHOG_CAPTURE_URL, readCapture } from "./posthog-capture";
@@ -136,16 +137,17 @@ async function call(
 	init: RequestInit & {
 		cookie?: string;
 		bindings?: Record<string, unknown>;
+		omitAddress?: boolean;
 	} = {},
 ) {
-	const { cookie, bindings, ...rest } = init;
+	const { cookie, bindings, omitAddress, ...rest } = init;
 	const headers = new Headers(rest.headers);
 	if (rest.method && rest.method !== "GET" && !headers.has("origin")) {
 		headers.set("origin", SITE);
 		headers.set("sec-fetch-site", "same-origin");
 	}
 	if (cookie) headers.set("cookie", cookie);
-	if (!headers.has("cf-connecting-ip")) {
+	if (!omitAddress && !headers.has("cf-connecting-ip")) {
 		ipCounter += 1;
 		headers.set("cf-connecting-ip", `198.51.100.${(ipCounter % 250) + 1}`);
 	}
@@ -1384,6 +1386,36 @@ describe("the reader's text and the model's answers", () => {
 });
 
 describe("the Account's AI usage", () => {
+	it("keeps both budget charges after a reader deletes and recreates a free Account", async () => {
+		const email = "recreated@example.test";
+		const first = await signIn(email, false);
+		const headers = {
+			"content-type": "application/json",
+			"cf-connecting-ip": "203.0.113.89",
+		};
+		for (let i = 0; i < 3; i++)
+			expect((await quiz(first.cookie, undefined, { headers })).status).toBe(
+				200,
+			);
+		const removed = await call("/api/account/delete", {
+			method: "POST",
+			cookie: first.cookie,
+			headers,
+			body: JSON.stringify({ confirm: true }),
+		});
+		expect(removed.status).toBe(200);
+		expect(await states(first.accountId)).toEqual([]);
+		const next = await signIn(email, false);
+		expect(next.accountId).not.toBe(first.accountId);
+		for (let i = 0; i < 3; i++)
+			expect((await quiz(next.cookie, undefined, { headers })).status).toBe(
+				200,
+			);
+		expect(await usage(next.cookie)).toMatchObject({ used: 3, limit: 3 });
+		expect(await freeSpent()).toBe(6 * 400);
+		expect(await spent()).toBe(6 * 400);
+	});
+
 	it("is in the account export and goes when the Account is deleted", async () => {
 		const { cookie, accountId } = await signIn("erase@example.com");
 		expect((await quiz(cookie)).status).toBe(200);
@@ -1586,6 +1618,268 @@ describe("free Accounts: daily limits, midnight reset, concurrency and refunds (
 	});
 });
 
+describe("reservations across time and plan changes (tickets 158 and 159)", () => {
+	it("keeps a first successful quiz when day seven arrives while the model is working", async () => {
+		const { cookie, accountId } = await signIn("first-use@example.test", false);
+		const cutoff = NOW + 7 * 86_400_000;
+		vi.mocked(clock.now).mockReturnValue(cutoff - 1);
+		reply = async (chat) => {
+			vi.mocked(clock.now).mockReturnValue(cutoff);
+			await sweepAuth(env, cutoff);
+			return good(chat);
+		};
+		expect((await quiz(cookie)).status).toBe(200);
+		await sweepAuth(env, cutoff + 1);
+		expect(await states(accountId)).toEqual(["used"]);
+		expect(await usage(cookie)).toMatchObject({ used: 1, limit: 3 });
+	});
+
+	it("cannot award the last use twice if the request was slow before reserving it", async () => {
+		const { cookie, accountId } = await signIn(
+			"late-reserve@example.test",
+			false,
+		);
+		await useActions(accountId, 2, NOW - FIVE_MINUTES, "day:2026-12-09");
+		// Time spent before the model call must not use up the reservation's lease.
+		const limiter = {
+			async limit() {
+				vi.mocked(clock.now).mockReturnValue(NOW + 90_000);
+				return { success: true };
+			},
+		};
+		const held = gate();
+		reply = async (chat) => {
+			await held.opened;
+			return good(chat);
+		};
+		const late = quiz(cookie, undefined, { bindings: { AI_LIMITER: limiter } });
+		await vi.waitFor(() => expect(chats).toHaveLength(1));
+		reply = good;
+		const other = await quiz(cookie);
+		held.open();
+		expect([(await late).status, other.status].sort()).toEqual([200, 429]);
+		expect(await usage(cookie)).toMatchObject({ used: 3 });
+	});
+
+	it("releases a crashed free reservation at the lease boundary, with one winner for the last use", async () => {
+		const { cookie, accountId } = await signIn(
+			"expired-hold@example.test",
+			false,
+		);
+		await useActions(accountId, 2, NOW - FIVE_MINUTES, "day:2026-12-09");
+		await env.DB.prepare(
+			`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
+			 VALUES ('stuck', ?1, 'quiz', 'day:2026-12-09', 'pending', ?2, ?3)`,
+		)
+			.bind(accountId, NOW - 69_999, NOW + 1)
+			.run();
+		expect((await quiz(cookie)).status).toBe(429);
+		vi.mocked(clock.now).mockReturnValue(NOW + 1);
+		const race = await Promise.all([quiz(cookie), quiz(cookie), quiz(cookie)]);
+		expect(race.map((res) => res.status).sort()).toEqual([200, 429, 429]);
+		expect(chats).toHaveLength(1);
+		expect(await usage(cookie)).toMatchObject({ used: 3 });
+	});
+
+	it("uses the leap-day anniversary for yearly Plus, then returns to the 31st", async () => {
+		const reset = Date.UTC(2028, 1, 29, 17, 15, 0, 123);
+		vi.mocked(clock.now).mockReturnValue(reset - 86_400_000);
+		const { cookie, accountId } = await signIn("yearly@example.test");
+		await env.DB.prepare(
+			"UPDATE billing_entitlements SET period_end = ?2 WHERE account_id = ?1",
+		)
+			.bind(accountId, Date.UTC(2028, 11, 31, 17, 15, 0, 123))
+			.run();
+		await useActions(accountId, 299, reset - 86_400_000, `sub:${reset}`);
+		vi.mocked(clock.now).mockReturnValue(reset - 1);
+		const race = await Promise.all([quiz(cookie), quiz(cookie)]);
+		expect(race.map((res) => res.status).sort()).toEqual([200, 429]);
+		expect(await usage(cookie)).toMatchObject({ used: 300, resetsAt: reset });
+		vi.mocked(clock.now).mockReturnValue(reset);
+		expect(await usage(cookie)).toMatchObject({
+			used: 0,
+			limit: 300,
+			resetsAt: Date.UTC(2028, 2, 31, 17, 15, 0, 123),
+		});
+		expect((await quiz(cookie)).status).toBe(200);
+		expect(await spent("2028-02")).toBe(800);
+	});
+
+	it("settles a leap-day quiz in February but reports the new day's allowance at midnight", async () => {
+		const midnight = Date.UTC(2028, 2, 1);
+		vi.mocked(clock.now).mockReturnValue(midnight - 1);
+		const { cookie, accountId } = await signIn("midnight@example.test", false);
+		reply = (chat) => {
+			vi.mocked(clock.now).mockReturnValue(midnight);
+			return good(chat);
+		};
+		const res = await quiz(cookie);
+		expect(res.status).toBe(200);
+		expect(await states(accountId)).toEqual(["used"]);
+		expect(await freeSpent("2028-02")).toBe(400);
+		expect(await freeSpent("2028-03")).toBe(0);
+		const current = {
+			used: 0,
+			limit: 3,
+			period: "day",
+			resetsAt: midnight + 86_400_000,
+		};
+		expect(await usage(cookie)).toMatchObject(current);
+		expect(await res.json()).toMatchObject({ usage: current });
+	});
+
+	it("charges a second attempt made in January to January and refunds the failed quiz once", async () => {
+		const midnight = Date.UTC(2027, 0, 1);
+		vi.mocked(clock.now).mockReturnValue(midnight - 1);
+		const { cookie, accountId } = await signIn("new-year@example.test", false);
+		reply = () => {
+			vi.mocked(clock.now).mockReturnValue(midnight);
+			return completion("bad quiz", 0.0003);
+		};
+		expect((await quiz(cookie)).status).toBe(502);
+		expect(chats).toHaveLength(2);
+		expect(await states(accountId)).toEqual(["refunded"]);
+		expect(await usage(cookie)).toMatchObject({
+			used: 0,
+			resetsAt: midnight + 86_400_000,
+		});
+		for (const counter of [spent, freeSpent]) {
+			expect([await counter("2026-12"), await counter("2027-01")]).toEqual([
+				300, 300,
+			]);
+		}
+	});
+
+	it("does not send a second paid request if the quiz switch disappeared during the first", async () => {
+		const { cookie, accountId } = await signIn(
+			"retry-switch@example.test",
+			false,
+		);
+		reply = async () => {
+			await env.FLAGS_KV.delete("ai_quiz");
+			return completion("bad quiz", 0.0003);
+		};
+		const res = await quiz(cookie);
+		expect(res.ok).toBe(false);
+		expect(await states(accountId)).toEqual(["refunded"]);
+		expect({
+			calls: chats.length,
+			total: await spent(),
+			free: await freeSpent(),
+		}).toEqual({ calls: 1, total: 300, free: 300 });
+	});
+
+	it("keeps both costs but gives back just one use if the reader cancels a retry", async () => {
+		const { cookie, accountId } = await signIn(
+			"cancel-retry@example.test",
+			false,
+		);
+		const held = gate();
+		const reader = new AbortController();
+		reply = async () => {
+			if (chats.length === 1) return completion("bad quiz", 0.0003);
+			await held.opened;
+			return completion(goodQuiz());
+		};
+		const pending = quiz(cookie, undefined, { signal: reader.signal });
+		await vi.waitFor(() => expect(chats).toHaveLength(2));
+		const reserved = await freeSpent();
+		expect(reserved).toBeGreaterThan(300);
+		reader.abort();
+		held.open();
+		await pending;
+		expect(await states(accountId)).toEqual(["refunded"]);
+		expect(await usage(cookie)).toMatchObject({ used: 0, limit: 3 });
+		expect(await spent()).toBe(reserved);
+		expect(await freeSpent()).toBe(reserved);
+		expect(aiEvents()).toEqual([
+			{ kind: "quiz", plan: "free", outcome: "cancelled" },
+		]);
+	});
+
+	it.each([
+		{ kind: "quiz", status: 429 },
+		{ kind: "reminder", status: 403 },
+	])(
+		"honours a refund before dispatching a $kind that arrived during Plus",
+		async ({ kind, status }) => {
+			const { cookie, accountId } = await signIn("revoked@example.test");
+			await useActions(accountId, 3, NOW - FIVE_MINUTES);
+			const limiter = {
+				async limit() {
+					await applyBillingEvent(env, "polar", {
+						kind: "refunded",
+						accountId,
+						asOf: NOW,
+						state: {
+							plan: "plus",
+							status: "ended",
+							periodEnd: null,
+							cancelAtPeriodEnd: false,
+							subscriptionId: null,
+							paying: false,
+							unplaced: [],
+							customerEmail: null,
+						},
+					});
+					return { success: true };
+				},
+			};
+			if (kind === "reminder") {
+				reply = () =>
+					completion(
+						JSON.stringify({
+							reminder: "The keeper climbed the stairs at dusk.",
+						}),
+					);
+			}
+			const res = await call(`/api/ai/${kind}`, {
+				method: "POST",
+				cookie,
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ passage: PASSAGE, language: "en" }),
+				bindings: { AI_LIMITER: limiter },
+			});
+			expect({ status: res.status, calls: chats.length }).toEqual({
+				status,
+				calls: 0,
+			});
+			expect(await usage(cookie)).toMatchObject({
+				used: 3,
+				limit: 3,
+				period: "day",
+			});
+		},
+	);
+
+	it("keeps the free charge but shows the new Plus allowance if the reader upgrades during generation", async () => {
+		const { cookie, accountId } = await signIn(
+			"upgrade-pending@example.test",
+			false,
+		);
+		reply = async (chat) => {
+			await env.DB.prepare(
+				`INSERT INTO billing_entitlements (account_id, plan, status, provider, period_end, first_active_at, as_of)
+				 VALUES (?1, 'plus', 'active', 'polar', ?2, ?3, ?3)`,
+			)
+				.bind(accountId, PERIOD_END, NOW)
+				.run();
+			return good(chat);
+		};
+		const res = await quiz(cookie);
+		expect(res.status).toBe(200);
+		expect(await freeSpent()).toBe(400);
+		const current = {
+			used: 0,
+			limit: 300,
+			period: "month",
+			resetsAt: PERIOD_END,
+		};
+		expect(await usage(cookie)).toMatchObject(current);
+		expect(await res.json()).toMatchObject({ usage: current });
+	});
+});
+
 describe("plan changes mid-day and mid-month (ticket 159)", () => {
 	it("lifts the daily limit at once when a free reader upgrades to Plus mid-day", async () => {
 		const { cookie, accountId } = await signIn("upgrade@example.com", false);
@@ -1690,6 +1984,60 @@ describe("plan changes mid-day and mid-month (ticket 159)", () => {
 });
 
 describe("the free half of the $20 global budget (ticket 159)", () => {
+	it("never spends past either cap when a long passage costs more than one token per three characters", async () => {
+		const { cookie } = await signIn("long-input@example.test", false);
+		await setSpent(19_995_000, "2026-12", 9_995_000);
+		// 5,000 microdollars remain. The fake bills 30,000 prompt tokens at 0.18
+		// and 1,000 completion tokens at 0.72, for 6,120 microdollars.
+		const passage = PASSAGE.padEnd(AI_MAX_TEXT_CHARS, "1,2,3,4,5,6,7,8,9,0,");
+		reply = () =>
+			HttpResponse.json({
+				choices: [{ message: { content: goodQuiz() } }],
+				usage: { prompt_tokens: 30_000, completion_tokens: 1_000 },
+			});
+		const res = await quiz(cookie, { passage, language: "en" });
+		expect({
+			status: res.status,
+			calls: chats.length,
+			total: await spent(),
+			free: await freeSpent(),
+		}).toEqual({ status: 503, calls: 0, total: 19_995_000, free: 9_995_000 });
+	});
+
+	it.each([
+		{ cap: "free", total: 19_970_000, winners: 2 },
+		{ cap: "whole", total: 19_988_000, winners: 1 },
+	])(
+		"keeps both counters consistent as three Accounts race for the last of the $cap budget",
+		async ({ total, winners }) => {
+			const a = await signIn("race-a@example.test", false);
+			const b = await signIn("race-b@example.test", false);
+			const paid = await signIn("race-paid@example.test");
+			// $0.012 remains in the free half. Each estimate needs at least $0.008
+			// for completion alone, so even after a $0.006 charge only one free call fits.
+			await setSpent(total, "2026-12", 9_988_000);
+			reply = () => completion(goodQuiz(), 0.006);
+			const race = await Promise.all(
+				[a, b, paid].map(({ cookie }) =>
+					quiz(cookie, undefined, { bindings: PRICES }),
+				),
+			);
+			const freeWins = race.slice(0, 2).filter((res) => res.ok).length;
+			expect(freeWins).toBeLessThanOrEqual(1);
+			expect(race.map((res) => res.status).sort()).toEqual(
+				winners === 2 ? [200, 200, 503] : [200, 503, 503],
+			);
+			expect(chats).toHaveLength(winners);
+			expect(await spent()).toBe(total + winners * 6_000);
+			expect(await freeSpent()).toBe(9_988_000 + freeWins * 6_000);
+			for (const [i, reader] of [a, b, paid].entries()) {
+				expect(await states(reader.accountId)).toEqual(
+					race[i].ok ? ["used"] : [],
+				);
+			}
+		},
+	);
+
 	it("pauses free uses at half of the $20 budget ($10) while Plus carries on to $20", async () => {
 		const free = await signIn("free-half@example.com", false);
 		const plus = await signIn("plus-half@example.com");
@@ -1765,6 +2113,33 @@ describe("the free half of the $20 global budget (ticket 159)", () => {
 });
 
 describe("short per-address limit on AI requests (ticket 159)", () => {
+	it("shares one fallback key without an address and fails closed without the limiter", async () => {
+		const { cookie, accountId } = await signIn(
+			"missing-ip@example.test",
+			false,
+		);
+		const keys: string[] = [];
+		const limiter = {
+			async limit({ key }: { key: string }) {
+				keys.push(key);
+				return { success: false };
+			},
+		};
+		const denied = await quiz(cookie, undefined, {
+			omitAddress: true,
+			bindings: { AI_LIMITER: limiter },
+		});
+		expect(denied.status).toBe(429);
+		expect(keys).toEqual(["unknown"]);
+		const unbound = await quiz(cookie, undefined, {
+			bindings: { AI_LIMITER: undefined },
+		});
+		expect(unbound.ok).toBe(false);
+		expect(chats).toHaveLength(0);
+		expect(await states(accountId)).toEqual([]);
+		expect(await spent()).toBe(0);
+	});
+
 	it("refuses past the per-IP limit across Accounts without storing the address anywhere", async () => {
 		const IP = "203.0.113.77";
 		const logged: unknown[][] = [];

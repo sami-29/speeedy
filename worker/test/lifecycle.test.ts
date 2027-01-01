@@ -4,11 +4,13 @@ import {
 	waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { PLANS } from "@speeedy/contracts";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
 import { type AccountEnv, accountR2Prefix } from "../src/account";
 import { clock } from "../src/auth";
+import { sweepBilling } from "../src/billing";
 import {
 	applyBillingEvent,
 	hasPaid,
@@ -292,6 +294,85 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 		expect(mail).toHaveLength(1);
 	});
 
+	it("keeps a paid resubscription and its server copy when the checkout webhook was lost", async () => {
+		const id = "resubscribed";
+		const key = await endedAccount(id);
+		const bucket = makeFakeBucket({ [key]: "keep" });
+		const now = BASE_NOW + 30 * DAY_MS;
+		// The checkout hold has expired. Only the provider saw the payment.
+		await recordCheckout(env, id, "polar", BASE_NOW + 22 * DAY_MS);
+		let erased = false;
+		network.use(
+			http.get(`${POLAR}/customers/external/:id/state`, () =>
+				HttpResponse.json({
+					active_subscriptions: [
+						{
+							id: "renewed",
+							product_id: PLANS.plus.prices.polar.monthly.productId,
+							status: "active",
+							current_period_end: new Date(now + 22 * DAY_MS).toISOString(),
+						},
+					],
+				}),
+			),
+			http.delete(`${POLAR}/customers/external/:id`, () => {
+				erased = true;
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		const bindings = {
+			...env,
+			EMAIL: fakeEmail,
+			SYNC_BUCKET: bucket,
+		} as unknown as AccountEnv;
+		await sweepBilling(bindings, now);
+		await runDailyLifecycle(bindings, now);
+		expect({
+			erased,
+			settings: !!(await rowFor("sync_settings", id)),
+			document: bucket.store.has(key),
+		}).toEqual({ erased: false, settings: true, document: true });
+	});
+
+	it("clears the Sync copy after a Plus trial ends even when AI use keeps the Account", async () => {
+		const id = "ended_trial";
+		const key = await endedAccount(id);
+		const bucket = makeFakeBucket({ [key]: "expired" });
+		// Polar grants Sync during a trial. No paid period ever set first_active_at.
+		await env.DB.batch([
+			env.DB.prepare(
+				"UPDATE billing_entitlements SET first_active_at = NULL, ended_at = NULL WHERE account_id = ?1",
+			).bind(id),
+			env.DB.prepare(
+				`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
+				 VALUES ('quiz', ?1, 'quiz', 'day:2026-12-09', 'used', ?2, ?2)`,
+			).bind(id, BASE_NOW),
+		]);
+		await recordCheckout(env, id, "polar", BASE_NOW - 7 * DAY_MS);
+		network.use(
+			http.get(`${POLAR}/customers/external/:id/state`, () =>
+				HttpResponse.json({ active_subscriptions: [] }),
+			),
+			http.delete(
+				`${POLAR}/customers/external/:id`,
+				() => new HttpResponse(null, { status: 204 }),
+			),
+		);
+		const bindings = {
+			...env,
+			EMAIL: fakeEmail,
+			SYNC_BUCKET: bucket,
+		} as unknown as AccountEnv;
+		await sweepBilling(bindings, BASE_NOW);
+		await runDailyLifecycle(bindings, BASE_NOW);
+		await runDailyLifecycle(bindings, BASE_NOW + 31 * DAY_MS);
+		expect(await rowFor("auth_sessions", id)).not.toBeNull();
+		expect({
+			settings: !!(await rowFor("sync_settings", id)),
+			document: bucket.store.has(key),
+		}).toEqual({ settings: false, document: false });
+	});
+
 	it("holds the 30-day deletion while a fresh checkout is open, then clears only Plus data once the hold expires", async () => {
 		const id = "acc_checkout_hold";
 		const key = await endedAccount(id);
@@ -483,6 +564,28 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 		await runDailyLifecycle(testEnv, BASE_NOW + 31 * DAY_MS);
 		expect(store.has(oldKey)).toBe(false);
 		expect(store.has(newKey)).toBe(true);
+	});
+
+	it("retries erasure when R2 was unbound on the day the server copy expired", async () => {
+		const key = await endedAccount("unbound");
+		const bucket = makeFakeBucket({ [key]: "expired" });
+		network.use(
+			http.delete(
+				`${POLAR}/customers/external/:id`,
+				() => new HttpResponse(null, { status: 204 }),
+			),
+		);
+		const bindings = {
+			...env,
+			EMAIL: fakeEmail,
+			SYNC_BUCKET: undefined,
+		} as unknown as AccountEnv;
+		await runDailyLifecycle(bindings, BASE_NOW + 30 * DAY_MS);
+		await runDailyLifecycle(
+			{ ...bindings, SYNC_BUCKET: bucket } as unknown as AccountEnv,
+			BASE_NOW + 31 * DAY_MS,
+		);
+		expect(bucket.store.has(key)).toBe(false);
 	});
 
 	it("finishes leftover R2 prefixes from pending_r2_erasures and clears stale sync announcements", async () => {
