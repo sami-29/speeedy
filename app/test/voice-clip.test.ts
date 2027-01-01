@@ -60,7 +60,7 @@ describe("A sentence's audio", () => {
 		const clip = render("One two.", 1);
 		await cache.clear();
 		// A new Listen opens a text while the old one's sentence is still being made.
-		await cache.startSaving();
+		(await cache.opening())();
 		finish();
 		expect((await clip).samples.length).toBeGreaterThan(0);
 		expect(await cache.size()).toBe(0);

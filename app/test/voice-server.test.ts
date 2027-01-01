@@ -875,7 +875,7 @@ it("does not keep a sentence asked before the saved audio was cleared, even once
 	const waiting = render("Three.", 1);
 	await vi.waitFor(() => expect(worker.sent).toEqual(["One.", "Two."]));
 	await cache.clear();
-	await cache.startSaving();
+	(await cache.opening())();
 	worker.finish();
 	worker.finish();
 	await Promise.all([one, two]);

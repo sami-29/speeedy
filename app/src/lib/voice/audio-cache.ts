@@ -8,15 +8,17 @@ export const AUDIO_CACHE_BYTES = 500_000_000;
 /** The database the voice's audio is kept in. */
 export const AUDIO_CACHE_NAME = "speeedy-voice-audio";
 
+/** How long opening a text waits to learn the last clear. Past it, the text saves nothing. */
+export const OPENING_TIMEOUT_MS = 1_000;
+
 /** How long clearing waits on a database that does not answer before it gives up. */
 export const CLEAR_TIMEOUT_MS = 5_000;
 
 /**
  * The `meta` record that names the last clear, so every tab sees it. Each clear gives it a new
- * generation. A page saves only while the generation is the one it last started saving under
- * when the sentence was asked for.
- * Otherwise a sentence still being made at the sign-out, or one read by a Listen left open in
- * another tab, would land in the emptied cache for the next person to find. No clock decides
+ * generation. A sentence is saved only while the generation is the one read before its text was
+ * opened. Otherwise a sentence still being made at the sign-out, or one from a text left open
+ * in another tab, would land in the emptied cache for the next person to find. No clock decides
  * it, so a slow sign-out or a clock change cannot let one in (security L1).
  */
 const CLEARED_KEY = "\u0000cleared";
@@ -28,24 +30,28 @@ const CLEARED_KEY = "\u0000cleared";
  */
 export type Encoded = { audio: ArrayBuffer; words: ClipWord[] };
 type Stored = Clip | Encoded;
+/** Makes the page's saves one opened text's. Call it again to go back to that text. */
+export type StartSaving = () => void;
 type Save = (key: string, clip: Stored) => Promise<void>;
 type Store = {
 	get(key: string): Promise<Stored | undefined>;
 	/**
 	 * How to save a sentence asked for now. Take it before the audio is made: a clear since then
-	 * drops the save, even if Listen has opened another text and started saving again.
+	 * drops the save, even if another text has been opened since.
 	 */
 	saver(): Save;
 	/** Bytes of audio kept. */
 	size(): Promise<number>;
 	/**
-	 * Saves from here on follow the last clear. Listen calls it when it opens a text. Until
-	 * it has answered, the page saves nothing.
+	 * A text is being opened. Wait for it before reading the text from the Library, and call
+	 * what it gives when the text is shown: saves from there on are that text's. A clear since
+	 * then ends its saving for good, however often Listen is left and opened again (ticket 182).
+	 * Until a first text is shown, the page saves nothing.
 	 */
-	startSaving(): Promise<void>;
+	opening(): Promise<StartSaving>;
 	/**
-	 * Removes every clip, and keeps this page and every other one from saving until it next
-	 * starts saving. Unlike the rest it rejects when it cannot be sure the audio is gone (the
+	 * Removes every clip, and keeps every text open now, in this page and every other one, from
+	 * saving again. Unlike the rest it rejects when it cannot be sure the audio is gone (the
 	 * database does not open or answer within `CLEAR_TIMEOUT_MS`), because its caller must tell
 	 * the reader.
 	 */
@@ -75,6 +81,8 @@ type CacheOptions = {
 	cap?: number;
 	/** How long `clear` waits on the database. Defaults to `CLEAR_TIMEOUT_MS`. */
 	clearTimeoutMs?: number;
+	/** How long `opening` waits on the database. Defaults to `OPENING_TIMEOUT_MS`. */
+	openingTimeoutMs?: number;
 	/** When a clip was last played, for dropping the oldest. Defaults to `Date.now`. */
 	now?: () => number;
 };
@@ -122,8 +130,11 @@ export function memoryAudioCache(options: CacheOptions = {}): AudioCache {
 		async size() {
 			return total;
 		},
-		async startSaving() {
-			saving = generation;
+		async opening() {
+			const under = generation;
+			return () => {
+				saving = under;
+			};
 		},
 		async clear() {
 			kept.clear();
@@ -171,12 +182,12 @@ export function createAudioCache(
 		return opened;
 	};
 	/**
-	 * The clear this page saves under: `generation` is undefined before the first one. Not set
-	 * until it has been read, so a clear in another tab meanwhile cannot pass for an earlier one.
+	 * The last clear before the shown text was opened: `generation` is undefined when there was
+	 * none. Undefined as a whole when no text is shown or it could not be read: nothing is saved.
 	 */
 	let saving: { generation: string | undefined } | undefined;
-	/** Counts starts and clears, so a read that began before one is dropped. */
-	let turn = 0;
+	/** Counts this page's clears, so a text being opened meanwhile saves nothing. */
+	let clears = 0;
 
 	return audioCache({
 		async get(key) {
@@ -248,21 +259,28 @@ export function createAudioCache(
 				return 0;
 			}
 		},
-		async startSaving() {
-			const mine = ++turn;
-			saving = undefined;
-			try {
-				const cleared = await (await db())?.get("meta", CLEARED_KEY);
-				if (mine === turn) saving = { generation: cleared?.generation };
-			} catch {
-				// Not read, so nothing is saved until Listen opens another text.
-			}
+		async opening() {
+			const before = clears;
+			const read = (async () => {
+				const database = await db();
+				if (!database) return undefined;
+				const cleared = await database.get("meta", CLEARED_KEY);
+				return { generation: cleared?.generation };
+			})().catch(() => undefined);
+			const last = await within(
+				read,
+				options.openingTimeoutMs ?? OPENING_TIMEOUT_MS,
+			);
+			const under = last === TIMED_OUT || before !== clears ? undefined : last;
+			return () => {
+				saving = under;
+			};
 		},
 		async clear() {
 			// Emptied, not deleted: a connection another tab holds open cannot block that.
 			if (typeof indexedDB === "undefined") return;
-			// Whatever is still being saved here waits for the next text Listen opens.
-			turn++;
+			// Nothing more is saved here until another text is opened.
+			clears++;
 			saving = undefined;
 			const late = new Error("The saved audio did not answer in time.");
 			let gaveUp = false;
