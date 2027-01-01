@@ -4,12 +4,17 @@ import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
 import { type AccountEnv, accountR2Prefix } from "../src/account";
-import { applyBillingEvent } from "../src/billing/entitlement";
+import {
+	applyBillingEvent,
+	hasPaid,
+	recordCheckout,
+} from "../src/billing/entitlement";
 import {
 	DAILY_CRON,
 	runDailyLifecycle,
 	STALE_ANNOUNCEMENT_MS,
 } from "../src/lifecycle";
+import { documentR2Key } from "../src/sync";
 import { network } from "./network";
 
 const POLAR = "https://polar.test/v1";
@@ -73,6 +78,35 @@ beforeEach(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+async function endedAccount(id: string) {
+	const created = BASE_NOW - 60 * DAY_MS;
+	await seedAccount(id, `${id}@example.com`, created);
+	await env.DB.batch([
+		env.DB.prepare(
+			`INSERT INTO billing_entitlements (account_id, plan, status, provider, first_active_at, as_of, ended_at)
+			 VALUES (?1, 'plus', 'ended', 'polar', ?2, ?3, ?3)`,
+		).bind(id, created, BASE_NOW),
+		env.DB.prepare(
+			"INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface) VALUES (?1, ?1, ?2, ?3, 'web')",
+		).bind(id, created, BASE_NOW),
+		env.DB.prepare(
+			"INSERT INTO sync_accounts (account_id, generation) VALUES (?1, 'original')",
+		).bind(id),
+		env.DB.prepare(
+			"INSERT INTO sync_consent (account_id, consent, changed_at) VALUES (?1, 'on', ?2)",
+		).bind(id, created),
+		env.DB.prepare(
+			"INSERT INTO sync_settings (account_id, key, value_json, changed_at, seq) VALUES (?1, 'theme', '1', ?2, 1)",
+		).bind(id, created),
+	]);
+	return documentR2Key(id, "original", "doc");
+}
+
+const rowFor = (table: string, accountId: string) =>
+	env.DB.prepare(`SELECT 1 FROM ${table} WHERE account_id = ?1`)
+		.bind(accountId)
+		.first();
+
 describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 	it("deletes unpaid Accounts silently after 7 days through the daily Cron", async () => {
 		await seedAccount(
@@ -108,15 +142,21 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 		expect(mail).toEqual([]);
 	});
 
-	it("emails at Plus end and 7 days before deletion, then calls eraseCustomer and deletes Account + R2 at 30 days", async () => {
+	it("warns twice and erases only the Plus data at 30 days, keeping the Account and Sign-ins", async () => {
 		const id = "acc_ended_1";
-		await seedAccount(id, "ended@example.com", BASE_NOW - 60 * DAY_MS);
-		await env.DB.prepare(
-			`INSERT INTO billing_entitlements (account_id, plan, status, provider, first_active_at, as_of, ended_at)
-			 VALUES (?1, 'plus', 'ended', 'polar', ?2, ?3, ?3)`,
-		)
-			.bind(id, BASE_NOW - 60 * DAY_MS, BASE_NOW)
-			.run();
+		const key = await endedAccount(id);
+		await recordCheckout(env, id, "polar", BASE_NOW - 60 * DAY_MS);
+		await env.DB.batch([
+			env.DB.prepare(
+				"UPDATE auth_accounts SET extra_voice_hours = 10 WHERE id = ?1",
+			).bind(id),
+			env.DB.prepare(
+				"INSERT INTO voice_usage (account_id, period_key) VALUES (?1, 'cal:2026-12')",
+			).bind(id),
+			env.DB.prepare(
+				"INSERT INTO billing_email_syncs VALUES (?1, 'polar', ?2)",
+			).bind(id, BASE_NOW),
+		]);
 
 		const erasedAtPolar: string[] = [];
 		network.use(
@@ -126,7 +166,8 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 			}),
 		);
 		const bucket = makeFakeBucket({
-			[`${accountR2Prefix(id)}doc_1.json`]: '{"text":"hi"}',
+			[key]: '{"text":"hi"}',
+			"sync/other/keep.json": "{}",
 		});
 		const testEnv = {
 			...env,
@@ -151,20 +192,48 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 			"Your Speeedy server copy will be deleted in 7 days",
 		]);
 
-		// Day 29: still kept, no duplicate warning.
-		await runDailyLifecycle(testEnv, BASE_NOW + 29 * DAY_MS);
+		await runDailyLifecycle(testEnv, BASE_NOW + 30 * DAY_MS - 1);
 		expect(mail).toHaveLength(2);
 		expect(erasedAtPolar).toEqual([]);
+		expect(await rowFor("sync_settings", id)).not.toBeNull();
+		expect(bucket.store.has(key)).toBe(true);
 
-		// Day 30: calls eraseCustomer, deletes Account from D1, and purges R2 prefix.
 		await runDailyLifecycle(testEnv, BASE_NOW + 30 * DAY_MS);
+		await runDailyLifecycle(testEnv, BASE_NOW + 31 * DAY_MS);
 		expect(erasedAtPolar).toEqual([id]);
+		expect(await rowFor("auth_sessions", id)).not.toBeNull();
 		expect(
-			await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+			await env.DB.prepare(
+				"SELECT extra_voice_hours FROM auth_accounts WHERE id = ?1",
+			)
 				.bind(id)
-				.first(),
-		).toBeNull();
-		expect([...bucket.store.keys()]).toEqual([]);
+				.first("extra_voice_hours"),
+		).toBe(0);
+		for (const table of [
+			"billing_customers",
+			"billing_entitlements",
+			"billing_email_syncs",
+			"sync_accounts",
+			"sync_consent",
+			"sync_settings",
+			"voice_usage",
+		])
+			expect(await rowFor(table, id), table).toBeNull();
+		expect([...bucket.store.keys()]).toEqual(["sync/other/keep.json"]);
+		expect(await hasPaid(env, id)).toBe(true);
+		for (const message of mail) {
+			expect(message.text).toContain("free Account");
+			expect(message.text).toContain("synced");
+			expect(message.text).toContain("billing");
+		}
+		const account = () =>
+			env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(id)
+				.first();
+		await runDailyLifecycle(testEnv, BASE_NOW + 365 * DAY_MS - 1);
+		expect(await account()).not.toBeNull();
+		await runDailyLifecycle(testEnv, BASE_NOW + 365 * DAY_MS);
+		expect(await account()).toBeNull();
 	});
 
 	it("keeps the Account and server copy when the reader resubscribes within 30 days", async () => {

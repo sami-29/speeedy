@@ -9,6 +9,7 @@ import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
 import { clock, requireSession } from "../src/auth";
+import { runDailyLifecycle } from "../src/lifecycle";
 import { network } from "./network";
 
 const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -546,6 +547,22 @@ describe("auth.requireSession (ticket 46)", () => {
 	});
 });
 
+async function recordQuiz(
+	accountId: string,
+	state: "pending" | "used" | "refunded",
+) {
+	await env.DB.prepare(
+		`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
+		 VALUES (?1, ?1, 'quiz', 'cal:2026-12', 'pending', ?2, ?3)`,
+	)
+		.bind(accountId, START, START + MINUTE)
+		.run();
+	if (state !== "pending")
+		await env.DB.prepare("UPDATE ai_actions SET state = ?2 WHERE id = ?1")
+			.bind(accountId, state)
+			.run();
+}
+
 describe("retention (ticket 46)", () => {
 	const DAY = 24 * 60 * MINUTE;
 	const sweepAt = (ms: number) =>
@@ -570,17 +587,90 @@ describe("retention (ticket 46)", () => {
 		expect(await at(START + DAY + 3 * MINUTE, 5)).toBe(429);
 	});
 
-	it("deletes an Account that never paid 7 days after it was made", async () => {
+	it("keeps only a completed AI use past day seven, even after the daily job prunes it", async () => {
+		clockAt(START);
+		const accounts: string[] = [];
+		for (const state of ["used", "refunded", "pending"] as const) {
+			const cookie = await signInOn(fresh().email, "web");
+			const session = await requireSession(requestWith(cookie));
+			if (!session) throw new Error("sign-in failed");
+			const id = session.account.id;
+			await recordQuiz(id, state);
+			accounts.push(id);
+		}
+		const kept = () =>
+			Promise.all(
+				accounts.map((id) =>
+					env.DB.prepare("SELECT id FROM auth_accounts WHERE id = ?1")
+						.bind(id)
+						.first("id"),
+				),
+			);
+		await sweepAt(START + 7 * DAY - 1);
+		expect(await kept()).toEqual(accounts);
+		await sweepAt(START + 7 * DAY);
+		expect(await kept()).toEqual([accounts[0], null, null]);
+		await runDailyLifecycle(env, START + 91 * DAY);
+		expect(
+			await env.DB.prepare("SELECT 1 FROM ai_actions WHERE account_id = ?1")
+				.bind(accounts[0])
+				.first(),
+		).toBeNull();
+		await sweepAt(START + 92 * DAY);
+		expect(await kept()).toEqual([accounts[0], null, null]);
+	});
+
+	it.each(["sign-out", "expiry"])(
+		"counts 12 months from the last use across %s and a leap day",
+		async (end) => {
+			clockAt(START);
+			const cookie = await signInOn(fresh().email, "web");
+			const session = await requireSession(requestWith(cookie));
+			if (!session) throw new Error("sign-in failed");
+			const id = session.account.id;
+			await recordQuiz(id, "used");
+			const exists = () =>
+				env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+					.bind(id)
+					.first();
+
+			// Two uses on the same day. The last one sets the exact deadline.
+			const last = Date.UTC(2027, 4, 1, 9, 0, 0, 123);
+			clockAt(last - MINUTE);
+			expect(await requireSession(requestWith(cookie))).not.toBeNull();
+			clockAt(last);
+			if (end === "sign-out") {
+				expect((await post("sign-out", {}, { cookie })).status).toBe(200);
+			} else {
+				expect(await requireSession(requestWith(cookie))).not.toBeNull();
+			}
+			await runDailyLifecycle(env, last + 365 * DAY);
+			expect(
+				await env.DB.prepare(
+					"SELECT 1 FROM auth_sessions WHERE account_id = ?1",
+				)
+					.bind(id)
+					.first(),
+			).toBeNull();
+			const anniversary = Date.UTC(2028, 4, 1, 9, 0, 0, 123);
+			await sweepAt(anniversary - 1);
+			expect(await exists()).not.toBeNull();
+			await sweepAt(anniversary);
+			expect(await exists()).toBeNull();
+		},
+	);
+
+	it("deletes an Account that never paid or used AI 7 days after it was made", async () => {
 		const { email, ip } = fresh();
 		clockAt(START);
 		const cookie = cookieFrom(await signIn(email, ip));
 
-		clockAt(START + 6 * DAY);
-		await sweepAt(START + 6 * DAY);
+		clockAt(START + 7 * DAY - 1);
+		await sweepAt(START + 7 * DAY - 1);
 		expect(await requireSession(requestWith(cookie))).not.toBeNull();
 
-		clockAt(START + 7 * DAY + MINUTE);
-		await sweepAt(START + 7 * DAY + MINUTE);
+		clockAt(START + 7 * DAY);
+		await sweepAt(START + 7 * DAY);
 		expect(await requireSession(requestWith(cookie))).toBeNull();
 
 		// The address can make a new Account.
@@ -687,6 +777,7 @@ describe("the account page's Sign-ins (ticket 47)", () => {
 		const phone = await signInOn(email, "twa");
 		await signInOn(fresh().email, "web");
 
+		clockAt(START + 2 * MINUTE);
 		const answer = await signInsOf(laptop);
 		expect(answer.email).toBe(email);
 		expect(
@@ -696,9 +787,10 @@ describe("the account page's Sign-ins (ticket 47)", () => {
 				current,
 			})),
 		).toEqual([
+			{ surface: "web", lastUsedAt: START + 2 * MINUTE, current: true },
 			{ surface: "twa", lastUsedAt: START + MINUTE, current: false },
-			{ surface: "web", lastUsedAt: START, current: true },
 		]);
+		clockAt(START + 3 * MINUTE);
 		expect((await signInsOf(phone)).signIns.map((s) => s.current)).toEqual([
 			true,
 			false,
@@ -1109,6 +1201,19 @@ describe("undoing an email change from the old address (issue 104)", () => {
 		expect(response.status).toBe(200);
 		expect(await requireSession(requestWith(empty))).toBeNull();
 		expect(await accountIdOf(await signInOn(old, "web"))).toBe(id);
+	});
+
+	it("leaves the Account on the old address alone once it has used AI", async () => {
+		clockAt(START);
+		const { email: old } = fresh();
+		const { token } = await move(await signInOn(old, "web"));
+		clockAt(START + MINUTE);
+		const taker = await signInOn(old, "web");
+		const id = await accountIdOf(taker);
+		if (!id) throw new Error("sign-in failed");
+		await recordQuiz(id, "used");
+		expect((await post("email-revert", { token })).status).toBe(409);
+		expect(await accountIdOf(taker)).toBe(id);
 	});
 
 	it("changes nothing when an Account that paid has taken the old address since", async () => {

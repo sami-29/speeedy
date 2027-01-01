@@ -14,7 +14,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const FINAL_WARNING_BEFORE_MS = 7 * DAY_MS;
 /** Announced-but-never-uploaded sync documents are cleared after this long. */
 export const STALE_ANNOUNCEMENT_MS = DAY_MS;
-/** Do not delete an ended Account that opened a fresh checkout within this hold window. */
+/** Keep the server copy while a new checkout is open. */
 const CHECKOUT_HOLD_MS = 7 * DAY_MS;
 
 const BATCH_LIMIT = 50;
@@ -32,9 +32,8 @@ export interface DailyLifecycleHooks {
 
 /**
  * Processes ended Plus Accounts (ticket 51):
- * - At 30 days after `ended_at`: re-checks that the Account is still ended with no fresh
- *   checkout, erases provider Customer(s) (issue 101), atomically queues `pending_r2_erasures`
- *   and deletes `auth_accounts` under the same guard, and purges the R2 prefix.
+ * - At 30 days after `ended_at`: erases the provider Customer(s) and Plus data,
+ *   keeping the free Account and its Sign-ins.
  * - At 23 days (7 days before deletion): sends the final warning email once.
  * - Before Day 23: sends the "Plus ended — server copy kept 30 days" email once.
  * Resubscribing within 30 days clears `ended_at` in `applyBillingEvent`, keeping the Account
@@ -114,18 +113,46 @@ export async function processEndedPlus(
 				if (error instanceof ProviderError) continue;
 				throw error;
 			}
-			const prefix = accountR2Prefix(row.id);
-			const [, removed] = await env.DB.batch([
+			// A new checkout or renewal during the provider call must stop every
+			// write. Keep the entitlement until last so the guard holds throughout
+			// this transaction. Queue only the current Sync generation: an R2 retry
+			// must never wipe a new copy made after a later subscription.
+			const guard = [row.id, deleteCutoff, checkoutCutoff];
+			const [queued, cleared] = await env.DB.batch<{ prefix: string }>([
 				env.DB.prepare(
 					`INSERT OR REPLACE INTO pending_r2_erasures (prefix, created_at)
-					 SELECT ?4, ?5 WHERE ${stillDeletable}`,
-				).bind(row.id, deleteCutoff, checkoutCutoff, prefix, now),
+					 SELECT ?4 || generation || '/', ?5 FROM sync_accounts
+					 WHERE account_id = ?1 AND ${stillDeletable} RETURNING prefix`,
+				).bind(...guard, accountR2Prefix(row.id), now),
 				env.DB.prepare(
-					`DELETE FROM auth_accounts WHERE id = ?1 AND ${stillDeletable}`,
-				).bind(row.id, deleteCutoff, checkoutCutoff),
+					`UPDATE auth_accounts SET plus_cleared_at = ?4, extra_voice_hours = 0
+					 WHERE id = ?1 AND ${stillDeletable}`,
+				).bind(...guard, now),
+				...[
+					"sync_documents",
+					"sync_tombstones",
+					"sync_sessions",
+					"sync_settings",
+					"sync_daily_goals",
+					"sync_training_results",
+					"sync_consent",
+					"sync_accounts",
+					"voice_usage",
+					"voice_places",
+					"voice_timeouts",
+					"billing_alerts",
+					"billing_email_syncs",
+					"billing_customers",
+					"billing_entitlements",
+				].map((table) =>
+					env.DB.prepare(
+						`DELETE FROM ${table} WHERE account_id = ?1 AND ${stillDeletable}`,
+					).bind(...guard),
+				),
 			]);
-			if ((removed?.meta.changes ?? 0) > 0) {
-				await purgeR2Prefix(env, prefix).catch(() => {});
+			if (cleared?.meta.changes) {
+				const prefix = queued?.results[0]?.prefix;
+				if (prefix) await purgeR2Prefix(env, prefix).catch(() => {});
 				deleted += 1;
 			}
 			continue;
@@ -139,11 +166,11 @@ export async function processEndedPlus(
 				to: row.email,
 				subject: "Your Speeedy server copy will be deleted in 7 days",
 				text: [
-					"Your Speeedy Plus subscription ended and your server copy is scheduled for deletion in 7 days.",
+					"In 7 days we'll delete your synced Library and settings from our servers and remove your billing profile.",
 					"",
-					'Download everything on our servers at https://speeedy.app/account ("Download my data"), or resubscribe at https://speeedy.app/plus before then to keep your Account and server copy.',
+					'Use "Download my data" at https://speeedy.app/account or resubscribe at https://speeedy.app/plus before then to keep your server copy.',
 					"",
-					"Everything saved on your devices stays there under the Free Pledge.",
+					"You keep your free Account and stay signed in. Everything saved on your devices stays there.",
 				].join("\n"),
 			});
 			if (sent) {
@@ -169,9 +196,11 @@ export async function processEndedPlus(
 				text: [
 					"Your Speeedy Plus subscription has ended.",
 					"",
-					"We keep your Account and server copy for 30 days. Resubscribe at https://speeedy.app/plus inside that window to pick up where you left off, or download your data at https://speeedy.app/account.",
+					"You keep your free Account and stay signed in. Everything saved on your devices stays there.",
 					"",
-					"Everything saved on your devices keeps working for free.",
+					"In 30 days we'll delete your synced Library and settings from our servers and remove your billing profile.",
+					"",
+					'Use "Download my data" at https://speeedy.app/account or resubscribe at https://speeedy.app/plus before then to keep your server copy.',
 				].join("\n"),
 			});
 			if (sent) {

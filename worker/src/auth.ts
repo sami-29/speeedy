@@ -26,7 +26,7 @@ const CODE = /^\d{6}$/;
 /** The one cookie Speeedy itself sets: a Sign-in, for a year from its last use. */
 const SESSION_COOKIE = "__Host-speeedy_session";
 const SESSION_MAX_AGE_S = 365 * 24 * 60 * 60;
-/** How long an Account that never paid is kept. */
+/** How long an Account that never paid or used AI is kept. */
 const UNPAID_ACCOUNT_MS = 7 * DAY_MS;
 /** How long the old address's link can undo an email change. */
 const REVERT_MS = 7 * DAY_MS;
@@ -107,23 +107,26 @@ async function turnstilePasses(
 
 /**
  * Keeps what the privacy policy promises: a code's hash lives 10 minutes, a limit row a day,
- * a Sign-in a year from its last use, an old address's undo link 7 days, and an Account that
- * never paid 7 days. Its Sign-ins go
- * with it (ON DELETE CASCADE). The Worker's cron runs this every minute.
+ * a Sign-in a year from its last use and an old address's undo link 7 days. Free Accounts
+ * expire after 12 months of inactivity, or after 7 days if never used for AI or Plus.
  */
 export async function sweepAuth(env: Env, now: number): Promise<void> {
 	await env.DB.batch([
-		// Only Accounts that never paid, and none billing still holds: billing marks a paid one
-		// in its entitlement row, and keeps a customer row until the provider's record is gone
-		// (billing.sweepBilling runs first). What happens 30 days after Plus ends is the Plus
-		// lifecycle's (ticket 51).
+		// Billing holds the Account until it has dealt with any checkout or ended Plus.
+		// Narrow the search by index, then check the calendar anniversary in UTC. Keep
+		// the milliseconds and use February 28 for a Sign-in last used on February 29.
 		env.DB.prepare(
-			`DELETE FROM auth_accounts WHERE created_at <= ?1
+			`DELETE FROM auth_accounts WHERE (
+			   (created_at <= ?1 AND used_ai = 0 AND plus_cleared_at IS NULL)
+			   OR (last_sign_in_at <= ?2
+			     AND unixepoch(last_sign_in_at / 1000, 'unixepoch', '+1 year', 'floor') * 1000
+			       + last_sign_in_at % 1000 <= ?3)
+			 )
 			 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
-			   WHERE b.account_id = auth_accounts.id AND b.first_active_at IS NOT NULL)
+			   WHERE b.account_id = auth_accounts.id AND (b.first_active_at IS NOT NULL OR b.status = 'active'))
 			 AND NOT EXISTS (SELECT 1 FROM billing_customers c
 			   WHERE c.account_id = auth_accounts.id)`,
-		).bind(now - UNPAID_ACCOUNT_MS),
+		).bind(now - UNPAID_ACCOUNT_MS, now - 365 * DAY_MS, now),
 		env.DB.prepare(
 			"UPDATE auth_codes SET code_hash = NULL, expires_at = NULL WHERE expires_at <= ?1",
 		).bind(now),
@@ -529,8 +532,8 @@ async function verifyEmailChange(
  * on that address and ends every Sign-in, the one that moved it included. It needs no
  * Sign-in: whoever moved the Account may hold them all. Using a link also kills every later
  * link of the Account, so a thief who moved it twice cannot undo the owner's undo; a later
- * link never kills an earlier one. An Account made on the old address since the link, and
- * never paid, is deleted to make room.
+ * link never kills an earlier one. Only an empty Account made on the old address since
+ * the link can be deleted to make room.
  */
 async function revertEmail(
 	request: Request,
@@ -567,13 +570,12 @@ async function revertEmail(
 		// One transaction, and each statement needs the link's row: two uses of one link
 		// cannot both get through.
 		undone = await env.DB.batch([
-			// Signing in with the old address after the move made an Account there. If it was
-			// made after this link and never paid, it goes: whoever holds the link proved the
-			// same mailbox that Account signed in with. Its Sign-ins go with it (ON DELETE CASCADE).
+			// The link proves the old mailbox, but must never erase another reader's use.
 			env.DB.prepare(
 				`DELETE FROM auth_accounts WHERE email = ?3 AND created_at > ?4 AND id != ?1
+				 AND used_ai = 0 AND plus_cleared_at IS NULL
 				 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
-				   WHERE b.account_id = auth_accounts.id AND b.first_active_at IS NOT NULL)
+				   WHERE b.account_id = auth_accounts.id AND (b.first_active_at IS NOT NULL OR b.status = 'active'))
 				 AND NOT EXISTS (SELECT 1 FROM billing_customers c
 				   WHERE c.account_id = auth_accounts.id)
 				 AND ${live}`,
@@ -723,27 +725,16 @@ export async function requireSession(
 	if (!token) return null;
 	const id = await sessionId(token);
 	const now = clock.now();
+	// Check and renew together. The Account's 12 months start at this exact use,
+	// even if this request signs out and deletes the session immediately afterwards.
 	const row = await workerEnv.DB.prepare(
-		`SELECT a.id, a.email, s.last_used_at FROM auth_sessions s
-		 JOIN auth_accounts a ON a.id = s.account_id
-		 WHERE s.id = ?1`,
+		`UPDATE auth_sessions SET last_used_at = MAX(last_used_at, ?2)
+		 WHERE id = ?1 AND last_used_at > ?3
+		 RETURNING account_id AS id, (SELECT email FROM auth_accounts WHERE id = account_id) AS email`,
 	)
-		.bind(id)
-		.first<{ id: string; email: string; last_used_at: number }>();
+		.bind(id, now, now - SESSION_MAX_AGE_S * 1000)
+		.first<{ id: string; email: string }>();
 	if (!row) return null;
-	if (now - row.last_used_at >= SESSION_MAX_AGE_S * 1000) {
-		await workerEnv.DB.prepare("DELETE FROM auth_sessions WHERE id = ?1")
-			.bind(id)
-			.run();
-		return null;
-	}
-	// The year restarts on use. Writing once a day at most keeps reads cheap.
-	if (now - row.last_used_at >= DAY_MS)
-		await workerEnv.DB.prepare(
-			"UPDATE auth_sessions SET last_used_at = ?2 WHERE id = ?1",
-		)
-			.bind(id, now)
-			.run();
 	return {
 		account: { id: row.id, email: row.email },
 		signInId: id,

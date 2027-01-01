@@ -10,7 +10,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * provider once the period has passed).
  */
 export const PERIOD_GRACE_MS = 3 * DAY_MS;
-/** How long an ended Plus Account and its server copy stay before deletion (privacy policy). */
+/** How long the synced copy stays after Plus ends (privacy policy). */
 export const ENDED_PLUS_GRACE_MS = 30 * DAY_MS;
 
 /**
@@ -47,7 +47,7 @@ export async function entitlementOf(
 }
 
 /**
- * When a paid Plus ended, and until when the Account and its synced copy are kept (ticket 56):
+ * When a paid Plus ended, and until when its synced copy is kept (ticket 56):
  * null while Plus runs, and for an Account that never paid. A period that lapsed before the
  * daily Cron marked it ended counts from the end of its grace, as `entitlementOf` does.
  */
@@ -273,8 +273,10 @@ export async function rememberedCheckout(
 /** Whether the Account has ever had Plus running: it has paid. */
 export async function hasPaid(env: Env, accountId: string): Promise<boolean> {
 	const row = await env.DB.prepare(
-		`SELECT 1 FROM billing_entitlements
-		 WHERE account_id = ?1 AND first_active_at IS NOT NULL`,
+		`SELECT 1 FROM auth_accounts a WHERE id = ?1 AND
+		 (plus_cleared_at IS NOT NULL OR EXISTS (
+		   SELECT 1 FROM billing_entitlements WHERE account_id = a.id AND first_active_at IS NOT NULL
+		 ))`,
 	)
 		.bind(accountId)
 		.first();
