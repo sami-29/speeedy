@@ -200,10 +200,12 @@ export async function standIn(
 	const world: World = {
 		plan: "plus",
 		usage: usageOf(14),
-		permissions: { quiz: startPerm, reminder: startPerm },
 		adult: startAdult,
 		quiz: (body) => [200, quizFrom(body.passage, usageOf(15))],
 		...start,
+		permissions: {
+			...(start.permissions ?? { quiz: startPerm, reminder: startPerm }),
+		},
 	};
 	const seen = {
 		plan: 0,
@@ -337,8 +339,13 @@ export function holdQuiz(world: World) {
 	};
 }
 
-/** The reader has said yes before, on this device. */
-export async function consented(page: Page) {
+/** A `standIn` override for tests where the signed-in Account has already granted AI permission. */
+export const PERMITTED: Pick<World, "permissions"> = {
+	permissions: { quiz: true, reminder: true },
+};
+
+/** Sets the retired pre-160 device-wide key, to verify it no longer grants permission. */
+export async function legacyConsent(page: Page) {
 	await page.addInitScript(() =>
 		localStorage.setItem("speeedy.ai.consent", "true"),
 	);

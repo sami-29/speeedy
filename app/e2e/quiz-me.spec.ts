@@ -1,5 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { AI_NOTICE_VERSION, AI_PROVENANCE_SCHEMA } from "@speeedy/contracts";
+import { openHydrated } from "./hydrated.ts";
 import { settled } from "./motion.ts";
 import {
 	AI_ACCURACY,
@@ -8,13 +10,14 @@ import {
 	button,
 	check,
 	choice,
-	consented,
 	dailyUsageOf,
 	FRENCH,
 	holdQuiz,
 	inPanel,
+	legacyConsent,
 	open,
 	openQuiz,
+	PERMITTED,
 	panel,
 	placeWord,
 	quizFrom,
@@ -70,23 +73,33 @@ test.describe("Quiz me", () => {
 		);
 		await choice(page, "Quiz me").click();
 
-		// The notice comes first, and nothing has been sent.
+		// The heading and one accuracy line come before sending, and nothing has been sent.
+		await expect(
+			panel(page).getByRole("heading", { name: "AI quiz", exact: true }),
+		).toBeVisible();
+		await expect(
+			panel(page).getByText(AI_ACCURACY, { exact: true }),
+		).toHaveCount(1);
 		const notice = page.getByTestId("quiz-notice");
 		await expect(notice).toBeVisible();
 		await expect(notice).toContainText(
-			"an AI service in the EU, through OpenRouter",
+			"through OpenRouter to Doubleword to make an AI quiz",
 		);
-		await expect(notice).toContainText("isn't stored");
-		await expect(notice).toContainText("It isn't stored or used for training");
+		await expect(notice).toContainText(
+			"Only send text you're allowed to share. Leave out private or sensitive information.",
+		);
+		await expect(
+			notice.getByRole("link", { name: "How Quiz me handles your text" }),
+		).toHaveAttribute("href", /\/privacy#ai$/);
+		await expect(notice).not.toContainText(/in the EU/i);
+		await expect(notice).not.toContainText(/isn't stored/i);
 		await expect(page.getByTestId("quiz-usage")).toHaveText(
 			"286 of 300 left this month. Resets on 1 Jan.",
 		);
-		await expect(
-			panel(page).getByText(AI_ACCURACY, { exact: true }),
-		).toBeVisible();
 		// Choosing Quiz me never moves the keyboard.
 		await expect(choice(page, "Quiz me")).toBeFocused();
 		expect(seen.quiz).toHaveLength(0);
+		expect(seen.permissions).toEqual([]);
 
 		const release = holdQuiz(world);
 		await inPanel(page, "Send it and make the quiz").click();
@@ -95,11 +108,35 @@ test.describe("Quiz me", () => {
 		);
 		await expect(inPanel(page, "Cancel")).toBeFocused();
 		await expect.poll(() => seen.quiz.length).toBe(1);
+		expect(seen.permissions).toEqual([
+			{
+				kind: "quiz",
+				state: "granted",
+				noticeVersion: AI_NOTICE_VERSION.quiz,
+			},
+		]);
 		release();
 
 		await expect(
-			panel(page).getByRole("heading", { name: "Your quiz" }),
+			panel(page).getByRole("heading", { name: "AI quiz", exact: true }),
 		).toBeFocused();
+		await expect(
+			panel(page).getByText(AI_ACCURACY, { exact: true }),
+		).toHaveCount(1);
+		// Machine-readable provenance is attached to the rendered quiz.
+		await expect(page.getByTestId("quiz-me")).toHaveAttribute(
+			"data-ai-generated",
+			"true",
+		);
+		const quizProv = JSON.parse(
+			(await page.locator("script[data-ai-provenance]").textContent()) ?? "{}",
+		);
+		expect(quizProv).toMatchObject({
+			schema: AI_PROVENANCE_SCHEMA,
+			aiGenerated: true,
+			kind: "quiz",
+			generator: "speeedy",
+		});
 		// One request: the passage and its language, nothing else.
 		expect(Object.keys(seen.quiz[0] ?? {}).sort()).toEqual([
 			"language",
@@ -113,8 +150,11 @@ test.describe("Quiz me", () => {
 		await answerAll(page);
 
 		await expect(
-			panel(page).getByRole("heading", { name: "Your answers" }),
+			panel(page).getByRole("heading", { name: "AI quiz answers" }),
 		).toBeFocused();
+		await expect(
+			panel(page).getByText(AI_ACCURACY, { exact: true }),
+		).toHaveCount(1);
 		await expect(page.getByTestId("quiz-score")).toHaveText("3 of 5 right");
 		await expect(page.getByTestId("quiz-usage")).toHaveText(
 			"285 of 300 left this month. Resets on 1 Jan.",
@@ -127,15 +167,18 @@ test.describe("Quiz me", () => {
 		).toHaveCount(0);
 		const proofs = await page.getByTestId("quiz-proof").allTextContents();
 		expect(proofs).toEqual(sentencesOfPicks(seen.quiz[0]?.passage ?? ""));
+		await expect(results.nth(0)).toContainText("The sentence the AI used");
+		await expect(results.nth(0)).not.toContainText(/proves it/i);
+		await expect(page.getByTestId("quiz-proof").first()).toHaveAttribute(
+			"data-ai-source",
+			"quote",
+		);
 		await expect(results.nth(0)).toContainText("Right.");
 		await expect(results.nth(3)).toContainText("Not quite.");
 		await expect(results.nth(3)).toContainText("You chose: Over the hill");
 		await expect(results.nth(3)).toContainText(
 			"The answer: Along the old road",
 		);
-		await expect(
-			panel(page).getByText(AI_ACCURACY, { exact: true }),
-		).toBeVisible();
 
 		// The proving sentence is found in the document, and the jump can be undone.
 		await results
@@ -151,8 +194,7 @@ test.describe("Quiz me", () => {
 	});
 
 	test("sends the same passage the other ways show", async ({ page }) => {
-		const { seen } = await standIn(page);
-		await consented(page);
+		const { seen } = await standIn(page, PERMITTED);
 		await openQuiz(page);
 		await inPanel(page, "Make a quiz").click();
 		await expect(page.getByTestId("quiz-question")).toHaveCount(5);
@@ -180,9 +222,7 @@ test.describe("Quiz me", () => {
 		);
 		await expect(inPanel(page, "Make a quiz")).toBeFocused();
 		expect(seen.quiz).toHaveLength(0);
-		expect(
-			await page.evaluate(() => localStorage.getItem("speeedy.ai.consent")),
-		).toBeNull();
+		expect(seen.permissions).toEqual([]);
 
 		// Asking again shows the notice again, still without sending.
 		await inPanel(page, "Make a quiz").click();
@@ -201,7 +241,7 @@ test.describe("Quiz me", () => {
 		expect(seen.leaks).toEqual([]);
 	});
 
-	test("remembers a yes, and Hide AI features removes Quiz me and withdraws it", async ({
+	test("remembers a yes on the Account, and Hide AI features removes Quiz me and withdraws it", async ({
 		page,
 	}) => {
 		const { seen } = await standIn(page);
@@ -209,11 +249,15 @@ test.describe("Quiz me", () => {
 		await inPanel(page, "Send it and make the quiz").click();
 		await expect(page.getByTestId("quiz-question")).toHaveCount(5);
 		expect(seen.quiz).toHaveLength(1);
+		// Permission lives on the Account, never in the retired device-wide key.
 		expect(
 			await page.evaluate(() => localStorage.getItem("speeedy.ai.consent")),
-		).toBe("true");
+		).toBeNull();
+		expect(seen.permissions).toEqual([
+			{ kind: "quiz", state: "granted", noticeVersion: AI_NOTICE_VERSION.quiz },
+		]);
 
-		// A second time on this device: no notice.
+		// A second time on the same Account: no notice.
 		await page.keyboard.press("Escape");
 		await check(page).click();
 		await choice(page, "Quiz me").click();
@@ -226,11 +270,11 @@ test.describe("Quiz me", () => {
 			.getByRole("checkbox", { name: "Hide AI features", exact: true })
 			.check();
 		expect(
-			await page.evaluate(() => [
-				localStorage.getItem("speeedy.ai.hidden"),
-				localStorage.getItem("speeedy.ai.consent"),
-			]),
-		).toEqual(["true", "false"]);
+			await page.evaluate(() => localStorage.getItem("speeedy.ai.hidden")),
+		).toBe("true");
+		await expect
+			.poll(() => seen.permissions.at(-1))
+			.toEqual({ kind: "all", state: "withdrawn" });
 		await page.keyboard.press("Escape");
 		await check(page).click();
 		await expect(choice(page, "Type it")).toBeVisible();
@@ -248,6 +292,107 @@ test.describe("Quiz me", () => {
 		expect(seen.quiz).toHaveLength(1);
 	});
 
+	test("ignores the retired speeedy.ai.consent key and asks again when switching Accounts on one device (ticket 160)", async ({
+		page,
+	}) => {
+		await legacyConsent(page);
+		const { world, seen } = await standIn(page);
+		await openQuiz(page);
+		// Old localStorage yes does not bypass the notice.
+		await expect(page.getByTestId("quiz-notice")).toBeVisible();
+		expect(seen.quiz).toHaveLength(0);
+
+		// First Account grants permission.
+		await inPanel(page, "Send it and make the quiz").click();
+		await expect(page.getByTestId("quiz-question")).toHaveCount(5);
+		await page.keyboard.press("Escape");
+
+		// Switch to another Account on the same device: its server state has no permission yet.
+		world.permissions.quiz = false;
+		await page.evaluate(() => {
+			const channel = new BroadcastChannel("speeedy.signed-in");
+			channel.postMessage(1);
+			channel.close();
+		});
+		await check(page).click();
+		await choice(page, "Quiz me").click();
+		await expect(page.getByTestId("quiz-notice")).toBeVisible();
+		expect(seen.quiz).toHaveLength(1);
+	});
+
+	test("asks an existing Plus Account without an 18+ tick once in Quiz me before sending (ticket 160)", async ({
+		page,
+	}) => {
+		const { seen } = await standIn(page, {
+			plan: "plus",
+			adult: false,
+			usage: usageOf(14, "on", 300, { adult: false, permission: false }),
+		});
+		await openQuiz(page);
+		const notice = page.getByTestId("quiz-notice");
+		await expect(notice).toBeVisible();
+		const adult = notice.getByLabel("I am 18 or older");
+		await expect(adult).not.toBeChecked();
+		const allowButton = inPanel(page, "Send it and make the quiz");
+		await expect(allowButton).toBeDisabled();
+		await adult.check();
+		await expect(allowButton).toBeEnabled();
+		await allowButton.click();
+		await expect(page.getByTestId("quiz-question")).toHaveCount(5);
+		expect(seen.permissions).toEqual([
+			{
+				kind: "quiz",
+				state: "granted",
+				noticeVersion: AI_NOTICE_VERSION.quiz,
+				adult: true,
+			},
+		]);
+		expect(seen.quiz).toHaveLength(1);
+	});
+
+	test("withdrawing Quiz me permission in reader settings stops later sends, including in another open tab (ticket 160)", async ({
+		browser,
+	}) => {
+		const context = await browser.newContext();
+		const tabA = await context.newPage();
+		const tabB = await context.newPage();
+		try {
+			const shared = {
+				permissions: { quiz: true, reminder: true },
+			};
+			const a = await standIn(tabA, { permissions: shared.permissions });
+			const b = await standIn(tabB, { permissions: shared.permissions });
+			// Both tabs share the same server permission state in this test.
+			a.world.permissions = shared.permissions;
+			b.world.permissions = shared.permissions;
+
+			await openQuiz(tabA);
+			await expect(inPanel(tabA, "Make a quiz")).toBeVisible();
+			await expect(tabA.getByTestId("quiz-notice")).toHaveCount(0);
+
+			// Tab B shares the same origin and Library, so /reader opens straight onto the document.
+			await openHydrated(tabB, "/reader");
+			await expect(button(tabB, "Play")).toBeVisible();
+			const drawer = await settings(tabB);
+			const withdraw = drawer.getByTestId("ai-withdraw-quiz");
+			await expect(withdraw).toHaveText("Stop sending text for Quiz me");
+			await withdraw.click();
+			await expect(drawer.getByTestId("ai-withdraw-status")).toHaveText(
+				"Permission withdrawn. Quiz me will ask before sending text again.",
+			);
+			await expect(withdraw).toHaveCount(0);
+			expect(b.seen.permissions).toEqual([
+				{ kind: "quiz", state: "withdrawn" },
+			]);
+
+			// Tab A reacts immediately via BroadcastChannel and shows the notice instead of sending.
+			await expect(tabA.getByTestId("quiz-notice")).toBeVisible();
+			expect(a.seen.quiz).toHaveLength(0);
+		} finally {
+			await context.close();
+		}
+	});
+
 	test("shows a signed-out reader what Quiz me is and one link to sign in, and sends nothing", async ({
 		page,
 	}) => {
@@ -261,7 +406,7 @@ test.describe("Quiz me", () => {
 		await expect(signedOut).toContainText(
 			"Five questions on what you just read",
 		);
-		await expect(signedOut).toContainText("3 free quizzes a day");
+		await expect(signedOut).toContainText("3 free AI quizzes a day");
 		await expect(signedOut).toContainText("pause until next month");
 		await expect(signedOut).toContainText(
 			"Type it, Fill in blanks and Just think are free, with no Account.",
@@ -288,8 +433,8 @@ test.describe("Quiz me", () => {
 			const { world, seen } = await standIn(page, {
 				plan: "free",
 				usage: dailyUsageOf(1),
+				...PERMITTED,
 			});
-			await consented(page);
 			await openQuiz(page);
 			// 00:00 UTC in America/New_York (EST, UTC-5) is 19:00.
 			await expect(page.getByTestId("quiz-usage")).toHaveText(
@@ -332,12 +477,12 @@ test.describe("Quiz me", () => {
 		await standIn(page, {
 			plan: "free",
 			usage,
+			...PERMITTED,
 			quiz: () => [
 				429,
 				{ error: "ai_failure_limit", resetsAt: usage.resetsAt },
 			],
 		});
-		await consented(page);
 		await openQuiz(page);
 		await inPanel(page, "Make a quiz").click();
 		const stopped = page.getByTestId("quiz-stopped");
@@ -382,8 +527,10 @@ test.describe("Quiz me", () => {
 	test("says when the month's quizzes are used up and that the other ways work, without sending", async ({
 		page,
 	}) => {
-		const { world, seen } = await standIn(page, { usage: usageOf(300) });
-		await consented(page);
+		const { world, seen } = await standIn(page, {
+			usage: usageOf(300),
+			...PERMITTED,
+		});
 		await openQuiz(page);
 		const stopped = page.getByTestId("quiz-stopped");
 		await expect(stopped).toContainText(
@@ -475,8 +622,7 @@ test.describe("Quiz me", () => {
 	test("gives each way it can fail one plain line, keeps the other choices, and never sends a reader to buy Plus", async ({
 		page,
 	}) => {
-		const { world, seen } = await standIn(page);
-		await consented(page);
+		const { world, seen } = await standIn(page, PERMITTED);
 		await openQuiz(page);
 		for (const [code, status, line, retry, account] of FAILURES) {
 			world.quiz = () => [status, { error: code }];
@@ -517,8 +663,10 @@ test.describe("Quiz me", () => {
 	test("says plainly when AI is off or paused, and sends nothing", async ({
 		page,
 	}) => {
-		const { world, seen } = await standIn(page, { usage: usageOf(3, "off") });
-		await consented(page);
+		const { world, seen } = await standIn(page, {
+			usage: usageOf(3, "off"),
+			...PERMITTED,
+		});
 		await openQuiz(page);
 		await expect(page.getByTestId("quiz-stopped")).toContainText(
 			"Quiz me isn't available right now.",
@@ -556,8 +704,7 @@ test.describe("Quiz me", () => {
 	test("cancelling and closing stop the request, and a late answer never appears", async ({
 		page,
 	}) => {
-		const { world, seen } = await standIn(page);
-		await consented(page);
+		const { world, seen } = await standIn(page, PERMITTED);
 		await openQuiz(page);
 		const release = holdQuiz(world);
 		await inPanel(page, "Make a quiz").click();
@@ -590,8 +737,7 @@ test.describe("Quiz me", () => {
 	test("shows what the model wrote as plain text, and a sentence it cannot place without a link", async ({
 		page,
 	}) => {
-		const { world } = await standIn(page);
-		await consented(page);
+		const { world } = await standIn(page, PERMITTED);
 		await page.addInitScript(() => {
 			(window as unknown as { __pwned?: number }).__pwned = undefined;
 		});
@@ -624,7 +770,11 @@ test.describe("Quiz me", () => {
 		const jump = { name: "Go to this sentence in the text" };
 		await expect(results.nth(2).getByRole("button", jump)).toHaveCount(0);
 		await expect(results.nth(1).getByRole("button", jump)).toHaveCount(1);
-		await expect(panel(page).locator("img, script, b, i")).toHaveCount(0);
+		await expect(
+			panel(page).locator(
+				'img, script:not([type="application/json"][data-ai-provenance]), b, i',
+			),
+		).toHaveCount(0);
 		expect(
 			await page.evaluate(
 				() => (window as unknown as { __pwned?: number }).__pwned,
@@ -640,13 +790,17 @@ test.describe("Quiz me", () => {
 		await expect(page.getByTestId("quiz-notice")).toBeVisible();
 		await expect(choice(page, "Quiz me")).toBeFocused();
 		await page.keyboard.press("Tab");
+		await expect(
+			panel(page).getByRole("link", { name: "How Quiz me handles your text" }),
+		).toBeFocused();
+		await page.keyboard.press("Tab");
 		await expect(inPanel(page, "Send it and make the quiz")).toBeFocused();
 		const release = holdQuiz(world);
 		await page.keyboard.press("Enter");
 		await expect(inPanel(page, "Cancel")).toBeFocused();
 		release();
 		await expect(
-			panel(page).getByRole("heading", { name: "Your quiz" }),
+			panel(page).getByRole("heading", { name: "AI quiz", exact: true }),
 		).toBeFocused();
 		for (let i = 0; i < 5; i++) {
 			await page.keyboard.press("Tab");
@@ -659,7 +813,7 @@ test.describe("Quiz me", () => {
 		await expect(inPanel(page, "See my result")).toBeFocused();
 		await page.keyboard.press("Enter");
 		await expect(
-			panel(page).getByRole("heading", { name: "Your answers" }),
+			panel(page).getByRole("heading", { name: "AI quiz answers" }),
 		).toBeFocused();
 		// Every answer was right: the suggested speed comes first, and is not taken by the walk.
 		await page.keyboard.press("Tab");

@@ -47,8 +47,13 @@ const atPage = (pathname: string) => (url: URL) =>
 const sendButton = (page: Page) =>
 	page.getByRole("button", { name: "Send code" });
 
-async function sendCodeTo(page: Page, email = EMAIL) {
+async function sendCodeTo(
+	page: Page,
+	email = EMAIL,
+	{ tickAdult = true }: { tickAdult?: boolean } = {},
+) {
 	await page.getByLabel("Email address").fill(email);
+	if (tickAdult) await page.getByLabel("I am 18 or older").check();
 	await sendButton(page).click();
 }
 
@@ -72,6 +77,10 @@ test.describe("signing in (ticket 99)", () => {
 		await expect(main(page)).toContainText(/free Account/i);
 		await expect(main(page)).toContainText(/free daily AI uses/i);
 		await expect(main(page)).toContainText(/Reading never needs one/i);
+		// Ticket 160: 18+ starts unticked and is required before requesting a code on /account/sign-in.
+		const adult = page.getByLabel("I am 18 or older");
+		await expect(adult).not.toBeChecked();
+		await expect(sendButton(page)).toBeDisabled();
 		await sendCodeTo(page);
 		await expect(main(page).getByRole("status")).toContainText(
 			`We sent a code to ${EMAIL}`,
@@ -81,7 +90,7 @@ test.describe("signing in (ticket 99)", () => {
 		await page.getByRole("button", { name: "Sign in", exact: true }).click();
 		await expect(page).toHaveURL(atPage("/account/checkout"));
 		expect(verified).toEqual([
-			{ email: EMAIL, code: "123456", surface: "web" },
+			{ email: EMAIL, code: "123456", surface: "web", adult: true },
 		]);
 	});
 
@@ -98,9 +107,11 @@ test.describe("signing in (ticket 99)", () => {
 			});
 			const pageWidth = () =>
 				page.evaluate(() => document.documentElement.scrollWidth);
+			await expect(sendButton(page)).toBeDisabled();
+			await page.getByLabel("I am 18 or older").check();
 			await expect(sendButton(page)).toBeEnabled();
 			expect.soft(await pageWidth(), "email").toBe(width);
-			await sendCodeTo(page);
+			await sendCodeTo(page, EMAIL, { tickAdult: false });
 			await page.getByLabel("6-digit code").fill("123456");
 			expect(await pageWidth(), "code").toBe(width);
 		});
@@ -200,7 +211,13 @@ test.describe("signing in (ticket 99)", () => {
 		const code = page.getByLabel("6-digit code");
 		await email.focus();
 		await page.keyboard.type(EMAIL);
+		await expect(sendButton(page)).toBeDisabled();
+		await page.keyboard.press("Tab");
+		await expect(page.getByLabel("I am 18 or older")).toBeFocused();
+		await page.keyboard.press("Space");
 		await expect(sendButton(page)).toBeEnabled();
+		await page.keyboard.press("Tab");
+		await expect(sendButton(page)).toBeFocused();
 		await page.keyboard.press("Enter");
 		await expect(code).toBeFocused();
 		await expect(main(page).getByRole("status")).toContainText(
@@ -279,7 +296,8 @@ test.describe("signing in (ticket 99)", () => {
 		await fakeApi(page, "/api/auth/sign-ins", [401, { error: "signed_out" }]);
 		await fakeApi(page, "/api/auth/code", [200, { ok: true }]);
 		await openHydrated(page, "/account/delete");
-		await sendCodeTo(page);
+		await expect(page.getByLabel("I am 18 or older")).toHaveCount(0);
+		await sendCodeTo(page, EMAIL, { tickAdult: false });
 		await expect(page.getByLabel("6-digit code")).toBeFocused();
 		await expect(main(page).getByRole("status")).toContainText(
 			`We sent a code to ${EMAIL}`,
@@ -421,7 +439,7 @@ test.describe("/plus, with Plus on sale", () => {
 		await openHydrated(page, "/plus");
 		await expect(page.locator("#quiz")).toContainText("300");
 		await expect(page.locator("#quiz")).toContainText("no daily limit");
-		await expect(page.locator("#quiz")).toContainText("3 a day");
+		await expect(page.locator("#quiz")).toContainText("3 quizzes a day");
 		await expect(page.locator("#quiz")).toContainText("pause until next month");
 		await expect(page.locator("#free")).toContainText(
 			"3 free AI quizzes a day",

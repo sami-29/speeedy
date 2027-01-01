@@ -114,9 +114,9 @@ let aiPermissionNote = $state("");
 let aiPermissionProblem = $state("");
 let permController: AbortController | undefined;
 
-async function refreshQuizPermission() {
+async function refreshQuizPermission(quizOn = aiOn.quiz) {
 	permController?.abort();
-	if (!aiOn.quiz) {
+	if (!quizOn) {
 		quizPermitted = false;
 		return;
 	}
@@ -143,19 +143,23 @@ async function withdrawQuiz() {
 }
 
 $effect.pre(() => {
+	if (open) aiOn = untrack(() => ({ ...aiFeatures }));
+});
+
+$effect(() => {
 	if (open) {
-		aiOn = untrack(() => ({ ...aiFeatures }));
+		const quizOn = untrack(() => aiOn.quiz);
 		aiPermissionNote = "";
 		aiPermissionProblem = "";
-		void refreshQuizPermission();
-	} else {
-		permController?.abort();
+		void refreshQuizPermission(quizOn);
+		return () => permController?.abort();
 	}
+	permController?.abort();
 });
 
 onMount(() => {
 	const stopPerm = onAiPermissionChange(() => {
-		if (open) void refreshQuizPermission();
+		if (open && !withdrawingQuiz) void refreshQuizPermission();
 	});
 	const stopSignIn = onSignedInChange(() => {
 		if (open) void refreshQuizPermission();

@@ -2,17 +2,18 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { settled } from "./motion.ts";
 import {
+	AI_ACCURACY,
 	answerAll,
 	button,
 	captureEvents,
 	check,
 	choice,
-	consented,
 	databaseNames,
 	eventsNamed,
 	holdQuiz,
 	inPanel,
 	openQuiz,
+	PERMITTED,
 	panel,
 	standIn,
 	storedQuizzes,
@@ -61,8 +62,7 @@ test.describe("Quiz me, after the quiz", () => {
 	test("throws a question out for a reason: the score and the speed follow, only the reason is sent, and the score is saved on leaving", async ({
 		page,
 	}) => {
-		await consented(page);
-		const { seen } = await standIn(page);
+		const { seen } = await standIn(page, PERMITTED);
 		const sent = await captureEvents(page);
 		await takeQuiz(page, 2);
 
@@ -141,8 +141,7 @@ test.describe("Quiz me, after the quiz", () => {
 	test("saves nothing, and suggests nothing, when every question is thrown out", async ({
 		page,
 	}) => {
-		await consented(page);
-		await standIn(page);
+		await standIn(page, PERMITTED);
 		const sent = await captureEvents(page);
 		await takeQuiz(page, 1);
 		for (let i = 0; i < 5; i++) await throwOut(page, i, "It's unclear");
@@ -161,8 +160,7 @@ test.describe("Quiz me, after the quiz", () => {
 	test("offers a faster speed after a perfect score, takes it only when accepted, and Undo brings the old one back", async ({
 		page,
 	}) => {
-		await consented(page);
-		await standIn(page);
+		await standIn(page, PERMITTED);
 		await takeQuiz(page, 5);
 		await expect(score(page)).toHaveText("5 of 5 right");
 		await expect(page.getByTestId("quiz-speed")).toContainText(
@@ -191,8 +189,7 @@ test.describe("Quiz me, after the quiz", () => {
 	test("offers a slower speed after a poor score, and leaves a middling score alone", async ({
 		page,
 	}) => {
-		await consented(page);
-		await standIn(page);
+		await standIn(page, PERMITTED);
 		await takeQuiz(page, 2);
 		await inPanel(page, "Use 230 WPM").click();
 		await expect(wpm(page)).toHaveText("230 WPM");
@@ -213,8 +210,7 @@ test.describe("Quiz me, after the quiz", () => {
 	test("keeps a quiz being answered, or marked, when the reader tries another way and comes back", async ({
 		page,
 	}) => {
-		await consented(page);
-		const { seen } = await standIn(page);
+		const { seen } = await standIn(page, PERMITTED);
 		await openQuiz(page);
 		await inPanel(page, "Make a quiz").click();
 		const questions = page.getByTestId("quiz-question");
@@ -253,8 +249,7 @@ test.describe("Quiz me, after the quiz", () => {
 	test("after Cancel the counter never reads one too high", async ({
 		page,
 	}) => {
-		await consented(page);
-		const { world } = await standIn(page);
+		const { world } = await standIn(page, PERMITTED);
 		await openQuiz(page);
 		const usage = page.getByTestId("quiz-usage");
 		await expect(usage).toHaveText(/^286 of 300 left/);
@@ -279,8 +274,7 @@ test.describe("Quiz me, after the quiz", () => {
 	test("after Cancel the count of an action another tab used shows once it has had time to settle", async ({
 		page,
 	}) => {
-		await consented(page);
-		const { world } = await standIn(page);
+		const { world } = await standIn(page, PERMITTED);
 		await openQuiz(page);
 		const usage = page.getByTestId("quiz-usage");
 		holdQuiz(world);
@@ -314,8 +308,7 @@ test.describe("Saved quizzes", () => {
 	test("opens a quiz again offline: no plan check, no notice, no action, and a second try is not saved", async ({
 		page,
 	}) => {
-		await consented(page);
-		const { world, seen } = await standIn(page);
+		const { world, seen } = await standIn(page, PERMITTED);
 		const sent = await captureEvents(page);
 		await takeQuiz(page, 3);
 		const proofs = await page.getByTestId("quiz-proof").allTextContents();
@@ -345,8 +338,15 @@ test.describe("Saved quizzes", () => {
 		};
 		await saved.getByRole("button").first().click();
 		await expect(
-			panel(page).getByRole("heading", { name: "Your answers" }),
+			panel(page).getByRole("heading", { name: "AI quiz answers" }),
 		).toBeFocused();
+		await expect(
+			panel(page).getByText(AI_ACCURACY, { exact: true }),
+		).toHaveCount(1);
+		await expect(page.getByTestId("quiz-me")).toHaveAttribute(
+			"data-ai-generated",
+			"true",
+		);
 		await expect(page.getByTestId("quiz-notice")).toHaveCount(0);
 		await expect(score(page)).toHaveText("3 of 5 right");
 		await expect(page.getByTestId("quiz-proof")).toHaveText(proofs);
@@ -382,9 +382,8 @@ test.describe("Saved quizzes", () => {
 	test("a finished quiz is saved once when the page is hidden for good, and not again on coming back", async ({
 		page,
 	}) => {
-		await consented(page);
 		const sent = await captureEvents(page);
-		await standIn(page);
+		await standIn(page, PERMITTED);
 		await takeQuiz(page, 3);
 		await expect(score(page)).toHaveText("3 of 5 right");
 		expect(await storedResults(page)).toEqual([]);
@@ -417,8 +416,7 @@ test.describe("Saved quizzes", () => {
 	test("a quiz left unanswered can be opened again, and its first score is saved then", async ({
 		page,
 	}) => {
-		await consented(page);
-		const { seen } = await standIn(page);
+		const { seen } = await standIn(page, PERMITTED);
 		await openQuiz(page);
 		await inPanel(page, "Make a quiz").click();
 		await expect(page.getByTestId("quiz-question")).toHaveCount(5);
@@ -440,8 +438,11 @@ test.describe("Saved quizzes", () => {
 		);
 		await page.getByTestId("quiz-saved-open").click();
 		await expect(
-			panel(page).getByRole("heading", { name: "Your quiz" }),
+			panel(page).getByRole("heading", { name: "AI quiz", exact: true }),
 		).toBeFocused();
+		await expect(
+			panel(page).getByText(AI_ACCURACY, { exact: true }),
+		).toHaveCount(1);
 		await answerAll(page, 4);
 		await expect(score(page)).toHaveText("4 of 5 right");
 		await inPanel(page, "Close").click();
@@ -456,8 +457,7 @@ test.describe("Saved quizzes", () => {
 	test("goes with its document, survives Undo, and is not offered when AI features are hidden", async ({
 		page,
 	}) => {
-		await consented(page);
-		await standIn(page);
+		await standIn(page, PERMITTED);
 		await takeQuiz(page, 3);
 		await inPanel(page, "Close").click();
 		expect(await storedQuizzes(page)).toHaveLength(1);
@@ -499,8 +499,7 @@ test.describe("Saved quizzes", () => {
 	test("shows the proving sentence without a link when the text no longer holds it", async ({
 		page,
 	}) => {
-		await consented(page);
-		await standIn(page);
+		await standIn(page, PERMITTED);
 		await takeQuiz(page, 3);
 		await inPanel(page, "Close").click();
 		// The kept place is altered, as if the document were not the text the quiz came from.
@@ -540,14 +539,65 @@ test.describe("Saved quizzes", () => {
 			}),
 		).toHaveCount(0);
 	});
+
+	test("opens a legacy saved quiz that has no provenance record (ticket 160)", async ({
+		page,
+	}) => {
+		const { world } = await standIn(page, PERMITTED);
+		await takeQuiz(page, 4);
+		await inPanel(page, "Close").click();
+		// Strip `provenance` to mirror a quiz saved before ticket 160.
+		await page.evaluate(async () => {
+			const db = await new Promise<IDBDatabase>((resolve, reject) => {
+				const request = indexedDB.open("speeedy-ai-cache");
+				request.onsuccess = () => resolve(request.result);
+				request.onerror = () => reject(request.error);
+			});
+			const tx = db.transaction("items", "readwrite");
+			const store = tx.objectStore("items");
+			const all = await new Promise<{ data: Record<string, unknown> }[]>(
+				(resolve) => {
+					const request = store.getAll();
+					request.onsuccess = () => resolve(request.result);
+				},
+			);
+			for (const item of all) {
+				delete item.data.provenance;
+				store.put(item);
+			}
+			await new Promise((resolve) => {
+				tx.oncomplete = resolve;
+			});
+			db.close();
+		});
+		world.usage = "down";
+		await readAgain(page);
+		await check(page).click();
+		await choice(page, "Quiz me").click();
+		await page.getByTestId("quiz-saved-open").click();
+		await expect(
+			panel(page).getByRole("heading", { name: "AI quiz answers" }),
+		).toBeFocused();
+		await expect(score(page)).toHaveText("4 of 5 right");
+		await expect(
+			panel(page).getByText(AI_ACCURACY, { exact: true }),
+		).toHaveCount(1);
+		await expect(page.getByTestId("quiz-me")).toHaveAttribute(
+			"data-ai-generated",
+			"true",
+		);
+		const prov = JSON.parse(
+			(await page.locator("script[data-ai-provenance]").textContent()) ?? "{}",
+		);
+		expect(prov).toMatchObject({ aiGenerated: true, kind: "quiz" });
+	});
 });
 
 test.describe("The Training page", () => {
 	test("shows Quiz me's scores in their own trend, apart from the Drills", async ({
 		page,
 	}) => {
-		await consented(page);
-		await standIn(page);
+		await standIn(page, PERMITTED);
 		await takeQuiz(page, 4);
 		await inPanel(page, "Close").click();
 		await expect.poll(() => storedResults(page)).toHaveLength(1);
@@ -571,8 +621,7 @@ test.describe("The Training page", () => {
 	test("shows Quiz me's scores and saved quizzes only while its flag is on", async ({
 		page,
 	}) => {
-		await consented(page);
-		await standIn(page);
+		await standIn(page, PERMITTED);
 		await takeQuiz(page, 4);
 		await inPanel(page, "Close").click();
 		await expect.poll(() => storedResults(page)).toHaveLength(1);
@@ -639,8 +688,7 @@ for (const family of families) {
 			await page.setViewportSize({ width: 320, height: 640 });
 			await page.emulateMedia({ reducedMotion: "reduce" });
 			await saveTheme(page, family, appearance);
-			await consented(page);
-			await standIn(page);
+			await standIn(page, PERMITTED);
 			await walkAfter(page, async (name) => {
 				await settled(page);
 				expect(
@@ -674,8 +722,7 @@ for (const family of families) {
 		}) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
 			await saveTheme(page, family, appearance);
-			await consented(page);
-			await standIn(page);
+			await standIn(page, PERMITTED);
 			await walkAfter(page, async (name) => {
 				await settled(page);
 				expect(

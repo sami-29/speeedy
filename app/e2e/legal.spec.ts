@@ -171,13 +171,27 @@ test.describe("/privacy", () => {
 			"Modal",
 			"OpenRouter",
 			"Doubleword",
-			"Inceptron",
-			"Google Cloud",
 			"PostHog",
 			"Buttondown",
 			"Polar",
 		]);
-		await expect(page.locator("table#processors tbody tr")).toHaveCount(9);
+		await expect(page.locator("table#processors tbody tr")).toHaveCount(7);
+	});
+
+	test("describes Quiz me honestly without Inceptron, Catch me up, EU-only or zero-storage promises (ticket 160)", async ({
+		page,
+	}) => {
+		await page.goto("/privacy#ai");
+		const main = page.locator("main");
+		const ai = page.locator("section#ai");
+		await expect(ai).toContainText("OpenRouter");
+		await expect(ai).toContainText("Doubleword");
+		await expect(ai).toContainText(/flagged/i);
+		await expect(ai).toContainText(/outside Europe/i);
+		await expect(main).not.toContainText(/Inceptron/i);
+		await expect(main).not.toContainText(/Catch me up/i);
+		await expect(ai).not.toContainText(/EU only|stays in the EU/i);
+		await expect(ai).not.toContainText(/nothing is kept/i);
 	});
 
 	test("declares what the Android app collects for Plus", async ({ page }) => {
@@ -187,7 +201,7 @@ test.describe("/privacy", () => {
 			.evaluateAll((nodes) => nodes.map((n) => n.textContent?.trim()));
 		expect(categories).toEqual([
 			"Email address",
-			"User content (synced document text, and the passages sent for AI features)",
+			"User content (synced document text, and the passages sent for Quiz me)",
 			"App activity (routes, events, Sessions)",
 			"Crash logs and diagnostics",
 			"Location, contacts, files, photos, financial info",
@@ -259,23 +273,26 @@ test.describe("/privacy", () => {
 		);
 	});
 
-	test("lists the retention periods for unused, free, and ended-Plus Accounts (ticket 158)", async ({
+	test("lists the retention periods for unused, free, and ended-Plus or trial Accounts (tickets 158, 160)", async ({
 		page,
 	}) => {
 		await page.goto("/privacy#keep");
 		const keep = page.locator("section#keep");
-		await expect(keep).toContainText("Account that never paid or used AI");
+		await expect(keep).toContainText(
+			"Account that never had Plus and never used AI",
+		);
 		await expect(keep).toContainText("7 days, then deleted");
 		await expect(keep).toContainText(
-			"Free Account (after using AI, or after Plus ends)",
+			"Free Account (after using AI, or after Plus or a Plus trial ends)",
 		);
 		await expect(keep).toContainText(
 			"12 months after its last Sign-in was used",
 		);
 		await expect(keep).toContainText(
-			"Synced copy and Plus data after Plus ends",
+			"Synced copy and Plus data after Plus or a Plus trial ends",
 		);
 		await expect(keep).toContainText("Account stays as a free one");
+		await expect(keep).toContainText("Your Quiz me permission choice");
 	});
 
 	test("links the terms", async ({ page }) => {
@@ -340,9 +357,11 @@ test.describe("/terms", () => {
 		await expect(plus).toContainText(
 			`${dollars(prices.monthly.usdCents)} a month`,
 		);
-		await expect(plus).toContainText("300 uses a month with no daily limit");
+		await expect(plus).toContainText("300 quizzes a month with no daily limit");
 		await expect(plus).toContainText(/Polar Software, Inc\./);
 		await expect(plus).toContainText(/14 days/);
+		await expect(page.locator("main")).not.toContainText(/Catch me up/i);
+		await expect(page.locator("main")).not.toContainText(/Inceptron/i);
 	});
 
 	test("has sections for Accounts, our servers and ending Plus", async ({

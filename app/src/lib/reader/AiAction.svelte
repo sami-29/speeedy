@@ -159,11 +159,10 @@ async function recount(before: AiUsage | undefined, mine: number) {
 	}
 }
 
-async function make() {
+async function make(held = holdsFocus()) {
 	const mine = ++attempt;
 	controller?.abort();
 	controller = new AbortController();
-	const held = holdsFocus();
 	cancelled = false;
 	withdrawnNote = false;
 	grantProblem = "";
@@ -225,6 +224,7 @@ async function cancel() {
 async function allow() {
 	if (granting || (needsAdult && !adultTick)) return;
 	const mine = attempt;
+	const held = holdsFocus();
 	granting = true;
 	grantProblem = "";
 	const res = await grantAiPermission(
@@ -237,7 +237,7 @@ async function allow() {
 	if (!res.ok) {
 		if (res.error === "signed_out") {
 			if (quiz) stage = "teaser";
-			else await stop("signed_out", "begin", holdsFocus());
+			else await stop("signed_out", "begin", held);
 			return;
 		}
 		grantProblem = TEXTS[lineFor(res.error).id]();
@@ -246,7 +246,7 @@ async function allow() {
 	if (usage) usage = { ...usage, adult: true, permission: true };
 	adultTick = false;
 	withdrawnNote = false;
-	void make();
+	void make(held);
 }
 
 async function decline() {
@@ -268,6 +268,7 @@ onMount(() => {
 		void begin();
 	});
 	const stopPerm = onAiPermissionChange(() => {
+		if (granting) return;
 		if (stage === "ready" || stage === "stopped") void begin();
 	});
 	return () => {

@@ -6,11 +6,12 @@ import {
 	AI_ACCURACY,
 	type Body,
 	button,
-	consented,
 	FRENCH,
 	open,
+	PERMITTED,
 	paragraph,
 	placeWord,
+	reminderProvenance,
 	standIn,
 	storedQuizzes,
 	TAGS,
@@ -31,9 +32,14 @@ async function returning(
 	page: Page,
 	days = 2,
 	source = TRAVEL,
-	{ flags = true }: { flags?: boolean } = {},
+	{
+		flags = true,
+		permitted = false,
+	}: { flags?: boolean; permitted?: boolean } = {},
 ) {
-	const { world, seen } = await standIn(page, {}, { flags });
+	const { world, seen } = await standIn(page, permitted ? PERMITTED : {}, {
+		flags,
+	});
 	const posts: Body[] = [];
 	let aborted = 0;
 	page.on("requestfailed", (req) => {
@@ -48,7 +54,13 @@ async function returning(
 		await response.hold;
 		if (response.error)
 			return route.fulfill({ status: 502, json: { error: "ai_failed" } });
-		await route.fulfill({ json: { reminder, usage: usageOf(15) } });
+		await route.fulfill({
+			json: {
+				reminder,
+				provenance: reminderProvenance(),
+				usage: usageOf(15, "on", 300, { adult: true, permission: true }),
+			},
+		});
 	});
 	await open(page, source);
 	// A saved place immediately before the unique p8s0 marker.
@@ -95,8 +107,7 @@ test("does not offer a reminder after one day", async ({ page }) => {
 test("a Sync move after opening keeps the offer but sends only up to the new place", async ({
 	page,
 }) => {
-	await consented(page);
-	const { posts } = await returning(page);
+	const { posts } = await returning(page, 2, TRAVEL, { permitted: true });
 	const record = await page.evaluate(
 		() =>
 			new Promise<{ id: string; contentHash: string; title: string }>(
@@ -195,8 +206,7 @@ test("with no flag config there is no Catch me up, and no AI setting", async ({
 test("a move forward on this device keeps the reminder at the saved place", async ({
 	page,
 }) => {
-	await consented(page);
-	const { posts } = await returning(page);
+	const { posts } = await returning(page, 2, TRAVEL, { permitted: true });
 	const before = await placeWord(page);
 	for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowRight");
 	await expect.poll(() => placeWord(page)).toBeGreaterThan(before);
@@ -215,10 +225,9 @@ test("a move forward on this device keeps the reminder at the saved place", asyn
 test("a Sync move back as the document opens is followed, whenever it lands", async ({
 	page,
 }) => {
-	await consented(page);
 	// Three days away, and the other device read two days ago: still away long enough, so
 	// the place Sync brings is used whether it lands before the reader shows or after.
-	const { posts } = await returning(page, 3);
+	const { posts } = await returning(page, 3, TRAVEL, { permitted: true });
 	const record = await page.evaluate(
 		() =>
 			new Promise<{ id: string; contentHash: string; title: string }>(
@@ -316,6 +325,10 @@ test("after 48 hours, asks once by keyboard, stops exactly at the saved place an
 	await page.keyboard.press("Tab");
 	await expect(button(page, "Close")).toBeFocused();
 	await page.keyboard.press("Tab");
+	await expect(
+		panel(page).getByRole("link", { name: "How Quiz me handles your text" }),
+	).toBeFocused();
+	await page.keyboard.press("Tab");
 	await expect(button(page, "Send it and make a reminder")).toBeFocused();
 	await page.keyboard.press("Tab");
 	await page.keyboard.press("Enter");
@@ -323,6 +336,7 @@ test("after 48 hours, asks once by keyboard, stops exactly at the saved place an
 	expect(posts).toHaveLength(0);
 	await page.keyboard.press("Enter");
 	await expect(notice.getByRole("heading")).toBeFocused();
+	await page.keyboard.press("Tab");
 	await page.keyboard.press("Tab");
 	await page.keyboard.press("Enter");
 	await expect(text(page)).toHaveText(reminder);
@@ -363,8 +377,7 @@ test("after 48 hours, asks once by keyboard, stops exactly at the saved place an
 test("rewinding closes the reminder and a new request uses the earlier place", async ({
 	page,
 }) => {
-	await consented(page);
-	const { posts } = await returning(page);
+	const { posts } = await returning(page, 2, TRAVEL, { permitted: true });
 	await link(page).click();
 	await button(page, "Make a reminder").click();
 	await expect(text(page)).toBeVisible();
@@ -388,8 +401,9 @@ test("rewinding closes the reminder and a new request uses the earlier place", a
 test("Cancel and Play abort pending requests and discard late answers", async ({
 	page,
 }) => {
-	await consented(page);
-	const { response, posts, aborted } = await returning(page);
+	const { response, posts, aborted } = await returning(page, 2, TRAVEL, {
+		permitted: true,
+	});
 	let release = () => {};
 	response.hold = new Promise<void>((resolve) => {
 		release = resolve;
