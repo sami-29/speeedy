@@ -94,8 +94,6 @@ const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 const DEFAULT_BUDGET_USD = 20;
 const DEFAULT_PROMPT_USD_PER_MILLION = 0.18;
 const DEFAULT_COMPLETION_USD_PER_MILLION = 0.72;
-/** A token count on the high side: English runs nearer four characters a token. */
-const tokensOf = (chars: number) => Math.ceil(chars / 3);
 /** Tokens a chat request adds around its messages. */
 const REQUEST_OVERHEAD_TOKENS = 50;
 
@@ -146,14 +144,16 @@ function settingsOf(env: AiEnv, kind: AiKind): ModelSettings {
 }
 
 /** The most a request can cost, in millionths of a dollar, before the model answers. */
-function estimateOf(body: AiRequest, prices: Prices): number {
-	const chars = body.messages.reduce(
-		(sum, each) => sum + each.content.length,
-		0,
-	);
+function estimateOf(
+	encoded: Uint8Array,
+	maxTokens: number,
+	prices: Prices,
+): number {
+	// Byte fallback can take one token per UTF-8 byte. Include the entire
+	// serialized request (instructions, schema and escapes) plus chat framing.
 	return Math.ceil(
-		(tokensOf(chars) + REQUEST_OVERHEAD_TOKENS) * prices.prompt +
-			body.max_tokens * prices.completion,
+		(encoded.byteLength + REQUEST_OVERHEAD_TOKENS) * prices.prompt +
+			maxTokens * prices.completion,
 	);
 }
 
@@ -537,36 +537,38 @@ async function reserveAction(
 					)
 					.run();
 	if ((inserted.meta.changes ?? 0) === 1) return { id };
-	const counts =
+	// Pending work can still succeed. Only actual refunds justify telling
+	// the reader to wait for the next period.
+	const inPeriod =
 		win.period === "day"
-			? await env.DB.prepare(
-					`SELECT
-					   (SELECT COUNT(*) FROM ai_actions
-					    WHERE account_id = ?1 AND created_at >= ?2 AND created_at < ?4 AND ${COUNTS}) AS used,
-					   (SELECT COUNT(*) FROM ai_actions
-					    WHERE account_id = ?1 AND created_at >= ?2 AND created_at < ?4 AND ${GIVEN_BACK}) AS given_back,
-					   (SELECT COUNT(*) FROM ai_actions
-					    WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) AS running`,
-				)
-					.bind(accountId, win.start, now, win.end)
-					.first<{ used: number; given_back: number; running: number }>()
-			: await env.DB.prepare(
-					`SELECT
-					   (SELECT COUNT(*) FROM ai_actions
-					    WHERE account_id = ?1 AND period_key = ?2 AND ${COUNTS}) AS used,
-					   (SELECT COUNT(*) FROM ai_actions
-					    WHERE account_id = ?1 AND period_key = ?2 AND ${GIVEN_BACK}) AS given_back,
-					   (SELECT COUNT(*) FROM ai_actions
-					    WHERE account_id = ?1 AND state = 'pending' AND lease_until > ?3) AS running`,
-				)
-					.bind(accountId, win.key, now)
-					.first<{ used: number; given_back: number; running: number }>();
-	if (
-		(counts?.used ?? 0) >= win.limit ||
-		(counts?.given_back ?? 0) >= win.limit
+			? "created_at >= ?2 AND created_at < ?4"
+			: "period_key = ?2";
+	const counts = await env.DB.prepare(
+		`SELECT COUNT(*) FILTER (WHERE ${inPeriod} AND ${COUNTS}) AS used,
+		        COUNT(*) FILTER (WHERE ${inPeriod} AND state = 'refunded') AS refunded,
+		        COUNT(*) FILTER (WHERE ${inPeriod} AND ${GIVEN_BACK}) AS given_back,
+		        COUNT(*) FILTER (WHERE state = 'pending' AND lease_until > ?3) AS running
+		 FROM ai_actions WHERE account_id = ?1`,
 	)
+		.bind(
+			...(win.period === "day"
+				? [accountId, win.start, now, win.end]
+				: [accountId, win.key, now]),
+		)
+		.first<{
+			used: number;
+			refunded: number;
+			given_back: number;
+			running: number;
+		}>();
+	if ((counts?.used ?? 0) >= win.limit)
 		return { refused: "ai_limit_reached", outcome: "quota_exceeded" };
-	if ((counts?.running ?? 0) >= MAX_IN_FLIGHT)
+	if ((counts?.refunded ?? 0) >= win.limit)
+		return { refused: "ai_failure_limit", outcome: "quota_exceeded" };
+	if (
+		(counts?.given_back ?? 0) >= win.limit ||
+		(counts?.running ?? 0) >= MAX_IN_FLIGHT
+	)
 		return { refused: "too_many_in_flight", outcome: "too_many_in_flight" };
 	return { refused: "rate_limited", outcome: "rate_limited" };
 }
@@ -618,7 +620,7 @@ type Try =
  */
 async function callModel(
 	env: AiEnv,
-	body: AiRequest,
+	body: Uint8Array,
 	waitMs: number,
 	reader: AbortSignal,
 	prices: Prices,
@@ -632,7 +634,7 @@ async function callModel(
 				authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
 				"content-type": "application/json",
 			},
-			body: JSON.stringify(body),
+			body,
 			signal: AbortSignal.any([reader, timeout]),
 			// A redirect could lead out of the EU route: it fails instead.
 			redirect: "manual",
@@ -705,22 +707,34 @@ async function runTask<Answer>(
 	const reserved = await reserveAction(env, accountId, win, task.kind, now);
 	if ("refused" in reserved) {
 		capture(reserved.outcome);
+		if (reserved.refused === "ai_failure_limit")
+			return json(AI_ERRORS[reserved.refused], {
+				error: reserved.refused,
+				resetsAt: win.resetsAt,
+			});
 		return refuse(reserved.refused);
 	}
 
 	const action = heldAction(env, reserved.id);
-	const month = calendarMonth(now);
 	const cap = budgetCap(env);
 	const share = aiBudgetShare(account);
 	const shareCap = share < 1 ? Math.floor(cap * share) : null;
 	const { prices } = task;
-	const estimate = estimateOf(task.request, prices);
+	const encoded = new TextEncoder().encode(JSON.stringify(task.request));
+	const estimate = estimateOf(encoded, task.request.max_tokens, prices);
 	const started = Date.now();
 	let sent = false;
 	try {
 		for (let attempt = 1; attempt <= 2; attempt++) {
+			if (attempt > 1 && !(await aiSwitchedOn(env, task.kind))) {
+				await action.giveBack(sent);
+				capture("disabled");
+				return refuse("ai_unavailable");
+			}
 			const left = aiTiming.totalMs - (Date.now() - started);
 			if (attempt > 1 && left < aiTiming.minRetryMs) break;
+			const attemptAt = clock.now();
+			const month = calendarMonth(attemptAt);
 			if (!(await reserveBudget(env, month, estimate, cap, shareCap))) {
 				await action.giveBack(sent);
 				// One large request or a free-half pause can miss while Plus still fits:
@@ -729,8 +743,8 @@ async function runTask<Answer>(
 					env,
 					month,
 					cap,
-					now,
-					await totalBudgetPaused(env, now),
+					attemptAt,
+					await totalBudgetPaused(env, attemptAt),
 				);
 				capture("budget_paused");
 				return refuse("ai_budget_paused");
@@ -738,7 +752,7 @@ async function runTask<Answer>(
 			sent = true;
 			const tried = await callModel(
 				env,
-				task.request,
+				encoded,
 				Math.min(aiTiming.tryMs, left),
 				reader,
 				prices,
@@ -750,7 +764,7 @@ async function runTask<Answer>(
 				tried.cost - estimate,
 				cap,
 				shareCap !== null,
-				now,
+				attemptAt,
 			);
 			const answer =
 				tried.type === "answer" && typeof tried.content === "string"

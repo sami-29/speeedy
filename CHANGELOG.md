@@ -83,6 +83,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **You always know where Sync stands**: the account page says when Sync last ran, with Sync now, and what happened when it can't run: Speeedy unreachable, Plus ended (with the date your synced copy is kept until), signed out on this device, or an app too old to keep syncing. Your changes stay on the device meanwhile. Turning Sync off asks first and deletes the server copy, texts included; turning it on again shows the consent screen. Signing out can also remove your synced Library from that device, keeping anything not synced yet. If that removal fails, you stay signed in and can try again or sign out anyway. Your Server Voice and voice speed now sync too, while a Device Voice stays on its device. A document whose text never reached a device before its synced copy was deleted says so instead of waiting forever, and one saved by a newer Speeedy asks you to update.
 
 ### Fixed
+- If you restart Plus, a missed payment notification can no longer cost you your subscription or your synced Library.
+- After a Plus trial ends, Speeedy now deletes the server copy of your Library and settings after 30 days. Your free Account stays.
+- Quiz me now tells you when you can try again after several failed quizzes. Failed quizzes still leave your uses intact.
 - Server Voices start a very long sentence sooner: both of its halves are asked for at once, before the sentence after it.
 - When your browser's storage stops answering, each Server Voice sentence no longer waits about 4 extra seconds.
 - When another tab is using the Server Voice, Listen asks again once a second instead of in quick bursts, and the sentence you are hearing keeps its turn ahead of the ones after it.

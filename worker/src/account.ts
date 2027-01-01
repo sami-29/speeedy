@@ -79,16 +79,15 @@ export async function purgeR2Prefix(
 	prefix: string,
 ): Promise<void> {
 	const bucket = env.SYNC_BUCKET;
-	if (bucket) {
-		let cursor: string | undefined;
-		for (;;) {
-			const listed = await bucket.list({ prefix, cursor, limit: 1000 });
-			if (listed.objects.length > 0) {
-				await bucket.delete(listed.objects.map((obj) => obj.key));
-			}
-			if (!listed.truncated) break;
-			cursor = listed.cursor;
+	if (!bucket) throw new Error("Sync bucket unavailable");
+	let cursor: string | undefined;
+	for (;;) {
+		const listed = await bucket.list({ prefix, cursor, limit: 1000 });
+		if (listed.objects.length > 0) {
+			await bucket.delete(listed.objects.map((obj) => obj.key));
 		}
+		if (!listed.truncated) break;
+		cursor = listed.cursor;
 	}
 	await env.DB.prepare("DELETE FROM pending_r2_erasures WHERE prefix = ?1")
 		.bind(prefix)

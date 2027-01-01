@@ -1092,7 +1092,24 @@ describe("POST /api/ai/quiz: limits when requests race", () => {
 });
 
 describe("POST /api/ai/quiz: actions given back", () => {
-	it("are given back as before, up to the monthly limit, then refused as the limit is", async () => {
+	it("explains the free failure limit without counting a use and lifts it at midnight", async () => {
+		const { cookie } = await signIn("failed-three@example.test", false);
+		reply = () => HttpResponse.json({}, { status: 500 });
+		for (let n = 0; n < 3; n++) expect((await quiz(cookie)).status).toBe(502);
+		expect(await usage(cookie)).toMatchObject({ used: 0, limit: 3 });
+		const refused = await quiz(cookie);
+		expect(refused.status).toBe(429);
+		expect(await refused.json()).toEqual({
+			error: "ai_failure_limit",
+			resetsAt: DAY_RESET,
+		});
+		expect(chats).toHaveLength(3);
+		vi.mocked(clock.now).mockReturnValue(DAY_RESET);
+		reply = good;
+		expect((await quiz(cookie)).status).toBe(200);
+	});
+
+	it("reports the monthly failure limit separately from successful uses", async () => {
 		const { cookie, accountId } = await signIn("given-back@example.com");
 		await giveBackActions(accountId, 298);
 		// A failure still gives the action back: 299 given back, none used.
@@ -1105,7 +1122,10 @@ describe("POST /api/ai/quiz: actions given back", () => {
 		reply = good;
 		const refused = await quiz(cookie);
 		expect(refused.status).toBe(429);
-		expect(await refused.json()).toEqual({ error: "ai_limit_reached" });
+		expect(await refused.json()).toEqual({
+			error: "ai_failure_limit",
+			resetsAt: PERIOD_END,
+		});
 		expect(chats).toHaveLength(sentBefore);
 		expect(aiEvents().at(-1)).toEqual({
 			kind: "quiz",
@@ -1126,7 +1146,7 @@ describe("POST /api/ai/quiz: actions given back", () => {
 		const both = [quiz(cookie), quiz(cookie)];
 		const first = await Promise.race(both);
 		expect(first.status).toBe(429);
-		expect(await first.json()).toEqual({ error: "ai_limit_reached" });
+		expect(await first.json()).toEqual({ error: "too_many_in_flight" });
 		held.open();
 		const statuses = (await Promise.all(both)).map((res) => res.status).sort();
 		expect(statuses).toEqual([429, 502]);
@@ -1775,6 +1795,20 @@ describe("reservations across time and plan changes (tickets 158 and 159)", () =
 		}
 	});
 
+	it("checks the master switch again before paying for a retry", async () => {
+		const { cookie, accountId } = await signIn("master-off@example.test");
+		reply = async () => {
+			await env.FLAGS_KV.delete("ai");
+			return completion("bad quiz", 0.0004);
+		};
+		expect(await (await quiz(cookie)).json()).toEqual({
+			error: "ai_unavailable",
+		});
+		expect(chats).toHaveLength(1);
+		expect(await spent()).toBe(400);
+		expect(await states(accountId)).toEqual(["refunded"]);
+	});
+
 	it("does not send a second paid request if the quiz switch disappeared during the first", async () => {
 		const { cookie, accountId } = await signIn(
 			"retry-switch@example.test",
@@ -2009,6 +2043,25 @@ describe("plan changes mid-day and mid-month (ticket 159)", () => {
 });
 
 describe("the free half of the $20 global budget (ticket 159)", () => {
+	it("reserves all encoded bytes and the output limit before sending a multibyte passage, then releases the difference", async () => {
+		const { cookie } = await signIn("unicode-cap@example.test", false);
+		const passage = PASSAGE.padEnd(AI_MAX_TEXT_CHARS, "界");
+		let held = 0;
+		reply = async () => {
+			held = await freeSpent();
+			return completion(goodQuiz(), 0.001);
+		};
+		expect((await quiz(cookie, { passage, language: "en" })).status).toBe(200);
+		const body = chats[0].body;
+		const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
+		expect(held).toBeGreaterThanOrEqual(
+			Math.ceil(bytes * 0.18 + body.max_tokens * 0.72),
+		);
+		expect(held).toBeLessThan(30_000);
+		expect(await freeSpent()).toBe(1000);
+		expect(await spent()).toBe(1000);
+	});
+
 	it("never spends past either cap when a long passage costs more than one token per three characters", async () => {
 		const { cookie } = await signIn("long-input@example.test", false);
 		await setSpent(19_995_000, "2026-12", 9_995_000);

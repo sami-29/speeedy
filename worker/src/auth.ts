@@ -1,5 +1,6 @@
 import { env as workerEnv } from "cloudflare:workers";
 import { SURFACES, type Surface, TURNSTILE_ACTION } from "@speeedy/contracts";
+import { HAD_PLUS } from "./billing/history";
 import { readJson } from "./body";
 import { emailAddress, mailboxForm } from "./email";
 import { sendMail } from "./mail";
@@ -117,7 +118,7 @@ export async function sweepAuth(env: Env, now: number): Promise<void> {
 		// the milliseconds and use February 28 for a Sign-in last used on February 29.
 		env.DB.prepare(
 			`DELETE FROM auth_accounts WHERE (
-			   (created_at <= ?1 AND used_ai = 0 AND plus_cleared_at IS NULL)
+			   (created_at <= ?1 AND used_ai = 0 AND plus_cleared_at IS NULL AND trial_cleared_at IS NULL)
 			   OR (last_sign_in_at <= ?2
 			     AND unixepoch(last_sign_in_at / 1000, 'unixepoch', '+1 year', 'floor') * 1000
 			       + last_sign_in_at % 1000 <= ?3)
@@ -125,7 +126,7 @@ export async function sweepAuth(env: Env, now: number): Promise<void> {
 			 AND NOT EXISTS (SELECT 1 FROM ai_actions ai
 			   WHERE ai.account_id = auth_accounts.id AND ai.state = 'pending' AND ai.lease_until > ?3)
 			 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
-			   WHERE b.account_id = auth_accounts.id AND (b.first_active_at IS NOT NULL OR b.status = 'active'))
+			   WHERE b.account_id = auth_accounts.id AND ${HAD_PLUS})
 			 AND NOT EXISTS (SELECT 1 FROM billing_customers c
 			   WHERE c.account_id = auth_accounts.id)`,
 		).bind(now - UNPAID_ACCOUNT_MS, now - 365 * DAY_MS, now),
@@ -575,9 +576,9 @@ async function revertEmail(
 			// The link proves the old mailbox, but must never erase another reader's use.
 			env.DB.prepare(
 				`DELETE FROM auth_accounts WHERE email = ?3 AND created_at > ?4 AND id != ?1
-				 AND used_ai = 0 AND plus_cleared_at IS NULL
+				 AND used_ai = 0 AND plus_cleared_at IS NULL AND trial_cleared_at IS NULL
 				 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
-				   WHERE b.account_id = auth_accounts.id AND (b.first_active_at IS NOT NULL OR b.status = 'active'))
+				   WHERE b.account_id = auth_accounts.id AND ${HAD_PLUS})
 				 AND NOT EXISTS (SELECT 1 FROM billing_customers c
 				   WHERE c.account_id = auth_accounts.id)
 				 AND ${live}`,

@@ -3,6 +3,7 @@ import { pruneAiActions } from "./ai";
 import { sweepAuth } from "./auth";
 import { eraseEndedProviders } from "./billing";
 import { ENDED_PLUS_GRACE_MS, PERIOD_GRACE_MS } from "./billing/entitlement";
+import { HAD_PLUS } from "./billing/history";
 import { ProviderError } from "./billing/provider";
 import { sendMail } from "./mail";
 import { clearExpiredVoicePlaces } from "./voice";
@@ -46,8 +47,8 @@ export async function processEndedPlus(
 	// Mark any active row whose period lapsed past PERIOD_GRACE_MS as ended so the 30-day clock starts.
 	await env.DB.prepare(
 		`UPDATE billing_entitlements
-		 SET status = 'ended', ended_at = COALESCE(ended_at, ?1)
-		 WHERE status = 'active' AND first_active_at IS NOT NULL
+		 SET status = 'ended', ended_at = period_end + ?2
+		 WHERE status = 'active'
 		   AND period_end IS NOT NULL AND period_end + ?2 <= ?1`,
 	)
 		.bind(now, PERIOD_GRACE_MS)
@@ -59,12 +60,12 @@ export async function processEndedPlus(
 
 	// Select only actionable rows so already-notified Accounts in Days 1–22 never starve newer rows.
 	const { results } = await env.DB.prepare(
-		`SELECT a.id, a.email,
+		`SELECT a.id, a.email, b.first_active_at,
 		   COALESCE(b.ended_at, b.as_of) AS ended_at,
 		   b.ended_notified_at, b.final_notified_at
 		 FROM billing_entitlements b
 		 JOIN auth_accounts a ON a.id = b.account_id
-		 WHERE b.status = 'ended' AND b.first_active_at IS NOT NULL
+		 WHERE b.status = 'ended' AND ${HAD_PLUS}
 		   AND (
 		     COALESCE(b.ended_at, b.as_of) <= ?1
 		     OR (b.final_notified_at IS NULL AND COALESCE(b.ended_at, b.as_of) <= ?2)
@@ -77,6 +78,7 @@ export async function processEndedPlus(
 		.all<{
 			id: string;
 			email: string;
+			first_active_at: number | null;
 			ended_at: number;
 			ended_notified_at: number | null;
 			final_notified_at: number | null;
@@ -89,8 +91,7 @@ export async function processEndedPlus(
 	const stillDeletable = `EXISTS (
 		SELECT 1 FROM billing_entitlements b
 		WHERE b.account_id = ?1 AND b.status = 'ended'
-		  AND b.first_active_at IS NOT NULL
-		  AND COALESCE(b.ended_at, b.as_of) <= ?2
+		  AND b.ended_at <= ?2
 	) AND NOT EXISTS (
 		SELECT 1 FROM billing_customers c
 		WHERE c.account_id = ?1 AND c.checkout_at > ?3
@@ -101,7 +102,7 @@ export async function processEndedPlus(
 		if (elapsed >= ENDED_PLUS_GRACE_MS) {
 			// Move a held or failing Account behind those we haven't tried.
 			await env.DB.prepare(
-				"UPDATE billing_entitlements SET next_check_at = ?2 WHERE account_id = ?1 AND status = 'ended'",
+				"UPDATE billing_entitlements SET next_check_at = ?2, ended_at = COALESCE(ended_at, as_of) WHERE account_id = ?1 AND status = 'ended'",
 			)
 				.bind(row.id, now)
 				.run();
@@ -127,7 +128,13 @@ export async function processEndedPlus(
 					 WHERE account_id = ?1 AND ${stillDeletable} RETURNING prefix`,
 				).bind(...guard, accountR2Prefix(row.id), now),
 				env.DB.prepare(
-					`UPDATE auth_accounts SET plus_cleared_at = ?4, extra_voice_hours = 0
+					`UPDATE auth_accounts SET extra_voice_hours = 0,
+					   plus_cleared_at = CASE WHEN EXISTS (
+					     SELECT 1 FROM billing_entitlements WHERE account_id = ?1 AND first_active_at IS NOT NULL
+					   ) THEN ?4 ELSE plus_cleared_at END,
+					   trial_cleared_at = CASE WHEN EXISTS (
+					     SELECT 1 FROM billing_entitlements WHERE account_id = ?1 AND first_active_at IS NULL
+					   ) THEN ?4 ELSE trial_cleared_at END
 					 WHERE id = ?1 AND ${stillDeletable}`,
 				).bind(...guard, now),
 				...[
@@ -170,7 +177,7 @@ export async function processEndedPlus(
 				text: [
 					"In 7 days we'll delete your synced Library and settings from our servers and remove your billing profile.",
 					"",
-					'Use "Download my data" at https://speeedy.app/account or resubscribe at https://speeedy.app/plus before then to keep your server copy.',
+					'Use "Download my data" at https://speeedy.app/account or start Plus at https://speeedy.app/plus before then to keep your server copy.',
 					"",
 					"You keep your free Account and stay signed in. Everything saved on your devices stays there.",
 				].join("\n"),
@@ -192,17 +199,21 @@ export async function processEndedPlus(
 			elapsed < ENDED_PLUS_GRACE_MS - FINAL_WARNING_BEFORE_MS &&
 			row.ended_notified_at === null
 		) {
+			const subject =
+				row.first_active_at === null
+					? "Your Speeedy Plus trial has ended"
+					: "Your Speeedy Plus subscription has ended";
 			const sent = await sendMail(env, {
 				to: row.email,
-				subject: "Your Speeedy Plus subscription has ended",
+				subject,
 				text: [
-					"Your Speeedy Plus subscription has ended.",
+					`${subject}.`,
 					"",
 					"You keep your free Account and stay signed in. Everything saved on your devices stays there.",
 					"",
 					"In 30 days we'll delete your synced Library and settings from our servers and remove your billing profile.",
 					"",
-					'Use "Download my data" at https://speeedy.app/account or resubscribe at https://speeedy.app/plus before then to keep your server copy.',
+					'Use "Download my data" at https://speeedy.app/account or start Plus at https://speeedy.app/plus before then to keep your server copy.',
 				].join("\n"),
 			});
 			if (sent) {
@@ -294,8 +305,8 @@ export async function sendForcedSwitchEmails(
 	for (const row of results) {
 		if (row.switch_notified_at === null) {
 			const endNote = row.period_end
-				? `Your paid Plus time continues until ${new Date(row.period_end).toISOString().slice(0, 10)}.`
-				: "Your paid Plus time continues to the end of your current period.";
+				? `Your Plus access continues until ${new Date(row.period_end).toISOString().slice(0, 10)}.`
+				: "Your Plus access continues to the end of your current period.";
 			const sent = await sendMail(env, {
 				to: row.email,
 				subject: "Speeedy Plus has moved to a new payment provider",
@@ -304,7 +315,7 @@ export async function sendForcedSwitchEmails(
 					"",
 					endNote,
 					"",
-					"When your paid period ends, you can start a new Plus subscription at https://speeedy.app/plus. Your Account and server copy stay intact.",
+					"When your current period ends, you can start a new Plus subscription at https://speeedy.app/plus. Your Account and server copy stay intact.",
 				].join("\n"),
 			});
 			if (sent) {
@@ -328,9 +339,9 @@ export async function sendForcedSwitchEmails(
 				to: row.email,
 				subject: "7 days left on your current Speeedy Plus period",
 				text: [
-					`Your paid Speeedy Plus period ends on ${new Date(row.period_end).toISOString().slice(0, 10)} and will not auto-renew after our payment-provider switch.`,
+					`Your Speeedy Plus period ends on ${new Date(row.period_end).toISOString().slice(0, 10)} and will not auto-renew after our payment-provider switch.`,
 					"",
-					"Visit https://speeedy.app/plus to re-subscribe and keep Sync and Server Voices running without interruption.",
+					"Visit https://speeedy.app/plus to start a subscription and keep Sync and Server Voices running without interruption.",
 				].join("\n"),
 			});
 			if (sent) {

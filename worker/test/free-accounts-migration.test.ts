@@ -1,5 +1,5 @@
 // Verifies the real production migration order (ticket 158):
-// Live D1 already has 0001..0013, 0015 and 0016. 0014, 0017 and 0018 are applied later
+// Live D1 already has 0001..0013, 0015 and 0016. 0014, 0017, 0018 and 0019 are applied later
 // while the live 2.0 Worker is still running. Existing Accounts (Plus or free, with or
 // without surviving Sign-ins) must never be deleted because a new column starts empty, and
 // the live Worker's SQL must keep working against the migrated schema.
@@ -40,7 +40,7 @@ beforeEach(async () => {
 });
 
 describe("production migration order (tickets 158 and 159)", () => {
-	it("applies 0014, 0017 and 0018 over live data and keeps the 2.0 Worker queries working", async () => {
+	it("applies 0014, 0017, 0018 and 0019 over live data and keeps the 2.0 Worker queries working", async () => {
 		// 1. Live D1 schema (0001..0013, 0015, 0016).
 		const live = env.TEST_MIGRATIONS.filter(
 			({ name }) => name < "0017" && !name.startsWith("0014_"),
@@ -119,12 +119,13 @@ describe("production migration order (tickets 158 and 159)", () => {
 		const applied = await env.DB.prepare(
 			"SELECT name FROM d1_migrations ORDER BY id",
 		).all<{ name: string }>();
-		expect(applied.results.map(({ name }) => name).slice(13, 18)).toEqual([
+		expect(applied.results.map(({ name }) => name).slice(13, 19)).toEqual([
 			"0015_sync_document_text_speed.sql",
 			"0016_voice_places.sql",
 			"0014_ai.sql",
 			"0017_free_accounts.sql",
 			"0018_ai_free_budget.sql",
+			"0019_trial_retention.sql",
 		]);
 
 		// Every existing Account got a populated last_sign_in_at (from MAX(last_used_at) or migration time).

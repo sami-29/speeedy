@@ -14,8 +14,10 @@ import { sweepBilling } from "../src/billing";
 import {
 	applyBillingEvent,
 	hasPaid,
+	plusEnded,
 	recordCheckout,
 } from "../src/billing/entitlement";
+import type { SubscriptionState } from "../src/billing/provider";
 import {
 	DAILY_CRON,
 	runDailyLifecycle,
@@ -455,6 +457,64 @@ describe("Plus lifecycle daily Cron and emails (ticket 51)", () => {
 			document: bucket.store.has(key),
 		}).toEqual({ settings: false, document: false });
 	});
+
+	it.each(["event", "lapse"])(
+		"keeps a trial Account through cleanup without marking it paid (%s)",
+		async (end) => {
+			const id = "trial";
+			await seedAccount(id, "trial@example.com", BASE_NOW - 8 * DAY_MS);
+			const state: SubscriptionState = {
+				plan: "plus",
+				status: "active",
+				periodEnd: BASE_NOW - 3 * DAY_MS,
+				cancelAtPeriodEnd: false,
+				subscriptionId: "trial",
+				paying: false,
+				unplaced: [],
+				customerEmail: null,
+			};
+			await applyBillingEvent(env, "polar", {
+				kind: "started",
+				accountId: id,
+				asOf: BASE_NOW - 7 * DAY_MS,
+				state,
+			});
+			await recordCheckout(env, id, "polar", BASE_NOW - 8 * DAY_MS);
+			if (end === "event")
+				await applyBillingEvent(env, "polar", {
+					kind: "ended",
+					accountId: id,
+					asOf: BASE_NOW,
+					state: { ...state, status: "ended", periodEnd: null },
+				});
+			const bindings = { ...env, EMAIL: fakeEmail } as unknown as AccountEnv;
+			network.use(
+				http.delete(
+					`${POLAR}/customers/external/:id`,
+					() => new HttpResponse(null, { status: 204 }),
+				),
+			);
+			await runDailyLifecycle(bindings, BASE_NOW);
+			await sweepBilling(bindings, BASE_NOW);
+			expect(await plusEnded(env, id, BASE_NOW)).toEqual({
+				endedAt: BASE_NOW,
+				keptUntil: BASE_NOW + 30 * DAY_MS,
+			});
+			await runDailyLifecycle(bindings, BASE_NOW + 30 * DAY_MS - 1);
+			expect(await rowFor("billing_customers", id)).not.toBeNull();
+			expect(mail).toHaveLength(2);
+			expect(JSON.stringify(mail)).not.toMatch(/paid|resubscribe/i);
+			await runDailyLifecycle(bindings, BASE_NOW + 30 * DAY_MS);
+			await runDailyLifecycle(bindings, BASE_NOW + 31 * DAY_MS);
+			expect(await rowFor("billing_entitlements", id)).toBeNull();
+			expect(
+				await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+					.bind(id)
+					.first(),
+			).not.toBeNull();
+			expect(await hasPaid(env, id)).toBe(false);
+		},
+	);
 
 	it("holds the 30-day deletion while a fresh checkout is open, then clears only Plus data once the hold expires", async () => {
 		const id = "acc_checkout_hold";

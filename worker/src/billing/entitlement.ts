@@ -1,6 +1,7 @@
 import type { Entitlement, PlanId, Provider } from "@speeedy/contracts";
 import { clock } from "../auth";
 import { raiseAlert } from "./alerts";
+import { HAD_PLUS } from "./history";
 import type { BillingEvent } from "./provider";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -58,8 +59,8 @@ export async function entitlementSnapshot(
 }
 
 /**
- * When a paid Plus ended, and until when its synced copy is kept (ticket 56):
- * null while Plus runs, and for an Account that never paid. A period that lapsed before the
+ * When Plus ended, and until when its synced copy is kept (ticket 56):
+ * null while Plus runs, and for an Account that never had Plus. A period that lapsed before the
  * daily Cron marked it ended counts from the end of its grace, as `entitlementOf` does.
  */
 export async function plusEnded(
@@ -68,8 +69,8 @@ export async function plusEnded(
 	now = clock.now(),
 ): Promise<{ endedAt: number; keptUntil: number } | null> {
 	const row = await env.DB.prepare(
-		`SELECT status, period_end, ended_at, as_of, first_active_at
-		 FROM billing_entitlements WHERE account_id = ?1`,
+		`SELECT status, period_end, ended_at, as_of
+		 FROM billing_entitlements b WHERE account_id = ?1 AND ${HAD_PLUS}`,
 	)
 		.bind(accountId)
 		.first<{
@@ -77,9 +78,8 @@ export async function plusEnded(
 			period_end: number | null;
 			ended_at: number | null;
 			as_of: number;
-			first_active_at: number | null;
 		}>();
-	if (!row || row.first_active_at === null) return null;
+	if (!row) return null;
 	const lapsedAt =
 		row.period_end === null ? null : row.period_end + PERIOD_GRACE_MS;
 	let endedAt: number;
@@ -110,7 +110,7 @@ export async function isActive(env: Env, accountId: string): Promise<boolean> {
 /**
  * Records what the provider said in a webhook. A read older than the row's loses, so events
  * handled out of order end in the newest state; a row is written even for an Account with
- * nothing running, so that newer read is there to win. Seeing Plus running marks the
+ * nothing running, so that newer read is there to win. Seeing a paid subscription marks the
  * Account as paid, whichever read is newer. An Account that no longer exists gets nothing.
  * A Customer the provider holds under another address than the Account's (one made from a
  * checkout opened before the Account's address changed) is owed a sync, which billing's
@@ -147,7 +147,7 @@ export async function applyBillingEvent(
 			   as_of = excluded.as_of,
 			   ended_at = CASE
 			     WHEN excluded.status = 'active' THEN NULL
-			     WHEN billing_entitlements.first_active_at IS NOT NULL THEN COALESCE(billing_entitlements.ended_at, excluded.as_of)
+			     WHEN billing_entitlements.status = 'active' THEN excluded.as_of
 			     ELSE billing_entitlements.ended_at
 			   END,
 			   ended_notified_at = CASE WHEN excluded.status = 'active' THEN NULL ELSE billing_entitlements.ended_notified_at END,
@@ -281,7 +281,7 @@ export async function rememberedCheckout(
 	return row?.checkout_url ?? null;
 }
 
-/** Whether the Account has ever had Plus running: it has paid. */
+/** Whether the Account has ever paid for Plus, excluding trials. */
 export async function hasPaid(env: Env, accountId: string): Promise<boolean> {
 	const row = await env.DB.prepare(
 		`SELECT 1 FROM auth_accounts a WHERE id = ?1 AND

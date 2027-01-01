@@ -168,7 +168,11 @@ async function make() {
 		if (result.error === "cancelled") return;
 		// Cancel is still on screen: the keyboard on it goes to the line that replaces it.
 		const heldNow = holdsFocus();
-		if (result.error === "ai_limit_reached") await refreshUsage();
+		if (
+			result.error === "ai_limit_reached" ||
+			result.error === "ai_failure_limit"
+		)
+			await refreshUsage();
 		if (mine !== attempt) return;
 		return stop(result.error, "make", heldNow);
 	}
@@ -250,6 +254,11 @@ const TEXTS: Record<LineId, () => string> = {
 			: (quiz ? m.quiz_line_limit_undated : m.catch_up_line_limit_undated)({
 					limit: cap,
 				});
+	},
+	failure_limit: () => {
+		if (daily && time) return m.quiz_line_failure_limit_day({ time });
+		if (!daily && date) return m.quiz_line_failure_limit_month({ date });
+		return m.quiz_line_failure_limit();
 	},
 	in_flight: () =>
 		m.quiz_line_in_flight({ item: quiz ? m.quiz_item() : m.catch_up_item() }),

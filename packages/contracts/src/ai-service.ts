@@ -43,6 +43,8 @@ export const AI_ERRORS = {
 	language_unsupported: 422,
 	/** This period's AI actions are used up; more arrive at `resetsAt`. */
 	ai_limit_reached: 429,
+	/** Failed attempts are capped separately. The response includes resetsAt. */
+	ai_failure_limit: 429,
 	/** Two requests from this Account are already running. */
 	too_many_in_flight: 429,
 	/** Too many requests in a short time (per-Account burst or per-address rate limit). */

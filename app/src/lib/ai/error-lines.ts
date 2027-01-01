@@ -15,6 +15,7 @@ export type LineId =
 	| "too_long"
 	| "language"
 	| "limit"
+	| "failure_limit"
 	| "in_flight"
 	| "rate_limited"
 	| "paused"
@@ -42,6 +43,7 @@ export const ERROR_LINES: Record<AiErrorCode | "offline" | "unknown", Line> = {
 	text_too_long: { id: "too_long", retry: false },
 	language_unsupported: { id: "language", retry: false },
 	ai_limit_reached: { id: "limit", retry: false },
+	ai_failure_limit: { id: "failure_limit", retry: false },
 	too_many_in_flight: { id: "in_flight", retry: true },
 	rate_limited: { id: "rate_limited", retry: true },
 	ai_budget_paused: { id: "paused", retry: false },

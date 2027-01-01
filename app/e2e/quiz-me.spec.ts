@@ -325,6 +325,36 @@ test.describe("Quiz me", () => {
 		}
 	});
 
+	test("explains a pause after failed quizzes with the local reset time and no sales link", async ({
+		page,
+	}) => {
+		const usage = dailyUsageOf(0);
+		await standIn(page, {
+			plan: "free",
+			usage,
+			quiz: () => [
+				429,
+				{ error: "ai_failure_limit", resetsAt: usage.resetsAt },
+			],
+		});
+		await consented(page);
+		await openQuiz(page);
+		await inPanel(page, "Make a quiz").click();
+		const stopped = page.getByTestId("quiz-stopped");
+		const time = await page.evaluate(
+			(at) =>
+				new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(at),
+			usage.resetsAt ?? 0,
+		);
+		await expect(stopped).toContainText(
+			`Too many quizzes failed. Try again at ${time}.`,
+		);
+		await expect(stopped.getByRole("link")).toHaveCount(0);
+		await expect(page.getByTestId("quiz-usage")).toHaveText(
+			"3 of 3 left today",
+		);
+	});
+
 	test("in the Android app at the free daily limit shows where Plus is sold, and no link", async ({
 		page,
 	}) => {
@@ -400,6 +430,12 @@ test.describe("Quiz me", () => {
 			504,
 			"The AI service took too long. Nothing was counted.",
 			true,
+		],
+		[
+			"ai_failure_limit",
+			429,
+			"Too many AI requests failed. Try again on 1 Jan.",
+			false,
 		],
 		["rate_limited", 429, "That's a lot of quizzes in a short time.", true],
 		[

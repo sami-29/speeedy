@@ -19,6 +19,7 @@ import {
 	rememberedCheckout,
 	subscriptionProvider,
 } from "./entitlement";
+import { HAD_PLUS } from "./history";
 import { polarProvider } from "./polar";
 import {
 	type BillingProvider,
@@ -497,7 +498,7 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 			nextAt: "next_check_at",
 			due: `due.checkout_at <= ?3 AND (due.next_check_at IS NULL OR due.next_check_at <= ?4)
 			  AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
-			    WHERE b.account_id = due.account_id AND b.first_active_at IS NOT NULL)`,
+			    WHERE b.account_id = due.account_id AND ${HAD_PLUS})`,
 			order: "COALESCE(due.next_check_at, 0), due.checkout_at",
 			returning: "account_id, provider",
 		},
@@ -512,7 +513,8 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 				continue;
 			// The provider was slow to answer: a checkout opened since keeps its customer.
 			const stillLapsed = await env.DB.prepare(
-				"SELECT 1 FROM billing_customers WHERE account_id = ?1 AND checkout_at <= ?2",
+				`SELECT 1 FROM billing_customers WHERE account_id = ?1 AND checkout_at <= ?2
+					 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b WHERE b.account_id = ?1 AND ${HAD_PLUS})`,
 			)
 				.bind(row.account_id, cutoff)
 				.first();
