@@ -108,6 +108,12 @@ html[data-launch="open"] [data-offer="normal"] {
 	/* Accent text and thin accent strokes: focus rings, a checked radio. Fills keep the
 	   plain accent. */
 	--color-accent-ink: var(--color-accent);
+	/* Highlighted passages in paused full text: one subtle tint of the Theme's accent on paper. */
+	--color-highlight: color-mix(
+		in srgb,
+		var(--color-accent) 14%,
+		var(--color-paper)
+	);
 
 	--font-sans: "Archivo", "Helvetica Neue", Arial, sans-serif;
 	/* The RSVP word. Each theme sets its own; Editorial reads in Archivo. */

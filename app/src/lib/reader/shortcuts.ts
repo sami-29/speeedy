@@ -10,6 +10,7 @@ export type ReaderCommand =
 	| { kind: "speed"; delta: number }
 	| { kind: "mode"; step: 1 | -1 }
 	| { kind: "focus" }
+	| { kind: "highlight" }
 	| { kind: "mute" }
 	| { kind: "help" };
 
@@ -58,6 +59,7 @@ export function commandForKey(event: KeyInput): ReaderCommand | undefined {
 	if (key === "]") return { kind: "skip", unit: "chapter" };
 	if (key === "j" || key === "J") return { kind: "back-words" };
 	if (key === "f" || key === "F") return { kind: "focus" };
+	if (key === "h" || key === "H") return { kind: "highlight" };
 	if (key === "?") return { kind: "help" };
 	if (shiftKey && (key === "s" || key === "S")) return { kind: "mute" };
 
@@ -89,6 +91,7 @@ export type ShortcutId =
 	| "speed_big"
 	| "mode"
 	| "focus"
+	| "highlight"
 	| "mute"
 	| "help";
 
@@ -106,6 +109,7 @@ export const SHORTCUTS: readonly { id: ShortcutId; keys: string[] }[] = [
 	{ id: "speed_big", keys: ["Shift", "↑", "↓"] },
 	{ id: "mode", keys: ["M"] },
 	{ id: "focus", keys: ["F"] },
+	{ id: "highlight", keys: ["H"] },
 	{ id: "mute", keys: ["Shift", "S"] },
 	{ id: "help", keys: ["?"] },
 ];

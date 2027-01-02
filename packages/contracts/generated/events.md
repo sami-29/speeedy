@@ -264,6 +264,17 @@ Sent by: the app. Schema version 1.
 | `exp_quiz_me` | one of `off`, `on` | no |
 | `exp_catch_up` | one of `off`, `on` | no |
 
+## `highlight_made`
+
+A reader highlighted a passage in a text. A count only: no text, no title, no position and no Note.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
+
 ## `file_uploaded`
 
 A file was opened and read. Carries its format as one of a fixed list (`other` for the rest): no name, no size, no word count, no text.

@@ -368,6 +368,40 @@ describe("the Custom Theme events", () => {
 	});
 });
 
+describe("highlight_made", () => {
+	const client = clientEvents(EVENTS);
+
+	it("is a client product event that declares no properties", () => {
+		assert.equal(EVENTS.highlight_made.origin, "client");
+		assert.equal(EVENTS.highlight_made.kind, "product");
+		assert.deepEqual(
+			Object.keys(EVENTS.highlight_made.props).filter(
+				(key) => !key.startsWith("exp_"),
+			),
+			[],
+		);
+	});
+
+	it("passes with nothing attached and refuses passage text, title or position", () => {
+		assert.equal(checkEvent(client, "highlight_made", {}).ok, true);
+		for (const key of [
+			"text",
+			"passage",
+			"title",
+			"note",
+			"block",
+			"offset",
+			"email",
+		]) {
+			assert.equal(
+				checkEvent(client, "highlight_made", { [key]: "secret" }).ok,
+				false,
+				key,
+			);
+		}
+	});
+});
+
 describe("ai_action", () => {
 	it("is a server event carrying only the action's kind, plan and outcome, all enums", () => {
 		const def = EVENTS.ai_action;

@@ -300,6 +300,14 @@ const DECLARED_EVENTS = {
 			"A Custom Theme was saved. Sent only when the save worked. A count only: no colour, no name and no starting Theme.",
 		props: {},
 	},
+	highlight_made: {
+		origin: "client",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"A reader highlighted a passage in a text. A count only: no text, no title, no position and no Note.",
+		props: {},
+	},
 	file_uploaded: {
 		origin: "client",
 		kind: "product",

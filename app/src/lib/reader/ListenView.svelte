@@ -100,6 +100,7 @@ import WordStage from "./WordStage.svelte";
 let {
 	engine,
 	doc,
+	highlights = [],
 	autoplay = true,
 	clock,
 	language,
@@ -800,6 +801,7 @@ function changeRate(direction: 1 | -1) {
 <PacerView
 	{engine}
 	{doc}
+	{highlights}
 	{clock}
 	{language}
 	{aids}

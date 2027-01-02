@@ -345,3 +345,28 @@ describe("POST /api/e with the activation events", () => {
 		expect(captured).toHaveLength(0);
 	});
 });
+
+describe("POST /api/e with highlight_made", () => {
+	it("forwards highlight_made with no properties", async () => {
+		const response = await post(batch({}, "highlight_made"));
+
+		expect(response.status).toBe(202);
+		expect(captured).toHaveLength(1);
+		expect(captured[0].body.batch[0].event).toBe("highlight_made");
+		expect(Object.keys(captured[0].body.batch[0].properties).sort()).toEqual(
+			["$process_person_profile", "distinct_id", "schema_version"].sort(),
+		);
+	});
+
+	it("rejects highlight_made with any passage text, title or note", async () => {
+		for (const properties of [
+			{ text: "A marked passage." },
+			{ title: "Secret book" },
+			{ note: "My private thought" },
+		]) {
+			const response = await post(batch(properties, "highlight_made"));
+			expect(response.status).toBe(400);
+		}
+		expect(captured).toHaveLength(0);
+	});
+});

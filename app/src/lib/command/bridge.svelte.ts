@@ -11,6 +11,9 @@ export type ReaderCommandBridge = {
 	modes: readonly { id: ModeId }[];
 	chapters: readonly Chapter[];
 	usesWpm: boolean;
+	paused: boolean;
+	canHighlight: boolean;
+	hasSelection: boolean;
 	applyPreset: (preset: PresetSource) => void;
 	setSettings: (change: Partial<ReaderSettings>) => void;
 	/** Show a setting for the highlighted command without saving or syncing it. */
@@ -21,6 +24,8 @@ export type ReaderCommandBridge = {
 	selectMode: (id: ModeId) => void;
 	/** The Voice button: RSVP to Listen's One-word view, or back to RSVP, paused. */
 	switchVoice: () => void;
+	highlightSentence: () => void;
+	highlightSelection: () => void;
 	jumpToChapter: (index: number) => void;
 	jumpToPercent: (percent: number) => void;
 };
