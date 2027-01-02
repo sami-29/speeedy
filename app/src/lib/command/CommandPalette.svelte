@@ -74,6 +74,9 @@ const baseCommands = $derived(
 					modes: bridge.modes,
 					chapters: bridge.chapters,
 					usesWpm: bridge.usesWpm,
+					paused: bridge.paused,
+					canHighlight: bridge.canHighlight,
+					hasSelection: bridge.hasSelection,
 				}
 			: undefined,
 	}),
@@ -381,6 +384,12 @@ async function runAction(action: CommandAction): Promise<void> {
 			break;
 		case "voice-switch":
 			readerBridge.current?.switchVoice();
+			break;
+		case "highlight-sentence":
+			readerBridge.current?.highlightSentence();
+			break;
+		case "highlight-selection":
+			readerBridge.current?.highlightSelection();
 			break;
 		case "chapter":
 			readerBridge.current?.jumpToChapter(action.index);

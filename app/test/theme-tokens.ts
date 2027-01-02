@@ -118,6 +118,11 @@ export const pairs: [string, string, number][] = [
 	// The large current Lesson number and the reading position, focus rings and button edge.
 	["red", "paper", 3],
 	["accent", "paper", 3],
+	// Highlighted passages in paused full text: text weights and the current-word red mark.
+	["ink", "highlight", 4.5],
+	["ink-2", "highlight", 4.5],
+	["ink-3", "highlight", 4.5],
+	["red", "highlight", 3],
 ];
 
 // The home page always uses Editorial light. Its speed selector uses the pressed

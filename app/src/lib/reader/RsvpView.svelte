@@ -13,6 +13,7 @@ import WordStage from "./WordStage.svelte";
 let {
 	engine,
 	doc,
+	highlights = [],
 	clock,
 	autoplay = true,
 	pauseView = "focus",
@@ -128,6 +129,7 @@ $effect(() => {
 	<PacerView
 		{engine}
 		{doc}
+		{highlights}
 		still
 		seekable="sentence"
 		autoplay={false}

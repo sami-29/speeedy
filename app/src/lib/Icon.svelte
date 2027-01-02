@@ -40,6 +40,9 @@ const ICONS = {
 	table: { stroke: ["M4 6h16", "M4 12h16", "M4 18h16"] },
 	file: { stroke: ["M7 3h7l4 4v14H7z", "M14 3v4h4"] },
 	edit: { stroke: ["M4 20l1-4L16 5l3 3L8 19z", "M14 7l3 3"] },
+	highlight: {
+		stroke: ["M15.5 4.5l4 4L9.5 18.5H5.5v-4z", "M13 7l4 4", "M4 21h16"],
+	},
 	trash: { stroke: ["M4 7h16", "M10 7V4h4v3", "M6 7l1 13h10l1-13"] },
 	minus: { stroke: ["M6 12h12"] },
 	plus: { stroke: ["M6 12h12", "M12 6v12"] },

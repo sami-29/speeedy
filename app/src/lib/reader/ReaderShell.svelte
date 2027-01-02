@@ -10,9 +10,20 @@ import { audio } from "#lib/audio/instance.ts";
 import { attachReadingSound } from "#lib/audio/reading-sound.ts";
 import { readerBridge } from "#lib/command/bridge.svelte.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
+import { highlightStore } from "#lib/highlights/instance.ts";
+import {
+	type Highlight,
+	type HighlightRange,
+	highlightAt,
+	mergeHighlight,
+	normalizeRange,
+	sentenceRange,
+	sortHighlights,
+} from "#lib/highlights/model.ts";
 import Icon from "#lib/Icon.svelte";
 import { library } from "#lib/library/instance.ts";
 import { progressSeeker } from "#lib/library/progress.ts";
+import { UNDO_MS } from "#lib/library/store.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { profile } from "#lib/profile/state.svelte.ts";
 import Tooltip from "#lib/Tooltip.svelte";
@@ -84,6 +95,7 @@ import SessionEnd from "./SessionEnd.svelte";
 import SettingsPanel from "./SettingsPanel.svelte";
 import Shortcuts from "./Shortcuts.svelte";
 import SpeedZones from "./SpeedZones.svelte";
+import { selectionRange } from "./selection.ts";
 import { createSessionFinish, type Finish } from "./session-finish.ts";
 import {
 	DEFAULT_READER_SETTINGS,
@@ -507,6 +519,170 @@ let place = $state.raw<Remaining>({ word: 0, words: 0, ms: 0 });
 // The speed `place.ms` is in, so a change of speed while paused shows at once.
 let placeWpm = $state(0);
 
+// Highlights: persisted in their own database under `contentHash`, shown in paused full text,
+// created/joined while paused, and removable with Undo.
+const canHighlight = $derived(!practice && doc.blocks.length > 0);
+let highlights = $state.raw<Highlight[]>([]);
+let cursorFrame = $state.raw<HighlightRange | null>(null);
+let selectedRange = $state.raw<HighlightRange | null>(null);
+let inspectedHighlightId = $state<string | undefined>(undefined);
+let highlightFeedback = $state<"added" | "joined" | "exists" | undefined>(
+	undefined,
+);
+let deletedHighlight = $state.raw<Highlight | undefined>(undefined);
+let deleteUndoTimer: ReturnType<typeof setTimeout> | undefined;
+let highlightStatus = $state("");
+let highlightButton = $state<HTMLButtonElement>();
+let highlightRemoveButton = $state<HTMLButtonElement>();
+let highlightUndoButton = $state<HTMLButtonElement>();
+
+const activeHighlight = $derived.by(() => {
+	if (!canHighlight || running) return undefined;
+	if (inspectedHighlightId) {
+		const inspected = highlights.find(
+			(each) => each.id === inspectedHighlightId,
+		);
+		if (inspected) return inspected;
+	}
+	if (!cursorFrame) return undefined;
+	return highlightAt(highlights, cursorFrame);
+});
+
+async function announceHighlight(message: string) {
+	highlightStatus = "";
+	await tick();
+	highlightStatus = message;
+}
+
+function readPaneSelection(): HighlightRange | null {
+	if (!canHighlight || running) return null;
+	const pane = document.querySelector("[data-reading-area] [data-seekable]");
+	if (!pane) return null;
+	return selectionRange(document, pane, doc);
+}
+
+function markRange(raw: HighlightRange) {
+	if (!canHighlight || running) return;
+	const normalized = normalizeRange(doc, raw);
+	if (!normalized) return;
+	clearTimeout(deleteUndoTimer);
+	deletedHighlight = undefined;
+	const hash = contentHash ?? "";
+	const result = mergeHighlight(highlights, {
+		contentHash: hash,
+		range: normalized,
+		now: Date.now(),
+		newId: () => crypto.randomUUID(),
+	});
+	highlights = result.list;
+	inspectedHighlightId = result.highlight.id;
+	highlightFeedback = !result.changed
+		? "exists"
+		: result.merged
+			? "joined"
+			: "added";
+	void announceHighlight(
+		highlightFeedback === "joined"
+			? m.reader_highlight_joined()
+			: highlightFeedback === "added"
+				? m.reader_highlight_added()
+				: m.reader_highlight_exists(),
+	);
+	if (result.changed) {
+		trackEvent("highlight_made", {});
+		if (contentHash) {
+			void highlightStore().replaceForHash(
+				contentHash,
+				result.removedIds,
+				result.highlight,
+			);
+		}
+	}
+}
+
+function highlightCurrentSentence() {
+	if (!canHighlight || running) return;
+	const range = sentenceRange(
+		reading.engine.timeline.frames,
+		reading.engine.index,
+	);
+	if (range) markRange(range);
+}
+
+async function highlightCurrentSelection() {
+	if (!canHighlight || running) return;
+	const range = readPaneSelection() ?? selectedRange;
+	if (!range) return;
+	const wasOnSelectionButton =
+		document.activeElement?.getAttribute("data-testid") ===
+		"highlight-selection";
+	window.getSelection()?.removeAllRanges();
+	selectedRange = null;
+	markRange(range);
+	if (wasOnSelectionButton) {
+		await tick();
+		(highlightRemoveButton ?? highlightButton ?? toggle)?.focus();
+	}
+}
+
+async function triggerHighlight() {
+	if (!canHighlight || running) return;
+	const range = readPaneSelection() ?? selectedRange;
+	if (range) {
+		await highlightCurrentSelection();
+	} else {
+		highlightCurrentSentence();
+	}
+}
+
+async function expireHighlightUndo() {
+	const wasOnUndo = document.activeElement === highlightUndoButton;
+	deletedHighlight = undefined;
+	if (wasOnUndo) {
+		await tick();
+		(highlightButton ?? toggle)?.focus();
+	}
+}
+
+async function removeHighlight(target: Highlight) {
+	const hadFocus =
+		document.activeElement === highlightRemoveButton ||
+		document.activeElement?.closest('[data-testid="highlight-notice"]') !==
+			null;
+	highlights = highlights.filter((each) => each.id !== target.id);
+	if (inspectedHighlightId === target.id) inspectedHighlightId = undefined;
+	highlightFeedback = undefined;
+	if (contentHash) void highlightStore().remove(target.id);
+	clearTimeout(deleteUndoTimer);
+	deletedHighlight = target;
+	deleteUndoTimer = setTimeout(() => void expireHighlightUndo(), UNDO_MS);
+	void announceHighlight(m.reader_highlight_deleted());
+	if (hadFocus) {
+		await tick();
+		(highlightUndoButton ?? highlightButton ?? toggle)?.focus();
+	}
+}
+
+async function undoDeleteHighlight() {
+	const target = deletedHighlight;
+	if (!target) return;
+	const hadFocus = document.activeElement === highlightUndoButton;
+	clearTimeout(deleteUndoTimer);
+	deletedHighlight = undefined;
+	highlights = sortHighlights([
+		...highlights.filter((each) => each.id !== target.id),
+		target,
+	]);
+	inspectedHighlightId = target.id;
+	highlightFeedback = undefined;
+	if (contentHash) void highlightStore().put(target);
+	void announceHighlight(m.reader_highlight_restored());
+	if (hadFocus) {
+		await tick();
+		(highlightRemoveButton ?? highlightButton ?? toggle)?.focus();
+	}
+}
+
 let previous = $state.raw<Position>();
 function beforeSeek() {
 	countdown.cancel();
@@ -529,6 +705,8 @@ function measurePlace() {
 		engine.timelineWpm,
 		settings.wpm,
 	);
+	const frame = engine.frame;
+	cursorFrame = frame ? { start: frame.position, end: frame.end } : null;
 }
 
 const timeLeft = $derived.by(() => {
@@ -579,6 +757,7 @@ onMount(() => {
 	aiHidden = loadAiHidden(deviceStorage());
 	const stops = [
 		() => clearTimeout(countTimer),
+		() => clearTimeout(deleteUndoTimer),
 		() => passages?.dispose(),
 		engine.on("play", () =>
 			untrack(() => {
@@ -591,6 +770,9 @@ onMount(() => {
 				offer = undefined;
 				if (checking) void closeCheck("play");
 				reminderAt = undefined;
+				selectedRange = null;
+				inspectedHighlightId = undefined;
+				highlightFeedback = undefined;
 				playing = true;
 				started = true;
 				tabPaused = false;
@@ -619,6 +801,8 @@ onMount(() => {
 		engine.on("seek", () =>
 			untrack(() => {
 				reminderAt = undefined;
+				inspectedHighlightId = undefined;
+				highlightFeedback = undefined;
 				if (!engine.playing) {
 					measurePlace();
 					refreshOffer();
@@ -626,6 +810,41 @@ onMount(() => {
 			}),
 		),
 	];
+	let alive = true;
+	stops.push(() => {
+		alive = false;
+	});
+	if (untrack(() => canHighlight) && contentHash) {
+		void highlightStore()
+			.byHash(contentHash)
+			.then((loaded) => {
+				if (alive) highlights = loaded;
+			});
+	}
+	const onSelectionChange = () => {
+		if (running || !canHighlight) {
+			selectedRange = null;
+			return;
+		}
+		const found = readPaneSelection();
+		if (found) {
+			selectedRange = found;
+			return;
+		}
+		const active = document.activeElement;
+		if (
+			active instanceof Element &&
+			(active.closest("dialog.palette") ||
+				active.closest("[data-highlight-action]"))
+		) {
+			return;
+		}
+		selectedRange = null;
+	};
+	document.addEventListener("selectionchange", onSelectionChange);
+	stops.push(() =>
+		document.removeEventListener("selectionchange", onSelectionChange),
+	);
 	stops.push(reading.onSessionEnd(sessionFinish.ended));
 	measurePlace();
 	const sound = audio();
@@ -944,6 +1163,9 @@ $effect(() => {
 		modes,
 		chapters,
 		usesWpm,
+		paused: !running,
+		canHighlight,
+		hasSelection: selectedRange !== null,
 		applyPreset,
 		setSettings,
 		previewSettings,
@@ -951,6 +1173,8 @@ $effect(() => {
 		setWpm,
 		selectMode,
 		switchVoice,
+		highlightSentence: highlightCurrentSentence,
+		highlightSelection: () => void highlightCurrentSelection(),
 		jumpToChapter,
 		jumpToPercent,
 	});
@@ -1046,6 +1270,9 @@ function run(command: ReaderCommand) {
 			break;
 		case "focus":
 			toggleFocus();
+			break;
+		case "highlight":
+			if (!running) void triggerHighlight();
 			break;
 		case "mute":
 			toggleMute();
@@ -1150,9 +1377,14 @@ function onReadingTap(event: MouseEvent) {
 	if (!window.getSelection()?.isCollapsed) return;
 	const text = event.target.closest("[data-seekable]");
 	if (text && !reading.engine.playing) {
+		const mark = event.target.closest<HTMLElement>("mark[data-highlight]");
 		const at = positionAt(document, text, event.clientX, event.clientY);
 		if (at)
 			reading.engine.seek(seekTarget(at, text.getAttribute("data-seekable")));
+		if (mark?.dataset.highlight) {
+			inspectedHighlightId = mark.dataset.highlight;
+			highlightFeedback = undefined;
+		}
 		return;
 	}
 	togglePlay();
@@ -1186,6 +1418,7 @@ function onPaste(event: ClipboardEvent) {
 <p role="status" class="sr-only">{focused ? m.reader_focus_status() : ""}</p>
 <p role="status" class="sr-only">{muteStatus}</p>
 <p role="status" class="sr-only">{usualStatus}</p>
+<p role="status" class="sr-only" data-testid="highlight-status">{highlightStatus}</p>
 {#if focused}
 	<span class="focus-start" tabindex="-1" bind:this={focusStart}></span>
 	<!-- Hidden until a keyboard reaches it: the one control left in focus. -->
@@ -1202,6 +1435,31 @@ function onPaste(event: ClipboardEvent) {
 	</button>
 	{@render voiceButton("bar")}
 	<div class="tools">
+		{#if canHighlight}
+			<button
+				type="button"
+				class="tool tooltip-trigger highlight-tool"
+				data-testid="highlight-button"
+				data-highlight-action
+				data-held={running ? "" : undefined}
+				aria-label={selectedRange
+					? m.reader_highlight_selection()
+					: m.reader_highlight_sentence()}
+				aria-pressed={activeHighlight !== undefined}
+				aria-keyshortcuts="H"
+				bind:this={highlightButton}
+				onmousedown={(event) => {
+					if (selectedRange) event.preventDefault();
+				}}
+				onclick={() => void triggerHighlight()}
+				><Icon name="highlight" /><Tooltip
+					text={selectedRange
+						? m.reader_highlight_selection()
+						: m.reader_highlight_sentence()}
+					side="bottom"
+				/></button
+			>
+		{/if}
 		<button
 			type="button"
 			class="tool tooltip-trigger mute"
@@ -1269,6 +1527,51 @@ function onPaste(event: ClipboardEvent) {
 				<button type="button" class="segment" onclick={pasted.ondismiss}>{m.reader_paste_dismiss()}</button>
 			</span>
 		</p>
+	{/if}
+	{#if canHighlight && !running}
+		{#if deletedHighlight}
+			<p class="caption shared moved text-ink-2" data-testid="highlight-undo-notice">
+				<span>{m.reader_highlight_deleted()}<span class="paste-dot" aria-hidden="true">·</span></span>
+				<button
+					type="button"
+					class="segment"
+					data-testid="highlight-undo"
+					bind:this={highlightUndoButton}
+					onclick={() => void undoDeleteHighlight()}>{m.reader_highlight_undo()}</button
+				>
+			</p>
+		{:else if selectedRange}
+			<p class="caption shared moved text-ink-2" data-testid="highlight-selection-notice">
+				<span>{m.reader_highlight_selection_ready()}<span class="paste-dot" aria-hidden="true">·</span></span>
+				<button
+					type="button"
+					class="segment"
+					data-testid="highlight-selection"
+					data-highlight-action
+					onmousedown={(event) => event.preventDefault()}
+					onclick={() => void highlightCurrentSelection()}>{m.reader_highlight_selection()}</button
+				>
+			</p>
+		{:else if activeHighlight}
+			<p class="caption shared moved text-ink-2" data-testid="highlight-notice">
+				<span
+					>{highlightFeedback === "joined"
+						? m.reader_highlight_joined()
+						: highlightFeedback === "added"
+							? m.reader_highlight_added()
+							: m.reader_highlight_exists()}<span class="paste-dot" aria-hidden="true"
+						>·</span
+					></span
+				>
+				<button
+					type="button"
+					class="segment"
+					data-testid="highlight-remove"
+					bind:this={highlightRemoveButton}
+					onclick={() => void removeHighlight(activeHighlight)}>{m.reader_highlight_remove()}</button
+				>
+			</p>
+		{/if}
 	{/if}
 	{#if urlHintsActive && !practice}
 		<p class="caption hints text-ink-2" data-testid="url-hints-cue">
@@ -1343,6 +1646,7 @@ function onPaste(event: ClipboardEvent) {
 			<view.default
 				engine={reading.engine}
 				{doc}
+				{highlights}
 				{autoplay}
 				{language}
 				{title}
@@ -1728,6 +2032,11 @@ function onPaste(event: ClipboardEvent) {
 	.tools :global(.tool[aria-expanded="true"]) {
 		background: var(--color-pressed);
 		color: var(--color-on-pressed);
+	}
+
+	.highlight-tool[aria-pressed="true"] {
+		background: var(--color-highlight);
+		color: var(--color-ink);
 	}
 
 	/* The seek bar runs edge to edge. */

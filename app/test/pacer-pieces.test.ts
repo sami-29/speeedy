@@ -309,3 +309,52 @@ describe("listStarts", () => {
 		]);
 	});
 });
+
+describe("highlight slices in pieces", () => {
+	it("cuts flat and windowed pieces at highlight boundaries with start and end flags", () => {
+		const block = paragraph("First middle last.");
+		const slice = {
+			id: "h1",
+			start: 6,
+			end: 12,
+			isStart: true,
+			isEnd: true,
+		};
+		const flat = flatPieces(block, [slice]);
+		expect(joined(flat)).toBe("First middle last.");
+		expect(
+			flat.map((p) => [p.text, p.highlight, p.highlightStart, p.highlightEnd]),
+		).toEqual([
+			["First ", null, false, false],
+			["middle", "h1", true, true],
+			[" last.", null, false, false],
+		]);
+
+		const windowed = pieces(block, undefined, [
+			{ id: "h2", start: 0, end: 12, isStart: true, isEnd: true },
+		]);
+		expect(joined(windowed)).toBe("First middle last.");
+		const marked = windowed.filter((p) => p.highlight === "h2");
+		expect(marked.map((p) => p.text).join("")).toBe("First middle");
+		expect(marked[0]?.highlightStart).toBe(true);
+		expect(marked[0]?.highlightEnd).toBe(false);
+		expect(marked[marked.length - 1]?.highlightEnd).toBe(true);
+	});
+
+	it("preserves exact Arabic, emoji, first-word and last-word highlight boundaries", () => {
+		const text = "🚀 مرحبا بالعالم 🎉";
+		const block = paragraph(text);
+		const first = { id: "a", start: 0, end: 2, isStart: true, isEnd: true };
+		const last = {
+			id: "b",
+			start: text.indexOf("🎉"),
+			end: text.length,
+			isStart: true,
+			isEnd: true,
+		};
+		const list = flatPieces(block, [first, last]);
+		expect(joined(list)).toBe(text);
+		expect(list.find((p) => p.highlight === "a")?.text).toBe("🚀");
+		expect(list.find((p) => p.highlight === "b")?.text).toBe("🎉");
+	});
+});

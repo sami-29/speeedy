@@ -59,6 +59,20 @@ describe("reader keys", () => {
 		]);
 	});
 
+	it("H highlights the current sentence, whatever the case, and is listed in SHORTCUTS", () => {
+		expect(commandForKey(press("h"))).toEqual({ kind: "highlight" });
+		expect(commandForKey(press("H", { shiftKey: true }))).toEqual({
+			kind: "highlight",
+		});
+		expect(commandForKey(press("h", { ctrlKey: true }))).toBeUndefined();
+		expect(
+			commandForKey(press("h", { target: { tagName: "INPUT" } })),
+		).toBeUndefined();
+		expect(SHORTCUTS.find((entry) => entry.id === "highlight")?.keys).toEqual([
+			"H",
+		]);
+	});
+
 	it("ArrowLeft goes back a sentence, Shift+ArrowLeft a paragraph", () => {
 		expect(commandForKey(press("ArrowLeft"))).toEqual({
 			kind: "back",

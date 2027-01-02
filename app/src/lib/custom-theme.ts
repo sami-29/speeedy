@@ -98,21 +98,50 @@ function colourTokens(picks: ThemeColours) {
 			? soft
 			: ink;
 	}
+	const ink2 = softInk(0.18);
+	const ink3 = softInk(0.3);
+	const highlight = pickHighlight(paper, accent, ink, ink2, ink3, red);
 	return {
 		paper,
 		"paper-2": paper2,
 		ink,
-		"ink-2": softInk(0.18),
-		"ink-3": softInk(0.3),
+		"ink-2": ink2,
+		"ink-3": ink3,
 		rule: mix(paper, ink, 0.2),
 		accent,
 		"accent-ink": ratio(accentInk, paper2) >= MARK_CONTRAST ? accentInk : ink,
 		"on-accent": onAccent,
 		"accent-hover": mix(accent, onAccent === WHITE ? BLACK : WHITE, 0.18),
+		highlight,
 		red,
 		"red-ink": nearest(red, paper, TEXT_CONTRAST),
 		"on-red": label(red),
 	};
+}
+
+function pickHighlight(
+	paper: string,
+	accent: string,
+	ink: string,
+	ink2: string,
+	ink3: string,
+	red: string,
+): string {
+	const readable = (ground: string) =>
+		ratio(ink, ground) >= TEXT_CONTRAST &&
+		ratio(ink2, ground) >= TEXT_CONTRAST &&
+		ratio(ink3, ground) >= TEXT_CONTRAST &&
+		ratio(red, ground) >= MARK_CONTRAST;
+	for (let pct = 14; pct >= 4; pct -= 2) {
+		const candidate = mix(paper, accent, pct / 100);
+		if (readable(candidate)) return candidate;
+	}
+	const away = luminance(ink) > luminance(paper) ? BLACK : WHITE;
+	for (let pct = 14; pct >= 4; pct -= 2) {
+		const candidate = mix(paper, away, pct / 100);
+		if (readable(candidate)) return candidate;
+	}
+	return paper;
 }
 
 // A cap must work at every typed percentage, not just full strength: a mix of opposing

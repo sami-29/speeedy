@@ -5,6 +5,7 @@ import {
 } from "@speeedy/contracts";
 import type { Clock, Engine } from "@speeedy/engine";
 import type { Component } from "svelte";
+import type { Highlight } from "#lib/highlights/model.ts";
 import {
 	DISPLAY_SETTING_IDS,
 	type DisplaySettings,
@@ -19,6 +20,8 @@ export type ModeProps = {
 	engine: Engine;
 	/** The text being read, for the modes that show it (Pacer). Ticker shows the Frames. */
 	doc: Document;
+	/** The reader's Highlights for this text, drawn in the paused full text. */
+	highlights?: readonly Highlight[];
 	/** Start playing at once: after a switch of mode mid-read. A text opens with it false. */
 	autoplay?: boolean;
 	/**

@@ -61,4 +61,14 @@ describe("theme contrast", () => {
 			}
 		}
 	});
+
+	it("gives every theme a highlight colour distinct from its paper ground", () => {
+		for (const theme of THEMES) {
+			for (const scheme of SCHEMES) {
+				const tokens = tokensFor(theme, scheme);
+				expect(tokens.highlight).toBeDefined();
+				expect(tokens.highlight).not.toBe(tokens.paper);
+			}
+		}
+	});
 });

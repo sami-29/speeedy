@@ -40,6 +40,7 @@ type Extras = {
 let {
 	engine,
 	doc,
+	highlights = [],
 	autoplay = true,
 	aids = DEFAULT_DISPLAY_SETTINGS,
 	follow,
@@ -82,6 +83,7 @@ $effect(() => {
 
 let pane: HTMLElement | undefined;
 let text: HTMLElement | undefined;
+let rendered: PacerDom | undefined;
 
 // Listen changes height as its controls open and close. Headings, paragraphs and gaps
 // do not share a baseline grid. Check just the two edge lines, even in a long book.
@@ -112,9 +114,18 @@ $effect(() => {
 	const current = engine;
 	const document = doc;
 	if (!pane || !text) return;
-	const view = renderPacer(pane, text, document, {
-		image: m.reader_pacer_image(),
-	});
+	const view = renderPacer(
+		pane,
+		text,
+		document,
+		{
+			image: m.reader_pacer_image(),
+			highlightStart: m.reader_highlight_start(),
+			highlightEnd: m.reader_highlight_end(),
+		},
+		untrack(() => highlights),
+	);
+	rendered = view;
 	const frame: HTMLElement = pane;
 	const takeOver = untrack(() => follow);
 	// What the mode's follower reads is its own business: only the Engine and the Document
@@ -155,8 +166,15 @@ $effect(() => {
 		clearTimeout(settled);
 		frame.removeEventListener("scroll", onScroll);
 		stop();
+		if (rendered === view) rendered = undefined;
 		view.dispose();
 	};
+});
+
+// Updating Highlights redraws only the blocks whose slices changed, never the whole view.
+$effect(() => {
+	const current = highlights;
+	rendered?.setHighlights(current);
 });
 </script>
 
@@ -283,6 +301,7 @@ $effect(() => {
 	}
 
 	.text {
+		position: relative;
 		display: grid;
 		gap: var(--spacing-s-2);
 		max-width: 52ch;
@@ -298,6 +317,37 @@ $effect(() => {
 	.text > :global(*) {
 		min-width: 0;
 		margin: 0;
+	}
+
+	/* Highlighted passages: one Theme-derived colour, full ink so read Highlights remain
+	   crisp, and visually-hidden boundary cues so screen readers never rely on colour alone. */
+	.text :global(mark) {
+		background-color: var(--color-highlight);
+		color: var(--color-ink);
+		box-decoration-break: clone;
+		-webkit-box-decoration-break: clone;
+	}
+
+	.text :global(mark [data-state="read"]) {
+		color: var(--color-ink);
+	}
+
+	.text :global(mark[data-highlight-start]::before),
+	.text :global(mark[data-highlight-end]::after) {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.text :global(mark[data-highlight-start]::before) {
+		content: attr(data-highlight-start);
+	}
+
+	.text :global(mark[data-highlight-end]::after) {
+		content: attr(data-highlight-end);
 	}
 
 	/* A block entirely before the current one has been read. */

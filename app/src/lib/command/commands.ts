@@ -54,6 +54,8 @@ export type CommandAction =
 	| { kind: "wpm"; wpm: number }
 	| { kind: "mode"; modeId: ModeId }
 	| { kind: "voice-switch" }
+	| { kind: "highlight-sentence" }
+	| { kind: "highlight-selection" }
 	| { kind: "chapter"; index: number }
 	| { kind: "font"; family: FontFamily }
 	| { kind: "jump-percent"; percent: number };
@@ -104,6 +106,9 @@ export type CommandCatalogContext = {
 		modes: readonly { id: ModeId }[];
 		chapters: readonly { title: string }[];
 		usesWpm: boolean;
+		paused?: boolean;
+		canHighlight?: boolean;
+		hasSelection?: boolean;
 	};
 };
 
@@ -207,6 +212,23 @@ export function buildCommands(ctx: CommandCatalogContext): CommandItem[] {
 						: ["rsvp", "silent", "back", "voice off"],
 				action: { kind: "voice-switch" },
 			});
+		}
+		if (reader.paused && reader.canHighlight !== false) {
+			commands.push({
+				id: "highlight-sentence",
+				label: m.command_highlight_sentence(),
+				aliases: ["highlight", "mark", "passage", "sentence"],
+				hint: "H",
+				action: { kind: "highlight-sentence" },
+			});
+			if (reader.hasSelection) {
+				commands.push({
+					id: "highlight-selection",
+					label: m.command_highlight_selection(),
+					aliases: ["highlight", "mark", "passage", "selection"],
+					action: { kind: "highlight-selection" },
+				});
+			}
 		}
 		reader.chapters.forEach((chapter, index) => {
 			commands.push({

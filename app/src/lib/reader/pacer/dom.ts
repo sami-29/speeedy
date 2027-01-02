@@ -1,5 +1,10 @@
 import type { Block, Document } from "@speeedy/contracts";
 import { blockText } from "@speeedy/contracts";
+import {
+	type BlockHighlight,
+	type Highlight,
+	slicesForBlock,
+} from "#lib/highlights/model.ts";
 import type { PacerRange } from "./follow.ts";
 import {
 	expandWindow,
@@ -25,11 +30,17 @@ const WINDOW_MARGIN = 600;
 export type PacerLabels = {
 	/** The word that marks an image's place. */
 	image: string;
+	/** Screen-reader boundary label before a Highlight begins. */
+	highlightStart?: string;
+	/** Screen-reader boundary label after a Highlight ends. */
+	highlightEnd?: string;
 };
 
 export type PacerDom = {
 	/** Highlight the text of the current Frame and keep it in view. */
 	show(range: PacerRange): void;
+	/** Update the reader's saved Highlights, redrawing only the blocks that changed. */
+	setHighlights(highlights: readonly Highlight[]): void;
 	/** Scroll the current line into view again, after the pane's size changed. */
 	reveal(): void;
 	dispose(): void;
@@ -104,17 +115,20 @@ function createBlock(
 	}
 }
 
-/** Fill `target` with one node per piece. Words and spaces carry their state; links wrap runs. */
+/** Fill `target` with one node per piece. Words and spaces carry their state; links and `<mark>` wrap runs. */
 function fill(
 	target: HTMLElement,
 	list: readonly Piece[],
 	window: Window | null,
+	labels: PacerLabels,
 ): HTMLElement[] {
 	const fragment = document.createDocumentFragment();
 	const elements: HTMLElement[] = [];
 	let link: HTMLAnchorElement | null = null;
+	let markEl: HTMLElement | null = null;
+	let markParent: Node | null = null;
 	for (const piece of list) {
-		let parent: Node = fragment;
+		let container: Node = fragment;
 		if (piece.href) {
 			if (!link || link.href !== piece.href) {
 				link = document.createElement("a");
@@ -123,9 +137,32 @@ function fill(
 				link.target = "_blank";
 				fragment.append(link);
 			}
-			parent = link;
+			container = link;
 		} else {
 			link = null;
+		}
+		let parent: Node = container;
+		if (piece.highlight) {
+			if (
+				!markEl ||
+				markParent !== container ||
+				markEl.dataset.highlight !== piece.highlight
+			) {
+				markEl = document.createElement("mark");
+				markEl.dataset.highlight = piece.highlight;
+				container.appendChild(markEl);
+				markParent = container;
+			}
+			if (piece.highlightStart && labels.highlightStart) {
+				markEl.dataset.highlightStart = labels.highlightStart;
+			}
+			if (piece.highlightEnd && labels.highlightEnd) {
+				markEl.dataset.highlightEnd = labels.highlightEnd;
+			}
+			parent = markEl;
+		} else {
+			markEl = null;
+			markParent = null;
 		}
 		const styled = piece.emphasis || piece.strong;
 		if (
@@ -152,6 +189,29 @@ function fill(
 	return elements;
 }
 
+function sameSlices(
+	a: readonly BlockHighlight[],
+	b: readonly BlockHighlight[],
+): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		const left = a[i];
+		const right = b[i];
+		if (
+			!left ||
+			!right ||
+			left.id !== right.id ||
+			left.start !== right.start ||
+			left.end !== right.end ||
+			left.isStart !== right.isStart ||
+			left.isEnd !== right.isEnd
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /**
  * Draws a Document as running text inside `root` and marks the Frame being read. The
  * Engine drives it through `show`: it writes the state of the few nodes that changed and
@@ -166,11 +226,15 @@ export function renderPacer(
 	root: HTMLElement,
 	doc: Document,
 	labels: PacerLabels,
+	initialHighlights: readonly Highlight[] = [],
 ): PacerDom {
 	const markers = listMarkers(doc.blocks);
 	const starts = listStarts(doc.blocks);
 	const elements: HTMLElement[] = [];
 	const texts: HTMLElement[] = [];
+	const blockSlices: BlockHighlight[][] = doc.blocks.map((_, index) =>
+		slicesForBlock(doc, index, initialHighlights),
+	);
 	const fragment = document.createDocumentFragment();
 	let list: HTMLElement | null = null;
 	for (const [index, block] of doc.blocks.entries()) {
@@ -181,7 +245,7 @@ export function renderPacer(
 			labels,
 		);
 		text.dir = "auto";
-		fill(text, flatPieces(block), null);
+		fill(text, flatPieces(block, blockSlices[index]), null, labels);
 		elements.push(element);
 		texts.push(text);
 		if (block.kind === "list-item") {
@@ -218,7 +282,9 @@ export function renderPacer(
 		if (!active) return;
 		const block = doc.blocks[active.index];
 		const text = texts[active.index];
-		if (block && text) fill(text, flatPieces(block), null);
+		if (block && text) {
+			fill(text, flatPieces(block, blockSlices[active.index]), null, labels);
+		}
 		active = undefined;
 	};
 
@@ -227,9 +293,9 @@ export function renderPacer(
 		const text = texts[index];
 		if (!block || !text) return;
 		const window = expandWindow(blockText(block), around);
-		const cut = pieces(block, window);
+		const cut = pieces(block, window, blockSlices[index]);
 		const inner = cut.filter((piece) => piece.kind !== "flat");
-		const words = fill(text, cut, window);
+		const words = fill(text, cut, window, labels);
 		active = { index, inner, elements: words, window, lo: -1, hi: -1 };
 	};
 
@@ -293,6 +359,40 @@ export function renderPacer(
 			const { lo, hi } = overlapping(active.inner, range.from, range.to);
 			mark(active, lo, hi);
 			reveal();
+		},
+		setHighlights(nextHighlights) {
+			for (let index = 0; index < doc.blocks.length; index++) {
+				const next = slicesForBlock(doc, index, nextHighlights);
+				const previous = blockSlices[index];
+				if (previous && sameSlices(previous, next)) continue;
+				blockSlices[index] = next;
+				const block = doc.blocks[index];
+				const text = texts[index];
+				if (!block || !text) continue;
+				if (active && active.index === index) {
+					const cut = pieces(block, active.window, next);
+					const inner = cut.filter((piece) => piece.kind !== "flat");
+					const words = fill(text, cut, active.window, labels);
+					active = {
+						index,
+						inner,
+						elements: words,
+						window: active.window,
+						lo: -1,
+						hi: -1,
+					};
+					if (reader && reader.block === index) {
+						const { lo, hi } = overlapping(
+							active.inner,
+							reader.from,
+							reader.to,
+						);
+						mark(active, lo, hi);
+					}
+				} else {
+					fill(text, flatPieces(block, next), null, labels);
+				}
+			}
 		},
 		reveal,
 		dispose() {

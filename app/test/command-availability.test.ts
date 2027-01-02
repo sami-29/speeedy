@@ -246,4 +246,43 @@ describe("reader-scoped commands", () => {
 		);
 		expect(commandIds.some((id) => id.startsWith("chapter-"))).toBe(false);
 	});
+
+	it("offers highlight commands only while paused, and selection highlight when selected", () => {
+		const playing = ids(
+			buildCommands({
+				...base,
+				reader: { ...reader, paused: false, hasSelection: true },
+			}),
+		);
+		expect(playing).not.toContain("highlight-sentence");
+		expect(playing).not.toContain("highlight-selection");
+
+		const paused = buildCommands({
+			...base,
+			reader: { ...reader, paused: true, hasSelection: false },
+		});
+		expect(ids(paused)).toContain("highlight-sentence");
+		expect(ids(paused)).not.toContain("highlight-selection");
+		expect(paused.find((c) => c.id === "highlight-sentence")?.action).toEqual({
+			kind: "highlight-sentence",
+		});
+
+		const pausedWithSelection = buildCommands({
+			...base,
+			reader: { ...reader, paused: true, hasSelection: true },
+		});
+		expect(ids(pausedWithSelection)).toContain("highlight-sentence");
+		expect(ids(pausedWithSelection)).toContain("highlight-selection");
+		expect(
+			pausedWithSelection.find((c) => c.id === "highlight-selection")?.action,
+		).toEqual({ kind: "highlight-selection" });
+
+		const disabled = ids(
+			buildCommands({
+				...base,
+				reader: { ...reader, paused: true, canHighlight: false },
+			}),
+		);
+		expect(disabled).not.toContain("highlight-sentence");
+	});
 });
