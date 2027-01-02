@@ -20,6 +20,7 @@ const FREE = {
 		course: false,
 		aiReading: true,
 		aiCatchUp: false,
+		typing: false,
 	},
 	limits: {
 		voiceHoursPerMonth: 0,
@@ -38,6 +39,7 @@ const PLUS = {
 		course: true,
 		aiReading: true,
 		aiCatchUp: true,
+		typing: true,
 	},
 	limits: {
 		voiceHoursPerMonth: 20,
@@ -137,7 +139,12 @@ describe("readPlan", () => {
 	});
 });
 
-for (const feature of ["course", "customThemes", "aiCatchUp"] as const) {
+for (const feature of [
+	"course",
+	"customThemes",
+	"aiCatchUp",
+	"typing",
+] as const) {
 	it(`allows ${feature} only with active Plus and distinguishes a failed check`, async () => {
 		const check = (body: unknown) =>
 			readFeature(fetchReturning(body).fetch, feature);

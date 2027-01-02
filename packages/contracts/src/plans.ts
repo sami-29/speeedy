@@ -13,6 +13,7 @@ export const FEATURES = [
 	"course",
 	"aiReading",
 	"aiCatchUp",
+	"typing",
 ] as const;
 export type Feature = (typeof FEATURES)[number];
 
@@ -92,6 +93,8 @@ export const PLANS = {
 			// Quiz me (ticket 159): free with an Account, 3 a day. Catch me up stays Plus only.
 			aiReading: true,
 			aiCatchUp: false,
+			// Retype and Dictation: Plus, after the first 1,000 words of each document.
+			typing: false,
 		},
 		limits: {
 			voiceHoursPerMonth: 0,
@@ -113,6 +116,8 @@ export const PLANS = {
 			// switch and app flag (`quiz_me`, `catch_up`).
 			aiReading: true,
 			aiCatchUp: true,
+			// Retype and Dictation, one feature (tickets 123, 126).
+			typing: true,
 		},
 		limits: {
 			voiceHoursPerMonth: 20,

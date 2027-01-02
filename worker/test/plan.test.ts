@@ -15,6 +15,7 @@ const FREE = {
 		course: false,
 		aiReading: true,
 		aiCatchUp: false,
+		typing: false,
 	},
 	limits: {
 		voiceHoursPerMonth: 0,

@@ -56,6 +56,14 @@ describe("the plans table", () => {
 		assert.equal(PLANS.free.features.serverVoices, false);
 	});
 
+	it("puts typing on plus only, as one feature for Retype and Dictation", () => {
+		assert.equal(PLANS.plus.features.typing, true);
+		assert.equal(PLANS.free.features.typing, false);
+		assert.equal(hasFeature(plusAccount, "typing"), true);
+		assert.equal(hasFeature(null, "typing"), false);
+		assert.equal(hasFeature(endedPlus, "typing"), false);
+	});
+
 	it("prices plus per provider: $6 monthly, $60 annual, $40 annual in the launch window", () => {
 		for (const provider of ["polar", "stripe"] as const) {
 			const prices = PLANS.plus.prices[provider];
@@ -175,6 +183,7 @@ describe("planSnapshot", () => {
 				course: false,
 				aiReading: true,
 				aiCatchUp: false,
+				typing: false,
 			},
 			limits: {
 				voiceHoursPerMonth: 0,
@@ -196,6 +205,7 @@ describe("planSnapshot", () => {
 				course: true,
 				aiReading: true,
 				aiCatchUp: true,
+				typing: true,
 			},
 			limits: {
 				voiceHoursPerMonth: 20,
