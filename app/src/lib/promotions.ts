@@ -1,4 +1,15 @@
 import type { PlusLine, Surface } from "@speeedy/contracts";
+import { localDate } from "@speeedy/engine";
+
+const DAY_MS = 86_400_000;
+
+/** Whole local calendar day number for an instant (timezone-aware, DST-safe). */
+export function localDayNumber(epochMs: number, timeZone?: string): number {
+	const [year, month, day] = localDate(epochMs, timeZone)
+		.split("-")
+		.map(Number) as [number, number, number];
+	return Math.floor(Date.UTC(year, month - 1, day) / DAY_MS);
+}
 
 export interface HousePromotion {
 	id: string;

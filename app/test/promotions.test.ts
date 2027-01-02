@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { chooseSupport, type HousePromotion } from "../src/lib/promotions.ts";
+import {
+	canShowPlusLine,
+	chooseSupport,
+	type HousePromotion,
+	localDayNumber,
+} from "../src/lib/promotions.ts";
 
 const first: HousePromotion = {
 	id: "a",
@@ -216,5 +221,88 @@ describe("the two quiet Plus lines", () => {
 				plusLineHistory: onlyLibraryClosed,
 			}),
 		).toEqual({ kind: "plus-line", line: "listen-voices" });
+	});
+
+	it("counts local calendar days rather than UTC epoch days across time zones and DST", () => {
+		// America/New_York (UTC-5): Monday 20:00 local and Tuesday 10:00 local share a UTC day
+		// (Tuesday), so UTC math would show the line on two consecutive local days.
+		const nyMondayEvening = localDayNumber(
+			Date.parse("2027-01-05T01:00:00Z"),
+			"America/New_York",
+		);
+		const nyTuesdayMorning = localDayNumber(
+			Date.parse("2027-01-05T15:00:00Z"),
+			"America/New_York",
+		);
+		expect(nyTuesdayMorning - nyMondayEvening).toBe(1);
+		expect(
+			canShowPlusLine(
+				{ shownDay: nyMondayEvening, closedDay: null },
+				nyTuesdayMorning,
+			),
+		).toBe(false);
+
+		// Asia/Tokyo (UTC+9): 08:00 and 09:00 local straddle UTC midnight but stay on one local day.
+		const tokyoEight = localDayNumber(
+			Date.parse("2027-01-04T23:00:00Z"),
+			"Asia/Tokyo",
+		);
+		const tokyoNine = localDayNumber(
+			Date.parse("2027-01-05T00:00:00Z"),
+			"Asia/Tokyo",
+		);
+		expect(tokyoNine).toBe(tokyoEight);
+		expect(
+			canShowPlusLine({ shownDay: tokyoEight, closedDay: null }, tokyoNine),
+		).toBe(true);
+
+		// DST transitions: a 23-hour spring-forward day and 25-hour fall-back day each count as 1 day.
+		const springStart = localDayNumber(
+			Date.parse("2026-03-08T05:00:00Z"),
+			"America/New_York",
+		);
+		const springEnd = localDayNumber(
+			Date.parse("2026-03-09T03:59:59Z"),
+			"America/New_York",
+		);
+		const springNext = localDayNumber(
+			Date.parse("2026-03-09T04:00:00Z"),
+			"America/New_York",
+		);
+		expect(springEnd).toBe(springStart);
+		expect(springNext - springStart).toBe(1);
+
+		const fallStart = localDayNumber(
+			Date.parse("2026-11-01T04:00:00Z"),
+			"America/New_York",
+		);
+		const fallEnd = localDayNumber(
+			Date.parse("2026-11-02T04:59:59Z"),
+			"America/New_York",
+		);
+		const fallNext = localDayNumber(
+			Date.parse("2026-11-02T05:00:00Z"),
+			"America/New_York",
+		);
+		expect(fallEnd).toBe(fallStart);
+		expect(fallNext - fallStart).toBe(1);
+
+		// 6 local days later is still hidden; 7 local days later is eligible again.
+		const daySix = localDayNumber(
+			Date.parse("2027-01-11T01:00:00Z"),
+			"America/New_York",
+		);
+		const daySeven = localDayNumber(
+			Date.parse("2027-01-12T01:00:00Z"),
+			"America/New_York",
+		);
+		expect(daySix - nyMondayEvening).toBe(6);
+		expect(daySeven - nyMondayEvening).toBe(7);
+		expect(
+			canShowPlusLine({ shownDay: nyMondayEvening, closedDay: null }, daySix),
+		).toBe(false);
+		expect(
+			canShowPlusLine({ shownDay: nyMondayEvening, closedDay: null }, daySeven),
+		).toBe(true);
 	});
 });

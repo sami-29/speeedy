@@ -83,9 +83,10 @@ test("after a finished Listen Session, the Server Voices line replaces the tip, 
 		.toBe(1);
 	expect(JSON.stringify(events)).not.toContain("One two three four");
 
-	// Closing hides it for the rest of the week.
+	// Closing hides it for the rest of the week and keeps focus on the Close button.
 	await dismissBtn.click();
 	await expect(line).toHaveCount(0);
+	await expect(panel.getByRole("button", { name: "Close" })).toBeFocused();
 
 	await openText(page, "Five six seven eight.");
 	const secondPanel = await finishListen(page);
@@ -163,8 +164,11 @@ test("in the Library, the Sync line appears once at least two texts have been re
 		"First book with enough words to read and pause before finishing it cleanly.",
 	);
 	await page.getByRole("button", { name: "Play", exact: true }).click();
-	await page.waitForTimeout(300);
+	await expect(page.getByTestId("word")).not.toHaveText("First");
 	await page.getByRole("button", { name: "Pause", exact: true }).click();
+	await expect(
+		page.getByRole("button", { name: "Play", exact: true }),
+	).toBeVisible();
 	// Never shows while a text is open and unfinished in the reader.
 	await expect(page.locator("[data-plus-line]")).toHaveCount(0);
 
@@ -180,8 +184,11 @@ test("in the Library, the Sync line appears once at least two texts have been re
 		"Second book with enough words to read and pause before finishing it cleanly.",
 	);
 	await page.getByRole("button", { name: "Play", exact: true }).click();
-	await page.waitForTimeout(300);
+	await expect(page.getByTestId("word")).not.toHaveText("Second");
 	await page.getByRole("button", { name: "Pause", exact: true }).click();
+	await expect(
+		page.getByRole("button", { name: "Play", exact: true }),
+	).toBeVisible();
 	await expect(page.locator("[data-plus-line]")).toHaveCount(0);
 
 	const secondPlan = page.waitForResponse("**/api/plan");
@@ -193,6 +200,16 @@ test("in the Library, the Sync line appears once at least two texts have been re
 	await expect(line).toBeVisible();
 	await expect(line).toContainText(/Sync/);
 	await expect(page.getByLabel(promotionLabel)).toHaveCount(0);
+
+	const plusLink = line.getByRole("link", { name: "What Plus adds" });
+	const dismissBtn = line.getByRole("button", { name: "Dismiss" });
+	await expect(plusLink).toHaveAttribute("href", "/plus");
+	expect((await plusLink.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(
+		44,
+	);
+	expect((await dismissBtn.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(
+		44,
+	);
 
 	await expect
 		.poll(
@@ -231,6 +248,9 @@ test("in the Library, the Sync line appears once at least two texts have been re
 	await expect(line).toBeVisible();
 	await line.getByRole("button", { name: "Dismiss" }).click();
 	await expect(line).toHaveCount(0);
+	await expect(
+		page.getByRole("button", { name: "Download backup" }),
+	).toBeFocused();
 
 	const reloadPlan = page.waitForResponse("**/api/plan");
 	await page.reload();

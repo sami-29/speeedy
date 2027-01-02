@@ -18,7 +18,7 @@ import {
 	showPromotions,
 	tipDismissed,
 } from "#lib/promotion-storage.ts";
-import { chooseSupport } from "#lib/promotions.ts";
+import { chooseSupport, localDayNumber } from "#lib/promotions.ts";
 import { KOFI_URL } from "#lib/support.ts";
 import { trackEvent } from "#lib/telemetry.ts";
 import { visitContext } from "#lib/visit.ts";
@@ -32,10 +32,10 @@ let {
 	place?: "session" | "page";
 	listen?: boolean;
 	readTexts?: number;
-	ondismiss?: () => void;
+	ondismiss: () => void;
 } = $props();
 
-const today = () => Math.floor(Date.now() / 86_400_000);
+const today = () => localDayNumber(Date.now());
 
 let surface = $state<Surface>("web");
 let plus = $state<boolean | null>(null);
@@ -109,7 +109,7 @@ function dismiss() {
 		dismissPromotion(message.id);
 	}
 	closed = true;
-	ondismiss?.();
+	ondismiss();
 }
 </script>
 

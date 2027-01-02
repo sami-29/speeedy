@@ -81,10 +81,7 @@ export function recordPlusLineClosed(
 ): void {
 	if (!Number.isInteger(day)) return;
 	const current = readPlusLineHistory(line, storage);
-	const shownDay =
-		current.shownDay !== null && day <= current.shownDay
-			? current.shownDay
-			: (current.shownDay ?? day);
+	const shownDay = current.shownDay ?? day;
 	const closedDay =
 		current.closedDay !== null && day <= current.closedDay
 			? current.closedDay

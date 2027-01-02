@@ -86,12 +86,19 @@ describe("Plus line 7-day cadence storage", () => {
 		expect(readPlusLineHistory("library-sync", storage).closedDay).toBe(10);
 	});
 
-	it("keeps each line's storage separate", () => {
+	it("keeps each line's storage separate and preserves shownDay when closed on a later day", () => {
 		const storage = memoryStorage();
 		recordPlusLineClosed("listen-voices", 20, storage);
 		expect(readAllPlusLineHistory(storage)).toEqual({
 			"listen-voices": { shownDay: 20, closedDay: 20 },
 			"library-sync": { shownDay: null, closedDay: null },
+		});
+
+		// Tab left open across midnight: closing on day 21 keeps shownDay 20 and records closedDay 21.
+		recordPlusLineClosed("listen-voices", 21, storage);
+		expect(readPlusLineHistory("listen-voices", storage)).toEqual({
+			shownDay: 20,
+			closedDay: 21,
 		});
 	});
 });
