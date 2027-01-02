@@ -1,5 +1,10 @@
 import { readFileSync } from "node:fs";
-import { EVENTS, eventList, renderEventListMarkdown } from "@speeedy/contracts";
+import {
+	AI_HOSTS,
+	EVENTS,
+	eventList,
+	renderEventListMarkdown,
+} from "@speeedy/contracts";
 import { describe, expect, it } from "vitest";
 import { legalEdition } from "../src/lib/legal/edition.ts";
 import {
@@ -137,7 +142,7 @@ describe("the privacy policy follows the ticket 56 draft, amended by ticket 43",
 
 	it("opens with the short version, word for word", () => {
 		expect(text("privacy_short")).toBe(
-			"Speeedy reads your documents on your device. Nothing you read leaves it unless you turn on a Plus feature that needs our servers, and we ask first. No ad trackers, no sale of your data, no account to read.",
+			"Speeedy reads your documents on your device. Nothing you read leaves it unless you turn on a feature that needs our servers, and we ask first. No ad trackers, no sale of your data, no account to read.",
 		);
 	});
 
@@ -206,7 +211,9 @@ describe("the processor table", () => {
 		expect(ids.sort()).toEqual([
 			"buttondown",
 			"cloudflare",
+			"doubleword",
 			"modal",
+			"openrouter",
 			"polar",
 			"posthog",
 		]);
@@ -239,6 +246,23 @@ describe("the processor table", () => {
 					proof.includes,
 				);
 			}
+		}
+	});
+
+	it("names every company that may run the Quiz me AI model, and leaves Inceptron and Catch me up out", () => {
+		const names: Record<(typeof AI_HOSTS)[number], string> = {
+			doubleword: "Doubleword",
+		};
+		const rows = PROCESSORS.map((p) => p.name);
+		expect(AI_HOSTS).toEqual(["doubleword"]);
+		for (const host of AI_HOSTS) {
+			expect(rows).toContain(names[host]);
+			expect(text("privacy_ai_text")).toContain(names[host]);
+		}
+		for (const [key, value] of legalCopy()) {
+			expect(value, key).not.toMatch(/inceptron/i);
+			expect(value, key).not.toMatch(/catch me up/i);
+			expect(value, key).not.toMatch(/google cloud/i);
 		}
 	});
 
@@ -311,8 +335,18 @@ describe("the tables have a message behind every cell", () => {
 	it("keeps the drafted retention periods", () => {
 		expect(text("privacy_keep_codes_kept")).toMatch(/10 minutes/);
 		expect(text("privacy_keep_sessions_kept")).toMatch(/1 year/);
-		expect(text("privacy_keep_unpaid_kept")).toMatch(/7 days/);
+		expect(text("privacy_keep_unpaid_data")).toMatch(
+			/never had Plus and never used AI/,
+		);
+		expect(text("privacy_keep_unpaid_kept")).toMatch(
+			/7 days, then deleted once any open checkout clears/,
+		);
+		expect(text("privacy_keep_free_kept")).toMatch(/12 months/);
+		expect(text("privacy_keep_ended_data")).toMatch(/Plus trial/);
 		expect(text("privacy_keep_ended_kept")).toMatch(/30 days/);
+		expect(text("privacy_keep_ended_kept")).toMatch(/Account stays as a free/);
+		expect(RETENTION_ROWS).toContain("ai_permission");
+		expect(text("privacy_keep_ai_permission_data")).toMatch(/notice version/i);
 	});
 
 	it("names what sign-in and checkout keep (ticket 99)", () => {
@@ -387,6 +421,8 @@ describe("the terms follow the ticket 56 draft", () => {
 			launch: "$40",
 			launchEnds: "16 January 2027, 23:59 UTC",
 			hours: "20",
+			quizzes: "300",
+			freeQuizzes: "3",
 			sync: "1 GB",
 		});
 		const plus = joined("terms_plus");
@@ -396,6 +432,8 @@ describe("the terms follow the ticket 56 draft", () => {
 			"launch",
 			"launchEnds",
 			"hours",
+			"quizzes",
+			"freeQuizzes",
 		]) {
 			expect(plus).toContain(`{${placeholder}}`);
 		}
@@ -412,9 +450,63 @@ describe("the terms follow the ticket 56 draft", () => {
 		expect(plusFigures().launchEnds).toMatch(/UTC$/);
 	});
 
-	it("keeps the 14-day refund, 18+ for Plus, Delaware law and the controller", () => {
+	it("says the free and Plus AI limits, the Free Pledge sentence for Quiz me, and the accuracy line (tickets 119, 159, 160)", () => {
+		expect(text("terms_pledge_ai")).toMatch(/stays free/);
+		expect(text("terms_pledge_ai")).toMatch(/\{freeQuizzes\}/);
+		expect(text("terms_pledge_ai")).toMatch(/may change/);
+		expect(text("terms_pledge_ai")).toMatch(/pause until next month/);
+		expect(text("terms_plus_ai")).toMatch(/\{freeQuizzes\}/);
+		expect(text("terms_plus_ai")).toMatch(/\{quizzes\} quizzes a month/);
+		expect(text("terms_plus_ai")).toMatch(/no daily limit/);
+		expect(text("terms_plus_ai")).toMatch(/pause until next month/);
+		expect(text("terms_plus_ai")).toContain(
+			"AI isn't always accurate. Double-check anything important.",
+		);
+		expect(text("terms_plus_ai")).not.toMatch(/Catch me up/i);
+		expect(text("terms_reading_text")).toMatch(/OpenRouter/);
+		expect(text("terms_reading_text")).toMatch(/Doubleword/);
+		expect(text("terms_reading_text")).toContain(
+			"Only send text you're allowed to share",
+		);
+		// Privacy Policy tells only what is true: no "EU only", no "nothing is kept".
+		const privacyAi = text("privacy_ai_text");
+		expect(privacyAi).not.toMatch(/none of them keeps/i);
+		expect(privacyAi).toMatch(/flagged material/i);
+		expect(privacyAi).toMatch(/outside Europe/i);
+		expect(privacyAi).toMatch(/small sample of prompts/i);
+		expect(privacyAi).toMatch(/categories anonymously/i);
+		expect(privacyAi).toMatch(
+			/first scored try at a quiz, when your reading speed is known/i,
+		);
+	});
+
+	it("keeps /plus, the Terms, Privacy Policy, Android Data safety and /swiftread-alternative aligned on free AI uses (ticket 159)", () => {
+		expect(text("privacy_ai_text")).toMatch(/\{freeQuizzes\}/);
+		expect(text("privacy_ai_text")).toMatch(/\{quizzes\}/);
+		expect(text("privacy_ai_text")).toMatch(/pause until next month/);
+		expect(text("privacy_ai_text")).toMatch(/IP address/);
+		expect(text("privacy_play_email_declared")).toMatch(/free Account/i);
+		expect(text("privacy_play_content_declared")).toMatch(/free Account/i);
+		expect(text("plus_free_quiz")).toMatch(/\{freeQuizzes\}/);
+		expect(text("plus_free_quiz")).toMatch(/pause until next month/);
+		expect(text("plus_quiz_text")).toMatch(/\{freeQuizzes\}/);
+		expect(text("plus_quiz_text")).toMatch(/\{quizzes\}/);
+		expect(text("plus_quiz_text")).toMatch(/no daily limit/);
+		expect(text("plus_quiz_text")).toMatch(/pause until next month/);
+		for (const key of [
+			"plus_quiz_text",
+			"plus_quiz_short",
+			"plus_free_quiz",
+			"swiftread_free_quiz",
+			"swiftread_free_plus_quiz",
+		]) {
+			expect(text(key), key).not.toMatch(/Catch me up/i);
+		}
+	});
+
+	it("keeps the 14-day refund, 18+ for Accounts, Delaware law and the controller", () => {
 		expect(joined("terms_plus")).toMatch(/14 days/);
-		expect(joined("terms_accounts")).toMatch(/18 or over/);
+		expect(joined("terms_accounts")).toMatch(/18 or older/);
 		expect(joined("terms_law")).toMatch(/Delaware/);
 		expect(joined("terms_law")).toMatch(/consumer protections/);
 		expect(terms).toContain("SamDev LLC");
@@ -424,6 +516,9 @@ describe("the terms follow the ticket 56 draft", () => {
 
 	it("says the free app has no age limit because it collects nothing about you", () => {
 		expect(joined("terms_accounts")).toMatch(/no age limit/);
+		expect(joined("terms_accounts")).toMatch(/12 months/);
+		expect(joined("terms_accounts")).toMatch(/once any open checkout clears/);
+		expect(joined("terms_accounts")).toMatch(/Account stays as a free/);
 	});
 
 	it("does not mention the Stripe Payment Link or a waitlist", () => {
@@ -529,7 +624,7 @@ describe("the published event list is generated from the registry", () => {
 });
 
 describe("the launch and Plus editions (ticket 95)", () => {
-	const PLUS_ONLY_SECTIONS = ["sync", "voices", "payments"];
+	const PLUS_ONLY_SECTIONS = ["sync", "voices", "ai", "payments"];
 
 	it("leaves the Plus-only privacy sections and processors out of the launch edition", () => {
 		const launch = legalEdition(false);

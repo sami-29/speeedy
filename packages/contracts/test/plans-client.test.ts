@@ -18,8 +18,16 @@ const FREE = {
 		serverVoices: false,
 		customThemes: false,
 		course: false,
+		aiReading: true,
+		aiCatchUp: false,
 	},
-	limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
+	limits: {
+		voiceHoursPerMonth: 0,
+		syncBytes: 0,
+		syncDocumentBytes: 0,
+		aiActionsPerDay: 3,
+		aiActionsPerMonth: 0,
+	},
 };
 const PLUS = {
 	plan: "plus",
@@ -28,11 +36,15 @@ const PLUS = {
 		serverVoices: true,
 		customThemes: true,
 		course: true,
+		aiReading: true,
+		aiCatchUp: true,
 	},
 	limits: {
 		voiceHoursPerMonth: 20,
 		syncBytes: 1_000_000_000,
 		syncDocumentBytes: 100_000_000,
+		aiActionsPerDay: 0,
+		aiActionsPerMonth: 300,
 	},
 };
 
@@ -78,8 +90,12 @@ describe("readPlan", () => {
 		assert.equal(snapshotLimit(snapshot, "voiceHoursPerMonth"), 20);
 	});
 
-	it("reads the free plan as no features and zero limits", async () => {
+	it("reads the free plan with daily quizzes and no paid features", async () => {
 		const snapshot = await readPlan(fetchReturning(FREE).fetch);
+		assert.equal(snapshotHasFeature(snapshot, "aiReading"), true);
+		assert.equal(snapshotHasFeature(snapshot, "aiCatchUp"), false);
+		assert.equal(snapshotLimit(snapshot, "aiActionsPerDay"), 3);
+		assert.equal(snapshotLimit(snapshot, "aiActionsPerMonth"), 0);
 		assert.equal(snapshotHasFeature(snapshot, "serverVoices"), false);
 		assert.equal(snapshotLimit(snapshot, "syncBytes"), 0);
 	});
@@ -109,6 +125,7 @@ describe("readPlan", () => {
 					serverVoices: true,
 					customThemes: true,
 					course: true,
+					aiReading: true,
 				},
 			},
 			{ ...PLUS, limits: { ...PLUS.limits, voiceHoursPerMonth: -1 } },
@@ -120,7 +137,7 @@ describe("readPlan", () => {
 	});
 });
 
-for (const feature of ["course", "customThemes"] as const) {
+for (const feature of ["course", "customThemes", "aiCatchUp"] as const) {
 	it(`allows ${feature} only with active Plus and distinguishes a failed check`, async () => {
 		const check = (body: unknown) =>
 			readFeature(fetchReturning(body).fetch, feature);

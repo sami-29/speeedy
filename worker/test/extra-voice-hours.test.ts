@@ -6,6 +6,7 @@ import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clock } from "../src/auth";
 import { applyBillingEvent } from "../src/billing/entitlement";
+import { runDailyLifecycle } from "../src/lifecycle";
 import { network } from "./network";
 import { acceptAll, POSTHOG_CAPTURE_URL } from "./posthog-capture";
 import { call, mail, NOW, PERIOD_END, signIn } from "./voice-sign-in";
@@ -213,7 +214,53 @@ describe("extra Voice Hours for one Account (ticket 102)", () => {
 		expect((await usage(again.cookie)).limitSeconds).toBe(20 * HOUR);
 	});
 
-	it("are written by no Worker code: only the owner's command sets them", () => {
+	it("are cleared 30 days after Plus ends, even though the free Account stays (ticket 158)", async () => {
+		const DAY_MS = 24 * 60 * 60 * 1000;
+		const reader = await signIn("ended-cleared@example.com");
+		await giveExtraHours(reader.accountId, 10);
+		await env.DB.prepare(
+			"UPDATE billing_entitlements SET status = 'ended', ended_at = ?2 WHERE account_id = ?1",
+		)
+			.bind(reader.accountId, NOW)
+			.run();
+		network.use(
+			http.get("https://polar.test/v1/customers/external/:id/state", () =>
+				HttpResponse.json({ active_subscriptions: [] }),
+			),
+			http.delete(
+				"https://polar.test/v1/customers/external/:id",
+				() => new HttpResponse(null, { status: 204 }),
+			),
+		);
+		await runDailyLifecycle(
+			{
+				...env,
+				EMAIL: { send: async () => ({ messageId: "m1" }) },
+			} as unknown as Env,
+			NOW + 30 * DAY_MS,
+		);
+		// Account and Sign-in stay, but extra hours are cleared and do not return on resubscribe.
+		await applyBillingEvent(env, "polar", {
+			kind: "started",
+			accountId: reader.accountId,
+			state: {
+				plan: "plus",
+				status: "active",
+				periodEnd: NOW + 60 * DAY_MS,
+				cancelAtPeriodEnd: false,
+				subscriptionId: "sub_2",
+				paying: true,
+				unplaced: [],
+				customerEmail: "ended-cleared@example.com",
+			},
+			asOf: NOW + 35 * DAY_MS,
+		});
+		vi.spyOn(clock, "now").mockReturnValue(NOW + 35 * DAY_MS);
+		expect(await planHours(reader.cookie)).toBe(20);
+		expect((await usage(reader.cookie)).limitSeconds).toBe(20 * HOUR);
+	});
+
+	it("are never granted by Worker code: only cleared to 0 when ended Plus data is purged", () => {
 		const sources = import.meta.glob("../src/**/*.ts", {
 			query: "?raw",
 			import: "default",
@@ -225,6 +272,14 @@ describe("extra Voice Hours for one Account (ticket 102)", () => {
 				/\b(?:UPDATE|INSERT|REPLACE)\b[^`]*\bextra_voice_hours\b/i.test(text),
 			)
 			.map(([path]) => path);
-		expect(writers).toEqual([]);
+		expect(writers).toEqual(["../src/lifecycle.ts"]);
+		const nonZeroWriters = Object.entries(sources)
+			.filter(([, text]) =>
+				/\b(?:UPDATE|INSERT|REPLACE)\b[^`]*\bextra_voice_hours\b(?!\s*=\s*0\b)/i.test(
+					text,
+				),
+			)
+			.map(([path]) => path);
+		expect(nonZeroWriters).toEqual([]);
 	});
 });

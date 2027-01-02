@@ -90,7 +90,7 @@ async function signIn(email: string, withPlus = true) {
 		method: "POST",
 		protocol: null,
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ email, code, surface: "web" }),
+		body: JSON.stringify({ email, code, surface: "web", adult: true }),
 	});
 	const cookie = res.headers.get("set-cookie")?.split(";")[0] ?? "";
 	const session = await requireSession(

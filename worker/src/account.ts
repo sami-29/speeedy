@@ -79,16 +79,15 @@ export async function purgeR2Prefix(
 	prefix: string,
 ): Promise<void> {
 	const bucket = env.SYNC_BUCKET;
-	if (bucket) {
-		let cursor: string | undefined;
-		for (;;) {
-			const listed = await bucket.list({ prefix, cursor, limit: 1000 });
-			if (listed.objects.length > 0) {
-				await bucket.delete(listed.objects.map((obj) => obj.key));
-			}
-			if (!listed.truncated) break;
-			cursor = listed.cursor;
+	if (!bucket) throw new Error("Sync bucket unavailable");
+	let cursor: string | undefined;
+	for (;;) {
+		const listed = await bucket.list({ prefix, cursor, limit: 1000 });
+		if (listed.objects.length > 0) {
+			await bucket.delete(listed.objects.map((obj) => obj.key));
 		}
+		if (!listed.truncated) break;
+		cursor = listed.cursor;
 	}
 	await env.DB.prepare("DELETE FROM pending_r2_erasures WHERE prefix = ?1")
 		.bind(prefix)
@@ -155,6 +154,26 @@ async function readAccountSection(
 			cancel_at_period_end: number;
 			provider: string;
 		}>();
+	const { results: aiActions } = await env.DB.prepare(
+		"SELECT kind, state, period_key, created_at FROM ai_actions WHERE account_id = ?1 ORDER BY created_at, id",
+	)
+		.bind(accountId)
+		.all<{
+			kind: string;
+			state: string;
+			period_key: string;
+			created_at: number;
+		}>();
+	const { results: aiPermissions } = await env.DB.prepare(
+		"SELECT kind, state, notice_version, changed_at FROM ai_permissions WHERE account_id = ?1 ORDER BY kind",
+	)
+		.bind(accountId)
+		.all<{
+			kind: string;
+			state: string;
+			notice_version: string;
+			changed_at: number;
+		}>();
 	const syncConsent = await env.DB.prepare(
 		"SELECT consent, changed_at FROM sync_consent WHERE account_id = ?1",
 	)
@@ -196,6 +215,20 @@ async function readAccountSection(
 		syncConsent: syncConsent
 			? { consent: syncConsent.consent, changedAt: syncConsent.changed_at }
 			: null,
+		// AI actions asked for (ticket 116): what, how each ended, when. No text is ever kept.
+		aiActions: aiActions.map((row) => ({
+			kind: row.kind,
+			state: row.state,
+			periodKey: row.period_key,
+			at: row.created_at,
+		})),
+		// Per-feature AI permission choices (ticket 160): state, notice version, time; no text.
+		aiPermissions: aiPermissions.map((row) => ({
+			kind: row.kind,
+			state: row.state,
+			noticeVersion: row.notice_version,
+			changedAt: row.changed_at,
+		})),
 		voicePlaces: voicePlaces.map((p) => ({ expiresAt: p.expires_at })),
 		voiceTimeouts: voiceTimeouts
 			? { since: voiceTimeouts.window_start, seconds: voiceTimeouts.seconds }

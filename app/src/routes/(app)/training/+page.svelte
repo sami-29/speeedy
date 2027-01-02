@@ -1,5 +1,7 @@
 <script lang="ts">
 import { formatNumber } from "@speeedy/engine";
+import { showQuiz } from "#lib/ai/features.svelte.ts";
+import { QUIZ_KIND } from "#lib/ai/quiz-after.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { localizeHref } from "#lib/paraglide/runtime.js";
 import { lessons } from "#lib/training/course/lessons.ts";
@@ -7,6 +9,7 @@ import { CoursePlan } from "#lib/training/course/plan.svelte.ts";
 import { dayLabel } from "#lib/training/date.ts";
 import { trainingDrills } from "#lib/training/registry.ts";
 import { trainingHistory } from "#lib/training/results.svelte.ts";
+import TrendSection from "#lib/training/TrendSection.svelte";
 import { buildTrend } from "#lib/training/trend.ts";
 
 // The Training hub: every drill in the registry, its latest result, and the way to it. A
@@ -49,6 +52,13 @@ const plan = new CoursePlan();
 $effect(() => {
 	if (next?.needsPlus) void plan.check();
 });
+
+// Quiz me's scores have a trend of their own, apart from the Drills. It shows once there is one,
+// and stays for a reader whose Plus ended, but only while Quiz me's flag is on. It is the last
+// section, so a flag that arrives late moves nothing above it.
+const quizTrend = $derived(
+	showQuiz() && results ? buildTrend(results, QUIZ_KIND) : undefined,
+);
 
 const latest = $derived(
 	new Map(
@@ -112,6 +122,21 @@ const latest = $derived(
 			</a>
 		</div>
 	{/each}
+
+	{#if quizTrend && quizTrend.count > 0}
+		<h2 class="title mt-s-3">{m.training_quiz_name()}</h2>
+		<div class="rule-heavy pt-s-2" data-testid="hub-quiz-me">
+			<p class="label max-w-[52ch]">{m.training_quiz_about()}</p>
+		</div>
+		<TrendSection
+			testid="quiz-me"
+			trend={quizTrend}
+			countText={(total) => m.training_quiz_count({ count: total })}
+			chartLabel={(total, latest) => m.training_quiz_chart_label({ count: total, latest })}
+			chartNote={m.training_quiz_chart_note()}
+			note={m.training_quiz_note()}
+		/>
+	{/if}
 </div>
 
 <style>

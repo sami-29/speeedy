@@ -11,6 +11,8 @@ export const FEATURES = [
 	"serverVoices",
 	"customThemes",
 	"course",
+	"aiReading",
+	"aiCatchUp",
 ] as const;
 export type Feature = (typeof FEATURES)[number];
 
@@ -18,6 +20,8 @@ export const LIMIT_NAMES = [
 	"voiceHoursPerMonth",
 	"syncBytes",
 	"syncDocumentBytes",
+	"aiActionsPerDay",
+	"aiActionsPerMonth",
 ] as const;
 export type LimitName = (typeof LIMIT_NAMES)[number];
 
@@ -73,6 +77,8 @@ export interface ProviderPrices {
 export interface Plan {
 	features: Readonly<Record<Feature, boolean>>;
 	limits: Readonly<Record<LimitName, number>>;
+	/** Fraction of the global monthly AI budget this plan may use (0.5 for free, 1 for plus). */
+	aiBudgetShare: number;
 	prices: Readonly<Partial<Record<Provider, ProviderPrices>>>;
 }
 
@@ -83,8 +89,18 @@ export const PLANS = {
 			serverVoices: false,
 			customThemes: false,
 			course: false,
+			// Quiz me (ticket 159): free with an Account, 3 a day. Catch me up stays Plus only.
+			aiReading: true,
+			aiCatchUp: false,
 		},
-		limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
+		limits: {
+			voiceHoursPerMonth: 0,
+			syncBytes: 0,
+			syncDocumentBytes: 0,
+			aiActionsPerDay: 3,
+			aiActionsPerMonth: 0,
+		},
+		aiBudgetShare: 0.5,
 		prices: {},
 	},
 	plus: {
@@ -93,12 +109,20 @@ export const PLANS = {
 			serverVoices: true,
 			customThemes: true,
 			course: true,
+			// Quiz me and Catch me up (tickets 116 to 120, 159). Each stays behind its own server
+			// switch and app flag (`quiz_me`, `catch_up`).
+			aiReading: true,
+			aiCatchUp: true,
 		},
 		limits: {
 			voiceHoursPerMonth: 20,
 			syncBytes: 1_000_000_000,
 			syncDocumentBytes: 100_000_000,
+			aiActionsPerDay: 0,
+			// Quizzes and reminders together, over the month Voice Hours use (ticket 101, 159).
+			aiActionsPerMonth: 300,
 		},
+		aiBudgetShare: 1,
 		// Product and discount IDs are placeholders. The real ones come from the Polar and Stripe
 		// dashboards (a human step) and are not secrets.
 		prices: {
@@ -191,6 +215,11 @@ function limitsFor(account: EntitlementAccount): Record<LimitName, number> {
 
 export function limit(account: EntitlementAccount, name: LimitName): number {
 	return limitsFor(account)[name];
+}
+
+/** Share of the global monthly AI budget this Account's plan may spend (0.5 free, 1 Plus). */
+export function aiBudgetShare(account: EntitlementAccount): number {
+	return PLANS[planIdFor(account)].aiBudgetShare;
 }
 
 /** What the Worker tells the app about the current Account. No prices or product IDs. */

@@ -146,7 +146,7 @@ function accountIdFromObject(obj: Record<string, unknown>): string | null {
 }
 
 function itemsOf(sub: StripeSubscription): StripeSubscriptionItem[] {
-	if (!isRecord(sub.items) || !Array.isArray(sub.items.data)) return [];
+	if (!isRecord(sub?.items) || !Array.isArray(sub.items.data)) return [];
 	return sub.items.data.filter(isRecord) as StripeSubscriptionItem[];
 }
 
@@ -234,15 +234,18 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 	async function findCustomers(accountId: string): Promise<StripeCustomer[]> {
 		if (!SAFE_ACCOUNT_ID.test(accountId)) return [];
 		const query = `metadata['account_id']:'${accountId}'`;
-		const res = await ok<{ data?: unknown }>(
+		const res = await ok<{ data?: unknown; has_more?: boolean }>(
 			await api("GET", `/customers/search?query=${encodeURIComponent(query)}`),
 			"customer search",
 		);
-		if (!Array.isArray(res.data))
-			throw new ProviderError("stripe customer search: invalid data");
-		return res.data
-			.map(toCustomer)
-			.filter((c): c is StripeCustomer => c !== null);
+		if (!Array.isArray(res?.data) || res.has_more)
+			throw new ProviderError("stripe customer search: incomplete data");
+		return res.data.map((raw) => {
+			const customer = toCustomer(raw);
+			if (!customer)
+				throw new ProviderError("stripe customer search: invalid customer");
+			return customer;
+		});
 	}
 
 	async function getCustomer(
@@ -282,16 +285,33 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 	async function subscriptionsOfCustomer(
 		customerId: string,
 	): Promise<StripeSubscription[] | null> {
-		const subs = await ok<{ data?: unknown }>(
-			await api(
-				"GET",
-				`/subscriptions?customer=${encodeURIComponent(customerId)}&status=active`,
-			),
-			"subscriptions",
-		);
-		return Array.isArray(subs.data)
-			? (subs.data as StripeSubscription[])
-			: null;
+		// Stripe lists active and trialing subscriptions separately. Read trialing first,
+		// then active, so a trial converting between reads cannot vanish, and prefer the
+		// active copy when the same subscription appears in both.
+		const all: StripeSubscription[] = [];
+		const byId = new Map<string, number>();
+		for (const status of ["trialing", "active"]) {
+			const subs = await ok<{ data?: unknown; has_more?: boolean }>(
+				await api(
+					"GET",
+					`/subscriptions?customer=${encodeURIComponent(customerId)}&status=${status}`,
+				),
+				"subscriptions",
+			);
+			if (!Array.isArray(subs?.data) || subs.has_more) return null;
+			for (const sub of subs.data as StripeSubscription[]) {
+				if (isRecord(sub) && typeof sub.id === "string" && sub.id) {
+					const existing = byId.get(sub.id);
+					if (existing !== undefined) {
+						all[existing] = sub;
+						continue;
+					}
+					byId.set(sub.id, all.length);
+				}
+				all.push(sub);
+			}
+		}
+		return all;
 	}
 
 	/**
@@ -339,7 +359,10 @@ export function stripeProvider(env: StripeEnv): BillingProvider {
 						? { kind: "subscription", id: sub.id }
 						: { kind: "unreadable" },
 			);
-		const plus = listed.find((sub) => plusItemOf(sub) !== null);
+		const plus =
+			listed.find(
+				(sub) => plusItemOf(sub) !== null && sub.status !== "trialing",
+			) ?? listed.find((sub) => plusItemOf(sub) !== null);
 		if (!plus) return ended(unplaced);
 		const item = plusItemOf(plus);
 		return {

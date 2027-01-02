@@ -1,4 +1,5 @@
 import { EMPTY_FLAG_CONFIG, parseFlagConfig } from "@speeedy/contracts";
+import { aiSwitchedOn } from "./ai";
 import { json } from "./respond";
 
 /** The KV key the owner writes the config under. */
@@ -24,5 +25,11 @@ export async function handleFlags(
 	} catch {
 		// Missing namespace, unreadable or not JSON: serve the empty config.
 	}
-	return json(200, parseFlagConfig(stored));
+	const config = parseFlagConfig(stored);
+	// Keep the reader off each AI route while its Worker switch (or the master `ai` switch) is off.
+	const flags = { ...config.flags };
+	if (flags.quiz_me && !(await aiSwitchedOn(env, "quiz"))) delete flags.quiz_me;
+	if (flags.catch_up && !(await aiSwitchedOn(env, "reminder")))
+		delete flags.catch_up;
+	return json(200, { ...config, flags });
 }

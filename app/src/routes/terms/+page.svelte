@@ -41,6 +41,7 @@ const email = m.legal_contact_email();
 <!-- The Free Pledge and the consent rule are sections of their own, not part of #changes. -->
 <LegalSection id="free-pledge" title={m.terms_pledge_title()}>
 	<p class="lead">{m.terms_pledge_text()}</p>
+	<p>{m.terms_pledge_ai({ freeQuizzes: figures.freeQuizzes })}</p>
 	<p>{m.terms_pledge_outside()}</p>
 </LegalSection>
 
@@ -58,6 +59,7 @@ const email = m.legal_contact_email();
 		<p>{m.terms_plus_cancel()}</p>
 		<p>{m.terms_plus_refund()}</p>
 		<p>{m.terms_plus_voices(figures)}</p>
+		<p>{m.terms_plus_ai(figures)}</p>
 		<p>{m.terms_plus_change()}</p>
 	</LegalSection>
 {:else}

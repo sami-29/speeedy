@@ -13,16 +13,20 @@ import {
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import worker from "../src";
+import type { AiEnv } from "../src/ai";
 import { network } from "./network";
 
-const FLAG = "pipeline_check";
+const FLAG = "quiz_me";
 const KEY = "config";
 
-async function call(request: Request): Promise<Response> {
+async function call(
+	request: Request,
+	bindings: AiEnv = { ...env, OPENROUTER_API_KEY: "test" },
+): Promise<Response> {
 	const ctx = createExecutionContext();
 	const response = await worker.fetch(
 		request as Request<unknown, IncomingRequestCfProperties>,
-		env,
+		bindings,
 		ctx,
 	);
 	await waitOnExecutionContext(ctx);
@@ -49,6 +53,9 @@ function memoryStore(): KeyValueStore & { data: Map<string, string> } {
 
 beforeEach(async () => {
 	await env.FLAGS_KV.delete(KEY);
+	await env.FLAGS_KV.put("ai", "on");
+	await env.FLAGS_KV.put("ai_quiz", "on");
+	await env.FLAGS_KV.put("ai_reminder", "on");
 });
 
 describe("GET /api/flags", () => {
@@ -59,6 +66,48 @@ describe("GET /api/flags", () => {
 		expect(response.headers.get("cache-control")).toBe("no-store");
 		expect(response.headers.get("set-cookie")).toBeNull();
 		expect(await response.json()).toEqual({ version: 1, flags: {} });
+	});
+
+	it("withholds AI flags when the master switch, the feature's own switch, or the key is off", async () => {
+		const enabled = { percent: 100, variant: "on" };
+		const config = {
+			version: 1,
+			flags: { quiz_me: enabled, catch_up: enabled },
+		};
+		await env.FLAGS_KV.put(KEY, JSON.stringify(config));
+		expect(await (await get()).json()).toEqual(config);
+
+		// Turning off Catch me up's own server switch leaves Quiz me on.
+		await env.FLAGS_KV.put("ai_reminder", "off");
+		expect(await (await get()).json()).toEqual({
+			version: 1,
+			flags: { quiz_me: enabled },
+		});
+		await env.FLAGS_KV.delete("ai_reminder");
+		expect(await (await get()).json()).toEqual({
+			version: 1,
+			flags: { quiz_me: enabled },
+		});
+
+		// Turning off Quiz me's own server switch leaves Catch me up on.
+		await env.FLAGS_KV.put("ai_reminder", "on");
+		await env.FLAGS_KV.put("ai_quiz", "off");
+		expect(await (await get()).json()).toEqual({
+			version: 1,
+			flags: { catch_up: enabled },
+		});
+
+		// Missing key or master `ai` switch off withholds both.
+		await env.FLAGS_KV.put("ai_quiz", "on");
+		const missingKey = await call(
+			new Request("https://speeedy.app/api/flags"),
+			env,
+		);
+		expect(await missingKey.json()).toEqual({ version: 1, flags: {} });
+		await env.FLAGS_KV.put("ai", "off");
+		expect(await (await get()).json()).toEqual({ version: 1, flags: {} });
+		await env.FLAGS_KV.delete("ai");
+		expect(await (await get()).json()).toEqual({ version: 1, flags: {} });
 	});
 
 	it("serves what the owner put in KV, with no deploy", async () => {

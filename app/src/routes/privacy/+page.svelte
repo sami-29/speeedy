@@ -26,6 +26,7 @@ const titles: Record<PrivacySection, () => string> = {
 	account: m.privacy_account_title,
 	sync: m.privacy_sync_title,
 	voices: m.privacy_voices_title,
+	ai: m.privacy_ai_title,
 	analytics: m.privacy_analytics_title,
 	newsletter: m.privacy_newsletter_title,
 	plus: m.privacy_plus_title,
@@ -116,6 +117,12 @@ const playRows = edition.playRows.map((id) => ({
 			</ul>
 			<p class="label">{m.privacy_sync_consent_buttons()}</p>
 		</blockquote>
+	</LegalSection>
+{/if}
+
+{#if shows("ai")}
+	<LegalSection id="ai" title={m.privacy_ai_title()}>
+		<p>{m.privacy_ai_text(figures)}</p>
 	</LegalSection>
 {/if}
 

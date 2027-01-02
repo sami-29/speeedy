@@ -1,6 +1,9 @@
 <script lang="ts">
-import { onMount, tick } from "svelte";
+import type { Document, Position } from "@speeedy/contracts";
+import { onMount, tick, untrack } from "svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { aiFeatures } from "../ai/features.svelte.ts";
+import { quizOffered } from "../ai/prefs.ts";
 import { deviceStorage } from "../device-storage.ts";
 import { acceptsAnswer } from "./blank-answer.ts";
 import { pickBlanks } from "./blanks.ts";
@@ -11,26 +14,45 @@ import {
 	saveCheckWay,
 } from "./check-prefs.ts";
 import type { Passage } from "./passage.ts";
+import QuizMeView from "./QuizMeView.svelte";
 import { markedParts, sharedWords } from "./shared-words.ts";
 
 let {
 	passage,
+	doc,
+	contentHash,
+	wpm,
+	usesWpm,
 	frequencies,
 	finished,
 	language,
+	aiHidden,
+	onwpm,
 	onfinish,
 	onclose,
 	oncontinue,
 	onagain,
+	onjump,
 	onstop,
 }: {
 	/** The text just read, for the amount and for showing it again. */
 	passage: Passage;
+	/** The document, so a saved quiz can place its proving sentences again. */
+	doc: Pick<Document, "blocks">;
+	/** Its content hash, which saved quizzes are kept under, or none. */
+	contentHash: string | undefined;
+	/** The reader's speed, and whether this Reading Mode has one. */
+	wpm: number;
+	usesWpm: boolean;
 	frequencies: ReadonlyMap<string, number> | undefined;
 	/** Whether the reader reached the end: there is nothing left to keep reading. */
 	finished: boolean;
 	/** BCP 47 tag of the text, `und` when it is not known. */
 	language: string;
+	/** Whether "Hide AI features" is on: no AI choice is shown. */
+	aiHidden: boolean;
+	/** Quiz me's suggested speed, taken or undone. */
+	onwpm: (wpm: number) => void;
 	/** "Show the text": the check is done, this way. */
 	onfinish: (way: CheckWay) => void;
 	/** Close and Escape: back to the button. */
@@ -39,6 +61,8 @@ let {
 	oncontinue: () => void;
 	/** "Read this part again": back to where the passage began. */
 	onagain: () => void;
+	/** Quiz me's "Go to this sentence": close the panel and read from that place. */
+	onjump: (at: Position) => void;
 	/** "Don't offer this again": the button is off on this device. */
 	onstop: () => void;
 } = $props();
@@ -47,18 +71,31 @@ const names = {
 	type: m.check_type_name,
 	blanks: m.check_blanks_name,
 	think: m.check_think_name,
+	quiz: m.quiz_beta,
 };
 let preferred = $state(loadCheckWay(deviceStorage()));
+// Quiz me is chosen for this visit only: it is never the way a panel opens in, so a reader
+// without Plus is not met by its offer every time.
+let quizChosen = $state(false);
+// A quiz being made, answered or marked stays in the panel, hidden, while the reader tries
+// another way: it is still there when they come back. Before that, coming back looks at the
+// plan and the count afresh.
+let quizView = $state<ReturnType<typeof QuizMeView>>();
 let guesses = $state<string[]>([]);
 let answer = $state("");
 let answerHeading = $state<HTMLHeadingElement>();
 
 /** The shell can protect a draft from external playback without seeing the text. */
 export function hasAnswer() {
-	return answer.length > 0 || guesses.some(Boolean);
+	return answer.length > 0 || guesses.some(Boolean) || !!quizView?.hasAnswer();
 }
 
-function choose(choice: CheckWay) {
+function choose(choice: CheckWay | "quiz") {
+	if (choice === "quiz") {
+		quizChosen = true;
+		return;
+	}
+	quizChosen = false;
 	preferred = choice;
 	saveCheckWay(deviceStorage(), choice);
 }
@@ -87,6 +124,10 @@ const amount = $derived(
 );
 const tag = $derived(language === "und" ? undefined : language);
 
+// Read once, as the panel opens: a flag that arrives later never adds a choice to the row.
+const quizOn = untrack(() => aiFeatures.quiz);
+const quizShown = $derived(quizOn && quizOffered(language, aiHidden));
+
 // Exclude answers printed on the panel itself, including the amount read.
 const blanks = $derived(
 	frequencies
@@ -98,6 +139,7 @@ const blanks = $derived(
 					m.check_title(),
 					m.check_close(),
 					...CHECK_WAYS.map((choice) => names[choice]()),
+					...(quizShown ? [names.quiz()] : []),
 					amount,
 					m.check_blanks_task(),
 					m.check_blank_gap(),
@@ -109,11 +151,18 @@ const blanks = $derived(
 			)
 		: [],
 );
-const ways = $derived(
-	CHECK_WAYS.filter((choice) => choice !== "blanks" || blanks.length),
-);
+const ways = $derived([
+	...CHECK_WAYS.filter((choice) => choice !== "blanks" || blanks.length),
+	...(quizShown ? (["quiz"] as const) : []),
+]);
 // If counting finishes late, being in the field or showing the text has already locked in the choice.
-const way = $derived(ways.includes(preferred) ? preferred : "type");
+const way = $derived<CheckWay | "quiz">(
+	quizChosen && quizShown
+		? "quiz"
+		: ways.includes(preferred)
+			? preferred
+			: "type",
+);
 const accepted = $derived(
 	blanks.map(({ word }, i) => acceptsAnswer(word, guesses[i] ?? "", language)),
 );
@@ -138,6 +187,7 @@ const matches = $derived.by(() => {
 onMount(() => heading?.focus());
 
 async function show() {
+	if (way === "quiz") return;
 	preferred = way;
 	shown = true;
 	onfinish(way);
@@ -164,7 +214,7 @@ async function stop() {
 		<div class="rule-heavy" aria-hidden="true"></div>
 
 		{#if !shown}
-			<div class="segment-group ways" role="group" aria-label={m.check_ways()}>
+			<div class="segment-group ways" class:four={ways.length > 3} role="group" aria-label={m.check_ways()}>
 				{#each ways as choice (choice)}
 					<button type="button" class="segment" aria-pressed={way === choice}
 						onclick={() => choose(choice)}>{names[choice]()}</button>
@@ -192,21 +242,43 @@ async function stop() {
 						{/each}
 					</div>
 				</div>
-			{:else}
+			{:else if way === "think"}
 				<p class="lead text-ink-2">{m.check_think_task()}</p>
 			{/if}
-			<div class="actions">
-				<button type="button" class="button-primary" bind:this={showButton} onclick={show}>{m.check_show()}</button>
-				{#if way !== "think"}
-					<p class="caption text-ink-2" id="check-private">{m.check_private()}</p>
-				{/if}
-			</div>
-			<div class="foot rule-2">
-				<p role="status" class="caption text-ink-2">{stopped ? m.check_stopped() : ""}</p>
-				{#if !stopped}
-					<button type="button" class="text-button" onclick={stop}>{m.check_stop_offering()}</button>
-				{/if}
-			</div>
+			{#if quizShown && (way === "quiz" || quizView?.started())}
+				<div hidden={way !== "quiz"}>
+					<QuizMeView
+						bind:this={quizView}
+						{passage}
+						{doc}
+						{contentHash}
+						{language}
+						{finished}
+						{wpm}
+						{usesWpm}
+						{onwpm}
+						{onjump}
+						{oncontinue}
+						{onagain}
+					/>
+				</div>
+			{/if}
+			{#if way !== "quiz"}
+				<div class="actions">
+					<button type="button" class="button-primary" bind:this={showButton} onclick={show}>{m.check_show()}</button>
+					{#if way !== "think"}
+						<p class="caption text-ink-2" id="check-private">{m.check_private()}</p>
+					{/if}
+				</div>
+			{/if}
+			{#if !(way === "quiz" && quizView?.started())}
+				<div class="foot rule-2">
+					<p role="status" class="caption text-ink-2">{stopped ? m.check_stopped() : ""}</p>
+					{#if !stopped}
+						<button type="button" class="text-button" onclick={stop}>{m.check_stop_offering()}</button>
+					{/if}
+				</div>
+			{/if}
 		{:else}
 			<div class="comparison">
 				{#if way !== "think"}
@@ -309,6 +381,22 @@ async function stop() {
 	.ways {
 		justify-self: start;
 		max-width: 100%;
+	}
+
+	/* Four choices do not fit a phone in one row: two by two, each its own bordered segment. */
+	@container (max-width: 32rem) {
+		.ways.four {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: var(--spacing-s-1);
+			justify-self: stretch;
+			border: 0;
+		}
+
+		.ways.four button {
+			border: 2px solid var(--color-ink);
+			border-radius: var(--radius-control);
+		}
 	}
 
 	@container (max-width: 24rem) {

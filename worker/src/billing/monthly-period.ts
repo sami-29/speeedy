@@ -20,3 +20,28 @@ export function monthlyPeriodKey(
 	const reset = resetIn(month);
 	return `sub:${reset > now ? reset : resetIn(month + 1)}`;
 }
+
+/** The monthly period an Account's metered use counts in now (Voice Hours, AI actions). */
+export async function accountPeriodKey(
+	env: Env,
+	accountId: string,
+	now: number,
+): Promise<string> {
+	const row = await env.DB.prepare(
+		"SELECT period_end FROM billing_entitlements WHERE account_id = ?1 AND status = 'active' AND period_end IS NOT NULL",
+	)
+		.bind(accountId)
+		.first<{ period_end: number }>();
+	return monthlyPeriodKey(row?.period_end ?? null, now);
+}
+
+/** When a period from `monthlyPeriodKey` ends, or null when it has no end still to come. */
+export function periodResetsAt(key: string, now: number): number | null {
+	if (key.startsWith("cal:")) {
+		const [year, month] = key.slice(4).split("-").map(Number);
+		if (year === undefined || month === undefined) return null;
+		return Date.UTC(year, month, 1);
+	}
+	const end = Number(key.slice(4));
+	return Number.isFinite(end) && end > now ? end : null;
+}

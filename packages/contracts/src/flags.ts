@@ -21,13 +21,18 @@ export type FlagRegistry = Readonly<Record<string, FlagDef>>;
 
 /**
  * Every flag the app can read. A flag must be declared here before the config can switch
- * it on or an event can report it. `pipeline_check` is read by no feature: it keeps the
- * whole path (config, bucket, event enum, allowlist) under test until a real flag exists.
+ * it on or an event can report it.
  */
 export const FLAGS = {
-	pipeline_check: {
+	quiz_me: {
 		description:
-			"Proves flags work end to end. No feature reads it; delete it once a real flag is declared.",
+			"Quiz me in Check yourself, its saved quizzes and its Training trend. Off until its launch (ticket 119).",
+		variants: ["off", "on"],
+		fallback: "off",
+	},
+	catch_up: {
+		description:
+			"Catch me up, the reminder offered on opening a document after two days. Off until its launch (ticket 121).",
 		variants: ["off", "on"],
 		fallback: "off",
 	},

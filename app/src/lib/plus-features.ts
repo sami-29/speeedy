@@ -1,3 +1,4 @@
+import { showQuiz } from "#lib/ai/features.svelte.ts";
 import type { plusFigures } from "#lib/legal/figures.ts";
 import { m } from "#lib/paraglide/messages.js";
 
@@ -19,6 +20,19 @@ export function plusFeatures(figures: ReturnType<typeof plusFigures>) {
 			short: m.plus_voices_short({ hours: figures.hours }),
 		},
 		{
+			id: "quiz",
+			figure: figures.quizzes,
+			title: m.quiz_beta(),
+			text: m.plus_quiz_text({
+				quizzes: figures.quizzes,
+				freeQuizzes: figures.freeQuizzes,
+			}),
+			short: m.plus_quiz_short({
+				quizzes: figures.quizzes,
+				freeQuizzes: figures.freeQuizzes,
+			}),
+		},
+		{
 			id: "themes",
 			figure: m.plus_themes_figure(),
 			title: m.plus_themes_title(),
@@ -32,10 +46,10 @@ export function plusFeatures(figures: ReturnType<typeof plusFigures>) {
 			text: m.plus_course_text(),
 			short: m.plus_course_short(),
 		},
-	];
+	].filter((row) => row.id !== "quiz" || showQuiz());
 }
 
-export function freeFeatures() {
+export function freeFeatures(figures: ReturnType<typeof plusFigures>) {
 	return [
 		m.plus_free_modes(),
 		m.plus_free_listen(),
@@ -44,6 +58,9 @@ export function freeFeatures() {
 		m.plus_free_pacing(),
 		m.plus_free_themes(),
 		m.plus_free_check(),
+		...(showQuiz()
+			? [m.plus_free_quiz({ freeQuizzes: figures.freeQuizzes })]
+			: []),
 		m.plus_free_library(),
 		m.plus_free_stats(),
 		m.plus_free_course(),

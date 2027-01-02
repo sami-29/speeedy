@@ -27,7 +27,7 @@ import {
 	validExamples,
 } from "../src/index.ts";
 
-const FLAG = "pipeline_check";
+const FLAG = "quiz_me";
 
 const REGISTRY: FlagRegistry = {
 	checkout_copy: {
@@ -146,11 +146,11 @@ describe("the hash", () => {
 	});
 
 	it("gives the same position for the same bucket and flag, forever", () => {
-		assert.equal(rolloutPosition("bucket-one", FLAG), 3609);
-		assert.equal(rolloutPosition("bucket-two", FLAG), 2619);
+		assert.equal(rolloutPosition("bucket-one", FLAG), 1660);
+		assert.equal(rolloutPosition("bucket-two", FLAG), 2334);
 		assert.equal(
 			rolloutPosition("00000000-0000-4000-8000-000000000000", FLAG),
-			6644,
+			4571,
 		);
 		assert.equal(rolloutPosition("bucket-one", "other_flag"), 2757);
 	});
@@ -158,9 +158,9 @@ describe("the hash", () => {
 
 describe("percentage rollouts", () => {
 	it("compare the position with the percent, in hundredths of a percent", () => {
-		assert.equal(inRollout("bucket-one", FLAG, 36), false);
-		assert.equal(inRollout("bucket-one", FLAG, 36.1), true);
-		assert.equal(inRollout("bucket-one", FLAG, 37), true);
+		assert.equal(inRollout("bucket-one", FLAG, 16.6), false);
+		assert.equal(inRollout("bucket-one", FLAG, 16.61), true);
+		assert.equal(inRollout("bucket-one", FLAG, 17), true);
 	});
 
 	it("0% is off and 100% is on for every bucket", () => {
@@ -363,9 +363,15 @@ describe("loadFlags", () => {
 	it("applies the built-in defaults when there is no config and no cache", async () => {
 		const flags = await loadFlags({ fetch: offline, store: memoryStore() });
 		assert.equal(flags.variant(FLAG), FLAGS[FLAG].fallback);
-		assert.deepEqual(flags.experiments(), {
-			[`exp_${FLAG}`]: FLAGS[FLAG].fallback,
-		});
+		assert.deepEqual(
+			flags.experiments(),
+			Object.fromEntries(
+				Object.entries(FLAGS).map(([name, def]) => [
+					`exp_${name}`,
+					def.fallback,
+				]),
+			),
+		);
 	});
 
 	it("applies the built-in defaults when there is no fetch and no storage at all", async () => {
@@ -406,10 +412,10 @@ describe("loadFlags", () => {
 	it("resolves each flag from the bucket it holds", async () => {
 		const store = memoryStore();
 		store.data.set(BUCKET_KEY, "bucket-one");
-		const at37 = await loadFlags({ fetch: fakeFetch(config(37)).fetch, store });
-		const at36 = await loadFlags({ fetch: fakeFetch(config(36)).fetch, store });
-		assert.equal(at37.variant(FLAG), "on");
-		assert.equal(at36.variant(FLAG), "off");
+		const at17 = await loadFlags({ fetch: fakeFetch(config(17)).fetch, store });
+		const at16 = await loadFlags({ fetch: fakeFetch(config(16)).fetch, store });
+		assert.equal(at17.variant(FLAG), "on");
+		assert.equal(at16.variant(FLAG), "off");
 	});
 
 	it("never puts the bucket in the active variants", async () => {

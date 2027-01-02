@@ -14,7 +14,7 @@ export async function readJson(
 
 /** Reads the body as text, or returns null as soon as it passes the cap. */
 export async function readCapped(
-	request: Request,
+	request: { headers: Headers; body: ReadableStream<Uint8Array> | null },
 	maxBytes: number,
 ): Promise<string | null> {
 	const declared = Number(request.headers.get("content-length"));

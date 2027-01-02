@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
+	aiBudgetShare,
 	type EntitlementAccount,
 	hasFeature,
 	limit,
@@ -26,6 +27,26 @@ describe("the plans table", () => {
 		assert.equal(PLANS.plus.limits.voiceHoursPerMonth, 20);
 		assert.equal(PLANS.plus.limits.syncBytes, 1_000_000_000);
 		assert.equal(PLANS.plus.limits.syncDocumentBytes, 100_000_000);
+	});
+
+	it("gives free 3 daily AI uses (Quiz me only) and half the budget, and plus 300 monthly AI uses with no daily limit", () => {
+		assert.equal(PLANS.free.limits.aiActionsPerDay, 3);
+		assert.equal(PLANS.free.limits.aiActionsPerMonth, 0);
+		assert.equal(PLANS.free.features.aiReading, true);
+		assert.equal(PLANS.free.features.aiCatchUp, false);
+		assert.equal(aiBudgetShare(null), 0.5);
+
+		assert.equal(PLANS.plus.limits.aiActionsPerDay, 0);
+		assert.equal(PLANS.plus.limits.aiActionsPerMonth, 300);
+		assert.equal(PLANS.plus.features.aiReading, true);
+		assert.equal(PLANS.plus.features.aiCatchUp, true);
+		assert.equal(aiBudgetShare(plusAccount), 1);
+
+		assert.equal(hasFeature(endedPlus, "aiReading"), true);
+		assert.equal(hasFeature(endedPlus, "aiCatchUp"), false);
+		assert.equal(limit(endedPlus, "aiActionsPerDay"), 3);
+		assert.equal(limit(endedPlus, "aiActionsPerMonth"), 0);
+		assert.equal(aiBudgetShare(endedPlus), 0.5);
 	});
 
 	it("gives plus Sync and Server Voices, and free neither", () => {
@@ -152,8 +173,16 @@ describe("planSnapshot", () => {
 				serverVoices: false,
 				customThemes: false,
 				course: false,
+				aiReading: true,
+				aiCatchUp: false,
 			},
-			limits: { voiceHoursPerMonth: 0, syncBytes: 0, syncDocumentBytes: 0 },
+			limits: {
+				voiceHoursPerMonth: 0,
+				syncBytes: 0,
+				syncDocumentBytes: 0,
+				aiActionsPerDay: 3,
+				aiActionsPerMonth: 0,
+			},
 		});
 	});
 
@@ -165,11 +194,15 @@ describe("planSnapshot", () => {
 				serverVoices: true,
 				customThemes: true,
 				course: true,
+				aiReading: true,
+				aiCatchUp: true,
 			},
 			limits: {
 				voiceHoursPerMonth: 20,
 				syncBytes: 1_000_000_000,
 				syncDocumentBytes: 100_000_000,
+				aiActionsPerDay: 0,
+				aiActionsPerMonth: 300,
 			},
 		});
 	});
@@ -182,6 +215,8 @@ describe("planSnapshot", () => {
 			voiceHoursPerMonth: 22.5,
 			syncBytes: 1_000_000_000,
 			syncDocumentBytes: 100_000_000,
+			aiActionsPerDay: 0,
+			aiActionsPerMonth: 300,
 		});
 		assert.equal(
 			planSnapshot({

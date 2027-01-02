@@ -18,8 +18,12 @@ import { profile } from "#lib/profile/state.svelte.ts";
 import Tooltip from "#lib/Tooltip.svelte";
 import { trackEvent } from "#lib/telemetry.ts";
 import PracticeStrip from "#lib/training/course/PracticeStrip.svelte";
+import { catchUpPlace } from "../ai/catch-up.ts";
+import { quizLanguage } from "../ai/passage-text.ts";
+import { loadAiHidden, saveAiHidden } from "../ai/prefs.ts";
 import { deviceStorage, tabStorage } from "../device-storage.ts";
 import { countWords } from "./blanks.ts";
+import CatchUpPanel from "./CatchUpPanel.svelte";
 import ChapterList from "./ChapterList.svelte";
 import CheckPanel from "./CheckPanel.svelte";
 import {
@@ -114,6 +118,8 @@ import { clampWpm } from "./wpm.ts";
 let {
 	reading,
 	doc,
+	contentHash,
+	catchUpAt,
 	chapters,
 	title,
 	source,
@@ -134,6 +140,10 @@ let {
 	reading: Reading;
 	/** The text being read, for the seek bar and the paused text. */
 	doc: Document;
+	/** The document's content hash when it is in the Library: saved quizzes are kept under it. */
+	contentHash?: string;
+	/** The saved place on an eligible opening, before Sync or the timeline can move it. */
+	catchUpAt?: Position;
 	/** Its chapters, from the headings. */
 	chapters: readonly Chapter[];
 	title: string | null;
@@ -281,6 +291,29 @@ let toggle: HTMLButtonElement | undefined;
 // The offer is worked out when the reader pauses, jumps or finishes, never while words play.
 let passages: PassageTracker | undefined;
 let checkOffered = $state(true);
+// "Hide AI features": no AI control is shown, on this device.
+let aiHidden = $state(loadAiHidden(deviceStorage()));
+let reminderButton = $state<HTMLButtonElement>();
+let reminderAt = $state.raw<Position>();
+const reminderLanguage = $derived(
+	!aiHidden && catchUpAt && !started ? quizLanguage(language) : undefined,
+);
+async function closeReminder() {
+	reminderAt = undefined;
+	await tick();
+	reminderButton?.focus();
+}
+/** Play from the reminder: the keyboard goes to Play first, as Keep reading does. */
+async function playFromReminder() {
+	reminderAt = undefined;
+	await tick();
+	toggle?.focus();
+	togglePlay();
+}
+/** The reminder ends at the earlier of the place now and the place saved on opening. */
+function openReminder() {
+	if (catchUpAt) reminderAt = catchUpPlace(reading.engine.position, catchUpAt);
+}
 let offer = $state.raw<Offer>();
 let frequencies = $state.raw<ReadonlyMap<string, number>>();
 let checking = $state.raw<Offer>();
@@ -319,6 +352,12 @@ function setCheckOffered(on: boolean) {
 	saveCheckOffered(deviceStorage(), on);
 }
 
+function setAiHidden(hidden: boolean) {
+	aiHidden = hidden;
+	if (hidden) reminderAt = undefined;
+	saveAiHidden(deviceStorage(), hidden);
+}
+
 function openCheck() {
 	if (!offer) return;
 	// The 3 minutes start over from here, whatever the reader does in the panel.
@@ -343,6 +382,13 @@ async function closeCheck(to: "button" | "play" = "button") {
 async function keepReading() {
 	await closeCheck("play");
 	togglePlay();
+}
+
+/** Quiz me's link to a proving sentence: close the panel and stop at that place. */
+async function jumpToSentence(at: Position) {
+	await closeCheck("play");
+	beforeSeek();
+	reading.engine.seek(at);
 }
 
 async function readAgain() {
@@ -423,6 +469,9 @@ function setFocusOnPlay(on: boolean) {
 // the chrome steps out, and comes back for a moment after any key or touch, and under the
 // pointer or the keyboard's focus (app.css). Pausing brings it all back.
 const running = $derived(playing || count !== null);
+const reminderOpen = $derived(
+	Boolean(reminderAt && reminderLanguage && contentHash && !running),
+);
 const quiet = $derived(running && !awake);
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
 const WAKE_MS = 2500;
@@ -527,6 +576,7 @@ onMount(() => {
 	if (!practice)
 		passages = createPassageTracker({ engine, doc: untrack(() => doc) });
 	checkOffered = loadCheckOffered(deviceStorage());
+	aiHidden = loadAiHidden(deviceStorage());
 	const stops = [
 		() => clearTimeout(countTimer),
 		() => passages?.dispose(),
@@ -540,6 +590,7 @@ onMount(() => {
 				}
 				offer = undefined;
 				if (checking) void closeCheck("play");
+				reminderAt = undefined;
 				playing = true;
 				started = true;
 				tabPaused = false;
@@ -567,6 +618,7 @@ onMount(() => {
 		// A seek while paused moves the place on screen; while playing it is not shown.
 		engine.on("seek", () =>
 			untrack(() => {
+				reminderAt = undefined;
 				if (!engine.playing) {
 					measurePlace();
 					refreshOffer();
@@ -916,6 +968,7 @@ function startPlaying() {
 	// Play does nothing, so the pause still counts from when reading stopped.
 	// The play listeners still pause any other start at once.
 	if (onBreak || (checking && checkPanel?.hasAnswer())) return;
+	reminderAt = undefined;
 	reading.pauses.beforePlay({
 		enabled: settings.backToSentence,
 		training: practice !== undefined,
@@ -1019,14 +1072,15 @@ function onKeydown(event: KeyboardEvent) {
 		)
 			return;
 	}
-	// Check yourself takes the whole reader: its own keys, and no shortcut of the reader's.
-	if (checking) {
+	// Check yourself and Catch me up take the whole reader: their own keys, and no shortcut of the reader's.
+	if (checking || reminderOpen) {
 		if (event.key === "Escape") {
 			event.preventDefault();
 			// What opened over the panel closes first, so a draft outlives it.
 			if (settingsOpen) closeSettings();
 			else if (helpOpen) helpOpen = false;
-			else void closeCheck();
+			else if (checking) void closeCheck();
+			else void closeReminder();
 		}
 		return;
 	}
@@ -1115,7 +1169,7 @@ const pauseView = $derived(
  * own paste, and Check yourself and a Lesson's practice keep their text.
  */
 function onPaste(event: ClipboardEvent) {
-	if (!onpastetext || practice || checking) return;
+	if (!onpastetext || practice || checking || reminderOpen) return;
 	const text = pastedText(event);
 	if (text === null) return;
 	event.preventDefault();
@@ -1258,7 +1312,7 @@ function onPaste(event: ClipboardEvent) {
 		class="keytips caption text-ink-2"
 		data-chrome
 		data-testid="reader-keytips"
-		data-held={running || checking ? "" : undefined}
+		data-held={running || checking || reminderOpen ? "" : undefined}
 	>
 		{m.reader_keytips()}
 	</p>
@@ -1283,7 +1337,7 @@ function onPaste(event: ClipboardEvent) {
 <div class="stage" data-stage>
 <!-- Space and K play and pause from the keyboard; this is the same for a tap. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="reading" data-reading-area inert={checking !== undefined} onclick={onReadingTap}>
+<div class="reading" data-reading-area inert={checking !== undefined || reminderOpen} onclick={onReadingTap}>
 	{#if mode}
 		{#await mode.view() then view}
 			<view.default
@@ -1318,7 +1372,7 @@ function onPaste(event: ClipboardEvent) {
 	{/if}
 </div>
 
-<section class="controls px-gutter" class:lesson={practice !== undefined} data-testid="controls" data-chrome inert={checking !== undefined}>
+<section class="controls px-gutter" class:lesson={practice !== undefined} data-testid="controls" data-chrome inert={checking !== undefined || reminderOpen}>
 	<div class="speed">
 		{#if usesWpm}
 			<WpmSlider wpm={settings.wpm} onchange={setWpm} />
@@ -1433,7 +1487,10 @@ function onPaste(event: ClipboardEvent) {
 		<!-- Before Go to, so that showing it moves nothing: the row is packed to the end, and
 		     while there is nothing to offer an unseen copy holds its width, so the row wraps
 		     the same way (with Undo jump beside it, say) whether the button is there or not. -->
-		{#if checkOffered && !practice}
+		{#if reminderLanguage && contentHash && !running}
+			<button type="button" class="text-button check-open" data-testid="catch-up-open"
+				bind:this={reminderButton} onclick={openReminder}>{m.catch_up_beta()}</button>
+		{:else if checkOffered && !practice}
 			{#if offer && !(offer.kind === "finish" && finish)}
 				{@render checkButtonView()}
 			{:else}
@@ -1452,17 +1509,26 @@ function onPaste(event: ClipboardEvent) {
 	</div>
 </section>
 
-{#if checking}
+{#if reminderOpen && reminderAt && reminderLanguage && contentHash}
+	<CatchUpPanel {doc} {chapters} {contentHash} language={reminderLanguage} at={reminderAt} onclose={closeReminder} onplay={playFromReminder}/>
+{:else if checking}
 	<CheckPanel
 		bind:this={checkPanel}
 		passage={checking.passage}
+		{doc}
+		{contentHash}
+		wpm={settings.wpm}
+		{usesWpm}
+		onwpm={setWpm}
 		{frequencies}
 		finished={checking.kind === "finish"}
 		{language}
+		{aiHidden}
 		onfinish={finishCheck}
 		onclose={() => closeCheck()}
 		oncontinue={keepReading}
 		onagain={readAgain}
+		onjump={jumpToSentence}
 		onstop={() => setCheckOffered(false)}
 	/>
 {/if}
@@ -1545,6 +1611,8 @@ function onPaste(event: ClipboardEvent) {
 		onfocusonplay={setFocusOnPlay}
 		{checkOffered}
 		oncheckoffered={setCheckOffered}
+		{aiHidden}
+		onaihidden={setAiHidden}
 		snapshot={() => ({
 			// The text's own speed, never a Share Link's for this visit.
 			settings: { ...saved, wpm: speedInUse({ text, usual: saved.wpm }) },

@@ -7,6 +7,8 @@
 export type ProcessorId =
 	| "cloudflare"
 	| "modal"
+	| "openrouter"
+	| "doubleword"
 	| "posthog"
 	| "buttondown"
 	| "polar";
@@ -38,6 +40,20 @@ export const PROCESSORS: readonly Processor[] = [
 		name: "Modal",
 		evidence: [
 			{ file: "voice-server/package.json", includes: "@speeedy/voice-server" },
+		],
+	},
+	{
+		id: "openrouter",
+		name: "OpenRouter",
+		evidence: [
+			{ file: "packages/contracts/src/ai.ts", includes: "eu.openrouter.ai" },
+		],
+	},
+	{
+		id: "doubleword",
+		name: "Doubleword",
+		evidence: [
+			{ file: "packages/contracts/src/ai.ts", includes: '"doubleword"' },
 		],
 	},
 	{
@@ -77,6 +93,7 @@ export const RETENTION_ROWS = [
 	"adult",
 	"revert",
 	"unpaid",
+	"free",
 	"ended",
 	"deleted",
 	"feedback",
@@ -84,6 +101,8 @@ export const RETENTION_ROWS = [
 	"analytics",
 	"payments",
 	"alerts",
+	"ai_permission",
+	"ai",
 ] as const;
 
 /** The Android app's Data safety declarations, in the order the form lists them. */

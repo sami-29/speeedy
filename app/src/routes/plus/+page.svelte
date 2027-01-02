@@ -24,8 +24,8 @@ onMount(() => {
 	return watchLaunchOffer(markLaunchOffer);
 });
 
-const rows = plusFeatures(figures);
-const free = freeFeatures();
+const rows = $derived(plusFeatures(figures));
+const free = $derived(freeFeatures(figures));
 </script>
 
 <Seo title={m.plus_title()} description={m.plus_description()} path="/plus" />

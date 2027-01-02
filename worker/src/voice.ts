@@ -1,7 +1,7 @@
 import { hasFeature, limit, MAX_VOICE_IN_FLIGHT } from "@speeedy/contracts";
 import { clock, requireSession } from "./auth";
 import { entitlementOf } from "./billing/entitlement";
-import { monthlyPeriodKey } from "./billing/monthly-period";
+import { accountPeriodKey } from "./billing/monthly-period";
 import { readJson } from "./body";
 import { sendMail } from "./mail";
 import { json, notFound } from "./respond";
@@ -63,19 +63,6 @@ function globalCapSeconds(env: VoiceEnv): number {
 /** Conservative audio length estimate (seconds) before Modal answers. */
 export function estimateAudioSeconds(text: string, speed: number): number {
 	return Math.max(1, Math.ceil(text.length / 12 / speed));
-}
-
-async function periodKeyFor(
-	env: Env,
-	accountId: string,
-	now: number,
-): Promise<string> {
-	const row = await env.DB.prepare(
-		"SELECT period_end FROM billing_entitlements WHERE account_id = ?1 AND status = 'active' AND period_end IS NOT NULL",
-	)
-		.bind(accountId)
-		.first<{ period_end: number }>();
-	return monthlyPeriodKey(row?.period_end ?? null, now);
 }
 
 async function notifyGlobalBudgetThresholds(
@@ -399,7 +386,7 @@ async function speak(
 	const capSeconds = limit(account, "voiceHoursPerMonth") * 3600;
 	const month = calendarMonth(now);
 	const globalCap = globalCapSeconds(env);
-	const periodKey = await periodKeyFor(env, signedIn.account.id, now);
+	const periodKey = await accountPeriodKey(env, signedIn.account.id, now);
 
 	// 1. Take a place and reserve against the Account's quota and its 5-minute window.
 	const reservation = await reserve(
@@ -648,7 +635,7 @@ async function usage(request: Request, env: VoiceEnv): Promise<Response> {
 	const entitlement = await entitlementOf(env, signedIn.account.id, now);
 	const account = entitlement ? { entitlement } : null;
 	const limitSeconds = limit(account, "voiceHoursPerMonth") * 3600;
-	const periodKey = await periodKeyFor(env, signedIn.account.id, now);
+	const periodKey = await accountPeriodKey(env, signedIn.account.id, now);
 	const row = await env.DB.prepare(
 		"SELECT used_seconds FROM voice_usage WHERE account_id = ?1 AND period_key = ?2",
 	)

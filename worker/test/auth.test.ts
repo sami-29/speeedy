@@ -9,6 +9,7 @@ import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src";
 import { clock, requireSession } from "../src/auth";
+import { runDailyLifecycle } from "../src/lifecycle";
 import { network } from "./network";
 
 const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -161,6 +162,7 @@ describe("send-code (ticket 46)", () => {
 			email,
 			code: latest,
 			surface: "web",
+			adult: true,
 		});
 		expect(current.status).toBe(200);
 	});
@@ -170,7 +172,7 @@ const signIn = async (email: string, ip: string) => {
 	await sendCode(email, ip);
 	return post(
 		"verify",
-		{ email, code: codeIn(sent.at(-1)), surface: "web" },
+		{ email, code: codeIn(sent.at(-1)), surface: "web", adult: true },
 		{ ip },
 	);
 };
@@ -202,6 +204,7 @@ describe("input (ticket 46)", () => {
 			email: ` ${email.toUpperCase()}`,
 			code: codeIn(sent.at(-1)),
 			surface: "pwa",
+			adult: true,
 		});
 		expect(response.status).toBe(200);
 		const session = await requireSession(requestWith(cookieFrom(response)));
@@ -212,12 +215,18 @@ describe("input (ticket 46)", () => {
 		const { email, ip } = fresh();
 		await sendCode(email, ip);
 		const code = codeIn(sent.at(-1));
-		const odd = await post("verify", { email, code, surface: "desktop" });
+		const odd = await post("verify", {
+			email,
+			code,
+			surface: "desktop",
+			adult: true,
+		});
 		expect(odd.status).toBe(400);
 		expect(odd.headers.get("set-cookie")).toBeNull();
-		expect((await post("verify", { email, code, surface: "twa" })).status).toBe(
-			200,
-		);
+		expect(
+			(await post("verify", { email, code, surface: "twa", adult: true }))
+				.status,
+		).toBe(200);
 	});
 });
 
@@ -382,6 +391,7 @@ describe("codes (ticket 46)", () => {
 			email: early.email,
 			code: codeIn(sent.at(-1)),
 			surface: "web",
+			adult: true,
 		});
 		expect(inTime.status).toBe(200);
 
@@ -410,7 +420,12 @@ describe("codes (ticket 46)", () => {
 				});
 				expect(response.status).toBe(400);
 			}
-			return post("verify", { email, code: right, surface: "web" });
+			return post("verify", {
+				email,
+				code: right,
+				surface: "web",
+				adult: true,
+			});
 		};
 		const four = fresh();
 		await sendCode(four.email, four.ip);
@@ -449,6 +464,7 @@ describe("codes (ticket 46)", () => {
 			email,
 			code: codeIn(sent.at(-1)),
 			surface: "web",
+			adult: true,
 		});
 		const attempt = async (headers: Record<string, string>) => {
 			const ctx = createExecutionContext();
@@ -497,12 +513,14 @@ describe("codes (ticket 46)", () => {
 		const { email, ip } = fresh();
 		await sendCode(email, ip);
 		const code = codeIn(sent.at(-1));
-		expect((await post("verify", { email, code, surface: "web" })).status).toBe(
-			200,
-		);
-		expect((await post("verify", { email, code, surface: "web" })).status).toBe(
-			400,
-		);
+		expect(
+			(await post("verify", { email, code, surface: "web", adult: true }))
+				.status,
+		).toBe(200);
+		expect(
+			(await post("verify", { email, code, surface: "web", adult: true }))
+				.status,
+		).toBe(400);
 	});
 });
 
@@ -546,6 +564,22 @@ describe("auth.requireSession (ticket 46)", () => {
 	});
 });
 
+async function recordQuiz(
+	accountId: string,
+	state: "pending" | "used" | "refunded",
+) {
+	await env.DB.prepare(
+		`INSERT INTO ai_actions (id, account_id, kind, period_key, state, created_at, lease_until)
+		 VALUES (?1, ?1, 'quiz', 'cal:2026-12', 'pending', ?2, ?3)`,
+	)
+		.bind(accountId, START, START + MINUTE)
+		.run();
+	if (state !== "pending")
+		await env.DB.prepare("UPDATE ai_actions SET state = ?2 WHERE id = ?1")
+			.bind(accountId, state)
+			.run();
+}
+
 describe("retention (ticket 46)", () => {
 	const DAY = 24 * 60 * MINUTE;
 	const sweepAt = (ms: number) =>
@@ -563,24 +597,176 @@ describe("retention (ticket 46)", () => {
 		expect(await at(START, 1)).toBe(200);
 		expect(await at(START + DAY - 2 * MINUTE, 2)).toBe(200);
 		expect(await at(START + DAY - MINUTE, 3)).toBe(200);
-		await post("verify", { email, code: codeIn(sent.at(-1)), surface: "web" });
+		await post("verify", {
+			email,
+			code: codeIn(sent.at(-1)),
+			surface: "web",
+			adult: true,
+		});
 		await sweepAt(START + DAY + MINUTE);
 		expect(await at(START + DAY + 2 * MINUTE, 4)).toBe(200);
 		// Three codes in the last 15 minutes, across the day's end.
 		expect(await at(START + DAY + 3 * MINUTE, 5)).toBe(429);
 	});
 
-	it("deletes an Account that never paid 7 days after it was made", async () => {
+	it("keeps only a completed AI use past day seven, even after the daily job prunes it", async () => {
+		clockAt(START);
+		const accounts: string[] = [];
+		for (const state of ["used", "refunded", "pending"] as const) {
+			const cookie = await signInOn(fresh().email, "web");
+			const session = await requireSession(requestWith(cookie));
+			if (!session) throw new Error("sign-in failed");
+			const id = session.account.id;
+			await recordQuiz(id, state);
+			accounts.push(id);
+		}
+		const kept = () =>
+			Promise.all(
+				accounts.map((id) =>
+					env.DB.prepare("SELECT id FROM auth_accounts WHERE id = ?1")
+						.bind(id)
+						.first("id"),
+				),
+			);
+		await sweepAt(START + 7 * DAY - 1);
+		expect(await kept()).toEqual(accounts);
+		await sweepAt(START + 7 * DAY);
+		expect(await kept()).toEqual([accounts[0], null, null]);
+		await runDailyLifecycle(env, START + 91 * DAY);
+		expect(
+			await env.DB.prepare("SELECT 1 FROM ai_actions WHERE account_id = ?1")
+				.bind(accounts[0])
+				.first(),
+		).toBeNull();
+		await sweepAt(START + 92 * DAY);
+		expect(await kept()).toEqual([accounts[0], null, null]);
+	});
+
+	it.each(["sign-out", "expiry"])(
+		"counts 12 months from the last use across %s and a leap day",
+		async (end) => {
+			clockAt(START);
+			const cookie = await signInOn(fresh().email, "web");
+			const session = await requireSession(requestWith(cookie));
+			if (!session) throw new Error("sign-in failed");
+			const id = session.account.id;
+			await recordQuiz(id, "used");
+			const exists = () =>
+				env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+					.bind(id)
+					.first();
+
+			// Two uses on the same day. The last one sets the exact deadline.
+			const last = Date.UTC(2027, 4, 1, 9, 0, 0, 123);
+			clockAt(last - MINUTE);
+			expect(await requireSession(requestWith(cookie))).not.toBeNull();
+			clockAt(last);
+			if (end === "sign-out") {
+				expect((await post("sign-out", {}, { cookie })).status).toBe(200);
+			} else {
+				expect(await requireSession(requestWith(cookie))).not.toBeNull();
+			}
+			await runDailyLifecycle(env, last + 365 * DAY);
+			expect(
+				await env.DB.prepare(
+					"SELECT 1 FROM auth_sessions WHERE account_id = ?1",
+				)
+					.bind(id)
+					.first(),
+			).toBeNull();
+			const anniversary = Date.UTC(2028, 4, 1, 9, 0, 0, 123);
+			await sweepAt(anniversary - 1);
+			expect(await exists()).not.toBeNull();
+			await sweepAt(anniversary);
+			expect(await exists()).toBeNull();
+		},
+	);
+
+	it("maps a leap-day last use (Feb 29) to Feb 28 the next year, and uses the latest Sign-in across devices rather than AI rows", async () => {
+		// 1. Feb 29 -> Feb 28 anniversary edge.
+		const leapDay = Date.UTC(2028, 1, 29, 9, 0, 0, 456);
+		clockAt(leapDay);
+		const leapCookie = await signInOn(fresh().email, "web");
+		const leapSession = await requireSession(requestWith(leapCookie));
+		if (!leapSession) throw new Error("sign-in failed");
+		await recordQuiz(leapSession.account.id, "used");
+		const leapExists = () =>
+			env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(leapSession.account.id)
+				.first();
+		const feb28NextYear = Date.UTC(2029, 1, 28, 9, 0, 0, 456);
+		await sweepAt(feb28NextYear - 1);
+		expect(await leapExists()).not.toBeNull();
+		await sweepAt(feb28NextYear);
+		expect(await leapExists()).toBeNull();
+
+		// 2. Two devices + AI row pruned at 90 days: 12 months count from the latest Sign-in,
+		//    never from the AI row or the earlier expired Sign-in.
+		const day0 = Date.UTC(2027, 0, 15, 10, 0, 0, 0);
+		clockAt(day0);
+		const { email } = fresh();
+		const device1 = await signInOn(email, "web");
+		const first = await requireSession(requestWith(device1));
+		if (!first) throw new Error("sign-in failed");
+		const id = first.account.id;
+		await recordQuiz(id, "used");
+
+		// Prune the AI row at day 91.
+		await runDailyLifecycle(env, day0 + 91 * DAY);
+		expect(
+			await env.DB.prepare("SELECT 1 FROM ai_actions WHERE account_id = ?1")
+				.bind(id)
+				.first(),
+		).toBeNull();
+
+		// Second device signs in at day 180; device 1 is never used again and expires at day 365.
+		const day180 = Date.UTC(2027, 6, 14, 10, 0, 0, 0);
+		clockAt(day180);
+		const device2 = await signInOn(email, "twa");
+		expect(await requireSession(requestWith(device2))).not.toBeNull();
+
+		// 12 months after day 0 (and after AI use): device 1 is gone, Account still stays.
+		await sweepAt(Date.UTC(2028, 0, 15, 10, 0, 0, 0));
+		expect(
+			await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(id)
+				.first(),
+		).not.toBeNull();
+		expect(
+			await env.DB.prepare(
+				"SELECT COUNT(*) AS n FROM auth_sessions WHERE account_id = ?1",
+			)
+				.bind(id)
+				.first("n"),
+		).toBe(1);
+
+		// 12 months after device 2's last use: Account finally expires.
+		const day180PlusYear = Date.UTC(2028, 6, 14, 10, 0, 0, 0);
+		await sweepAt(day180PlusYear - 1);
+		expect(
+			await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(id)
+				.first(),
+		).not.toBeNull();
+		await sweepAt(day180PlusYear);
+		expect(
+			await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE id = ?1")
+				.bind(id)
+				.first(),
+		).toBeNull();
+	});
+
+	it("deletes an Account that never paid or used AI 7 days after it was made", async () => {
 		const { email, ip } = fresh();
 		clockAt(START);
 		const cookie = cookieFrom(await signIn(email, ip));
 
-		clockAt(START + 6 * DAY);
-		await sweepAt(START + 6 * DAY);
+		clockAt(START + 7 * DAY - 1);
+		await sweepAt(START + 7 * DAY - 1);
 		expect(await requireSession(requestWith(cookie))).not.toBeNull();
 
-		clockAt(START + 7 * DAY + MINUTE);
-		await sweepAt(START + 7 * DAY + MINUTE);
+		clockAt(START + 7 * DAY);
+		await sweepAt(START + 7 * DAY);
 		expect(await requireSession(requestWith(cookie))).toBeNull();
 
 		// The address can make a new Account.
@@ -659,7 +845,7 @@ async function signInOn(email: string, surface: string): Promise<string> {
 	await sendCode(email, ip);
 	const response = await post(
 		"verify",
-		{ email, code: codeIn(sent.at(-1)), surface },
+		{ email, code: codeIn(sent.at(-1)), surface, adult: true },
 		{ ip },
 	);
 	return cookieFrom(response);
@@ -687,6 +873,7 @@ describe("the account page's Sign-ins (ticket 47)", () => {
 		const phone = await signInOn(email, "twa");
 		await signInOn(fresh().email, "web");
 
+		clockAt(START + 2 * MINUTE);
 		const answer = await signInsOf(laptop);
 		expect(answer.email).toBe(email);
 		expect(
@@ -696,9 +883,10 @@ describe("the account page's Sign-ins (ticket 47)", () => {
 				current,
 			})),
 		).toEqual([
+			{ surface: "web", lastUsedAt: START + 2 * MINUTE, current: true },
 			{ surface: "twa", lastUsedAt: START + MINUTE, current: false },
-			{ surface: "web", lastUsedAt: START, current: true },
 		]);
+		clockAt(START + 3 * MINUTE);
 		expect((await signInsOf(phone)).signIns.map((s) => s.current)).toEqual([
 			true,
 			false,
@@ -944,6 +1132,7 @@ describe("email-change codes after the security gate (ticket 47)", () => {
 			email: victim,
 			code: signInCode,
 			surface: "web",
+			adult: true,
 		});
 		expect(signedIn.status).toBe(200);
 	});
@@ -1109,6 +1298,36 @@ describe("undoing an email change from the old address (issue 104)", () => {
 		expect(response.status).toBe(200);
 		expect(await requireSession(requestWith(empty))).toBeNull();
 		expect(await accountIdOf(await signInOn(old, "web"))).toBe(id);
+	});
+
+	it("leaves the Account on the old address alone once it has used AI", async () => {
+		clockAt(START);
+		const { email: old } = fresh();
+		const { token } = await move(await signInOn(old, "web"));
+		clockAt(START + MINUTE);
+		const taker = await signInOn(old, "web");
+		const id = await accountIdOf(taker);
+		if (!id) throw new Error("sign-in failed");
+		await recordQuiz(id, "used");
+		expect((await post("email-revert", { token })).status).toBe(409);
+		expect(await accountIdOf(taker)).toBe(id);
+	});
+
+	it("leaves the Account on the old address alone if it previously had Plus cleared", async () => {
+		clockAt(START);
+		const { email: old } = fresh();
+		const { token } = await move(await signInOn(old, "web"));
+		clockAt(START + MINUTE);
+		const taker = await signInOn(old, "web");
+		const id = await accountIdOf(taker);
+		if (!id) throw new Error("sign-in failed");
+		await env.DB.prepare(
+			"UPDATE auth_accounts SET plus_cleared_at = ?2 WHERE id = ?1",
+		)
+			.bind(id, START + MINUTE)
+			.run();
+		expect((await post("email-revert", { token })).status).toBe(409);
+		expect(await accountIdOf(taker)).toBe(id);
 	});
 
 	it("changes nothing when an Account that paid has taken the old address since", async () => {
@@ -1453,6 +1672,7 @@ describe("one cap for every spelling of a mailbox (issue 97)", () => {
 			email: address,
 			code: pending,
 			surface: "web",
+			adult: true,
 		});
 		expect(response.status).toBe(200);
 	});

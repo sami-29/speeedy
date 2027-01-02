@@ -4,6 +4,7 @@ import { PLANS } from "@speeedy/contracts";
 import { NEWSLETTER_OPEN } from "#lib/newsletter.ts";
 import { openHydrated } from "./hydrated.ts";
 import { settled } from "./motion.ts";
+import { aiFlagsOn } from "./quiz-world.ts";
 
 // Ticket 65: /plus, /support, /share-link and /changelog.
 // Titles come from ticket 34's URL map. The changelog quotes past releases, so the
@@ -126,6 +127,22 @@ const fullNewsletterBlock = async (
 	);
 };
 
+test("the home and Plus pages offer Quiz me Beta only with the flag and AI visible", async ({
+	page,
+}) => {
+	await aiFlagsOn(page);
+	for (const path of ["/", "/plus"]) {
+		await openHydrated(page, path);
+		await expect(page.locator("main")).toContainText("Quiz me Beta");
+		await page.evaluate(() =>
+			localStorage.setItem("speeedy.ai.hidden", "true"),
+		);
+		await openHydrated(page, path);
+		await expect(page.locator("main")).not.toContainText("Quiz me");
+		await page.evaluate(() => localStorage.removeItem("speeedy.ai.hidden"));
+	}
+});
+
 test.describe("/plus", () => {
 	test("leads with Sync, then Server Voices, then what Plus pays for", async ({
 		request,
@@ -139,6 +156,7 @@ test.describe("/plus", () => {
 		const pays = body.indexOf(
 			"Plus pays for sync, Server Voices, Custom Themes and the full Course. What has been free stays free.",
 		);
+		expect(body).not.toContain("Quiz me");
 		expect(sync).toBeGreaterThan(-1);
 		expect(voices).toBeGreaterThan(sync);
 		expect(pays).toBeGreaterThan(voices);

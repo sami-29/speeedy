@@ -2,7 +2,6 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { acceptsAnswer } from "../src/lib/reader/blank-answer.ts";
 import { countWords, pickBlanks } from "../src/lib/reader/blanks.ts";
-import type { Passage } from "../src/lib/reader/passage.ts";
 
 it("compares whole words with the same accents, case and apostrophes as Type it", () => {
 	expect(acceptsAnswer("Café", " CAFE ", "en")).toBe(true);
@@ -177,7 +176,7 @@ it("uses real word boundaries and keeps surrounding punctuation, scripts and dir
 	expect(pick(`${"the ".repeat(1499)}moon`)).toMatchObject([{ word: "moon" }]);
 });
 it("skips tables, headings and code, and treats list items with context as separate sentences", () => {
-	const blocks: Passage["blocks"] = [
+	const blocks: Parameters<typeof pickBlanks>[0] = [
 		{ kind: "table-text", text: "Fruit | 12 | 23" },
 		{ kind: "heading", text: "Chapter 12" },
 		{ kind: "code", text: "var n = 2" },

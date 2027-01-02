@@ -1101,7 +1101,7 @@ describe("forced switch from Polar to Stripe (ticket 49)", () => {
 		const res = await call("/api/auth/verify", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ email, code, surface: "web" }),
+			body: JSON.stringify({ email, code, surface: "web", adult: true }),
 		});
 		const cookie = res.headers.get("set-cookie")?.split(";")[0] ?? "";
 		const session = await requireSession(
@@ -1383,6 +1383,112 @@ describe("forced switch from Polar to Stripe (ticket 49)", () => {
 		expect(res).toMatchObject({
 			verified: true,
 			event: { kind: "refunded", state: { status: "ended" } },
+		});
+	});
+
+	it("keeps Plus when a Stripe trial converts between subscription reads", async () => {
+		stripe.seedCustomer("acc_converting", {
+			email: "converting@example.test",
+			subscriptions: [],
+		});
+		let reads = 0;
+		network.use(
+			http.get(`${STRIPE}/subscriptions`, ({ request }) => {
+				const filter = new URL(request.url).searchParams.get("status");
+				const status = reads++ === 0 ? "trialing" : "active";
+				const subscription = {
+					id: "sub_converting",
+					status,
+					cancel_at_period_end: false,
+					items: {
+						data: [
+							{
+								price: { id: stripe.plusProductId },
+								current_period_start: Math.floor(NOW / 1000),
+								current_period_end: Math.floor(PERIOD_END / 1000),
+							},
+						],
+					},
+				};
+				return HttpResponse.json({
+					data:
+						!filter || filter === "all" || filter === status
+							? [subscription]
+							: [],
+				});
+			}),
+		);
+		const state = await stripe.provider().readState("acc_converting");
+		expect(state.status).toBe("active");
+		expect(state.paying).toBe(true);
+	});
+
+	it("reads both active and trialing Stripe subscriptions so an active non-Plus one cannot hide a trialing Plus one", async () => {
+		stripe.setup();
+		stripe.seedCustomer("acc_mixed", {
+			email: "mixed@example.com",
+			subscriptions: [],
+		});
+		const statusQueries: string[] = [];
+		network.use(
+			http.get(`${STRIPE}/subscriptions`, ({ request }) => {
+				const status = new URL(request.url).searchParams.get("status") ?? "";
+				statusQueries.push(status);
+				if (status === "active") {
+					return HttpResponse.json({
+						data: [
+							{
+								id: "sub_other_active",
+								status: "active",
+								cancel_at_period_end: false,
+								items: {
+									data: [
+										{
+											price: { id: "price_other_product" },
+											current_period_start: Math.floor(NOW / 1000),
+											current_period_end: Math.floor(PERIOD_END / 1000),
+										},
+									],
+								},
+							},
+						],
+					});
+				}
+				if (status === "trialing") {
+					return HttpResponse.json({
+						data: [
+							{
+								id: "sub_plus_trial",
+								status: "trialing",
+								cancel_at_period_end: false,
+								items: {
+									data: [
+										{
+											price: { id: stripe.plusProductId },
+											current_period_start: Math.floor(NOW / 1000),
+											current_period_end: Math.floor(PERIOD_END / 1000),
+										},
+									],
+								},
+							},
+						],
+					});
+				}
+				return HttpResponse.json({ data: [] });
+			}),
+		);
+		const provider = stripe.provider();
+		const mixed = await provider.readState("acc_mixed");
+		expect(statusQueries).toEqual(["trialing", "active"]);
+		expect(mixed).toEqual({
+			plan: "plus",
+			status: "active",
+			periodEnd: PERIOD_END,
+			cancelAtPeriodEnd: false,
+			subscriptionId: "sub_plus_trial",
+			paying: false,
+			unplaced: [{ kind: "subscription", id: "sub_other_active" }],
+			customerEmail: "mixed@example.com",
 		});
 	});
 });

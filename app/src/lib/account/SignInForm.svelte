@@ -12,11 +12,15 @@ import { visitContext } from "#lib/visit.ts";
 
 // Sign-in by emailed code, shared by checkout and the account page (ticket 47). Step one
 // sends the code once Cloudflare's challenge has passed; step two signs this browser in.
-let { onSignedIn }: { onSignedIn: () => void } = $props();
+let {
+	onSignedIn,
+	askAdult = true,
+}: { onSignedIn: () => void; askAdult?: boolean } = $props();
 const uid = $props.id();
 
-let step = $state<"email" | "code">("email");
+let step = $state<"email" | "code" | "adult">("email");
 let email = $state("");
+let adult = $state(false);
 let code = $state("");
 let busy = $state(false);
 let token = $state<string | null>(null);
@@ -26,6 +30,7 @@ let challengeBox = $state<HTMLElement>();
 let root = $state<HTMLElement>();
 let emailInput = $state<HTMLInputElement>();
 let codeInput = $state<HTMLInputElement>();
+let adultInput = $state<HTMLInputElement>();
 let challenge: { reset: () => void; remove: () => void } | undefined;
 
 onMount(() => {
@@ -60,6 +65,10 @@ const VERIFY_PROBLEMS: Record<
 	() => string
 > = {
 	wrong_code: m.account_sign_in_wrong_code,
+	adult_required: () =>
+		askAdult
+			? m.account_sign_in_adult_required()
+			: m.account_delete_not_found(),
 	rate_limited: m.account_sign_in_rate_limited,
 	invalid: m.account_sign_in_invalid_code,
 	failed: m.account_sign_in_failed,
@@ -85,10 +94,17 @@ async function send(event: SubmitEvent) {
 	if (result === "sent") {
 		const here = focusIsHere();
 		code = "";
+		adult = false;
 		step = "code";
 		await tick();
 		if (here) codeInput?.focus();
 	} else problem = SEND_PROBLEMS[result]();
+}
+
+function finishSignIn() {
+	// Another Account may have synced on this device: Sync reads the gate again.
+	void import("#lib/sync/instance.ts").then(({ restartSync }) => restartSync());
+	onSignedIn();
 }
 
 async function verify(event: SubmitEvent) {
@@ -104,17 +120,38 @@ async function verify(event: SubmitEvent) {
 	);
 	busy = false;
 	if (result === "signed_in") {
-		// Another Account may have synced on this device: Sync reads the gate again.
-		void import("#lib/sync/instance.ts").then(({ restartSync }) =>
-			restartSync(),
-		);
-		onSignedIn();
+		finishSignIn();
+	} else if (result === "adult_required" && askAdult) {
+		const here = focusIsHere();
+		adult = false;
+		step = "adult";
+		await tick();
+		if (here) adultInput?.focus();
+	} else problem = VERIFY_PROBLEMS[result]();
+}
+
+async function makeAccount(event: SubmitEvent) {
+	event.preventDefault();
+	if (busy || !adult) return;
+	busy = true;
+	problem = null;
+	const result = await verifyCode(
+		email.trim(),
+		code.trim(),
+		visitContext().surface,
+		fetch,
+		true,
+	);
+	busy = false;
+	if (result === "signed_in") {
+		finishSignIn();
 	} else problem = VERIFY_PROBLEMS[result]();
 }
 
 async function startOver() {
 	step = "email";
 	code = "";
+	adult = false;
 	problem = null;
 	await tick();
 	emailInput?.focus();
@@ -154,10 +191,12 @@ async function startOver() {
 		</button>
 	</form>
 
-	<!-- Always here, so the "sent to" line is said when it appears. -->
-	<div role="status" class:quiet={step !== "code"}>
+	<!-- Always here, so each step's line is said when it appears. -->
+	<div role="status" class:quiet={step === "email"}>
 		{#if step === "code"}
 			<p id="{uid}-sent">{m.account_sign_in_sent({ email: email.trim() })}</p>
+		{:else if step === "adult"}
+			<p id="{uid}-new-account">{m.account_sign_in_new_account({ email: email.trim() })}</p>
 		{/if}
 	</div>
 
@@ -181,6 +220,26 @@ async function startOver() {
 			</div>
 			<button class="button-primary action" type="submit" disabled={busy}>
 				{busy ? m.account_sign_in_verifying() : m.account_sign_in_verify()}
+			</button>
+			<button class="underline other" type="button" onclick={startOver}>
+				{m.account_sign_in_other()}
+			</button>
+		</form>
+	{:else if step === "adult"}
+		<form aria-label={m.account_sign_in_make_account()} onsubmit={makeAccount}>
+			<label class="check" for="{uid}-adult">
+				<input
+					id="{uid}-adult"
+					type="checkbox"
+					required
+					aria-describedby="{uid}-new-account"
+					bind:this={adultInput}
+					bind:checked={adult}
+				/>
+				<span>{m.account_checkout_adult()}</span>
+			</label>
+			<button class="button-primary action" type="submit" disabled={busy || !adult}>
+				{busy ? m.account_sign_in_making_account() : m.account_sign_in_make_account()}
 			</button>
 			<button class="underline other" type="button" onclick={startOver}>
 				{m.account_sign_in_other()}
@@ -218,6 +277,18 @@ async function startOver() {
 	.field {
 		display: grid;
 		gap: 4px;
+	}
+	.check {
+		display: flex;
+		align-items: center;
+		gap: var(--spacing-s-1);
+		min-height: 44px;
+		cursor: pointer;
+	}
+	.check input {
+		width: 24px;
+		height: 24px;
+		margin: 0;
 	}
 	.input {
 		min-width: 0;

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Free Accounts and 18+ confirmation**: you confirm you are 18 or older when making a new Account, or before your first AI quiz on an older one. Once a free Account has used AI, it stays for 12 months after your last use (unused ones go after 7 days, once any open checkout clears). When Plus or a Plus trial ends, your synced copy still goes after 30 days while your free Account stays.
+- **Privacy Policy and Terms**: updated to describe Quiz me through OpenRouter and Doubleword, free and Plus quiz limits, budget pauses, and how long free Accounts are kept.
 - The reader is calmer on a phone. The site menu, mute, the keyboard shortcuts, Study / Read / Skim and feedback no longer take room there: "New text" leads to the Library, and the rest is in the settings. Every skip button stays, Play sits in the middle of them, and the chapter buttons appear only in a text that has chapters.
 - The small card about my other projects now takes turns between two of them. It still stays out of reading, and Plus still turns it off.
 - The line under the home page headline now says you can listen along and that Speeedy keeps your place. Speeedy also counts, anonymously, whether Listen started on the full text or on one word at a time.
@@ -33,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The on-device voice is free for everyone again.** Download Kokoro once to listen offline. Every feature that is or has been free in Speeedy 2.0 stays free.
 
 ### Added
+- **Quiz me**: inside Check yourself on English text only, a signed-in reader gets five AI questions (3 a day free, or 300 a month with Plus; free quizzes can pause if the monthly free budget runs out). Speeedy asks before sending your passage through OpenRouter to Doubleword, and you can withdraw permission or hide AI features in reader settings any time. Each answer shows the sentence the AI used (with a link back to it when found in the text) and notes that AI isn't always accurate. Quizzes are kept on this device only, can suggest a new speed after a quiz, and save each quiz's first scored try with a known speed to a score trend in Training.
 - **Paste in the reader**: paste a text while reading and it opens straight away in place of the one you were reading, waiting for you to press Play. A note says so with an Undo button, which takes you back to the earlier text where you left it, at its own speed, and takes the pasted text out of your Library. A paste into a box, or while a window, Check yourself or a Lesson is open, never replaces your text.
 - **Slower speeds**: the slowest reading speed is now 50 WPM instead of 100, as it was in 1.x.
 - **One word in Listen**: choose "One word" in Listen's controls to see each word alone, in RSVP's spot, as the voice says it. Speeedy remembers your choice on this device, and switching never stops the voice.
@@ -79,6 +82,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **You always know where Sync stands**: the account page says when Sync last ran, with Sync now, and what happened when it can't run: Speeedy unreachable, Plus ended (with the date your synced copy is kept until), signed out on this device, or an app too old to keep syncing. Your changes stay on the device meanwhile. Turning Sync off asks first and deletes the server copy, texts included; turning it on again shows the consent screen. Signing out can also remove your synced Library from that device, keeping anything not synced yet. If that removal fails, you stay signed in and can try again or sign out anyway. Your Server Voice and voice speed now sync too, while a Device Voice stays on its device. A document whose text never reached a device before its synced copy was deleted says so instead of waiting forever, and one saved by a newer Speeedy asks you to update.
 
 ### Fixed
+- If you restart Plus, a missed payment notification can no longer cost you your subscription or your synced Library.
+- After a Plus trial ends, Speeedy now deletes the server copy of your Library and settings after 30 days. Your free Account stays.
+- Quiz me now tells you when you can try again after several failed quizzes. Failed quizzes still leave your uses intact.
 - Server Voices start a very long sentence sooner: both of its halves are asked for at once, before the sentence after it.
 - When your browser's storage stops answering, each Server Voice sentence no longer waits about 4 extra seconds.
 - When another tab is using the Server Voice, Listen asks again once a second instead of in quick bursts, and the sentence you are hearing keeps its turn ahead of the ones after it.

@@ -1,6 +1,7 @@
 <script lang="ts">
 import { onMount, tick } from "svelte";
 import "../app.css";
+import { loadAiFeatures } from "#lib/ai/features.svelte.ts";
 import { readerBridge } from "#lib/command/bridge.svelte.ts";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import { headerEnd } from "#lib/header-end.svelte.ts";
@@ -30,6 +31,7 @@ let { children } = $props();
 
 // Uncaught errors are reported by code and stack frames only, never their message.
 onMount(startErrorCapture);
+onMount(loadAiFeatures);
 
 // The page answers now: a prerendered page shows its forms and buttons before they work.
 // Mounted last, after the page's own handlers; the e2e suite waits on it before acting.

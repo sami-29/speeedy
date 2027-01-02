@@ -133,7 +133,7 @@ describe("announced texts that never go live (M4)", () => {
 			.bind(accountId, NOW - 2 * 60 * 60_000)
 			.run();
 		expect((await announce(cookie, "later", "a later text")).status).toBe(200);
-	});
+	}, 60_000); // Over 100 requests in a row, which outlast the default on a busy machine.
 });
 
 describe("an upload that is not the text announced (R6)", () => {

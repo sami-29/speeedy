@@ -55,7 +55,7 @@ test.describe("flags on startup", () => {
 		await page.addInitScript(() => {
 			(window as unknown as Record<string, unknown>).__speeedyFlags = {
 				version: 1,
-				flags: { pipeline_check: { percent: 100, variant: "on" } },
+				flags: { quiz_me: { percent: 100, variant: "on" } },
 			};
 		});
 		await page.goto("/training");
@@ -64,7 +64,7 @@ test.describe("flags on startup", () => {
 			.toBe(1);
 		expect(pageviews(events)[0]?.properties).toMatchObject({
 			route: "/training",
-			exp_pipeline_check: "on",
+			exp_quiz_me: "on",
 		});
 		expect(asked).toBe(false);
 	});
@@ -77,7 +77,7 @@ test.describe("flags on startup", () => {
 			route.fulfill({
 				json: {
 					version: 1,
-					flags: { pipeline_check: { percent: 100, variant: "on" } },
+					flags: { quiz_me: { percent: 100, variant: "on" } },
 				},
 			}),
 		);
@@ -86,7 +86,7 @@ test.describe("flags on startup", () => {
 			.poll(() => pageviews(events).length, { timeout: 10_000 })
 			.toBe(1);
 		expect(pageviews(events)[0]?.properties).toMatchObject({
-			exp_pipeline_check: "on",
+			exp_quiz_me: "on",
 		});
 	});
 
@@ -98,7 +98,7 @@ test.describe("flags on startup", () => {
 			.poll(() => pageviews(events).length, { timeout: 10_000 })
 			.toBe(1);
 		expect(pageviews(events)[0]?.properties).toMatchObject({
-			exp_pipeline_check: "off",
+			exp_quiz_me: "off",
 		});
 	});
 });

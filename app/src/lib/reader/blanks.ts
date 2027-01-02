@@ -72,7 +72,7 @@ function compare(a: Candidate, b: Candidate) {
 /** Only the chosen contexts are visible. A later prompt must neither give away an
  * earlier answer nor ask for a word the reader has already seen. */
 export function pickBlanks(
-	blocks: Passage["blocks"],
+	blocks: readonly Pick<Passage["blocks"][number], "kind" | "text">[],
 	counts: ReadonlyMap<string, number>,
 	language: string,
 	visible: string,

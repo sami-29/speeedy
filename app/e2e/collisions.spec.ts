@@ -2,6 +2,17 @@ import { expect, type Page, test } from "@playwright/test";
 import { layoutFaults } from "./collisions.ts";
 import { openHydrated } from "./hydrated.ts";
 import { settled } from "./motion.ts";
+import {
+	answerAll,
+	button,
+	check,
+	choice,
+	inPanel,
+	open,
+	readFor,
+	standIn,
+} from "./quiz-world.ts";
+import { stubSpeech } from "./speech-stub.ts";
 
 // No page lays one control over another, runs a control off the screen or scrolls sideways,
 // from the smallest phone to a wide desktop.
@@ -91,6 +102,37 @@ for (const mode of ["RSVP", "Pacer", "Ticker", "Listen"]) {
 		expect(await faultsAtEverySize(page)).toEqual([]);
 	});
 }
+
+test("Quiz me fits beside Voice and in One word after Back to the sentence", async ({
+	page,
+}) => {
+	await stubSpeech(page);
+	const { seen } = await standIn(page);
+	await open(page);
+	await readFor(page, "03:10");
+	await page.clock.fastForward("00:31");
+	await readFor(page, "00:02");
+	await expect(check(page)).toBeVisible();
+	await expect(button(page, "Voice")).toBeVisible();
+	expect(await faultsAtEverySize(page)).toEqual([]);
+	await button(page, "Voice").click();
+	await expect(button(page, "One word")).toHaveAttribute(
+		"aria-pressed",
+		"true",
+	);
+	expect(await faultsAtEverySize(page)).toEqual([]);
+	await check(page).click();
+	await choice(page, "Quiz me").click();
+	await expect(page.getByTestId("quiz-notice")).toBeVisible();
+	expect(await faultsAtEverySize(page)).toEqual([]);
+	await inPanel(page, "Send it and make the quiz").click();
+	await expect(page.getByTestId("quiz-question")).toHaveCount(5);
+	expect(seen.quiz).toHaveLength(1);
+	expect(await faultsAtEverySize(page)).toEqual([]);
+	await answerAll(page);
+	await expect(page.getByTestId("quiz-score")).toBeVisible();
+	expect(await faultsAtEverySize(page)).toEqual([]);
+});
 
 test("the reader's controls keep clear of each other beside the settings", async ({
 	page,

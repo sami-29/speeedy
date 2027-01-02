@@ -18,8 +18,8 @@ import { visitContext } from "#lib/visit.ts";
 import { goto } from "$app/navigation";
 
 const figures = plusFigures();
-const rows = plusFeatures(figures);
-const free = freeFeatures();
+const rows = $derived(plusFeatures(figures));
+const free = $derived(freeFeatures(figures));
 let offer = $state(plusOffer("web", PLUS_ON_SALE));
 
 // A reader who already has a document in their local Library gets one link back to it.

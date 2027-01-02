@@ -1,5 +1,6 @@
 import { env as workerEnv } from "cloudflare:workers";
 import { SURFACES, type Surface, TURNSTILE_ACTION } from "@speeedy/contracts";
+import { HAD_PLUS } from "./billing/history";
 import { readJson } from "./body";
 import { emailAddress, mailboxForm } from "./email";
 import { sendMail } from "./mail";
@@ -26,7 +27,7 @@ const CODE = /^\d{6}$/;
 /** The one cookie Speeedy itself sets: a Sign-in, for a year from its last use. */
 const SESSION_COOKIE = "__Host-speeedy_session";
 const SESSION_MAX_AGE_S = 365 * 24 * 60 * 60;
-/** How long an Account that never paid is kept. */
+/** How long an Account that never paid or used AI is kept. */
 const UNPAID_ACCOUNT_MS = 7 * DAY_MS;
 /** How long the old address's link can undo an email change. */
 const REVERT_MS = 7 * DAY_MS;
@@ -107,23 +108,28 @@ async function turnstilePasses(
 
 /**
  * Keeps what the privacy policy promises: a code's hash lives 10 minutes, a limit row a day,
- * a Sign-in a year from its last use, an old address's undo link 7 days, and an Account that
- * never paid 7 days. Its Sign-ins go
- * with it (ON DELETE CASCADE). The Worker's cron runs this every minute.
+ * a Sign-in a year from its last use and an old address's undo link 7 days. Free Accounts
+ * expire after 12 months of inactivity, or after 7 days if never used for AI or Plus.
  */
 export async function sweepAuth(env: Env, now: number): Promise<void> {
 	await env.DB.batch([
-		// Only Accounts that never paid, and none billing still holds: billing marks a paid one
-		// in its entitlement row, and keeps a customer row until the provider's record is gone
-		// (billing.sweepBilling runs first). What happens 30 days after Plus ends is the Plus
-		// lifecycle's (ticket 51).
+		// Billing holds the Account until it has dealt with any checkout or ended Plus.
+		// Narrow the search by index, then check the calendar anniversary in UTC. Keep
+		// the milliseconds and use February 28 for a Sign-in last used on February 29.
 		env.DB.prepare(
-			`DELETE FROM auth_accounts WHERE created_at <= ?1
+			`DELETE FROM auth_accounts WHERE (
+			   (created_at <= ?1 AND used_ai = 0 AND plus_cleared_at IS NULL AND trial_cleared_at IS NULL)
+			   OR (last_sign_in_at <= ?2
+			     AND unixepoch(last_sign_in_at / 1000, 'unixepoch', '+1 year', 'floor') * 1000
+			       + last_sign_in_at % 1000 <= ?3)
+			 )
+			 AND NOT EXISTS (SELECT 1 FROM ai_actions ai
+			   WHERE ai.account_id = auth_accounts.id AND ai.state = 'pending' AND ai.lease_until > ?3)
 			 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
-			   WHERE b.account_id = auth_accounts.id AND b.first_active_at IS NOT NULL)
+			   WHERE b.account_id = auth_accounts.id AND ${HAD_PLUS})
 			 AND NOT EXISTS (SELECT 1 FROM billing_customers c
 			   WHERE c.account_id = auth_accounts.id)`,
-		).bind(now - UNPAID_ACCOUNT_MS),
+		).bind(now - UNPAID_ACCOUNT_MS, now - 365 * DAY_MS, now),
 		env.DB.prepare(
 			"UPDATE auth_codes SET code_hash = NULL, expires_at = NULL WHERE expires_at <= ?1",
 		).bind(now),
@@ -529,8 +535,8 @@ async function verifyEmailChange(
  * on that address and ends every Sign-in, the one that moved it included. It needs no
  * Sign-in: whoever moved the Account may hold them all. Using a link also kills every later
  * link of the Account, so a thief who moved it twice cannot undo the owner's undo; a later
- * link never kills an earlier one. An Account made on the old address since the link, and
- * never paid, is deleted to make room.
+ * link never kills an earlier one. Only an empty Account made on the old address since
+ * the link can be deleted to make room.
  */
 async function revertEmail(
 	request: Request,
@@ -567,13 +573,12 @@ async function revertEmail(
 		// One transaction, and each statement needs the link's row: two uses of one link
 		// cannot both get through.
 		undone = await env.DB.batch([
-			// Signing in with the old address after the move made an Account there. If it was
-			// made after this link and never paid, it goes: whoever holds the link proved the
-			// same mailbox that Account signed in with. Its Sign-ins go with it (ON DELETE CASCADE).
+			// The link proves the old mailbox, but must never erase another reader's use.
 			env.DB.prepare(
 				`DELETE FROM auth_accounts WHERE email = ?3 AND created_at > ?4 AND id != ?1
+				 AND used_ai = 0 AND plus_cleared_at IS NULL AND trial_cleared_at IS NULL
 				 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
-				   WHERE b.account_id = auth_accounts.id AND b.first_active_at IS NOT NULL)
+				   WHERE b.account_id = auth_accounts.id AND ${HAD_PLUS})
 				 AND NOT EXISTS (SELECT 1 FROM billing_customers c
 				   WHERE c.account_id = auth_accounts.id)
 				 AND ${live}`,
@@ -637,34 +642,98 @@ async function verify(request: Request, env: Env): Promise<Response> {
 	if (!(await env.VERIFY_LIMITER.limit({ key: ipOf(request) })).success)
 		return json(429, { error: "rate_limited" });
 	const body = (await readJson(request, MAX_BODY_BYTES)) as
-		| { email?: unknown; code?: unknown; surface?: unknown }
+		| { email?: unknown; code?: unknown; surface?: unknown; adult?: unknown }
 		| undefined;
 	const email = emailAddress(body?.email)?.toLowerCase();
 	const code = body?.code;
 	const surface = body?.surface;
+	const adult = body?.adult;
 	if (
 		!email ||
 		typeof code !== "string" ||
 		!CODE.test(code) ||
-		!SURFACES.includes(surface as Surface)
+		!SURFACES.includes(surface as Surface) ||
+		(adult !== undefined && typeof adult !== "boolean")
 	)
 		return json(400, { error: "invalid_request" });
 	const now = clock.now();
-	if (!(await claimCode(env, await keyed(env, email), code, now)))
-		return json(400, { error: "wrong_code" });
+	const rowKey = await keyed(env, email);
 	const token = newToken();
-	// One batch is one transaction: the sweep cannot delete the Account between the two.
-	await env.DB.batch([
-		env.DB.prepare(
-			`INSERT INTO auth_accounts (id, email, created_at) VALUES (?1, ?2, ?3)
-			 ON CONFLICT (email) DO NOTHING`,
-		).bind(crypto.randomUUID(), email, now),
+	if (adult === true) {
+		if (!(await claimCode(env, rowKey, code, now)))
+			return json(400, { error: "wrong_code" });
+		// One batch is one transaction: the sweep cannot delete the Account between the two.
+		// Keeps the date of the first 18+ confirmation if the Account already had one.
+		await env.DB.batch([
+			env.DB.prepare(
+				`INSERT INTO auth_accounts (id, email, created_at, adult_at) VALUES (?1, ?2, ?3, ?3)
+				 ON CONFLICT (email) DO UPDATE SET adult_at = COALESCE(auth_accounts.adult_at, excluded.adult_at)`,
+			).bind(crypto.randomUUID(), email, now),
+			env.DB.prepare(
+				`INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface)
+				 SELECT ?1, id, ?3, ?3, ?4 FROM auth_accounts WHERE email = ?2`,
+			).bind(await sessionId(token), email, now, surface),
+		]);
+		return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
+	}
+	// Ordinary sign-in sends no 18+ tick. Existing Accounts sign in and consume the code;
+	// a right code for an email with no Account yet answers `adult_required` without using
+	// up the code so the reader can confirm 18+ and send the same code again. Wrong guesses
+	// always count against the 5-try limit and never reveal whether an Account exists.
+	const codeHash = await keyed(env, code);
+	const [sessionInsert, codeCheck] = await env.DB.batch([
 		env.DB.prepare(
 			`INSERT INTO auth_sessions (id, account_id, created_at, last_used_at, surface)
-			 SELECT ?1, id, ?3, ?3, ?4 FROM auth_accounts WHERE email = ?2`,
-		).bind(await sessionId(token), email, now, surface),
+			 SELECT ?1, a.id, ?3, ?3, ?4
+			 FROM auth_accounts a
+			 WHERE a.email = ?2
+			   AND EXISTS (
+			     SELECT 1 FROM auth_codes c
+			     WHERE c.email_key = ?5
+			       AND c.code_hash = ?6
+			       AND c.expires_at > ?3
+			       AND c.tries < ?7
+			   )
+			 RETURNING id`,
+		).bind(
+			await sessionId(token),
+			email,
+			now,
+			surface,
+			rowKey,
+			codeHash,
+			TRIES_PER_CODE,
+		),
+		env.DB.prepare(
+			`UPDATE auth_codes SET
+			   tries = CASE
+			     WHEN code_hash = ?2 AND NOT EXISTS (SELECT 1 FROM auth_accounts WHERE email = ?5)
+			       THEN tries
+			     ELSE tries + 1
+			   END,
+			   last_try_matched = (code_hash = ?2),
+			   code_hash = CASE
+			     WHEN (code_hash = ?2 AND EXISTS (SELECT 1 FROM auth_accounts WHERE email = ?5))
+			       OR (code_hash != ?2 AND tries + 1 >= ?4)
+			       THEN NULL
+			     ELSE code_hash
+			   END,
+			   expires_at = CASE
+			     WHEN (code_hash = ?2 AND EXISTS (SELECT 1 FROM auth_accounts WHERE email = ?5))
+			       OR (code_hash != ?2 AND tries + 1 >= ?4)
+			       THEN NULL
+			     ELSE expires_at
+			   END
+			 WHERE email_key = ?1 AND code_hash IS NOT NULL AND expires_at > ?3 AND tries < ?4
+			 RETURNING last_try_matched`,
+		).bind(rowKey, codeHash, now, TRIES_PER_CODE, email),
 	]);
-	return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
+	if ((sessionInsert?.results?.length ?? 0) === 1)
+		return json(200, { ok: true }, { "set-cookie": sessionCookie(token) });
+	const matched =
+		(codeCheck?.results?.[0] as { last_try_matched?: number } | undefined)
+			?.last_try_matched === 1;
+	return json(400, { error: matched ? "adult_required" : "wrong_code" });
 }
 
 const newToken = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -723,27 +792,16 @@ export async function requireSession(
 	if (!token) return null;
 	const id = await sessionId(token);
 	const now = clock.now();
+	// Check and renew together. The Account's 12 months start at this exact use,
+	// even if this request signs out and deletes the session immediately afterwards.
 	const row = await workerEnv.DB.prepare(
-		`SELECT a.id, a.email, s.last_used_at FROM auth_sessions s
-		 JOIN auth_accounts a ON a.id = s.account_id
-		 WHERE s.id = ?1`,
+		`UPDATE auth_sessions SET last_used_at = MAX(last_used_at, ?2)
+		 WHERE id = ?1 AND last_used_at > ?3
+		 RETURNING account_id AS id, (SELECT email FROM auth_accounts WHERE id = account_id) AS email`,
 	)
-		.bind(id)
-		.first<{ id: string; email: string; last_used_at: number }>();
+		.bind(id, now, now - SESSION_MAX_AGE_S * 1000)
+		.first<{ id: string; email: string }>();
 	if (!row) return null;
-	if (now - row.last_used_at >= SESSION_MAX_AGE_S * 1000) {
-		await workerEnv.DB.prepare("DELETE FROM auth_sessions WHERE id = ?1")
-			.bind(id)
-			.run();
-		return null;
-	}
-	// The year restarts on use. Writing once a day at most keeps reads cheap.
-	if (now - row.last_used_at >= DAY_MS)
-		await workerEnv.DB.prepare(
-			"UPDATE auth_sessions SET last_used_at = ?2 WHERE id = ?1",
-		)
-			.bind(id, now)
-			.run();
 	return {
 		account: { id: row.id, email: row.email },
 		signInId: id,

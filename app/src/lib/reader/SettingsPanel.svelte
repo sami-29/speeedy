@@ -1,10 +1,18 @@
 <script lang="ts">
-import { type Snippet, tick } from "svelte";
+import { onMount, type Snippet, tick, untrack } from "svelte";
+import { onSignedInChange } from "#lib/account/signed-in.ts";
 import SoundSettings from "#lib/audio/SoundSettings.svelte";
 import FeedbackButton from "#lib/feedback/FeedbackButton.svelte";
 import Icon from "#lib/Icon.svelte";
 import PromotionSetting from "#lib/PromotionSetting.svelte";
 import { m } from "#lib/paraglide/messages.js";
+import { readAiUsage, withdrawAiPermission } from "../ai/client.ts";
+import { aiFeatures } from "../ai/features.svelte.ts";
+import {
+	loadAiWithdrawPending,
+	onAiPermissionChange,
+	saveAiWithdrawPending,
+} from "../ai/prefs.ts";
 import {
 	deviceStorage,
 	isRecord,
@@ -58,6 +66,8 @@ let {
 	onfocusonplay,
 	checkOffered,
 	oncheckoffered,
+	aiHidden,
+	onaihidden,
 	snapshot,
 	onapply,
 	onreset,
@@ -84,6 +94,9 @@ let {
 	/** Whether Check yourself is offered, kept on this device. */
 	checkOffered: boolean;
 	oncheckoffered: (on: boolean) => void;
+	/** Whether "Hide AI features" is on, kept on this device. */
+	aiHidden: boolean;
+	onaihidden: (hidden: boolean) => void;
 	/** Everything a preset keeps, as it is now. */
 	snapshot: () => PresetSnapshot;
 	onapply: (preset: PresetSource) => void;
@@ -95,6 +108,154 @@ let {
 	/** Feedback is opening: the reader stops the words first. */
 	onfeedback?: () => void;
 } = $props();
+
+// Which AI features are on, read each time the panel opens: a flag that arrives while it is
+// open never adds a setting under the reader's pointer. With neither on, there is no AI setting.
+let aiOn = $state({ quiz: false, catchUp: false });
+let quizPermitted = $state(false);
+let withdrawPending = $state(false);
+let withdrawingQuiz = $state(false);
+let aiPermissionNote = $state("");
+let aiPermissionProblem = $state("");
+let hideAiInput = $state<HTMLInputElement>();
+let withdrawButton = $state<HTMLButtonElement>();
+let withdrawStatus = $state<HTMLParagraphElement>();
+let permController: AbortController | undefined;
+let hideSeq = 0;
+
+async function refreshQuizPermission(quizOn = aiOn.quiz) {
+	permController?.abort();
+	if (!quizOn) {
+		quizPermitted = false;
+		return;
+	}
+	const control = new AbortController();
+	permController = control;
+	const read = await readAiUsage(fetch, control.signal, "quiz");
+	if (permController !== control) return;
+	if (read.ok) {
+		quizPermitted = read.value.permission;
+		if (!read.value.permission && !aiOn.catchUp && withdrawPending) {
+			withdrawPending = false;
+			saveAiWithdrawPending(deviceStorage(), false);
+			aiPermissionProblem = "";
+		}
+	} else if (read.error === "signed_out") {
+		quizPermitted = false;
+		if (withdrawPending) {
+			withdrawPending = false;
+			saveAiWithdrawPending(deviceStorage(), false);
+			aiPermissionProblem = "";
+		}
+	} else {
+		quizPermitted = false;
+	}
+}
+
+async function toggleAiHidden(hidden: boolean) {
+	const seq = ++hideSeq;
+	onaihidden(hidden);
+	aiPermissionNote = "";
+	aiPermissionProblem = "";
+	if (!hidden) {
+		withdrawingQuiz = false;
+		withdrawPending = false;
+		saveAiWithdrawPending(deviceStorage(), false);
+		void refreshQuizPermission();
+		return;
+	}
+	withdrawingQuiz = true;
+	const res = await withdrawAiPermission("all", fetch);
+	if (seq !== hideSeq) return;
+	withdrawingQuiz = false;
+	if (res.ok) {
+		quizPermitted = false;
+		withdrawPending = false;
+		saveAiWithdrawPending(deviceStorage(), false);
+		aiPermissionNote = m.ai_withdraw_done();
+	} else if (res.error === "signed_out") {
+		quizPermitted = false;
+		withdrawPending = false;
+		saveAiWithdrawPending(deviceStorage(), false);
+	} else {
+		withdrawPending = true;
+		saveAiWithdrawPending(deviceStorage(), true);
+		aiPermissionProblem = m.ai_hide_withdraw_failed();
+	}
+}
+
+async function withdrawQuiz() {
+	if (withdrawingQuiz) return;
+	const held = document.activeElement === withdrawButton;
+	withdrawingQuiz = true;
+	aiPermissionProblem = "";
+	aiPermissionNote = "";
+	const res = await withdrawAiPermission(aiHidden ? "all" : "quiz", fetch);
+	withdrawingQuiz = false;
+	if (res.ok) {
+		quizPermitted = false;
+		withdrawPending = false;
+		saveAiWithdrawPending(deviceStorage(), false);
+		aiPermissionNote = m.ai_withdraw_done();
+		if (held) {
+			await tick();
+			withdrawStatus?.focus();
+		}
+	} else if (res.error === "signed_out") {
+		quizPermitted = false;
+		withdrawPending = false;
+		saveAiWithdrawPending(deviceStorage(), false);
+		if (held) {
+			await tick();
+			hideAiInput?.focus();
+		}
+	} else {
+		if (aiHidden) {
+			withdrawPending = true;
+			saveAiWithdrawPending(deviceStorage(), true);
+			aiPermissionProblem = m.ai_hide_withdraw_failed();
+		} else {
+			aiPermissionProblem = m.ai_withdraw_failed();
+		}
+		if (held) {
+			await tick();
+			withdrawButton?.focus();
+		}
+	}
+}
+
+$effect.pre(() => {
+	if (open) aiOn = untrack(() => ({ ...aiFeatures }));
+});
+
+$effect(() => {
+	if (open) {
+		const quizOn = untrack(() => aiOn.quiz);
+		const hiddenNow = untrack(() => aiHidden);
+		const pending = hiddenNow && loadAiWithdrawPending(deviceStorage());
+		withdrawPending = pending;
+		if (!hiddenNow) saveAiWithdrawPending(deviceStorage(), false);
+		aiPermissionNote = "";
+		aiPermissionProblem = pending ? m.ai_hide_withdraw_failed() : "";
+		void refreshQuizPermission(quizOn);
+		return () => permController?.abort();
+	}
+	permController?.abort();
+});
+
+onMount(() => {
+	const stopPerm = onAiPermissionChange(() => {
+		if (open && !withdrawingQuiz) void refreshQuizPermission();
+	});
+	const stopSignIn = onSignedInChange(() => {
+		if (open) void refreshQuizPermission();
+	});
+	return () => {
+		permController?.abort();
+		stopPerm();
+		stopSignIn();
+	};
+});
 
 let close: HTMLButtonElement | undefined = $state();
 let resetDialog: HTMLDialogElement | undefined = $state();
@@ -524,6 +685,47 @@ function remove(preset: Preset) {
 				{m.check_setting()}
 			</label>
 			<p id="check-offer-note" class="caption text-ink-2">{m.check_setting_note()}</p>
+			{#if aiOn.quiz || aiOn.catchUp}
+				<label class="check label">
+					<input
+						type="checkbox"
+						checked={aiHidden}
+						aria-describedby="ai-hide-note"
+						bind:this={hideAiInput}
+						onchange={(event) => void toggleAiHidden(event.currentTarget.checked)}
+					/>
+					{m.ai_hide_setting()}
+				</label>
+				<p id="ai-hide-note" class="caption text-ink-2">
+					{aiOn.quiz && aiOn.catchUp
+						? m.ai_hide_note()
+						: aiOn.quiz
+							? m.ai_hide_note_quiz()
+							: m.ai_hide_note_catch_up()}
+				</p>
+				{#if (aiOn.quiz && quizPermitted) || (aiHidden && withdrawPending)}
+					<button
+						type="button"
+						class="text-button justify-self-start"
+						data-testid="ai-withdraw-quiz"
+						disabled={withdrawingQuiz}
+						bind:this={withdrawButton}
+						onclick={withdrawQuiz}>{aiHidden ? m.ai_withdraw_retry() : m.ai_withdraw_quiz()}</button
+					>
+				{/if}
+				{#if aiPermissionNote}
+					<p
+						role="status"
+						class="caption text-ink-2"
+						data-testid="ai-withdraw-status"
+						tabindex="-1"
+						bind:this={withdrawStatus}>{aiPermissionNote}</p
+					>
+				{/if}
+				{#if aiPermissionProblem}
+					<p role="alert" class="caption text-red-ink" data-testid="ai-withdraw-problem">{aiPermissionProblem}</p>
+				{/if}
+			{/if}
 			<label class="check label">
 				<input
 					type="checkbox"
@@ -841,6 +1043,11 @@ function remove(preset: Preset) {
 
 	.caption {
 		margin: 0;
+	}
+
+	[data-testid="ai-withdraw-status"]:focus-visible {
+		outline: 3px solid var(--color-accent-ink);
+		outline-offset: 3px;
 	}
 
 	.choices {

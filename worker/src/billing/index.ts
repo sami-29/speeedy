@@ -19,8 +19,14 @@ import {
 	rememberedCheckout,
 	subscriptionProvider,
 } from "./entitlement";
+import { HAD_PLUS } from "./history";
 import { polarProvider } from "./polar";
-import { type BillingProvider, NotRevoked, ProviderError } from "./provider";
+import {
+	type BillingProvider,
+	NotRevoked,
+	ProviderError,
+	type SubscriptionState,
+} from "./provider";
 import { stripeProvider } from "./stripe";
 
 export { entitlementOf, isActive } from "./entitlement";
@@ -35,16 +41,51 @@ export async function eraseAccountProviders(
 	env: Env,
 	accountId: string,
 ): Promise<void> {
+	for (const { provider: name } of await accountProviders(env, accountId)) {
+		const provider = providerNamed(env, name);
+		if (provider) await provider.eraseCustomer(accountId);
+	}
+}
+
+async function accountProviders(env: Env, accountId: string) {
 	const { results } = await env.DB.prepare(
 		`SELECT provider FROM billing_customers WHERE account_id = ?1
 		 UNION SELECT provider FROM billing_entitlements WHERE account_id = ?1`,
 	)
 		.bind(accountId)
 		.all<{ provider: string }>();
-	for (const { provider: name } of results) {
+	return results;
+}
+
+/** Check every customer before erasing any of them. A checkout or renewal
+ * during any provider call stops the remaining erasures. */
+export async function eraseEndedProviders(
+	env: Env,
+	accountId: string,
+	now: number,
+	stillEnded: D1PreparedStatement,
+): Promise<boolean> {
+	const providers: BillingProvider[] = [];
+	let clear = true;
+	for (const { provider: name } of await accountProviders(env, accountId)) {
 		const provider = providerNamed(env, name);
-		if (provider) await provider.eraseCustomer(accountId);
+		if (!provider) {
+			console.error("billing: unknown provider", {
+				provider: name,
+				account: accountId,
+			});
+			clear = false;
+			continue;
+		}
+		if (!(await customerInactive(env, provider, accountId, now))) clear = false;
+		providers.push(provider);
 	}
+	if (!clear) return false;
+	for (const provider of providers) {
+		if (!(await stillEnded.first())) return false;
+		await provider.eraseCustomer(accountId);
+	}
+	return true;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -380,6 +421,62 @@ async function claimBatch<T>(
 	return results;
 }
 
+/** Only a definite, empty subscription list permits automatic erasure. */
+async function customerInactive(
+	env: Env,
+	provider: BillingProvider,
+	accountId: string,
+	now: number,
+): Promise<boolean> {
+	let state: SubscriptionState;
+	try {
+		state = await provider.readState(accountId);
+	} catch (error) {
+		if (!(error instanceof ProviderError)) throw error;
+		await raiseAlert(
+			env,
+			{
+				kind: "unreadable",
+				provider: provider.name,
+				ref: accountId,
+				accountId,
+			},
+			now,
+		);
+		return false;
+	}
+	if (state.status === "active") {
+		await applyBillingEvent(env, provider.name, {
+			kind: "changed",
+			accountId,
+			state,
+			asOf: now,
+		});
+	}
+	if (state.unplaced.length) {
+		console.error(
+			"billing: kept a customer with subscriptions it cannot place",
+			{ provider: provider.name, subscriptions: state.unplaced },
+		);
+		await env.DB.batch(
+			state.unplaced.map((item) =>
+				alertStatement(
+					env,
+					{
+						kind: item.kind === "subscription" ? "unplaced" : "unreadable",
+						provider: provider.name,
+						ref: item.kind === "subscription" ? item.id : accountId,
+						accountId,
+					},
+					now,
+				),
+			),
+		);
+		return false;
+	}
+	return state.status === "ended";
+}
+
 /**
  * The cron's billing jobs, run before auth's sweep. Each asks the provider rather than trust
  * a webhook that may have been lost:
@@ -401,7 +498,7 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 			nextAt: "next_check_at",
 			due: `due.checkout_at <= ?3 AND (due.next_check_at IS NULL OR due.next_check_at <= ?4)
 			  AND NOT EXISTS (SELECT 1 FROM billing_entitlements b
-			    WHERE b.account_id = due.account_id AND b.first_active_at IS NOT NULL)`,
+			    WHERE b.account_id = due.account_id AND ${HAD_PLUS})`,
 			order: "COALESCE(due.next_check_at, 0), due.checkout_at",
 			returning: "account_id, provider",
 		},
@@ -412,49 +509,12 @@ export async function sweepBilling(env: Env, now: number): Promise<void> {
 		const provider = providerNamed(env, row.provider);
 		if (!provider) continue;
 		try {
-			const state = await provider.readState(row.account_id);
-			if (state.status === "active") {
-				await applyBillingEvent(env, provider.name, {
-					kind: "changed",
-					accountId: row.account_id,
-					state,
-					asOf: now,
-				});
+			if (!(await customerInactive(env, provider, row.account_id, now)))
 				continue;
-			}
-			if (state.unplaced.length > 0) {
-				// Erasing would cancel these. The owner looks them up in the provider by ID; no
-				// address is kept.
-				console.error(
-					"billing: kept a customer with subscriptions it cannot place",
-					{ provider: provider.name, subscriptions: state.unplaced },
-				);
-				await env.DB.batch(
-					state.unplaced.map((unplaced) =>
-						alertStatement(
-							env,
-							unplaced.kind === "subscription"
-								? {
-										kind: "unplaced",
-										provider: provider.name,
-										ref: unplaced.id,
-										accountId: row.account_id,
-									}
-								: {
-										kind: "unreadable",
-										provider: provider.name,
-										ref: row.account_id,
-										accountId: row.account_id,
-									},
-							now,
-						),
-					),
-				);
-				continue;
-			}
 			// The provider was slow to answer: a checkout opened since keeps its customer.
 			const stillLapsed = await env.DB.prepare(
-				"SELECT 1 FROM billing_customers WHERE account_id = ?1 AND checkout_at <= ?2",
+				`SELECT 1 FROM billing_customers WHERE account_id = ?1 AND checkout_at <= ?2
+					 AND NOT EXISTS (SELECT 1 FROM billing_entitlements b WHERE b.account_id = ?1 AND ${HAD_PLUS})`,
 			)
 				.bind(row.account_id, cutoff)
 				.first();

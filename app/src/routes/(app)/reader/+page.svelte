@@ -6,6 +6,8 @@ import {
 	type Position,
 } from "@speeedy/contracts";
 import { onDestroy, onMount, tick } from "svelte";
+import { awayLongEnough, catchUpPassage } from "#lib/ai/catch-up.ts";
+import { aiFeatures } from "#lib/ai/features.svelte.ts";
 import { deviceStorage } from "#lib/device-storage.ts";
 import { startLegacyImport } from "#lib/legacy-import/start.ts";
 import { library, recoverPositions } from "#lib/library/instance.ts";
@@ -174,6 +176,9 @@ let session = $state.raw<{
 	practice?: PracticeHandoff["practice"];
 	/** The language tag the text is read in, `und` when unknown. */
 	language: string;
+	/** The content hash of a document in the Library, which saved quizzes are kept under. */
+	contentHash?: string;
+	catchUpAt?: Position;
 	/** Saves the voice's audio as this text's: see `voiceCache.opening`. */
 	saveAudio: StartSaving;
 }>();
@@ -247,7 +252,7 @@ function show(
 	language: string,
 	saveAudio: StartSaving,
 	place?:
-		| { id: string; contentHash: string; practice?: Practice }
+		| { id: string; contentHash: string; practice?: Practice; away?: boolean }
 		| Pick<PracticeHandoff, "practice">,
 	startAt?: Position,
 	/** When `startAt` was saved, so a long pause since then goes back to its sentence. */
@@ -296,6 +301,17 @@ function show(
 		document,
 		chapters,
 		practice: place?.practice,
+		contentHash: kept?.contentHash,
+		// Catch me up is offered only while its flag is on as the document opens, and only
+		// when there is a passage to send.
+		catchUpAt:
+			aiFeatures.catchUp &&
+			kept?.away &&
+			!kept.practice &&
+			startAt &&
+			catchUpPassage(document, chapters, startAt) !== undefined
+				? startAt
+				: undefined,
 		reading: startReading({
 			timeline: built.timeline,
 			settings,
@@ -400,7 +416,11 @@ async function keepAndShow(
 			sourceUrl: shared?.sourceUrl ?? null,
 		});
 		await store.setCurrent(meta.id);
-		const kept = { id: meta.id, contentHash: meta.contentHash };
+		const kept = {
+			id: meta.id,
+			contentHash: meta.contentHash,
+			away: awayLongEnough(meta, Date.now()),
+		};
 		const startAt = duplicate
 			? resumeAt(meta.position, meta.progress)
 			: undefined;
@@ -635,6 +655,7 @@ async function restore(practice?: Practice) {
 		}
 		if (!loaded || session || gone) return;
 		const { meta, document } = loaded;
+		const away = awayLongEnough(meta, Date.now());
 		const startAt = resumeAt(meta.position, meta.progress);
 		followText(meta);
 		const built = await loader.build(
@@ -650,7 +671,7 @@ async function restore(practice?: Practice) {
 			meta.source,
 			effectiveLanguage(meta),
 			saveAudio,
-			{ id, contentHash: meta.contentHash, practice },
+			{ id, contentHash: meta.contentHash, practice, away },
 			startAt,
 			meta.positionChangedAt,
 		);
@@ -775,6 +796,8 @@ async function leave() {
 		<ReaderShell
 			reading={session.reading}
 			doc={session.document}
+			contentHash={session.contentHash}
+			catchUpAt={session.catchUpAt}
 			chapters={session.chapters}
 			title={session.title}
 			source={session.source}

@@ -76,21 +76,32 @@ describe("sending a sign-in code (ticket 99)", () => {
 });
 
 describe("entering the code (ticket 99)", () => {
-	it("sends the address, the code and the surface, and keeps the cookie the answer sets", async () => {
+	it("sends the address, the code, the surface and optional adult flag, and keeps the cookie the answer sets", async () => {
 		const { fetcher, calls } = fakeWorker([200, { ok: true }]);
-		expect(await verifyCode("r@example.com", "123456", "pwa", fetcher)).toBe(
-			"signed_in",
-		);
+		expect(
+			await verifyCode("r@example.com", "123456", "pwa", fetcher, true),
+		).toBe("signed_in");
 		expect(calls[0]?.url).toBe("/api/auth/verify");
 		expect(calls[0]?.body).toEqual({
 			email: "r@example.com",
 			code: "123456",
 			surface: "pwa",
+			adult: true,
 		});
 		expect(calls[0]?.init.credentials).toBe("same-origin");
+
+		const noAdult = fakeWorker([200, { ok: true }]);
+		expect(
+			await verifyCode("r@example.com", "123456", "web", noAdult.fetcher),
+		).toBe("signed_in");
+		expect(noAdult.calls[0]?.body).toEqual({
+			email: "r@example.com",
+			code: "123456",
+			surface: "web",
+		});
 	});
 
-	it("says a wrong or used-up code apart from too many tries", async () => {
+	it("says a wrong code, missing 18+ tick and too many tries apart", async () => {
 		const outcome = (status: number, body: unknown = {}) =>
 			verifyCode(
 				"r@example.com",
@@ -99,6 +110,9 @@ describe("entering the code (ticket 99)", () => {
 				fakeWorker([status, body]).fetcher,
 			);
 		expect(await outcome(400, { error: "wrong_code" })).toBe("wrong_code");
+		expect(await outcome(400, { error: "adult_required" })).toBe(
+			"adult_required",
+		);
 		expect(await outcome(429)).toBe("rate_limited");
 		expect(await outcome(400, { error: "invalid_request" })).toBe("invalid");
 		expect(await outcome(500)).toBe("failed");
