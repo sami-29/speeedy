@@ -4,6 +4,8 @@ import { saveFile } from "#lib/backup/download.ts";
 import { type RestoreResult, restoreBackupFile } from "#lib/backup/restore.ts";
 import { library } from "#lib/library/instance.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { retypeStoreRaw } from "#lib/retype/instance.ts";
+import { takeSyncedRetypePlaces } from "#lib/retype/sync.ts";
 
 let { onrestored }: { onrestored: () => void } = $props();
 
@@ -58,6 +60,9 @@ async function restore(event: Event) {
 	say("", false);
 	const result = await restoreBackupFile(library(), file);
 	if (result.ok) {
+		await takeSyncedRetypePlaces(library(), retypeStoreRaw()).catch(
+			() => false,
+		);
 		say(
 			m.library_backup_restored({
 				added: result.documentsAdded,

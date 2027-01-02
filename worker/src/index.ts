@@ -1,3 +1,4 @@
+/// <reference path="../worker-configuration.d.ts" />
 import { handleAccount } from "./account";
 import { handleAi } from "./ai";
 import { handleAuth, sweepAuth } from "./auth";

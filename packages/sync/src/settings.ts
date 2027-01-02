@@ -1,7 +1,10 @@
 import {
 	isCustomTheme,
 	isDeletedTheme,
+	isRetypePlaceValue,
 	isServerVoiceId,
+	RETYPE_PLACE_KEY_PREFIX,
+	retypePlaceHashOf,
 	THEME_KEY_PREFIX,
 	themeIdOf,
 } from "@speeedy/contracts";
@@ -12,7 +15,8 @@ import {
  * Library line, and Listen's Server Voice and voice speed. Every other setting, such as the
  * theme in use, light or dark, the text size, the face or the Device Voice, stays on the
  * device. The server stores only these keys, and only values of their kind. Custom Themes sync
- * too (ticket 98), each under its own key (`isSyncedSetting`).
+ * too (ticket 98), each under its own key, and each document's typing place (ticket 124) under
+ * a key named by its content hash (`isSyncedSetting`).
  */
 export const SETTING_KINDS = {
 	libraryLineHidden: "boolean",
@@ -38,22 +42,29 @@ export const SETTING_KINDS = {
 
 export type SyncedSetting = keyof typeof SETTING_KINDS;
 
-/** The fixed setting keys that sync. Custom Themes add one key each. */
+/** The fixed setting keys that sync. Custom Themes and typing places add one key each. */
 export const SYNCED_SETTINGS: readonly string[] = Object.keys(SETTING_KINDS);
 
-/** Whether `key` syncs: one of `SYNCED_SETTINGS`, or a Custom Theme's own key. */
+/** Whether `key` syncs: one of `SYNCED_SETTINGS`, a Custom Theme's or a typing place's. */
 export const isSyncedSetting = (key: string): boolean =>
-	Object.hasOwn(SETTING_KINDS, key) || themeIdOf(key) !== undefined;
+	Object.hasOwn(SETTING_KINDS, key) ||
+	themeIdOf(key) !== undefined ||
+	retypePlaceHashOf(key) !== undefined;
 
 /**
- * The keys one pass syncs: `fixed` (all of `SYNCED_SETTINGS` unless named) and every Custom
- * Theme's.
+ * The keys one pass syncs: `fixed` (all of `SYNCED_SETTINGS` unless named), every Custom
+ * Theme's and every typing place's.
  */
 export function syncedKeys(fixed: readonly string[] = SYNCED_SETTINGS): {
 	has(key: string): boolean;
 } {
 	const named = new Set(fixed);
-	return { has: (key) => named.has(key) || themeIdOf(key) !== undefined };
+	return {
+		has: (key) =>
+			named.has(key) ||
+			themeIdOf(key) !== undefined ||
+			retypePlaceHashOf(key) !== undefined,
+	};
 }
 
 /**
@@ -63,12 +74,18 @@ export function syncedKeys(fixed: readonly string[] = SYNCED_SETTINGS): {
 export const isThemeSetting = (key: string): boolean =>
 	key.startsWith(THEME_KEY_PREFIX);
 
+/** Whether `key` names a typing place, valid or not. Such a key with a bad hash is refused. */
+export const isRetypePlaceSetting = (key: string): boolean =>
+	key.startsWith(RETYPE_PLACE_KEY_PREFIX);
+
 /**
  * Whether `key` claims to be a setting that syncs, valid or not: such a setting must hold a value
  * of its kind. Any other key is dropped by the merge.
  */
 export const claimsSetting = (key: string): boolean =>
-	Object.hasOwn(SETTING_KINDS, key) || isThemeSetting(key);
+	Object.hasOwn(SETTING_KINDS, key) ||
+	isThemeSetting(key) ||
+	isRetypePlaceSetting(key);
 
 /**
  * The latest time a JavaScript `Date` can hold, so no device's clock, however wrong, gives a
@@ -95,6 +112,8 @@ export function isSettingValue(key: string, value: unknown): boolean {
 			themeIdOf(key) !== undefined &&
 			(isCustomTheme(value) || isDeletedTheme(value))
 		);
+	if (isRetypePlaceSetting(key))
+		return retypePlaceHashOf(key) !== undefined && isRetypePlaceValue(value);
 	if (!Object.hasOwn(SETTING_KINDS, key)) return false;
 	const kind = SETTING_KINDS[key as SyncedSetting];
 	if (kind === "boolean") return typeof value === "boolean";

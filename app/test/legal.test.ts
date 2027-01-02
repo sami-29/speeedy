@@ -764,6 +764,14 @@ describe("Custom Themes in Sync (ticket 98)", () => {
 	});
 });
 
+describe("typing places in Sync (ticket 124)", () => {
+	it("are named in the Privacy Policy's Sync paragraph and the consent screen's summary", () => {
+		expect(text("privacy_sync_text")).toContain("typing place");
+		expect(text("sync_consent_lead")).toContain("typing place");
+		expect(text("privacy_sync_consent_lead")).toContain("typing place");
+	});
+});
+
 describe("the Sync consent screen and the Privacy Policy", () => {
 	it("say the same thing word for word, where the policy quotes the screen", () => {
 		const pairs = [

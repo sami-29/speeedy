@@ -18,6 +18,7 @@ export {
 } from "./merge.ts";
 export {
 	claimsSetting,
+	isRetypePlaceSetting,
 	isSettingTime,
 	isSettingValue,
 	isSyncedSetting,

@@ -3,9 +3,11 @@ import type { RetypeResult } from "./speed.ts";
 import { isRetypePlace, type RetypePlace } from "./target.ts";
 
 /**
- * The database Retype's places and run results live in. It is its own, like the AI cache
- * and the voice's audio cache: the Library's version never changes for it, so a tab still
- * running an older app is never locked out. It is never synced and never in the backup file.
+ * The device's own copy of Retype's places and its run results. It is its own database, like
+ * the AI cache and the voice's audio cache: the Library's version never changes for it, so a
+ * tab still running an older app is never locked out. A synced document's place is also a
+ * Library setting (ticket 124), so it syncs and travels in the backup file; run results stay
+ * on this device only.
  */
 export const RETYPE_DB_NAME = "speeedy-retype";
 

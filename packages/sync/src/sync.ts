@@ -1,4 +1,9 @@
-import { isTextSpeedTime, speedTimeAt } from "@speeedy/contracts";
+import {
+	isDeletedRetypePlace,
+	isTextSpeedTime,
+	retypePlaceHashOf,
+	speedTimeAt,
+} from "@speeedy/contracts";
 import {
 	canonicalJson,
 	mergeDocument,
@@ -97,9 +102,35 @@ type Plan =
 export function syncDevice(input: SyncInput): SyncResult {
 	const { device, server, now } = input;
 	const keysThatSync = syncedKeys(input.syncedSettings);
+	const localDocs = byId(device.documents);
+	// A typing place never leaves for a document this pass does not sync: one kept on this
+	// device only, one still held from import, or one no longer here. A delete marker is still
+	// sent for a text the account already knows: that is how turning "Keep on this device only"
+	// on removes the server's place.
+	const localHashes = new Set(localDocs.map((doc) => doc.contentHash));
+	/** Texts some document here is syncing this pass. */
+	let exposedHashes = new Set<string>();
+	// What the account already knows of a hash: a document or a place key. A delete marker for
+	// a document the account never held is not sent either, so a device-only text's hash never
+	// leaves this device.
+	const serverHashes = new Set<string>();
+	for (const doc of server.documents) serverHashes.add(doc.contentHash);
+	for (const key of Object.keys(server.settings)) {
+		const hash = retypePlaceHashOf(key);
+		if (hash !== undefined) serverHashes.add(hash);
+	}
+	const hiddenPlace = (key: string, entry: SettingEntry): boolean => {
+		const hash = retypePlaceHashOf(key);
+		if (hash === undefined || exposedHashes.has(hash) || !localHashes.has(hash))
+			return false;
+		if (!isDeletedRetypePlace(entry.value)) return true;
+		return !serverHashes.has(hash);
+	};
 	/** A setting of this device this pass takes: one that syncs, and that a push could carry. */
 	const takes = (key: string, entry: SettingEntry) =>
-		keysThatSync.has(key) && isPushableSetting(key, entry);
+		keysThatSync.has(key) &&
+		isPushableSetting(key, entry) &&
+		!hiddenPlace(key, entry);
 	const firstSync = device.generation !== server.generation;
 	const serverLive = new Map(server.documents.map((doc) => [doc.id, doc]));
 	const serverDead = new Map(server.tombstones.map((each) => [each.id, each]));
@@ -116,7 +147,6 @@ export function syncDevice(input: SyncInput): SyncResult {
 		doc.holdUntil > now;
 
 	const writes: LocalWrite[] = [];
-	const localDocs = byId(device.documents);
 
 	// Deletes made here. One the server never knew about says nothing to it, and one made while
 	// another Account was signed in waits here for that Account. One made signed out on a
@@ -244,6 +274,14 @@ export function syncDevice(input: SyncInput): SyncResult {
 		if (doc.awaitingText === true && plans.get(doc.id)?.kind === "unmatched")
 			plans.set(doc.id, { kind: "text-gone" });
 	}
+	exposedHashes = new Set(
+		localDocs
+			.filter((doc) => {
+				const kind = plans.get(doc.id)?.kind;
+				return kind !== undefined && kind !== "device-only" && kind !== "held";
+			})
+			.map((doc) => doc.contentHash),
+	);
 	const unmatched = localDocs.filter(
 		(doc) => plans.get(doc.id)?.kind === "unmatched",
 	);
@@ -551,7 +589,9 @@ export function syncDevice(input: SyncInput): SyncResult {
 		}
 	}
 	const theirSettings = Object.fromEntries(
-		Object.entries(server.settings).filter(([key]) => keysThatSync.has(key)),
+		Object.entries(server.settings).filter(
+			([key, entry]) => keysThatSync.has(key) && !hiddenPlace(key, entry),
+		),
 	);
 	for (const [key, entry] of Object.entries(
 		mergeSettings(mySettings, theirSettings),

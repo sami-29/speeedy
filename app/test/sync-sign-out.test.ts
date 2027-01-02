@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import type { Document } from "@speeedy/contracts";
+import { type Document, retypePlaceKey } from "@speeedy/contracts";
 import type { ServerState } from "@speeedy/sync";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLibraryPort } from "../src/lib/library/port.ts";
@@ -163,6 +163,26 @@ describe("removing the synced Library on sign-out", () => {
 			"customTheme:a",
 			"customTheme:b",
 		]);
+	});
+
+	it("keeps typing places on this device, as every synced setting, and counts one the account has not got (ticket 124)", async () => {
+		const a = retypePlaceKey("e".repeat(64));
+		const b = retypePlaceKey("f".repeat(64));
+		const place = { offset: 10, finishedWords: 2 };
+		await store.setSetting(a, place);
+		await store.setSetting(b, { offset: 20, finishedWords: 4 });
+		const server = {
+			...(await accountAsHere()),
+			settings: { [a]: { value: place, changedAt: clock } },
+		};
+		const result = await removeSyncedLibrary({
+			clearVoiceAudio,
+			store,
+			fetcher: pulling(server),
+			account: ME,
+		});
+		expect(result).toEqual({ removed: 0, unsynced: 1 });
+		expect(Object.keys(await store.settings()).sort()).toEqual([a, b].sort());
 	});
 
 	it("keeps a document read further here than the account knows, and says so", async () => {

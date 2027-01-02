@@ -4,6 +4,8 @@ import { library } from "../library/instance.ts";
 import { createLibraryPort } from "../library/port.ts";
 import { takeSyncedListen } from "../reader/listen/synced-listen.ts";
 import { takeSyncedSettings } from "../reader/synced-settings.ts";
+import { retypeStoreRaw } from "../retype/instance.ts";
+import { takeSyncedRetypePlaces } from "../retype/sync.ts";
 import { takeSyncedThemes } from "../synced-themes.ts";
 import { voiceCache } from "../voice/audio-cache.ts";
 import { connectLibrary } from "./changes.ts";
@@ -147,6 +149,9 @@ function create(): SyncController {
 				// Every pass: themes saved before Sync knew of them are recorded here too.
 				if (await takeSyncedThemes(storage, library()).catch(() => false))
 					void import("../theme.svelte.ts").then(({ theme }) => theme.reload());
+				await takeSyncedRetypePlaces(library(), retypeStoreRaw()).catch(
+					() => false,
+				);
 				downloadInBackground(input.account);
 			}
 			return outcome;

@@ -336,8 +336,8 @@ async function runPass({
 			}
 			cursorNow = pushed.cursor;
 			refused += pushed.refused.length;
-			// A theme the account left out at its cap is not in it: sign-out counts it as unsynced,
-			// and the next pass sends it again (security review of ticket 98, L2).
+			// A setting key the account left out at its cap is not in it: sign-out counts it as
+			// unsynced, and the next pass sends it again (security reviews of tickets 98, L2 and 124).
 			const leftOut = new Set(pushed.leftOut);
 			const taken = {
 				...part,

@@ -1,4 +1,5 @@
 import type { Block, Document } from "@speeedy/contracts";
+import { isRetypePlace, type RetypePlace } from "@speeedy/contracts";
 import {
 	isLetterChar,
 	isMarkChar,
@@ -35,30 +36,7 @@ export type RetypeTarget = {
 	wordCount: number;
 };
 
-/** Where typing continues: the start of the next word after the last finished one. */
-export type RetypePlace = {
-	/** UTF-16 offset in the target text. */
-	offset: number;
-	/** How many whole words lie before `offset`. */
-	finishedWords: number;
-};
-
-const isNonNegativeInteger = (value: unknown): value is number =>
-	typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-
-export function isRetypePlace(value: unknown): value is RetypePlace {
-	if (typeof value !== "object" || value === null || Array.isArray(value))
-		return false;
-	const keys = Object.keys(value);
-	if (
-		keys.length !== 2 ||
-		!keys.includes("offset") ||
-		!keys.includes("finishedWords")
-	)
-		return false;
-	const { offset, finishedWords } = value as Record<string, unknown>;
-	return isNonNegativeInteger(offset) && isNonNegativeInteger(finishedWords);
-}
+export { isRetypePlace, type RetypePlace };
 
 /**
  * Cleans one block's text: keeps supported letters, attached combining marks, ASCII

@@ -208,7 +208,8 @@ export function mergeInsertOnce<T extends { id: string }>(
 /**
  * Settings merge one key at a time, each by its own change time. A Custom Theme's delete is
  * final: it beats any change to that theme, earlier or later, so a device that was offline
- * never brings a deleted theme back (ticket 98).
+ * never brings a deleted theme back (ticket 98). A typing place's delete is a change like any
+ * other: a place saved later for the same text beats it (ticket 124).
  */
 export function mergeSettings(
 	a: Record<string, SettingEntry>,

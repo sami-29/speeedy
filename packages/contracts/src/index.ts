@@ -22,5 +22,6 @@ export * from "./position";
 export * from "./privacy.ts";
 export * from "./publish.ts";
 export * from "./registry";
+export * from "./retype-place.ts";
 export * from "./surveys.ts";
 export * from "./text-speed.ts";

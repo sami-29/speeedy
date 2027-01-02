@@ -2,7 +2,8 @@ import { forgettingQuizzes } from "../ai/forget.ts";
 import { reconcileSavedQuizzes } from "../ai/instance.ts";
 import { deviceStorage } from "../device-storage.ts";
 import { forgettingRetype } from "../retype/forget.ts";
-import { reconcileRetypePlaces } from "../retype/instance.ts";
+import { reconcileRetypePlaces, retypeStoreRaw } from "../retype/instance.ts";
+import { syncingRetype } from "../retype/sync.ts";
 import { libraryChanged, watchWrites } from "../sync/changes.ts";
 import { recoverPendingPosition } from "./pending-position.ts";
 import { createLibraryStore, type LibraryStore } from "./store.ts";
@@ -20,12 +21,14 @@ const SWEEP_AFTER_MS = 5_000;
  */
 export function library(): LibraryStore {
 	if (!instance) {
-		const made = forgettingRetype(
+		let made: LibraryStore;
+		const forgetting = forgettingRetype(
 			forgettingQuizzes(watchWrites(createLibraryStore(), libraryChanged), {
 				reconcile: () => reconcileSavedQuizzes(made),
 			}),
 			{ reconcile: () => reconcileRetypePlaces(made) },
 		);
+		made = syncingRetype(forgetting, { retype: () => retypeStoreRaw() });
 		instance = made;
 		// A page that closed before a removal finished leaves data behind: sweep it.
 		if (typeof window !== "undefined")

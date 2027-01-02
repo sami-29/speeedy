@@ -216,7 +216,7 @@ export async function pushSync(
 		refused: Refusal[];
 		leftOut?: unknown;
 	};
-	// `leftOut`: the Custom Theme keys a cap kept out. A Worker from before it names none.
+	// `leftOut`: the setting keys a cap kept out (Custom Themes, typing places).
 	const leftOut = Array.isArray(body.leftOut)
 		? body.leftOut.filter((key): key is string => typeof key === "string")
 		: [];

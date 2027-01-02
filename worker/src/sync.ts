@@ -5,6 +5,7 @@ import {
 	isDeletedTheme,
 	isTextSpeedPair,
 	limit,
+	RETYPE_PLACE_KEY_PREFIX,
 	THEME_KEY_PREFIX,
 	validateDocument,
 } from "@speeedy/contracts";
@@ -13,6 +14,7 @@ import {
 	claimsSetting,
 	type DailyGoalChange,
 	isPushableSetting,
+	isRetypePlaceSetting,
 	isThemeSetting,
 	MAX_TITLE_LENGTH,
 	mergeDocument,
@@ -82,6 +84,14 @@ export const MAX_DELETED_THEMES = 2_000;
 const DELETED_JSON = JSON.stringify(DELETED_THEME);
 /** The end of the Custom Theme keys: `customTheme:` up to, not including, `customTheme;`. */
 const THEME_KEYS_TO = `${THEME_KEY_PREFIX.slice(0, -1)};`;
+/**
+ * Typing place keys an Account may hold (ticket 124). Past it a new place stays on the device
+ * it was typed on and the push answer names it in `leftOut`; edits and deletes of places the
+ * Account holds, and every other record, still sync.
+ */
+export const MAX_RETYPE_PLACES = 1_000;
+/** The end of the typing place keys: `retypePlace:` up to, not including, `retypePlace;`. */
+const RETYPE_KEYS_TO = `${RETYPE_PLACE_KEY_PREFIX.slice(0, -1)};`;
 
 /** Generation-scoped R2 prefix so a post-wipe re-sync cannot be deleted by an old wipe purge. */
 export const generationR2Prefix = (accountId: string, generation: string) =>
@@ -1126,11 +1136,14 @@ async function push(
 				changedAt: r.changed_at,
 			};
 		}
-		const held = { live: 0, deleted: 0 };
+		const held = { live: 0, deleted: 0, places: 0 };
 		for (const r of currentRows) {
-			if (!isThemeSetting(r.key)) continue;
-			if (r.value_json === DELETED_JSON) held.deleted++;
-			else held.live++;
+			if (isThemeSetting(r.key)) {
+				if (r.value_json === DELETED_JSON) held.deleted++;
+				else held.live++;
+			} else if (isRetypePlaceSetting(r.key)) {
+				held.places++;
+			}
 		}
 		const incoming: Record<string, SettingEntry> = {};
 		for (const [k, raw] of Object.entries(body.settings)) {
@@ -1144,8 +1157,10 @@ async function push(
 				return json(400, { error: "invalid_request" });
 			}
 			const { value, changedAt } = raw as SettingEntry;
-			// Past a cap a new theme is left out, not refused: the rest of the push still lands.
-			if (isThemeSetting(k) && !Object.hasOwn(current, k)) {
+			const isNew = !Object.hasOwn(current, k);
+			// Past a cap a new theme or typing place is left out, not refused: the rest of the
+			// push still lands.
+			if (isThemeSetting(k) && isNew) {
 				const kind = isDeletedTheme(value) ? "deleted" : "live";
 				const cap = kind === "live" ? MAX_LIVE_THEMES : MAX_DELETED_THEMES;
 				if (held[kind] >= cap) {
@@ -1153,28 +1168,43 @@ async function push(
 					continue;
 				}
 				held[kind]++;
+			} else if (isRetypePlaceSetting(k) && isNew) {
+				if (held.places >= MAX_RETYPE_PLACES) {
+					leftOut.push(k);
+					continue;
+				}
+				held.places++;
 			}
 			incoming[k] = { value, changedAt };
 		}
 		const merged = mergeSettings(current, incoming);
-		// A push running beside this one could add themes too: the cap holds in the write itself,
-		// counting live themes or deleted markers, whichever the new row is.
+		// A push running beside this one could add keys too: the caps hold in the write itself,
+		// counting the keys each cap covers.
 		const underCap = (kind: "live" | "deleted") =>
 			`(SELECT COUNT(*) FROM sync_settings WHERE account_id = ?1 AND key >= ?6 AND key < ?7
 				AND value_json ${kind === "deleted" ? "=" : "<>"} ?8) < ?9`;
+		const placesUnderCap =
+			"(SELECT COUNT(*) FROM sync_settings WHERE account_id = ?1 AND key >= ?6 AND key < ?7) < ?8";
 		for (const [k, entry] of Object.entries(merged)) {
 			if (!Object.hasOwn(incoming, k)) continue;
+			const isNew = !Object.hasOwn(current, k);
 			// A new theme row: the kind of row the cap counts it as.
 			const added =
-				!isThemeSetting(k) || Object.hasOwn(current, k)
+				!isThemeSetting(k) || !isNew
 					? undefined
 					: isDeletedTheme(entry.value)
 						? "deleted"
 						: "live";
+			const addedPlace = isRetypePlaceSetting(k) && isNew;
 			bumpSeq();
+			const condition = added
+				? ` AND ${underCap(added)}`
+				: addedPlace
+					? ` AND ${placesUnderCap}`
+					: "";
 			const statement = env.DB.prepare(
 				`INSERT INTO sync_settings (account_id, key, value_json, changed_at, seq)
-				 SELECT ?1, ?3, ?4, ?5, ${curSeqSub} WHERE ${sameGen}${added ? ` AND ${underCap(added)}` : ""}
+				 SELECT ?1, ?3, ?4, ?5, ${curSeqSub} WHERE ${sameGen}${condition}
 				 ON CONFLICT (account_id, key) DO UPDATE SET
 				   value_json = excluded.value_json, changed_at = excluded.changed_at, seq = excluded.seq`,
 			);
@@ -1185,7 +1215,7 @@ async function push(
 				JSON.stringify(entry.value),
 				entry.changedAt,
 			];
-			if (added) capped.set(statements.length, k);
+			if (added || addedPlace) capped.set(statements.length, k);
 			statements.push(
 				added
 					? statement.bind(
@@ -1195,7 +1225,14 @@ async function push(
 							DELETED_JSON,
 							added === "live" ? MAX_LIVE_THEMES : MAX_DELETED_THEMES,
 						)
-					: statement.bind(...values),
+					: addedPlace
+						? statement.bind(
+								...values,
+								RETYPE_PLACE_KEY_PREFIX,
+								RETYPE_KEYS_TO,
+								MAX_RETYPE_PLACES,
+							)
+						: statement.bind(...values),
 			);
 		}
 	}
@@ -1284,7 +1321,7 @@ async function push(
 
 	if (statements.length > 0) {
 		const results = await env.DB.batch(statements);
-		// A theme the cap stopped inside the write wrote nothing: it is named with the others.
+		// A key the cap stopped inside the write wrote nothing: it is named with the others.
 		for (const [index, key] of capped)
 			if (results[index]?.meta.changes === 0) leftOut.push(key);
 	}
@@ -1297,7 +1334,7 @@ async function push(
 	const after = await ensureSyncAccount(env, accountId);
 	return json(
 		200,
-		// `leftOut`: the theme keys a cap kept out, so the app does not count them as synced.
+		// `leftOut`: the setting keys a cap kept out, so the app does not count them as synced.
 		{ cursor: `${after.generation}.${after.counter}`, refused, leftOut },
 		{ "set-cookie": cookie },
 	);
