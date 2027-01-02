@@ -48,6 +48,9 @@ const loader = createReaderLoader();
 const storage = deviceStorage();
 
 let docs = $state.raw<DocumentMeta[]>([]);
+const readTexts = $derived(
+	docs.filter((doc) => doc.lastReadAt !== null).length,
+);
 let loaded = $state(false);
 let busy = $state(false);
 /** What the input row could not open, or why /reader sent the reader here. */
@@ -56,6 +59,7 @@ let storageError = $state("");
 let text = $state("");
 let pasted = $state(false);
 let intake = $state<IntakePanel>();
+let backup = $state<BackupPanel>();
 let view = $state<LibraryView>(loadLibraryPrefs(storage).view);
 /** The first visit's one line about the dyslexia font: asking, answered, or not shown. */
 let dyslexia = $state<"ask" | "on" | "off">("off");
@@ -495,6 +499,7 @@ async function undo() {
 	</div>
 
 	<BackupPanel
+		bind:this={backup}
 		onrestored={() => {
 			statsVersion += 1;
 			words = {};
@@ -502,7 +507,7 @@ async function undo() {
 		}}
 	/>
 	{#if docs.length > 0}
-		<SupportReminder place="page" />
+		<SupportReminder place="page" {readTexts} ondismiss={() => backup?.focus()} />
 	{/if}
 </div>
 

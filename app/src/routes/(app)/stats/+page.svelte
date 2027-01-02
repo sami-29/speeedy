@@ -16,6 +16,8 @@ let lineHidden = $state(false);
 let error = $state("");
 let goalDraft = $state("");
 let goalError = $state("");
+let heading = $state<HTMLHeadingElement>();
+let lineToggle = $state<HTMLInputElement>();
 
 /** A date key as a short local day name, "Mon 3". */
 const dayName = (date: string) => {
@@ -87,7 +89,7 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 </svelte:head>
 
 <div class="page-column pt-s-4">
-	<h1 class="headline">{m.app_stats_title()}</h1>
+	<h1 class="headline" tabindex="-1" bind:this={heading}>{m.app_stats_title()}</h1>
 	<div>
 		{#if error}
 			<p role="alert" class="label text-red-ink">{error}</p>
@@ -227,7 +229,7 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 	{#if view}
 		<div class="rule-heavy pt-s-2">
 			<label class="flex items-start gap-s-1 label">
-				<input type="checkbox" class="mt-1" checked={!lineHidden} onchange={toggleLine} />
+				<input type="checkbox" class="mt-1" checked={!lineHidden} bind:this={lineToggle} onchange={toggleLine} />
 				<span>
 					{m.stats_line_toggle()}
 					<span class="caption block text-ink-2">{m.stats_line_toggle_note()}</span>
@@ -235,7 +237,7 @@ const dayStatus = (day: { goalMet: boolean; readingDay: boolean }) =>
 			</label>
 		</div>
 	{/if}
-	<SupportReminder place="page" />
+	<SupportReminder place="page" ondismiss={() => (lineToggle ?? heading)?.focus()} />
 </div>
 
 <style>

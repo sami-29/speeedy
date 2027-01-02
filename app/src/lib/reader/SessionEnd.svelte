@@ -12,6 +12,7 @@ import SupportReminder from "#lib/SupportReminder.svelte";
 let {
 	record,
 	unlocks,
+	listen = false,
 	onclose,
 	check,
 }: {
@@ -19,10 +20,14 @@ let {
 	record: SessionRecord;
 	/** What it newly earned, each unlocked here in turn. Empty with achievements hidden. */
 	unlocks: readonly Described[];
+	/** Whether the finished Session was a Listen Session. */
+	listen?: boolean;
 	onclose: () => void;
 	/** The button to check what was read, under the numbers. Absent when none is offered. */
 	check?: Snippet;
 } = $props();
+
+let closeButton = $state<HTMLButtonElement>();
 
 /** Below this many words read, the speed is too rough to show. */
 const WPM_MIN_WORDS = 20;
@@ -72,7 +77,7 @@ onDestroy(() => {
 <section class="session-end" aria-labelledby="session-end-title" data-session-end>
 	<div class="head">
 		<h2 id="session-end-title">{m.session_end_title()}</h2>
-		<button type="button" class="close" onclick={onclose}>{m.session_end_close()}</button>
+		<button type="button" class="close" bind:this={closeButton} onclick={onclose}>{m.session_end_close()}</button>
 	</div>
 	<p class="numbers">
 		{#if record.wpm > 0 && record.wordsRead >= WPM_MIN_WORDS}
@@ -111,7 +116,7 @@ onDestroy(() => {
 		<a class="profile" href={localizeHref("/account")}>{m.session_end_profile()}</a>
 	{/if}
 	</div>
-	<SupportReminder />
+	<SupportReminder {listen} ondismiss={() => closeButton?.focus()} />
 </section>
 
 <style>

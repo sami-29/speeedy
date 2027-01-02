@@ -10,6 +10,14 @@ let { onrestored }: { onrestored: () => void } = $props();
 let busy = $state(false);
 let message = $state("");
 let failed = $state(false);
+let heading = $state<HTMLHeadingElement>();
+let downloadButton = $state<HTMLButtonElement>();
+
+/** Keep keyboard focus on the Backup section when a sibling below it is dismissed. */
+export function focus() {
+	if (downloadButton && !downloadButton.disabled) downloadButton.focus();
+	else heading?.focus();
+}
 
 function say(text: string, isError: boolean) {
 	message = text;
@@ -75,10 +83,10 @@ async function restore(event: Event) {
 </script>
 
 <section class="mt-s-5" aria-labelledby="backup-title" data-testid="backup-panel">
-	<h2 id="backup-title" class="title mb-s-2">{m.library_backup_title()}</h2>
+	<h2 id="backup-title" class="title mb-s-2" tabindex="-1" bind:this={heading}>{m.library_backup_title()}</h2>
 	<p class="lead max-w-[52ch]">{m.library_backup_lead()}</p>
 	<div class="mt-s-3 flex flex-wrap items-center gap-s-2">
-		<button type="button" class="segment border-2 border-ink" disabled={busy} onclick={download}>
+		<button type="button" class="segment border-2 border-ink" disabled={busy} bind:this={downloadButton} onclick={download}>
 			{m.library_backup_download()}
 		</button>
 		<label class="segment file inline-flex items-center border-2 border-ink">

@@ -264,6 +264,30 @@ Sent by: the app. Schema version 1.
 | `exp_quiz_me` | one of `off`, `on` | no |
 | `exp_catch_up` | one of `off`, `on` | no |
 
+## `plus_line_shown`
+
+A quiet Plus line was shown after a finished Listen Session or in the Library. Carries only which line was shown, never the text, title or document.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `line` | one of `listen-voices`, `library-sync` | yes |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
+
+## `plus_line_pressed`
+
+A reader pressed the link to Plus on a quiet Plus line. Carries only which line was pressed, never the text, title or document.
+
+Sent by: the app. Schema version 1.
+
+| Property | Value | Required |
+| --- | --- | --- |
+| `line` | one of `listen-voices`, `library-sync` | yes |
+| `exp_quiz_me` | one of `off`, `on` | no |
+| `exp_catch_up` | one of `off`, `on` | no |
+
 ## `file_uploaded`
 
 A file was opened and read. Carries its format as one of a fixed list (`other` for the rest): no name, no size, no word count, no text.
