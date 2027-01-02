@@ -345,3 +345,46 @@ describe("POST /api/e with the activation events", () => {
 		expect(captured).toHaveLength(0);
 	});
 });
+
+describe("POST /api/e with the Plus line events", () => {
+	it("forwards plus_line_shown and plus_line_pressed with the line enum only", async () => {
+		const response = await post({
+			visit: VISIT,
+			events: [
+				{ event: "plus_line_shown", properties: { line: "listen-voices" } },
+				{ event: "plus_line_pressed", properties: { line: "library-sync" } },
+			],
+		});
+
+		expect(response.status).toBe(202);
+		expect(captured[0].body.batch).toMatchObject([
+			{
+				event: "plus_line_shown",
+				properties: {
+					line: "listen-voices",
+					distinct_id: VISIT,
+					$process_person_profile: false,
+				},
+			},
+			{
+				event: "plus_line_pressed",
+				properties: {
+					line: "library-sync",
+					distinct_id: VISIT,
+					$process_person_profile: false,
+				},
+			},
+		]);
+	});
+
+	it("rejects an unknown line or any text field on Plus line events", async () => {
+		for (const event of ["plus_line_shown", "plus_line_pressed"]) {
+			expect((await post(batch({ line: "secret" }, event))).status).toBe(400);
+			expect(
+				(await post(batch({ line: "listen-voices", title: "My book" }, event)))
+					.status,
+			).toBe(400);
+		}
+		expect(captured).toHaveLength(0);
+	});
+});

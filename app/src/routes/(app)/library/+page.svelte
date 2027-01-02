@@ -48,6 +48,9 @@ const loader = createReaderLoader();
 const storage = deviceStorage();
 
 let docs = $state.raw<DocumentMeta[]>([]);
+const readTexts = $derived(
+	docs.filter((doc) => doc.lastReadAt !== null).length,
+);
 let loaded = $state(false);
 let busy = $state(false);
 /** What the input row could not open, or why /reader sent the reader here. */
@@ -502,7 +505,7 @@ async function undo() {
 		}}
 	/>
 	{#if docs.length > 0}
-		<SupportReminder place="page" />
+		<SupportReminder place="page" {readTexts} />
 	{/if}
 </div>
 

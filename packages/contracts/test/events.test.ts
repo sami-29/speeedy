@@ -13,6 +13,7 @@ import {
 	eventList,
 	NEWSLETTER_PAGES,
 	NEWSLETTER_TOPICS,
+	PLUS_LINES,
 	pageviewFor,
 	privacyCases,
 	registryProblems,
@@ -437,5 +438,43 @@ describe("ai_action", () => {
 			}).ok,
 			false,
 		);
+	});
+});
+
+describe("the Plus line events", () => {
+	const client = clientEvents(EVENTS);
+	const names = ["plus_line_shown", "plus_line_pressed"] as const;
+
+	it("are client product events carrying only the line enum", () => {
+		for (const name of names) {
+			const def = EVENTS[name];
+			assert.equal(def.origin, "client");
+			assert.equal(def.kind, "product");
+			assert.deepEqual(
+				Object.keys(def.props).filter((key) => !key.startsWith("exp_")),
+				["line"],
+				name,
+			);
+			assert.equal(def.props.line.kind, "enum");
+			assert.deepEqual([...def.props.line.values], [...PLUS_LINES]);
+		}
+	});
+
+	it("accept both lines and refuse unknown lines or text fields", () => {
+		for (const name of names) {
+			for (const line of PLUS_LINES) {
+				assert.equal(checkEvent(client, name, { line }).ok, true);
+			}
+			assert.equal(checkEvent(client, name, {}).ok, false);
+			assert.equal(checkEvent(client, name, { line: "other-line" }).ok, false);
+			for (const key of ["title", "text", "document", "url"]) {
+				assert.equal(
+					checkEvent(client, name, { line: "listen-voices", [key]: "secret" })
+						.ok,
+					false,
+					`${name} ${key}`,
+				);
+			}
+		}
 	});
 });

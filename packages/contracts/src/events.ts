@@ -99,6 +99,11 @@ export const ROUTES = [
 
 export type Route = (typeof ROUTES)[number];
 
+/** The two quiet Plus lines: after a finished Listen Session, and in the Library. */
+export const PLUS_LINES = ["listen-voices", "library-sync"] as const;
+
+export type PlusLine = (typeof PLUS_LINES)[number];
+
 const answer = { kind: "bool", optional: true } as const;
 
 /** A micro-survey: one enum answer and nothing else. */
@@ -299,6 +304,22 @@ const DECLARED_EVENTS = {
 		description:
 			"A Custom Theme was saved. Sent only when the save worked. A count only: no colour, no name and no starting Theme.",
 		props: {},
+	},
+	plus_line_shown: {
+		origin: "client",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"A quiet Plus line was shown after a finished Listen Session or in the Library. Carries only which line was shown, never the text, title or document.",
+		props: { line: { kind: "enum", values: PLUS_LINES } },
+	},
+	plus_line_pressed: {
+		origin: "client",
+		kind: "product",
+		schemaVersion: 1,
+		description:
+			"A reader pressed the link to Plus on a quiet Plus line. Carries only which line was pressed, never the text, title or document.",
+		props: { line: { kind: "enum", values: PLUS_LINES } },
 	},
 	file_uploaded: {
 		origin: "client",

@@ -545,6 +545,7 @@ const timeLeft = $derived.by(() => {
 
 // The Session-end panel: shown when a Session reaches the last word, with what it earned.
 let finish = $state.raw<Finish>();
+let finishedListen = $state(false);
 const sessionFinish = createSessionFinish(
 	{
 		showAchievements: () => profile.prefs.showAchievements,
@@ -626,7 +627,12 @@ onMount(() => {
 			}),
 		),
 	];
-	stops.push(reading.onSessionEnd(sessionFinish.ended));
+	stops.push(
+		reading.onSessionEnd((ended) => {
+			if (ended.record.finished) finishedListen = modeId === "listen";
+			sessionFinish.ended(ended);
+		}),
+	);
 	measurePlace();
 	const sound = audio();
 	muted = sound.prefs.muted;
@@ -1363,6 +1369,7 @@ function onPaste(event: ClipboardEvent) {
 		<SessionEnd
 			record={finish.record}
 			unlocks={finish.unlocks}
+			listen={finishedListen}
 			onclose={() => {
 				sessionFinish.close();
 				toggle?.focus();
